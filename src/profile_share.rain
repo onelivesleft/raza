@@ -389,12 +389,24 @@ Share_Parts :: struct {
     next:    V4           // the next camera: the camera's panel's row, or a round button on the code's panel's camera square (0 wide: none)
     offer:   V4           // the camera's panel: the code it read, offered (0 wide: none)
     replace: [2] V4       // the code's panel: Replace Decks and Replace All, in the camera's square once it's read a code (0 wide: none)
+    pasted:  [2] V4       // ...and in the clipboard's, while it holds one
     note:    V2           // the camera's panel: its note's middle
 }
 
 REPLACE_DECKS :: 0
 REPLACE_ALL   :: 1
-REPLACE_TALL  :: 1.3      // each of those buttons, in cells
+REPLACE_TALL  :: 1.7      // each of those buttons, in cells
+
+// Replace Decks and Replace All side by side along a square's foot.
+replace_buttons :: (square: V4, cell: f32 -> buttons: [2] V4) {
+    inset := 0.18 * cell
+    tall := REPLACE_TALL * cell
+    gap := 0.15 * cell
+    wide := (square.z - 2 * inset - gap) / 2
+    top := square.y + square.w - inset - tall
+    buttons[REPLACE_DECKS] = ⟨square.x + inset, top, wide, tall⟩
+    buttons[REPLACE_ALL] = ⟨square.x + inset + wide + gap, top, wide, tall⟩
+}
 
 CODE_SQUARE      :: 0
 CAMERA_SQUARE    :: 1
@@ -461,13 +473,11 @@ share_parts :: (layout: Layout, fonts: Fonts -> parts: Share_Parts) {
         parts.panel = ⟨corner.x, corner.y, width, tall⟩
         for *box, i: parts.squares { box = ⟨corner.x + pad + f32'i * (side + square_gap), corner.y + pad, side, side⟩ }
         camera := parts.squares[CAMERA_SQUARE]
+        // (a code the camera read, or the clipboard holds, in its square:
+        // Replace Decks and Replace All along its foot)
+        if clipboard_offer.valid then parts.pasted = replace_buttons(parts.squares[CLIPBOARD_SQUARE], cell)
         if sharing.live and sharing.offering {
-            // (the code the camera read, in its square: Replace Decks over
-            // Replace All along its foot)
-            inset := OFFER_INSET * cell
-            tall_button := REPLACE_TALL * cell
-            parts.replace[REPLACE_ALL] = ⟨camera.x + inset, camera.y + camera.w - inset - tall_button, camera.z - 2 * inset, tall_button⟩
-            parts.replace[REPLACE_DECKS] = parts.replace[REPLACE_ALL] - V4⟨0, tall_button + 0.2 * cell, 0, 0⟩
+            parts.replace = replace_buttons(camera, cell)
         }
         else if sharing.live and sharing.devices.count > 1 {
             r := SHARE_RADIUS * cell
@@ -650,10 +660,7 @@ draw_share :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
         // Replace Decks and Replace All below them.
         camera_box := parts.squares[CAMERA_SQUARE]
         if sharing.live and sharing.offering {
-            draw_square_offer(canvas, layout, fonts.label, camera_box, ^sharing.offer, "Replace with", ":", cell,
-                              room_below: camera_box.y + camera_box.w - parts.replace[REPLACE_DECKS].y + 0.2 * cell)
-            draw_replace_button(canvas, layout, fonts, parts.replace[REPLACE_DECKS], "Replace Decks", name_of(p), cell)
-            draw_replace_button(canvas, layout, fonts, parts.replace[REPLACE_ALL], "Replace All", string'sharing.offer.name[:sharing.offer.name_count], cell)
+            draw_replacing(canvas, layout, fonts, camera_box, parts.replace, ^sharing.offer, ":", name_of(p), cell)
         }
         else if sharing.live {
             draw_camera_view(canvas, layout, fonts, camera_box, true, cell)
@@ -668,10 +675,10 @@ draw_share :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
             draw_tile(canvas, layout, fonts.label, camera_box, CAMERA_ICON, "Import from Camera", true, cell)
         }
         // The clipboard: a big clipboard and its words, greyed; or the
-        // profile its code is, over its commanders.
+        // profile its code is, over its commanders, and the same two.
         clipboard_box := parts.squares[CLIPBOARD_SQUARE]
         if clipboard_offer.valid {
-            draw_square_offer(canvas, layout, fonts.label, clipboard_box, ^clipboard_offer.code, "Replace with", " from clipboard:", cell)
+            draw_replacing(canvas, layout, fonts, clipboard_box, parts.pasted, ^clipboard_offer.code, " from clipboard:", name_of(p), cell)
         }
         else {
             draw_tile(canvas, layout, fonts.label, clipboard_box, CLIPBOARD_ICON, "Import from Clipboard", false, cell)
@@ -817,20 +824,52 @@ draw_square_offer :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, box
     }
 }
 
-// One of the camera's square's two buttons: its words, and under them the
-// name the profile will have.
-draw_replace_button :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, box: V4, text: string, name: string, cell: f32) {
+// A square offering a code's profile, the camera's or the clipboard's: it
+// named over its commanders, Replace Decks and Replace All side by side
+// along its foot (`buttons`), each with the name the profile would have.
+draw_replacing :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, square: V4, buttons: [2] V4, code: ^Profile_Code, tail: string,
+                   own_name: string, cell: f32) {
+    with scratch.rewind()
+    below := square.y + square.w - buttons[REPLACE_DECKS].y + 0.2 * cell
+    draw_square_offer(canvas, layout, fonts.label, square, code, "Replace with", tail, cell, room_below: below)
+    new_name := string'code.name[:code.name_count]
+    // (the names one size: the label's where both fit, else the card's)
+    room := name_room(fonts, buttons[REPLACE_DECKS], cell)
+    font := if f32'fonts.label.text_width(own_name) <= room and f32'fonts.label.text_width(new_name) <= room then fonts.label else fonts.card
+    draw_replace_button(canvas, layout, fonts, font, buttons[REPLACE_DECKS], "Replace Decks", own_name, cell)
+    draw_replace_button(canvas, layout, fonts, font, buttons[REPLACE_ALL], "Replace All", new_name, cell)
+}
+
+// The room a button has for its name, past its arrow.
+name_room :: (fonts: Fonts, box: V4, cell: f32 -> f32) {
+    return box.z - 0.2 * cell - 1.3 * f32'fonts.label.cap_height - 0.08 * cell
+}
+
+ARROW_ICON :: icon(Mdi.ARROW_RIGHT)
+
+// One of those buttons: its words, small, and under them, centred, an arrow
+// to the name the profile will have, in `font`.
+draw_replace_button :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, font: Draw.Font, box: V4, text: string, name: string, cell: f32) {
     with scratch.rewind()
     radius := SHARE_RADIUS * cell
     fill_editor_box(canvas, layout, ⟨box.x + 0.03 * cell, box.y + 0.05 * cell, box.z, box.w⟩, radius, Draw.rgba(0x000000, 0.4))
     fill_editor_box(canvas, layout, box, radius, CAPSULE)
     stroke_editor_box(canvas, layout, box, radius, Math.max(1.5, 0.03 * cell), faded(EDITOR_LIT, 0.7))
     middle_x := box.x + box.z / 2
-    room := box.z - 0.4 * cell
-    words := `scratch fitted_text(fonts.label, text, room)
-    draw_centred(canvas, fonts.label, editor_place(layout, V2⟨middle_x, box.y + box.w * 0.36⟩), editor.angle, words, INK)
-    named := `scratch fitted_text(fonts.card, name, room)
-    draw_centred(canvas, fonts.card, editor_place(layout, V2⟨middle_x, box.y + box.w * 0.72⟩), editor.angle, named, faded(INK, 0.7))
+    room := box.z - 0.2 * cell
+    // (its words, small, the same in both)
+    words := `scratch fitted_text(fonts.card, text, room)
+    draw_centred(canvas, fonts.card, editor_place(layout, V2⟨middle_x, box.y + box.w * 0.28⟩), editor.angle, words, faded(INK, 0.8))
+    // (an arrow, then the name, the pair centred)
+    arrow := 1.3 * f32'fonts.label.cap_height
+    gap := 0.08 * cell
+    named := `scratch fitted_text(font, name, name_room(fonts, box, cell))
+    width := arrow + gap + f32'font.text_width(named)
+    left := middle_x - width / 2
+    middle_y := box.y + box.w * 0.66
+    draw_icon_at(canvas, ARROW_ICON, editor_place(layout, V2⟨left + arrow / 2, middle_y⟩), arrow, EDITOR_LIT, editor.angle)
+    baseline := V2⟨left + arrow + gap, middle_y + f32'font.cap_height / 2⟩
+    canvas.draw_text(font, editor_place(layout, baseline), named, INK, editor.angle)
 }
 
 // After an import, how many of its commanders were left out, along the
@@ -853,7 +892,10 @@ draw_import_notice :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
     ink := if import_notice.kind == .COPIED then EDITOR_INK else NOTE_INK
     shown := f32'Math.clamp((lasts - (now - import_notice.at)) / 0.4, 0, 1)
     width := f32'fonts.label.text_width(text) + 1.0 * cell
-    box := V4⟨(size.x - width) / 2, size.y - 1.8 * cell, width, 0.9 * cell⟩
+    // (the copy's in the page's middle, where the panel was; an import's
+    // along its foot)
+    top := if import_notice.kind == .MISSING then size.y - 1.8 * cell else (size.y - 0.9 * cell) / 2
+    box := V4⟨(size.x - width) / 2, top, width, 0.9 * cell⟩
     fill_editor_box(canvas, layout, box, box.w / 2, Draw.rgba(0x000000, 0.7 * shown))
     draw_centred(canvas, fonts.label, editor_place(layout, box.xy + box.zw / 2), editor.angle, text, faded(ink, shown))
 }
@@ -907,7 +949,11 @@ step_share :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer ->
                     start_camera(true)
                 }
             }
-            else if inside_box(parts.squares[CLIPBOARD_SQUARE], local) and clipboard_offer.valid {
+            else if parts.pasted[REPLACE_DECKS].z > 0 and inside_box(parts.pasted[REPLACE_DECKS], local) {
+                replace_with_code(^clipboard_offer.code, now, named: false)
+                return true
+            }
+            else if parts.pasted[REPLACE_ALL].z > 0 and inside_box(parts.pasted[REPLACE_ALL], local) {
                 replace_with_code(^clipboard_offer.code, now)
                 return true
             }

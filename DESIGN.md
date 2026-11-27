@@ -353,21 +353,22 @@ throws**, each colour as its own element, as damage or commander damage.
   white filling the square, dark squares each a whole number of pixels, a
   light border five squares round them): touched, its picture's put on the
   system's clipboard (PNG and bitmap), the panel closes, and the page's
-  foot says "Copied to Clipboard" a moment. The middle is a big camera
+  middle says "Copied to Clipboard" a moment. The middle is a big camera
   over "Import from Camera": touched, it becomes what the camera sees,
   filling the square, its note on a dark strip along its foot, a round
   button on its top right corner cycling the cameras where there are
   several; once it reads a profile's code, the camera's let go and the
   square shows that profile, "Replace with Joe Smith:" over its
-  commanders' circles, and two big buttons below them: Replace Decks (this
-  profile's name under it), which takes the code's decks and options but
-  keeps this profile's name and initials, and Replace All (the code's name
-  under it), which takes all of it. The right is a big
-  clipboard over "Import from Clipboard", greyed, unless the clipboard
-  holds a picture of a profile's code: then "Replace with Joe Smith from
-  clipboard:" wrapped at its top, its commanders' circles below (smaller
-  where they'd not fit), outlined in gold; touched, it replaces the
-  profile. The clipboard's read again only as it changes (Window's count
+  commanders' circles, and two big buttons side by side below them:
+  Replace Decks, which takes the code's decks and options but keeps this
+  profile's name and initials, and Replace All, which takes all of it,
+  each with its words small and under them an arrow to the name the
+  profile will have, large (both names the label's size where both fit,
+  else the card's). The right is a big clipboard over "Import from
+  Clipboard", greyed, unless the clipboard holds a picture of a profile's
+  code: then "Replace with Joe Smith from clipboard:" wrapped at its top,
+  its commanders' circles below (smaller where they'd not fit), outlined
+  in gold, and the same two buttons. The clipboard's read again only as it changes (Window's count
   of its changes), and only while the page is open. On the list, its
   button says "Import Joe Smith from clipboard:" (on one line, or the name
   over the rest) over the circles, wrapping to its width, and makes a new
