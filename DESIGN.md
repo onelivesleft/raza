@@ -208,7 +208,9 @@ throws**, each colour as its own element, as damage or commander damage.
   pencil bronze, as the deck panel's shuffle is). A profile touched goes to the seat
   (moved from any other; touched at its own seat, taken off it): the seat
   takes its options, which are its own from then on (turned on or off
-  there, the profile keeps them), and its deck's colours. Poison, lifelink
+  there, the profile keeps them), the deck it last played (or its own
+  colours; kept with it, a deck it no longer has its first), and that
+  deck's colours. Poison, lifelink
   and commander damage with lifelink are each deck's own (kept with it:
   picking or shuffling to another deck takes that deck's); the rest are
   the profile's whatever it plays. A part playing no deck (its own colours
@@ -312,9 +314,13 @@ throws**, each colour as its own element, as damage or commander damage.
   shows its commander's name by the commander button, outlined, for 1.6 s,
   then fading over 0.8 s: under it from its left edge where the name fits
   in the part there, else on its right), the five-colour
-  button (its toggles opening as they always do) and a shuffle (in bronze), the
-  shuffle in its bottom right slot and the five-colour button just left of
-  it however many decks there are: a deck touched is picked, and the seat
+  button (its toggles opening as they always do), a shuffle (in bronze,
+  dice), and a shuffle toggle (in bronze: shuffle-variant on,
+  shuffle-disabled off, as it starts; kept with the profile): the toggle in
+  its bottom right slot, the shuffle just left of it and the five-colour
+  button left of that, however many decks there are. The toggle on, the
+  part's deck is shuffled as Restart's spin finishes bouncing (its fade
+  after). A deck touched is picked, and the seat
   takes its commander's colour identity; shuffle closes the panel, then
   spins the button as a coin, each deck half a turn about its upright (the
   next deck's face coming round as it passes edge on, its bronze edge,

@@ -42,6 +42,8 @@ Profile :: struct {
     deck_count:     i64
     enabled:        [MAX_DECKS] bool     // enabled for this session (none: every deck)
     played:         [MAX_DECKS] bool     // played this session
+    last_deck:      i32 = -1             // the deck it last played (OWN_COLOURS: its own colours; -1: none), taken again as it's seated
+    auto_shuffle:   bool                 // its deck shuffled as Restart's spin finishes bouncing (its deck panel's toggle)
 }
 
 Profiles :: struct {
@@ -384,7 +386,9 @@ choose_profile :: (game: *Game, timeline: *Timeline, lines: Lines, k: i64, index
         }
     }
     profiles.seat[k] = index
-    profiles.deck[k] = -1
+    // (the deck it last played, where it still has it, or its own colours)
+    last := profiles.list[index].last_deck
+    profiles.deck[k] = if last == OWN_COLOURS or deck_index(^profiles.list[index], last) >= 0 then last else -1
     take_seat_attacks(game, timeline, lines, k)
     take_commander_colours(game, timeline, lines, k, seat_deck(k))
     profiles.changed = true
@@ -395,9 +399,55 @@ choose_profile :: (game: *Game, timeline: *Timeline, lines: Lines, k: i64, index
 // beside its commander button a moment.
 pick_deck :: (game: *Game, timeline: *Timeline, lines: Lines, k: i64, commander: i32) {
     profiles.deck[k] = commander
+    remember_deck(k)
     name_deck(k, commander, Time.since_launch().in_seconds())
     take_seat_attacks(game, timeline, lines, k)
     take_commander_colours(game, timeline, lines, k, commander)
+    profiles.changed = true
+}
+
+// A profile seated takes the deck it last played again (or its own
+// colours); one it no longer has, or none, its first. Stored, and read back.
+last_decks_come_back :: () #test {
+    with scratch.rewind()
+    ensure_catalog()
+    `scratch {
+        saved := profiles
+        defer profiles = saved
+        profiles = ⟨⟩
+        *game := new_game(4)
+        *timeline: Timeline
+        lines: Lines = ⟨⟩
+        index := new_profile()
+        toggle_deck(profiles.list[index], 5)
+        toggle_deck(profiles.list[index], 9)
+        choose_profile(game, timeline, lines, 0, index)
+        last := profiles.list[index].decks[1]
+        pick_deck(game, timeline, lines, 0, last)
+        choose_profile(game, timeline, lines, 0, index)
+        assert(profiles.seat[0] == -1, "taken off its seat")
+        choose_profile(game, timeline, lines, 2, index)
+        assert(seat_deck(2) == last, "seated again: the deck it last played")
+        profiles.list[index].auto_shuffle = true
+        if back := read_profiles(profiles_json()) {
+            assert(back.list[0].last_deck == last and back.list[0].auto_shuffle, "stored and read back")
+        }
+        else if bad_profiles {
+            assert(false, "not read back")
+        }
+        toggle_deck(profiles.list[index], last)
+        choose_profile(game, timeline, lines, 2, index)
+        choose_profile(game, timeline, lines, 2, index)
+        assert(seat_deck(2) == profiles.list[index].decks[0], "a deck it no longer has: its first")
+    }
+}
+
+// A part's deck (or its own colours) remembered as its profile's last, to
+// take again as the profile's next seated.
+remember_deck :: (k: i64) {
+    index := profiles.seat[k]
+    if index < 0 or index >= profiles.count then return
+    profiles.list[index].last_deck = profiles.deck[k]
     profiles.changed = true
 }
 
@@ -674,6 +724,47 @@ begin_shuffle :: (random: *Random.Generator, k: i64) {
     shuffles[k] = s
 }
 
+// Each part whose profile shuffles as Restart's spin finishes (its toggle
+// on, with decks to shuffle), its deck shuffled.
+auto_shuffle :: (players: i64, random: *Random.Generator) {
+    for k: 0 < players {
+        p := profile_at(k)
+        if p == null or !p.auto_shuffle or p.deck_count == 0 or shuffles[k].active then continue
+        begin_shuffle(random, k)
+    }
+}
+
+// As Restart's spin stops bouncing, a part whose profile's toggle is on
+// shuffles, and one whose toggle's off doesn't.
+spins_end_in_a_shuffle :: () #test {
+    saved := profiles
+    defer profiles = saved
+    profiles = ⟨⟩
+    for k: 0 < 2 {
+        index := new_profile()
+        toggle_deck(profiles.list[index], i32'(3 + k))
+        toggle_deck(profiles.list[index], i32'(7 + k))
+        profiles.seat[k] = index
+    }
+    profiles.list[profiles.seat[0]].auto_shuffle = true
+    *random := Random.generator(seed: 3)
+    *spin := begin_start_spin(random, 4)
+    *ended := false
+    for _: 0 < 2000 {
+        bouncing := spin_bouncing(spin)
+        step_start_spin(spin, 1.0 / 60)
+        if bouncing and spin.active and !spin_bouncing(spin) {
+            assert(spin.elapsed >= SPIN_SETTLE, "it's done bouncing")
+            auto_shuffle(4, random)
+            ended = true
+            break
+        }
+    }
+    assert(ended, "the spin stops bouncing")
+    assert(shuffles[0].active and !shuffles[1].active, "the toggle on, shuffled; off, not")
+    shuffles = ⟨⟩
+}
+
 any_shuffling :: (-> bool) {
     for s: shuffles { if s.active then return true }
     return false
@@ -780,6 +871,8 @@ Stored_Profile :: struct {
     deck_attacks: [..] i64          // each deck's options, as decks has them (none, from before decks had their own: the profile's)
     enabled:      [..] string
     played:       [..] string
+    last_deck:    string            // the deck it last played, by name (OWN_COLOURS_NAME: its own colours; "": none)
+    auto_shuffle: bool
 }
 
 Stored_Profiles :: struct {
@@ -809,8 +902,9 @@ profiles_json :: (-> text: string) {
     stored.last_active = profiles.last_active
     `scratch {
         for *p: profiles.list[:profiles.count] {
+            last := if p.last_deck == OWN_COLOURS then OWN_COLOURS_NAME else commander_name(p.last_deck)
             *s := Stored_Profile⟨id: p.id, name: name_of(^p), initials: initials_of(^p), own_initials: p.own_initials,
-                                 attacks: i64'p.attacks⟩
+                                 attacks: i64'p.attacks, last_deck: last, auto_shuffle: p.auto_shuffle⟩
             for d, i: p.decks[:p.deck_count] {
                 s.decks.add(commander_name(d))
                 s.deck_attacks.add(i64'p.deck_attacks[i])
@@ -855,6 +949,8 @@ read_profiles :: (text: string -> read: Profiles) [bad_profiles] {
             attacks := if i < s.deck_attacks.count then Attacks's.deck_attacks[i] else p.attacks
             place_deck(p, d, has_name(s.enabled, name), has_name(s.played, name), attacks)
         }
+        p.last_deck = if s.last_deck == OWN_COLOURS_NAME then OWN_COLOURS else if s.last_deck == "" then -1 else find(s.last_deck)
+        p.auto_shuffle = s.auto_shuffle
         read.list[read.count] = p
         read.count += 1
         read.next_id = Math.max(read.next_id, s.id + 1)
@@ -982,7 +1078,9 @@ SAMPLE_DECKS :: [6] string⟨"Aang and Katara", "Atraxa, Praetors' Voice", "Edga
 
 PERSON_ICON_SMALL :: icon(Mdi.ACCOUNT)
 EDIT_ICON         :: icon(Mdi.ACCOUNT_EDIT)
-SHUFFLE_ICON      :: icon(Mdi.SHUFFLE_VARIANT)
+SHUFFLE_ICON      :: icon(Mdi.DICE_MULTIPLE)        // the deck panel's shuffle, now
+AUTO_SHUFFLE_ON_ICON  :: icon(Mdi.SHUFFLE_VARIANT)   // ...its toggle: shuffled as Restart's spin finishes
+AUTO_SHUFFLE_OFF_ICON :: icon(Mdi.SHUFFLE_DISABLED)  // ...or not
 
 // A button beside another (its anchor), inside the part: one way from it
 // (in its player's frame) where it fits there, as clear of the part's
@@ -1137,26 +1235,28 @@ profile_panel :: (layout: Layout, k: i64 -> places: [MAX_PANEL] V2, middle: V2, 
 }
 
 // The deck panel's circles: each deck's, then the colours' (the five-colour
-// button the commander button stands in for), then the shuffle's. However
-// many decks, the shuffle's in its bottom right slot and the colours just
-// left of it, the decks in the slots before them, in order.
+// button the commander button stands in for), the shuffle's (now), and the
+// shuffle toggle's (as Restart's spin finishes). However many decks, the
+// toggle's in its bottom right slot, the shuffle just left of it and the
+// colours left of that, the decks in the slots before them, in order.
+DECK_PANEL_EXTRAS :: 3
+
 deck_panel :: (layout: Layout, k: i64 -> places: [MAX_PANEL] V2, middle: V2, half: V2) {
     p := profile_at(k)
     decks := if p == null then 0 else p.deck_count
-    n := decks + 2
+    n := decks + DECK_PANEL_EXTRAS
     columns := panel_columns(n)
     slots := Math.min((n + columns - 1) / columns * columns, MAX_PANEL)
     at, centre, reach := panel_places(layout, k, commander_button_place(layout, k), n)
     places = ⟨⟩
     for d: 0 < decks { places[d] = at[d] }
-    places[decks] = at[slots - 2]
-    places[decks + 1] = at[slots - 1]
+    for e: 0 < DECK_PANEL_EXTRAS { places[decks + e] = at[slots - DECK_PANEL_EXTRAS + e] }
     middle = centre
     half = reach
 }
 
-// The shuffle in the deck panel's bottom right slot, the colours left of
-// it, whatever the count of decks.
+// The shuffle toggle in the deck panel's bottom right slot, the shuffle left
+// of it and the colours left of that, whatever the count of decks.
 deck_panel_ends_bottom_right :: () #test {
     saved := profiles
     defer profiles = saved
@@ -1168,13 +1268,15 @@ deck_panel_ends_bottom_right :: () #test {
         toggle_deck(profiles.list[index], i32'decks)
         places, middle, _ := deck_panel(layout, 0)
         angle := layout.seats[0].angle
+        toggle := local_of(middle, angle, places[decks + 2])
         shuffle := local_of(middle, angle, places[decks + 1])
         colours := local_of(middle, angle, places[decks])
-        for i: 0 < decks + 1 {
+        for i: 0 < decks + 2 {
             at := local_of(middle, angle, places[i])
-            assert(at.y <= shuffle.y + 0.01 and (at.y < shuffle.y - 0.01 or at.x < shuffle.x), "«decks» decks: the shuffle the bottom right")
+            assert(at.y <= toggle.y + 0.01 and (at.y < toggle.y - 0.01 or at.x < toggle.x), "«decks» decks: the toggle the bottom right")
         }
-        assert(Math.abs(colours.y - shuffle.y) < 0.01 and colours.x < shuffle.x, "«decks» decks: the colours just left of it")
+        assert(Math.abs(shuffle.y - toggle.y) < 0.01 and shuffle.x < toggle.x, "«decks» decks: the shuffle just left of it")
+        assert(Math.abs(colours.y - shuffle.y) < 0.01 and colours.x < shuffle.x, "«decks» decks: the colours left of that")
     }
 }
 
@@ -1290,12 +1392,15 @@ draw_profile_controls :: (canvas: *Draw.Canvas, layout: Layout, game: Game, font
             if d == chosen then draw_ring(canvas, at, radius_now + 0.03 * widget, Math.max(1.5, widget * 0.03), Draw.rgba(0xFFFFFF, alpha))
         }
         // (then the colours, the five-colour button the commander button
-        // stands in for; then the shuffle)
+        // stands in for; then the shuffle, now; then the shuffle toggle, on
+        // or off, as Restart's spin finishes)
         colours_at := Math.mix(middle, places[p.deck_count], s)
         canvas.fill_glow(colours_at, radius_now * 1.8, Draw.rgba(0x000000, 0.3 * alpha))
         draw_five_colours(canvas, colours_at, 2 * radius_now, seat.angle, alpha, game.identity[k])
         if profiles.deck[k] == OWN_COLOURS then draw_ring(canvas, colours_at, radius_now + 0.03 * widget, Math.max(1.5, widget * 0.03), Draw.rgba(0xFFFFFF, alpha))
         draw_bronze_button(canvas, SHUFFLE_ICON, Math.mix(middle, places[p.deck_count + 1], s), radius_now, seat.angle, alpha, widget)
+        toggle := if p.auto_shuffle then AUTO_SHUFFLE_ON_ICON else AUTO_SHUFFLE_OFF_ICON
+        draw_bronze_button(canvas, toggle, Math.mix(middle, places[p.deck_count + 2], s), radius_now, seat.angle, alpha, widget)
     }
 }
 
@@ -1308,6 +1413,7 @@ Profile_Touch :: union {
     deck: struct { seat: i64; commander: i32 }
     colours: i64                 // a part's deck panel's five-colour button
     shuffle: i64
+    shuffle_toggle: i64          // ...its shuffle toggle
     panel: i64                   // inside an open panel, on none of it
     none
 }
@@ -1332,6 +1438,7 @@ profile_touch_at :: (layout: Layout, screen: Screen_State, at: V2 -> Profile_Tou
             for d, i: p.decks[:p.deck_count] { if Math.length(at - places[i]) <= r then return Profile_Touch.deck(⟨k, d⟩) }
             if Math.length(at - places[p.deck_count]) <= r then return Profile_Touch.colours(k)
             if Math.length(at - places[p.deck_count + 1]) <= r then return Profile_Touch.shuffle(k)
+            if Math.length(at - places[p.deck_count + 2]) <= r then return Profile_Touch.shuffle_toggle(k)
             local := local_of(middle, layout.seats[k].angle, at)
             if Math.abs(local.x) <= half.x and Math.abs(local.y) <= half.y then return Profile_Touch.panel(k)
         }
@@ -1373,6 +1480,7 @@ touch_profiles :: (screen: *Screen_State, timeline: *Timeline, game: *Game, spli
         // them, the commander button the five-colour button from now on)
         shuffles[colours] = ⟨⟩
         profiles.deck[colours] = OWN_COLOURS
+        remember_deck(colours)
         profiles.changed = true
         fold_now(screen.deck_panels, colours)
         hold_toggles(screen.toggles, colours)
@@ -1380,6 +1488,13 @@ touch_profiles :: (screen: *Screen_State, timeline: *Timeline, game: *Game, spli
         fold_now(screen.deck_panels, shuffle)
         fold_now(screen.toggles, shuffle)
         begin_shuffle(random, shuffle)
+    case shuffle_toggle:
+        // (on or off, kept with the profile; the panel stays open to show it)
+        index := profiles.seat[shuffle_toggle]
+        if index >= 0 and index < profiles.count {
+            profiles.list[index].auto_shuffle = !profiles.list[index].auto_shuffle
+            profiles.changed = true
+        }
     case panel: _
     case none:
         return false
