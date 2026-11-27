@@ -223,8 +223,8 @@ draw_piped :: (canvas: *Draw.Canvas, layout: Layout, box: V4, radius: f32, pipin
 // Text etched in the steel, from a baseline's start in the editor's frame:
 // dark, with a faint light edge below it.
 draw_etched_at :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, baseline: V2, text: string, cell: f32) {
-    canvas.draw_text(font, editor_place(layout, baseline + V2⟨0, Math.max(1, 0.012 * cell)⟩), text, Draw.rgba(0xFFFFFF, 0.45), ⟨⟩, editor.angle)
-    canvas.draw_text(font, editor_place(layout, baseline), text, Draw.rgba(0x1A1F25, 0.88), ⟨⟩, editor.angle)
+    canvas.draw_text(font, editor_place(layout, baseline + V2⟨0, Math.max(1, 0.014 * cell)⟩), text, Draw.rgba(0xFFFFFF, 0.56), ⟨⟩, editor.angle)
+    canvas.draw_text(font, editor_place(layout, baseline), text, Draw.rgba(0x11151A, 0.95), ⟨⟩, editor.angle)
 }
 
 PIPING :: 0.07     // the bronze tube round a field or circle, in cells
@@ -277,16 +277,22 @@ draw_profile_list :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
         p := ^profiles.list[i]
         draw_centred(canvas, fonts.label, at, angle, initials_of(p), Draw.rgb(0xFFFFFF))
         name := if p.name_count > 0 then name_of(p) else "(no name)"
-        // (its name etched in the steel; lit, glowing)
+        count_label := if p.deck_count == 1 then "1 deck" else `scratch String.copy("«p.deck_count» decks")
+        count_width := f32'fonts.card.text_width(count_label)
+        count_left := plaque.x + plaque.z - 0.42 * cell - count_width
+        count_baseline := V2⟨count_left, middle_y + f32'fonts.card.cap_height / 2⟩
+        // (its name etched in the steel, deck count at its right; lit, glowing)
         text_left := groove + 0.3 * cell
-        fitted := `scratch fitted_text(fonts.label, name, plaque.x + plaque.z - 0.45 * cell - text_left)
+        fitted := `scratch fitted_text(fonts.label, name, Math.max(cell, count_left - 0.25 * cell - text_left))
         baseline := V2⟨text_left, middle_y + f32'fonts.label.cap_height / 2⟩
         if lit {
             glow := Draw.Text_Style⟨shadow: Draw.rgba(0xFFC860, 0.95), shadow_offset: ⟨0, 0⟩, shadow_soft: 0.16 * cell⟩
             canvas.draw_text(fonts.label, editor_place(layout, baseline), fitted, Draw.rgb(0xFFF4DA), glow, angle)
+            canvas.draw_text(fonts.card, editor_place(layout, count_baseline), count_label, Draw.rgba(0xFFE7B3, 0.88), glow, angle)
         }
         else {
             draw_etched_at(canvas, layout, fonts.label, baseline, fitted, cell)
+            draw_etched_at(canvas, layout, fonts.card, count_baseline, count_label, cell)
         }
     }
     parts := editor_parts(layout)
@@ -351,6 +357,7 @@ Editor_Parts :: struct {
     name:     V4
     status:   V2                // where the decks' status starts (its middle's height), past the plaque
     keyboard: V4                // the page's keyboard, a field having the keys (none: 0 wide)
+    under_keyboard: f32         // ...how much of the grid's foot it covers
     decks:    V4                // the profile's decks, small circles under the name (adding; else none tall)
     buttons:  [2] V2            // back, close (top right): their middles
     button_radius: f32
@@ -425,8 +432,10 @@ editor_parts :: (layout: Layout -> parts: Editor_Parts) {
     // stopping above it)
     *bottom := size.y - margin
     if editor.field != .NONE and !keyboard_at_hand() {
+        // (drawn over the grid, which runs on under it; scrolled to its end,
+        // its last row is above the keyboard: most_scroll's)
         parts.keyboard = keyboard_box(size, cell)
-        bottom = parts.keyboard.y - 0.25 * cell
+        parts.under_keyboard = bottom - (parts.keyboard.y - 0.25 * cell)
     }
     parts.grid = ⟨margin, top, size.x - 2 * margin, Math.max(bottom - top, cell)⟩
     parts.gap = 0.25 * cell
@@ -514,11 +523,12 @@ tile_under :: (parts: Editor_Parts, count: i64, local: V2 -> i64) {
     return -1
 }
 
-// How far the grid can scroll.
+// How far the grid can scroll: to its last row above the page's keyboard,
+// where it's showing.
 most_scroll :: (parts: Editor_Parts, count: i64 -> f32) {
     rows := (count + parts.columns - 1) / parts.columns
     tall := f32'rows * (parts.tile.y + parts.gap) - parts.gap
-    return Math.max(0, tall - parts.grid.w)
+    return Math.max(0, tall - (parts.grid.w - parts.under_keyboard))
 }
 
 inside_box :: (box: V4, p: V2 -> bool) #pure {
@@ -622,9 +632,15 @@ draw_card_frame :: (canvas: *Draw.Canvas, commander: i64, middle: V2, half: V2, 
     identity := commander_identity(commander)
     tint := frame_colour(identity)
     frame := Card_Frame_Params⟨V4⟨middle.x, middle.y, half.x, half.y⟩, V4⟨radius, f32'material_tile(identity), 3 * cell, shows⟩,
-                                V4⟨tint.r, tint.g, tint.b, CARD_FRAME_TINT⟩⟩
+                                V4⟨tint.r, tint.g, tint.b, CARD_FRAME_TINT⟩, V4⟨1, 0, 0, frame_seed(commander)⟩⟩
     canvas.draw_shader_image(middle - half - V2⟨2, 2⟩, half * 2 + V2⟨4, 4⟩, CARD_FRAME.code, CARD_FRAME.bindings.frame, frame, material_image,
                              CARD_FRAME.bindings.atlas, CARD_FRAME.bindings.filtering)
+}
+
+// Where in its surface a commander's frame is cut from (each its own, so
+// cards side by side aren't alike): a number the shader takes as an offset.
+frame_seed :: (commander: i64 -> f32) #pure {
+    return f32'(commander % 997)
 }
 
 // A card's frame as an ellipse turned by an angle (its half sizes across
@@ -633,7 +649,7 @@ draw_card_frame_ellipse :: (canvas: *Draw.Canvas, commander: i64, middle: V2, ha
     identity := commander_identity(commander)
     tint := frame_colour(identity)
     frame := Card_Frame_Params⟨V4⟨middle.x, middle.y, half.x, half.y⟩, V4⟨0, f32'material_tile(identity), 3 * cell, shows⟩,
-                                V4⟨tint.r, tint.g, tint.b, CARD_FRAME_TINT⟩, V4⟨Math.cos(angle), Math.sin(angle), 1, 0⟩⟩
+                                V4⟨tint.r, tint.g, tint.b, CARD_FRAME_TINT⟩, V4⟨Math.cos(angle), Math.sin(angle), 1, frame_seed(commander)⟩⟩
     reach := Math.max(half.x, half.y) + 2
     canvas.draw_shader_image(middle - V2⟨reach, reach⟩, V2⟨reach, reach⟩ * 2, CARD_FRAME.code, CARD_FRAME.bindings.frame, frame, material_image,
                              CARD_FRAME.bindings.atlas, CARD_FRAME.bindings.filtering)
@@ -737,12 +753,14 @@ Card_Frame_Params :: struct {
     box:  V4      // its middle, and its half size (pixels)
     more: V4      // its corners' radius, its surface's tile in the materials (material_tile's), the pixels a repeat of it spans, how much it shows
     tint: V4      // its colour's own (rgb), and how far it's drawn toward it
-    turn: V4 = ⟨1, 0, 0, 0⟩   // an ellipse's angle's cosine and sine, and 1 for an ellipse (0: the rounded box, upright), then unused
+    turn: V4 = ⟨1, 0, 0, 0⟩   // an ellipse's angle's cosine and sine, and 1 for an ellipse (0: the rounded box, upright), then its commander's frame_seed
 }
 
 // A card's frame: its colour's original surface (the materials' tile the
 // parts are made of), in a rounded box (or an ellipse, turned: a disc
-// spinning).
+// spinning). The surface is the card's own, cut from where its seed says
+// about its middle: it moves with the card (scrolled, a coin spinning),
+// rather than lying still on the screen under it.
 card_frame_shade :: (from: Draw.Quad_Between, frame: Shader.Uniforms(Card_Frame_Params), atlas: Shader.Texture_2D, filtering: Shader.Sampler -> colour: V4) {
     p := from.pixel - frame.box.xy
     *d := round_box_distance(p, frame.box.zw, frame.more.x)
@@ -752,7 +770,9 @@ card_frame_shade :: (from: Draw.Quad_Between, frame: Shader.Uniforms(Card_Frame_
     }
     if d > 1 then return ⟨0, 0, 0, 0⟩
     coverage := Math.clamp(0.5 - d, 0, 1)
-    surface := material_at(atlas, filtering, i32'frame.more.y, from.pixel / frame.more.z)
+    seed := frame.turn.w
+    cut := V2⟨Math.fract(seed * 0.618034), Math.fract(seed * 0.414214)⟩
+    surface := material_at(atlas, filtering, i32'frame.more.y, p / frame.more.z + cut)
     // (drawn toward its colour, its texture's light and dark kept)
     own := frame.tint.xyz
     tinted := Math.clamp(own * (Math.dot(surface, LUMA) / Math.max(Math.dot(own, LUMA), 0.05)), 0, 1)
@@ -830,22 +850,23 @@ draw_editor :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
         draw_field(canvas, layout, fonts.label, .FILTER, parts.filter, string'editor.filter[:editor.filter_count], "Find a commander", cell, now)
     }
     // Past the plaque, the decks' status, then the button that clears their
-    // selection (dim with none selected).
+    // selection (only while there's one).
     {
         status := `scratch deck_status(p)
         baseline := V2⟨parts.status.x, parts.status.y + f32'fonts.label.cap_height / 2⟩
         canvas.draw_text(fonts.label, editor_place(layout, baseline), status, faded(EDITOR_INK, 0.85), angle)
-        at := editor_place(layout, clear_button_place(parts, fonts.label, status))
-        shows: f32 = if selected_decks(p) > 0 then 1 else 0.4
-        canvas.fill_circle(at + V2⟨0.03, 0.05⟩ * cell, parts.button_radius, Draw.rgba(0x000000, 0.4 * shows))
-        canvas.fill_circle(at, parts.button_radius, faded(CAPSULE, shows))
-        // (centred by its dashed square, which fills its box's middle: its
-        // slash reaches past the square's corners, so its ink's middle isn't
-        // the square's)
-        draw_icon_at(canvas, CLEAR_ICON, at, parts.button_radius * 1.2, faded(INK, shows), angle, by_ink: false)
+        // (the button only while some deck's selected: there's nothing to
+        // clear otherwise)
+        if selected_decks(p) > 0 {
+            at := editor_place(layout, clear_button_place(parts, fonts.label, status))
+            canvas.fill_circle(at + V2⟨0.03, 0.05⟩ * cell, parts.button_radius, Draw.rgba(0x000000, 0.4))
+            canvas.fill_circle(at, parts.button_radius, CAPSULE)
+            // (centred by its dashed square, which fills its box's middle: its
+            // slash reaches past the square's corners, so its ink's middle isn't
+            // the square's)
+            draw_icon_at(canvas, CLEAR_ICON, at, parts.button_radius * 1.2, INK, angle, by_ink: false)
+        }
     }
-    // A field having the keys, the page's keyboard along its foot.
-    if parts.keyboard.z > 0 then draw_keyboard(canvas, layout, fonts, parts.keyboard, cell)
     // The buttons: back (adding, to the decks; else to the profiles), and
     // close (back to the game).
     for b, i: parts.buttons {
@@ -915,6 +936,8 @@ draw_editor :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
         `scratch {
             corner := CARD_CORNER * cell
             box := V4⟨spot.x, spot.y, parts.tile.x, parts.tile.y⟩
+            frame_b: f32 = if parts.strip > 0 then EDITOR_BORDER else Math.max(3, DECK_FRAME * cell)
+            outer := V4⟨box.x - frame_b, box.y - frame_b, box.z + 2 * frame_b, box.w + 2 * frame_b⟩
             if parts.strip > 0 {
                 // (adding: the name on its frame, the edge carried down below the art)
                 draw_card_box(canvas, layout, i64'commander, box, parts.strip, corner, cell, true)
@@ -923,11 +946,24 @@ draw_editor :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
             }
             else {
                 // (the profile's decks: the art in its frame, no name)
-                draw_card_box(canvas, layout, i64'commander, box, 0, corner, cell, false, Math.max(3, DECK_FRAME * cell))
+                draw_card_box(canvas, layout, i64'commander, box, 0, corner, cell, false, frame_b)
             }
             lit := if editor.mode == .DECKS then in_profile and p.enabled[at] else in_profile
-            if lit then stroke_editor_box(canvas, layout, box, corner, 0.06 * cell, EDITOR_LIT)
-            else if editor.mode == .DECKS and any_enabled then fill_editor_box(canvas, layout, box, corner, Draw.rgba(0x000000, 0.45))
+            if lit {
+                stroke_editor_box(canvas, layout, outer, corner + frame_b, Math.max(2.5, 0.055 * cell), Draw.rgb(0xFFF2C8))
+                if editor.mode == .DECKS {
+                    stroke_editor_box(canvas, layout, box, corner, Math.max(1.5, 0.025 * cell), Draw.rgba(0x0B0D11, 0.75))
+                    badge_r := 0.24 * cell
+                    badge_at := editor_place(layout, V2⟨box.x + box.z - 0.22 * cell, box.y + 0.22 * cell⟩)
+                    canvas.fill_glow(badge_at, badge_r * 1.6, Draw.rgba(0x000000, 0.55))
+                    canvas.fill_circle(badge_at, badge_r, Draw.rgb(0x171B22))
+                    draw_ring(canvas, badge_at, badge_r, Math.max(1.5, 0.03 * cell), Draw.rgb(0xFFF2C8))
+                    draw_icon_at(canvas, TICK_ICON, badge_at, badge_r * 1.35, Draw.rgb(0xFFF2C8), angle)
+                }
+            }
+            else if editor.mode == .DECKS and any_enabled {
+                fill_editor_box(canvas, layout, outer, corner + frame_b, Draw.rgba(0x090B0E, 0.62))
+            }
             if editor.mode == .ADD and i == editor.chosen {
                 // (outlined as the caret is: its gold, its width, its pulse)
                 out := 0.05 * cell
@@ -937,6 +973,12 @@ draw_editor :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
         }
     }
     draw_pop(canvas, layout, cell, now)
+    // A field having the keys, the page's keyboard along its foot, over the
+    // grid (which runs on under it), the grid's cut let go.
+    if parts.keyboard.z > 0 {
+        canvas.unclip()
+        draw_keyboard(canvas, layout, fonts, parts.keyboard, cell)
+    }
     // (a field's menu over all of it, the grid's cut let go)
     if editor.menu_open and editor.field != .NONE {
         canvas.unclip()
@@ -1005,14 +1047,26 @@ draw_field :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, which: Edi
     }
     if text == "" {
         hint_left := if which == .INITIALS then box.x + (box.z - f32'font.text_width(hint)) / 2 else room.x
-        hint_colour := if steel then Draw.rgba(0x1A1F25, 0.4) else Draw.rgba(0xFFFFFF, 0.4)
+        hint_colour := if steel then Draw.rgba(0x14181E, 0.52) else Draw.rgba(0xFFFFFF, 0.4)
         canvas.draw_text(font, editor_place(layout, V2⟨hint_left, baseline⟩), hint, hint_colour, ⟨⟩, editor.angle)
-        if focused then fill_editor_box(canvas, layout, ⟨left, caret_box.y, caret_box.z, caret_box.w⟩, 0, caret_colour)
+        if focused {
+            fill_editor_box(canvas, layout, ⟨left, caret_box.y, caret_box.z, caret_box.w⟩, 0, caret_colour)
+        }
+        else if steel {
+            pencil_at := V2⟨box.x + box.z - 0.52 * cell, box.y + box.w / 2⟩
+            draw_icon_at(canvas, PENCIL_ICON, editor_place(layout, pencil_at + V2⟨0, Math.max(1, 0.012 * cell)⟩), 0.38 * cell, Draw.rgba(0xFFFFFF, 0.42), editor.angle)
+            draw_icon_at(canvas, PENCIL_ICON, editor_place(layout, pencil_at), 0.38 * cell, Draw.rgba(0x161B22, 0.62), editor.angle)
+        }
         return
     }
     if !focused {
         shown := if which == .INITIALS then text else `scratch fitted_text(font, text, room.z)
         put(canvas, layout, font, V2⟨left, baseline⟩, shown, steel, cell)
+        if steel {
+            pencil_at := V2⟨box.x + box.z - 0.52 * cell, box.y + box.w / 2⟩
+            draw_icon_at(canvas, PENCIL_ICON, editor_place(layout, pencil_at + V2⟨0, Math.max(1, 0.012 * cell)⟩), 0.38 * cell, Draw.rgba(0xFFFFFF, 0.42), editor.angle)
+            draw_icon_at(canvas, PENCIL_ICON, editor_place(layout, pencil_at), 0.38 * cell, Draw.rgba(0x161B22, 0.62), editor.angle)
+        }
         return
     }
     cursor := Math.clamp(editor.line.cursor, 0, text.count)
@@ -1061,9 +1115,12 @@ caret_pulse :: (now: f64 -> f32) {
 // A field's room for its text, in the editor's frame: inside the plaque's
 // piping (the initials'), clear of the plaque's round end (the name's), or
 // of its own round ends (the filter's).
-field_room :: (which: Editor_Field, box: V4, cell: f32 -> V4) #pure {
+field_room :: (which: Editor_Field, box: V4, cell: f32 -> V4) {
     if which == .INITIALS then return ⟨box.x + PIPING * cell, box.y, box.z - 2 * PIPING * cell, box.w⟩
-    if which == .NAME then return ⟨box.x + 0.3 * cell, box.y, box.z - 0.3 * cell - box.w / 2, box.w⟩
+    if which == .NAME {
+        right_pad := if editor.field == .NAME then box.w / 2 else box.w / 2 + 0.45 * cell
+        return ⟨box.x + 0.3 * cell, box.y, Math.max(cell, box.z - 0.3 * cell - right_pad), box.w⟩
+    }
     return ⟨box.x + 0.3 * cell, box.y, box.z - 0.6 * cell, box.w⟩
 }
 
@@ -1236,7 +1293,7 @@ step_editor :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer) 
             }
             // (the button past the decks' status: none selected, every deck in play)
             status := `scratch deck_status(p)
-            if Math.length(local - clear_button_place(parts, fonts.label, status)) <= parts.button_radius * 1.15 {
+            if selected_decks(^profiles.list[editor.profile]) > 0 and Math.length(local - clear_button_place(parts, fonts.label, status)) <= parts.button_radius * 1.15 {
                 focus_field(w, .NONE)
                 for *e: profiles.list[editor.profile].enabled { e = false }
                 profiles.changed = true
@@ -1482,12 +1539,14 @@ leave_adding :: (w: ^Window) {
 }
 
 
-// The result Enter adds scrolled into sight.
+// The result Enter adds scrolled into sight (above the page's keyboard,
+// where it's showing).
 keep_chosen_in_sight :: (parts: Editor_Parts) {
     top := tile_at(parts, editor.chosen).y
     if top < parts.grid.y then editor.scroll -= parts.grid.y - top
     bottom := top + parts.tile.y
-    if bottom > parts.grid.y + parts.grid.w then editor.scroll += bottom - (parts.grid.y + parts.grid.w)
+    seen := parts.grid.y + parts.grid.w - parts.under_keyboard
+    if bottom > seen then editor.scroll += bottom - seen
 }
 
 // The field at a point of the editor's frame (none: none there).

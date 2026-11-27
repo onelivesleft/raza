@@ -76,6 +76,14 @@ Input :: struct {
     brightness_held:    bool
     scale_pointer:      u32      // the finger on the widgets' scale slider
     scale_held:         bool
+    undo_held:          bool
+    undo_pointer:       u32
+    undo_since:         f64
+    undo_depth:         i64
+    tax_held:           [MAX_PLAYERS] bool
+    tax_pointer:        [MAX_PLAYERS] u32
+    tax_since:          [MAX_PLAYERS] f64
+    tax_dropped:        [MAX_PLAYERS] bool
     reset_pending:      bool     // Reset touched: done once the table's closed
     quitting:           bool     // Quit touched in the settings
     store_all_lines:    bool     // undo or redo moved the lines: store every count's
@@ -114,7 +122,7 @@ escape_overlay :: (screen: *Screen_State -> bool) {
 // Steps the debug panel spotlight through each seat in order (0..players-1), then off (-1).
 cycle_debug_light :: (screen: *Screen_State, players: i64) {
     count := Math.clamp(players, 2, MAX_PLAYERS)
-    screen.start_spin = ⟨⟩
+    call_off_spin(screen)
     screen.debug_light_time = 0.04 * DEBUG_LIGHT_PERIOD
     if screen.debug_lit < 0 or screen.debug_lit >= count {
         screen.debug_lit = 0
@@ -163,6 +171,8 @@ touch_settings :: (input: *Input, screen: *Screen_State, layout: Layout, pointer
     if settings_part_at(layout, pointer.at) is {
     case animation:
         screen.motion = animation
+    case motion_cycle:
+        screen.motion = next_motion(screen.motion)
     case brightness:
         screen.brightness = brightness
         input.brightness_held = true
@@ -195,7 +205,7 @@ touch_confirm :: (screen: *Screen_State, timeline: *Timeline, game: *Game, split
     for *confirm: screen.confirms {
         if !confirm.open then continue
         if damage := confirm_damage_at(layout, confirm, confirm_width(fonts, confirm, cell), at) is not absent {
-            timeline.remember(game, splits)
+            timeline.remember(game, splits, ⟨from: confirm.from, to: confirm.to, amount: damage, attack: confirm.kind⟩)
             strike(game, volleys, layout, pending, confirm.from, confirm.to, damage, confirm.kind)
         }
         confirm.open = false
@@ -205,10 +215,26 @@ touch_confirm :: (screen: *Screen_State, timeline: *Timeline, game: *Game, split
 }
 
 // A touch on a player's options button, an open option toggle (ending a
-// drag or number grid of an attack turned off), or the open panel's middle.
+// drag or number grid of an attack turned off, or conceding/returning), or
+// the open panel's middle.
 touch_options :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines, layout: Layout, at: V2 -> bool) {
     if option_button := options_button_at(layout, screen, at) is not absent {
         if screen.options.open[option_button] { fold_now(screen.options, option_button) } else { open_options(screen.options, option_button) }
+        return true
+    }
+    if conceder := concede_option_at(layout, screen, at) is not absent {
+        conceding := !has_conceded(game, conceder)
+        timeline.remember(game, splits)
+        set_conceded(game, conceder, conceding)
+        if conceding {
+            screen.drags[conceder].active = false
+            screen.pickers[conceder].open = false
+            screen.confirms[conceder].open = false
+            for j: 0 < MAX_PLAYERS {
+                if screen.pickers[j].open and screen.pickers[j].to == conceder then screen.pickers[j].open = false
+                if screen.confirms[j].open and screen.confirms[j].to == conceder then screen.confirms[j].open = false
+            }
+        }
         return true
     }
     if chooser, option := option_at(layout, screen, at) is not absent {
@@ -247,7 +273,7 @@ touch_grid :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits: 
                     apply_life_shortcut(timeline, game, splits, screen, picker.from, value * self_life_delta(picker.kind))
                 }
                 else {
-                    timeline.remember(game, splits)
+                    timeline.remember(game, splits, ⟨from: picker.from, to: picker.to, amount: value, attack: picker.kind⟩)
                     strike(game, volleys, layout, pending, picker.from, picker.to, value, picker.kind)
                 }
             }
@@ -299,14 +325,21 @@ touch_open_drum :: (screen: *Screen_State, timeline: *Timeline, game: *Game, spl
 // took the table, ending any line drag).
 touch_capsule :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: *Game, splits: *Lines,
                   volleys: *Volleys, pending: *[MAX_PLAYERS] [MAX_PLAYERS] i32,
-                  layout: Layout, pointer: Pointer, random: *Random.Generator -> handled: bool, locked: bool) {
+                  layout: Layout, pointer: Pointer, pressed_at: f64, random: *Random.Generator -> handled: bool, locked: bool) {
     handled = false
     locked = false
     if part := capsule_part_at(layout, pointer.at) is not absent {
         handled = true
         if part is {
-        case .UNDO, .REDO:
-            if step_history(screen, timeline, game, splits, part == .REDO) {
+        case .UNDO:
+            if !input.undo_held and timeline.past.count > 0 and !under_way(screen) {
+                input.undo_held = true
+                input.undo_pointer = pointer.id
+                input.undo_since = pressed_at
+                input.undo_depth = timeline.past.count
+            }
+        case .REDO:
+            if step_history(screen, timeline, game, splits, true) {
                 call_off_volleys(volleys, pending)
                 input.store_all_lines = true
             }
@@ -325,11 +358,13 @@ touch_capsule :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
             now := unix_seconds()
             end_profile_game(game.players, now)
             start_profile_game(now)
-            timeline.remember(game, splits)
+            timeline.remember(game, splits, ⟨title: "New game"⟩)
             game = new_game(game.players, game.identity, game.attacks)
             call_off_volleys(volleys, pending)
             screen.debug_lit = -1
-            screen.start_spin = begin_start_spin(random, game.players)
+            // (any part's deck shuffling first, its toggle on: the spin once
+            // they've all landed)
+            begin_restart_spin(screen, random, game.players)
         case .SYSTEM:
             end_gestures(screen)
             locked = true
@@ -341,14 +376,18 @@ touch_capsule :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
 // A touch in a player's part: their commander tax, colour toggles, life
 // shortcuts, attack icons or life total (false where none of them is at
 // the touch, so a divider line there can take it).
-touch_part :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines,
+touch_part :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines,
                volleys: Volleys, pending: [MAX_PLAYERS] [MAX_PLAYERS] i32,
                layout: Layout, fonts: Fonts, pointer: Pointer, now: f64 -> bool) {
     at := pointer.at
     shown := shown_game(game, pending, volleys)
     if tax_player := tax_button_at(layout, fonts, shown, screen, at) is not absent {
-        before := game
-        if raise_commander_tax(game, screen.tax_ready_at[tax_player], tax_player, now) then timeline.remember(before, splits)
+        if !input.tax_held[tax_player] {
+            input.tax_held[tax_player] = true
+            input.tax_pointer[tax_player] = pointer.id
+            input.tax_since[tax_player] = now
+            input.tax_dropped[tax_player] = false
+        }
         return true
     }
     if seat, colour := toggle_at(layout, screen, at) is not absent {
@@ -438,7 +477,7 @@ press_pointer :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
     if touch_options(screen, timeline, game, splits, layout, at) then return false
     if touch_grid(screen, timeline, game, splits, volleys, pending, layout, at) then return false
     if touch_open_drum(screen, timeline, game, splits, layout, fonts, pointer) then return false
-    handled, took_table := touch_capsule(input, screen, timeline, game, splits, volleys, pending, layout, pointer, random)
+    handled, took_table := touch_capsule(input, screen, timeline, game, splits, volleys, pending, layout, pointer, now, random)
     if handled then return took_table
     // (a touch elsewhere in the part of a player whose drum is open does
     // nothing: their controls are hidden while it's open, and only its
@@ -451,7 +490,7 @@ press_pointer :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
             return false
         }
     }
-    if touch_part(screen, timeline, game, splits, volleys, pending, layout, fonts, pointer, now) then return false
+    if touch_part(input, screen, timeline, game, splits, volleys, pending, layout, fonts, pointer, now) then return false
     touch_line(input, screen, splits, game.players, layout, fonts, pointer)
     return false
 }
@@ -547,7 +586,7 @@ follow_counts :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
             timeline.remember(game, splits)
             game = game_for(game, count, splits[:], size)
             call_off_volleys(volleys, pending)
-            screen.start_spin = ⟨⟩
+            call_off_spin(screen)
             if screen.debug_lit >= count then screen.debug_lit = -1
         }
         screen.counts.open = false
@@ -591,6 +630,109 @@ follow_scale :: (input: *Input, screen: *Screen_State, layout: Layout, pointers:
 // All pointer input for a frame: each new press, then each held or released
 // gesture. Several players act at once, each gesture following the finger
 // that began it; the count column and the settings are the table's alone.
+history_seat :: (game: Game, k: i64 -> string) {
+    p := profile_at(k)
+    if p != null and initials_of(p) != "" then return initials_of(p)
+    names := [5] string⟨"White", "Blue", "Black", "Red", "Green"⟩
+    for name, colour: names {
+        if game.identity[k] == mono(Mana'colour) {
+            *matches := 0
+            for id: game.identity[:game.players] { if id == game.identity[k] then matches += 1 }
+            if matches == 1 then return name
+        }
+    }
+    return "Seat «k + 1»"
+}
+
+undo_description :: (moment: Moment, game: Game -> string) {
+    before := moment.game
+    action := moment.action
+    if action.title != "" then return action.title
+    if action.from >= 0 {
+        source := history_seat(before, action.from)
+        target := history_seat(before, action.to)
+        if action.attack == .POISON then return "«source» gave «target» «action.amount» poison"
+        if action.attack == .COMMANDER_ONLY then return "«source» marked «action.amount» commander damage on «target»"
+        return "«source» dealt «action.amount» to «target»"
+    }
+    if before.players != game.players then return "Player count «before.players» → «game.players»"
+    for k: 0 < game.players {
+        if before.life[k] != game.life[k] then return "«history_seat(before, k)» life «before.life[k]» → «game.life[k]»"
+        if before.tax[k] != game.tax[k] then return "«history_seat(before, k)» commander tax"
+        if before.identity[k] != game.identity[k] then return "«history_seat(before, k)» colours"
+        if has_conceded(before, k) != has_conceded(game, k) {
+            return if has_conceded(game, k) then "«history_seat(before, k)» conceded" else "«history_seat(before, k)» returned"
+        }
+        if before.attacks[k] != game.attacks[k] then return "«history_seat(before, k)» action options"
+    }
+    return "Table layout"
+}
+
+follow_undo :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: *Game, splits: *Lines,
+                volleys: *Volleys, pending: *[MAX_PLAYERS] [MAX_PLAYERS] i32,
+                layout: Layout, pointers: [] Pointer, now: f64) {
+    if !input.undo_held then return
+    if p := pointer_with(pointers, input.undo_pointer) is not absent {
+        if part := capsule_part_at(layout, p.at) is not absent {
+            if part == .UNDO and input.undo_depth == timeline.past.count and !under_way(screen) and !editor.open and !screen.settings_open {
+                held := now - input.undo_since >= 0.45
+                if !p.released {
+                    if held and screen.undo_length == 0 {
+                        with scratch.rewind()
+                        text := `scratch undo_description(timeline.past[timeline.past.count - 1], game)
+                        screen.undo_length = set_bytes(screen.undo_text, text)
+                    }
+                    return
+                }
+                if !held and step_history(screen, timeline, game, splits, false) {
+                    call_off_volleys(volleys, pending)
+                    input.store_all_lines = true
+                }
+            }
+        }
+    }
+    input.undo_held = false
+    screen.undo_length = 0
+}
+
+// Commander tax: a short tap adds 2 on release; holding for TAX_HOLD_SECONDS
+// lowers it by 2 (down to 0), each step remembered for undo.
+follow_tax :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines,
+               volleys: Volleys, pending: [MAX_PLAYERS] [MAX_PLAYERS] i32,
+               layout: Layout, fonts: Fonts, pointers: [] Pointer, now: f64) {
+    shown := shown_game(game, pending, volleys)
+    for k: 0 < MAX_PLAYERS {
+        if !input.tax_held[k] then continue
+        if k >= layout.count or screen.settings_open or screen.counts.open or editor.open {
+            input.tax_held[k] = false
+            input.tax_dropped[k] = false
+            continue
+        }
+        if p := pointer_with(pointers, input.tax_pointer[k]) is not absent {
+            *on_tax := false
+            if hit := tax_button_at(layout, fonts, shown, screen, p.at) is not absent {
+                on_tax = hit == k
+            }
+            if on_tax {
+                held := now - input.tax_since[k] >= TAX_HOLD_SECONDS
+                if held and !input.tax_dropped[k] {
+                    input.tax_dropped[k] = true
+                    before := game
+                    if lower_commander_tax(game, k) then timeline.remember(before, splits)
+                    screen.tax_ready_at[k] = now + TAX_TAP_COOLDOWN
+                }
+                if !p.released then continue
+                if !held and !input.tax_dropped[k] {
+                    before := game
+                    if raise_commander_tax(game, screen.tax_ready_at[k], k, now) then timeline.remember(before, splits)
+                }
+            }
+        }
+        input.tax_held[k] = false
+        input.tax_dropped[k] = false
+    }
+}
+
 step_input :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: *Game, splits: *Lines,
                volleys: *Volleys, pending: *[MAX_PLAYERS] [MAX_PLAYERS] i32,
                layout: *Layout, fonts: Fonts, pointers: [] Pointer, now: f64, random: *Random.Generator) {
@@ -607,4 +749,6 @@ step_input :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
     follow_counts(input, screen, timeline, game, splits, volleys, pending, layout, size, pointers)
     follow_brightness(input, screen, layout, pointers)
     follow_scale(input, screen, layout, pointers)
+    follow_tax(input, screen, timeline, game, splits, volleys, pending, layout, fonts, pointers, now)
+    follow_undo(input, screen, timeline, game, splits, volleys, pending, layout, pointers, now)
 }

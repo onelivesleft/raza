@@ -47,7 +47,8 @@ stays behind what's on it.
 - **Moving, slowly by default.** Motion (settings): paused, Slow (the
   default, and what Reset sets back), Medium or Fast.
 - **The life total is always white with a black border and a drop shadow**,
-  on any surface (half clear when the player's out). Its shadow is cast from
+  on any surface (dimmed and desaturated with its part's surface when the
+  player's out). Its shadow is cast from
   the screen's centre, falling away from it (down as its player reads it)
   and a little to their right. Nothing behind it is softened. Its place
   is one width whatever its digits: the widest digit's for each, two at
@@ -168,7 +169,10 @@ throws**, each colour as its own element, as damage or commander damage.
   lifelink and commander damage along the top; +2, -2, poison and
   commander damage alone (counted toward the 21, no life taken: the
   commander with first strike's symbol, Duels', as its badge) below them;
-  then life+ and life-, a place empty, and commander damage with lifelink
+  then life+ and life-, concede (a coral flag: marks the player out while
+  keeping their life total, and tapped again brings them back; undone as a
+  step of its own, cleared on a new game or reset, and never stored in a
+  profile's options), and commander damage with lifelink
   under the other commanders (each gain on its loss's left; the
   commander's column in the order their attack icons take, left to right,
   when they're on).
@@ -195,7 +199,7 @@ throws**, each colour as its own element, as damage or commander damage.
   opening where they always have, the button fading out as they open (and
   back as they fold). A part playing a deck takes its commander's colours:
   its toggles aren't left open after a reset, and fold as a deck's picked
-  or shuffled. Its deck panel's five-colour button gives it its own
+  or shuffled. The avatar panel lists the session’s selected decks in name order, or all the profile’s decks when none are selected. Its five-colour button gives it its own
   colours instead (kept with its profile and part): no deck, the toggles
   opened to choose them, open until the pentagon's middle folds them (no
   time runs out), the commander button gone while they're open, and from
@@ -206,14 +210,22 @@ throws**, each colour as its own element, as damage or commander damage.
   opens a panel as the options' is, each profile's initials in a circle
   (the seat's ringed) and a pencil (in bronze: the tube round it, the
   pencil bronze, as the deck panel's shuffle is). A profile touched goes to the seat
-  (moved from any other; touched at its own seat, taken off it): the seat
-  takes its options, which are its own from then on (turned on or off
-  there, the profile keeps them), the deck it last played (or its own
-  colours; kept with it, a deck it no longer has its first), and that
-  deck's colours. Poison, lifelink
-  and commander damage with lifelink are each deck's own (kept with it:
-  picking or shuffling to another deck takes that deck's); the rest are
-  the profile's whatever it plays. A part playing no deck (its own colours
+  (staying at any other it's at: a profile can be at several; touched at
+  its own seat, taken off it): the seat takes its options, which are its
+  own from then on (turned on or off there, the profile keeps them, but
+  only while it's at that seat alone: shared, each seat's changes are its
+  own and nothing's stored, and at one seat again, what that seat has is
+  stored), the deck it last played (or its own colours; kept with it,
+  likewise only while it's at one seat; a deck it no longer has its first;
+  one another of its seats plays, the first of its decks none plays, the
+  enabled first), and that deck's colours, and its deck panel's shuffle
+  toggle (the seat's own; stored only while it's at one seat). A shuffle at
+  one of its seats never lands on a deck another plays or is shuffling to
+  (of the seats in play: one past the player count takes none). Poison,
+  lifelink and commander damage with lifelink are each deck's own (kept
+  with it: picking or shuffling to another deck takes that deck's); the
+  rest are the profile's whatever it plays (a shared seat's own kept as
+  its deck changes). A part playing no deck (its own colours
   chosen) keeps all of them with the profile; a deck added starts with the
   profile's own for no deck. The pencil opens
   the profile page.
@@ -222,9 +234,9 @@ throws**, each colour as its own element, as damage or commander damage.
   credits' tube), turned to the player who opened it (the nearest quarter
   turn: landscape or portrait as it falls). It opens on the profiles, in
   the middle: each a lozenge piped round in bronze (the credits' tube),
-  its initials on the dark at its left end, a groove, then its name on
-  burnished steel, etched into it, or lit gold for the opening seat's
-  profile; "Add Profile" is its shape, flat and in shadow, a plus where the
+  its initials on the dark at its left end, a groove, then its name and
+  right-aligned deck count on burnished steel, etched into it, or lit gold
+  for the opening seat's profile; "Add Profile" is its shape, flat and in shadow, a plus where the
   initials are. A close (top right) closes it (the touch keyboard let go
   too). A profile touched opens its editor, an added one's with its name
   taking the keyboard; a profile left (back, close or Escape) with its name
@@ -233,9 +245,9 @@ throws**, each colour as its own element, as damage or commander damage.
   a portrait page, the second's): the initials on
   its dark end (two characters at most; typed over, kept; else made from
   the name's first two words as it's typed), and the name etched in its
-  steel; past it (or, without the room, below it) the decks' status ("2
-  decks selected", or "All decks active") and a button that clears the
-  selection; top right, the list (back:
+  steel with a subtle pencil at its right while unfocused; past it (or, without the room, below it) the decks' status ("2
+  decks selected", or "All decks active") and, while some are selected, a
+  button that clears the selection; top right, the list (back:
   adding, to the decks; else to the profiles, as Escape does) and close
   (back to the game). A field touched takes the keys, its caret (pulsing)
   where it's touched, a drag selecting, a second touch past its text's end
@@ -246,7 +258,8 @@ throws**, each colour as its own element, as damage or commander damage.
   with capitals; Enter, or a touch elsewhere, lets it go. With no keyboard
   at hand (a convertible in slate mode: the Surface's Type Cover off), the
   page's own keyboard (keyboard.rain) is along its foot, turned with it,
-  the grid above it (Windows' touch keyboard comes up upright to the
+  drawn over the grid, which runs on under it (scrolled to its end, its
+  last row is above the keyboard) (Windows' touch keyboard comes up upright to the
   screen, whichever way the page faces): the letters, Shift, Clear (an X in
   a square), Backspace at the right edge (repeating when held), a comma, an apostrophe, the space, a
   hyphen, a full stop and Enter, each acting as it's touched. It's a
@@ -261,18 +274,22 @@ throws**, each colour as its own element, as damage or commander damage.
   slowing, and past either end (dragged there, giving half as far as the
   finger goes, or gliding there) it springs back to that end, a little
   past it, and settles. Below, the decks as cards:
-  each touched is enabled for the session (lit; where none is, every deck
-  is, and they're all shown plain). A deck held still shakes, harder and
+  each touched is enabled for the session (ringed in bright ivory-gold with
+  a top-right check badge, while unselected decks dim across their art and
+  outer frame alike; where none is, every deck is, and they're all shown plain). A deck held still shakes, harder and
   harder, then pops, taken out. After the decks, "Add Deck", a tile shaped
   as they are, coloured as "Add Profile" is: adding, under the name the profile's decks as small circles
   (each framed as a card is; wrapping onto as many rows
   as they take), a filter field (emptied and taking the keys as adding
   begins and as each deck's added), and every commander whose name answers
   it (in any case: every space-separated word held, of any comma-separated
-  alternative) but those already decks, as smaller cards of their
+  alternative) but those already decks, best first (prefix-weighted, as
+  fuzzy finders rank: each word scores 3 where it starts the name, 2 where
+  it starts a word in it, 1 inside one, the words' summed; "far" finds
+  "Farthest" before "Jafar"; those alike by name), as smaller cards of their
   thumbnails, with no gaps between their touches: one touched is added; the one
   outlined as the caret is, gold and pulsing (the first, Tab and Shift+Tab
-  moving it), is added
+  moving it, scrolled into sight above the page's keyboard), is added
   by Enter. Enter with no search, Escape, back, or a touch neither on the
   search nor on a result stops adding. A deck's card is its art in its
   frame, no name; a found commander's, its name on its frame, carried down
@@ -319,8 +336,10 @@ throws**, each colour as its own element, as damage or commander damage.
   shuffle-disabled off, as it starts; kept with the profile): the toggle in
   its bottom right slot, the shuffle just left of it and the five-colour
   button left of that, however many decks there are. The toggle on, the
-  part's deck is shuffled as Restart's spin finishes bouncing (its fade
-  after). A deck touched is picked, and the seat
+  part's deck is shuffled as Restart's pressed, first: Restart's spin
+  begins once every part shuffling then has landed (with none on, at once;
+  Restart pressed again meanwhile, it still waits; an undo, a new count or
+  a reset calls the wait off with the spin). A deck touched is picked, and the seat
   takes its commander's colour identity; shuffle closes the panel, then
   spins the button as a coin, each deck half a turn about its upright (the
   next deck's face coming round as it passes edge on, its bronze edge,
@@ -342,9 +361,13 @@ throws**, each colour as its own element, as damage or commander damage.
 - **Poison** flies as poison tokens (a green counter with poison's symbol)
   in place of the damage dots, with no number flying off as each lands
   (they're no life lost), and the player's
-  count shows as a green counter once they have any. It and their
+  count shows as a green counter once they have any (ringed and glowing in
+  crimson at 10+, as lethal 21+ commander damage chips are, with 18 to 20
+  commander damage ringed in warm amber). It and their
   commander tax (a parchment commander shield with `+tax` in white at its
-  lower right) sit either side of their centre line (the line through
+  lower right, subtly dimmed at `+0`, tapped to add 2 and held 0.45 s to
+  step back by 2; or a coral surrender flag when the player has conceded)
+  sit either side of their centre line (the line through
   their life total, straight toward them), the poison on their left and
   the tax on their right, each's near edge as far from that line (the
   wide poison counter's middle further out than the tax's), just below
@@ -360,6 +383,8 @@ throws**, each colour as its own element, as damage or commander damage.
   a dull gold.
 - **Light glows.** Each dot's light goes into a light layer added with
   bloom (Draw's `add_light`).
+
+Empty commander-damage positions are faint (4.5% black). Recorded damage uses the attacker’s colour. The brightest material reflections soften around the life total and its controls.
 
 ## Selecting: the arrow while dragging
 
@@ -381,7 +406,7 @@ the grid's tick, a square as wide as the drag's amount label (which is one
 width whatever the amount: room for two digits), its number twice the
 grid's; above it (as the attacker sees it) one more's and below one
 less's, as wide and half as tall; and beyond those two more's and two
-less's, half as wide and half as tall as the amount's (none below 1).
+less's, also full width and half height (none below 1). Every button pairs the attack’s symbol with its damage.
 The arrow stays aimed at the victim. A button touched strikes with its
 damage (a step to undo); a touch anywhere else calls it off and does
 nothing more. While it's open something's under way, so undo waits. A
@@ -448,14 +473,15 @@ entered, before fading very slowly back to normal (7 s).
 Undo, a reset or a new player count calls the spin off.
 
 The settings' channel has a brightness slider between the orientation's
-button and Quit, as the count runner is: a narrow bronze-lined groove in
+button and Quit in landscape (and along the lower right row in portrait), as the count runner is: a narrow bronze-lined groove in
 the steel, and a round domed bronze knob riding in it with a sun engraved
 on it (dimmest at its left, full at its right). Touched, or dragged, it dims everything drawn toward black,
 from full down to 30%; it's kept between runs, as the motion is, and isn't
-undone. A portrait screen has no room for it there.
+undone.
 
 Its left side mirrors it with the widgets' scale slider, between the
-screen's left edge and the motion's button, its knob engraved with
+screen's left edge and the motion's buttons in landscape (and along the
+lower left row in portrait), its knob engraved with
 resizing's arrows: from the size they were first drawn at (its left end,
 the least) to 1.75 times it (its right), in steps of 0.05. It sizes each
 player's widgets: their attack icons (and how far they stand from their
@@ -464,17 +490,16 @@ shortcuts, their colour toggles and options panel as they open (and the
 profile and deck panels), and what's round their life total (commander
 damage's chips, poison and tax); not their life totals, nor the number
 grid and the confirm buttons, nor the folded buttons (the five-colour,
-options, profile and commander buttons), which keep their size and place. Raza starts at the largest scale until one's
+options, profile and commander buttons), which keep their size and place. Raza starts halfway along the slider (50%, 1.375) until a scale is
 chosen. While it's held, the players' widgets (and their life
 totals and what's round them, as the closed table shows them) fade in over
 the opened table's halves, at the scale it gives, so it can be seen as
 it's chosen (0.2 s), and fade out again once it's let go. It's kept
-between runs (`"widget_scale"`), isn't undone, and has no room in
-portrait. Each step's fonts are made once as it's
+between runs (`"widget_scale"`), and isn't undone. Each step's fonts are made once as it's
 reached, and the toggles' and chips' places again.
 
-The info button, an i, stands just left of Quit (not in portrait, where
-there's no room): touched, it opens the credits, a panel in the middle of
+The info button, an i, stands just left of Quit in landscape and left of
+the grouped motion button on the upper left row in portrait: touched, it opens the credits, a panel in the middle of
 the screen over everything, the table dimmed under it: the channel's
 light brushed steel, piped round in a lit bronze tube. On its left, a
 large Raza in the gold of three colours or more (its undulations and
@@ -506,6 +531,8 @@ an attack button against a line stops where it is. Lifting either finger
 ends it. Each count keeps its lines for a landscape screen and its own for a
 portrait one, so turning the tablet over to the other and back finds them as
 they were.
+
+A short tap on Undo goes back on release. Holding for 0.45 seconds shows the latest action above the pill, and releasing it dismisses the preview.
 
 Undo goes back a step, and redo forward: damage dealt, a life drum's turn,
 a player's colours (their taps one after another, while their toggles stay
@@ -540,13 +567,13 @@ the upper one's shadow falling into the channel; the pill stays where it
 is, its buttons as they are (the count slider seen through the players'
 button), lying on the halves and over the channel with a soft shadow of its
 own (drawn apart, over the table drawn without it). In the steel channel that opens, each
-on a chip of the pill's floor: the motion, a place left of undo, one button
-showing what it is (pause, or play's triangles: ▶ slow, ▶▶ medium, ▶▶▶
-fast), each tap the next, round from pause to fast and back; Reset, a
-place right of the menu button, which closes the table, then resets; the
-orientation's button a place right of Reset; the brightness slider; the
-info button; and Quit, the power icon, at the channel's far right; and left
-of the motion's button, the widgets' scale slider. The menu button, touched
+on a chip of the pill's floor: in landscape, the four motion speed buttons
+left of undo and the widgets' scale slider left of them, and right of the
+menu button Reset, the orientation's button, the brightness slider, the
+info button and Quit; in portrait, a taller two-row channel with the info
+button and one grouped motion button (cycling pause, ▶ slow, ▶▶ medium, ▶▶▶
+fast) above the widgets' scale slider on the left, and Reset, Orientation
+and Quit above the brightness slider on the right. The menu button, touched
 again, closes the table, as a tap anywhere else, or Escape, does.
 
 ## Ideas kept for later
@@ -554,7 +581,7 @@ again, closes the table, as a tap anywhere else, or Escape, does.
 - **Foil.** (Now the glass of a drag's damage label, just beyond the
   arrow's tip at the target during an attack drag, not over the arrow:
   `glass_foil`, moving with time, its tan nudges held and its streaks
-  softened so its lines are less pronounced, brighter through the glass,
+  softened and warmed to Old-Frame gold-champagne over smoked glass,
   and swirling (waves pushing across as much as up and down, moving
   opposite ways) rather than drifting up and down.) A shader the user noted for foil effects: the plane warped by
   stacked waves (each step a tan of y nudging x and a cos of x nudging y,
