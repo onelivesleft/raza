@@ -76,6 +76,8 @@ Input :: struct {
     brightness_held:    bool
     scale_pointer:      u32      // the finger on the widgets' scale slider
     scale_held:         bool
+    settings_closing:   bool     // the settings touched off their buttons: closing as that finger's let go
+    settings_close_pointer: u32
     undo_held:          bool
     undo_pointer:       u32
     undo_since:         f64
@@ -469,10 +471,21 @@ press_pointer :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
         return false
     }
     if screen.settings_open {
+        // (off their buttons: they close as it's let go, unless it was held
+        // for the tips of the buttons near it)
+        if settings_part_at(layout, at) is close {
+            empty_press(pointer, now)
+            input.settings_closing = true
+            input.settings_close_pointer = pointer.id
+            return false
+        }
         touch_settings(input, screen, layout, pointer)
         return false
     }
     if touch_confirm(screen, timeline, game, splits, volleys, pending, layout, fonts, at) then return false
+    // (an open profile or deck panel's own space, between its buttons: the
+    // tips of those buttons, held)
+    if profile_touch_at(layout, screen, at) is panel then empty_press(pointer, now)
     if touch_profiles(screen, timeline, game, splits, layout, at, random) then return false
     if touch_options(screen, timeline, game, splits, layout, at) then return false
     if touch_grid(screen, timeline, game, splits, volleys, pending, layout, at) then return false
@@ -485,13 +498,20 @@ press_pointer :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
     // drum doesn't cover it)
     if mine := seat_at(layout, at) is not absent {
         if screen.drums[mine].open {
-            if _ := line_at(layout, at, 0.5 * cell_of(layout)) is absent then return false
+            if _ := line_at(layout, at, 0.5 * cell_of(layout)) is absent {
+                empty_press(pointer, now)
+                return false
+            }
             touch_line(input, screen, splits, game.players, layout, fonts, pointer)
             return false
         }
     }
     if touch_part(input, screen, timeline, game, splits, volleys, pending, layout, fonts, pointer, now) then return false
     touch_line(input, screen, splits, game.players, layout, fonts, pointer)
+    // (no button took it, nor a line: held still, the tips of the buttons
+    // near it)
+    grabbed := (screen.moving_end >= 0 and input.line_pointer == pointer.id) or (screen.turning and input.turn_pointer == pointer.id)
+    if !grabbed then empty_press(pointer, now)
     return false
 }
 
@@ -751,4 +771,16 @@ step_input :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
     follow_scale(input, screen, layout, pointers)
     follow_tax(input, screen, timeline, game, splits, volleys, pending, layout, fonts, pointers, now)
     follow_undo(input, screen, timeline, game, splits, volleys, pending, layout, pointers, now)
+    follow_settings_close(input, screen, pointers)
+}
+
+// The settings touched off their buttons: closed as that finger's let go,
+// unless it was held for the tips.
+follow_settings_close :: (input: *Input, screen: *Screen_State, pointers: [] Pointer) {
+    if !input.settings_closing then return
+    if p := pointer_with(pointers, input.settings_close_pointer) is not absent {
+        if !p.released then return
+    }
+    input.settings_closing = false
+    if !tips_were_shown(input.settings_close_pointer) then screen.settings_open = false
 }

@@ -388,6 +388,24 @@ throws**, each colour as its own element, as damage or commander damage.
   turned off in Windows' privacy settings, gone). From the list, a
   profile's code is imported as soon as it's read (its editor opened).
   Escape, a touch off the panel, or its close button closes it.
+- **Tooltips** (tips.rain). Buttons act as they're touched, so a long press
+  on one would already have acted: a finger held still (0.45 s, moving less
+  than 0.2 cells) where no button takes it shows what the buttons near it
+  do instead. Each of the nearest five within 2 cells (full within 1,
+  fading past) is ringed (a box outlined, on the profile page) with a line
+  of what it does on a dark lozenge beside it, turned to face its player:
+  away from them, so the finger nearer them isn't over it, else toward
+  them, or not shown where it would lie over one already placed. Moved, the
+  tips follow the finger; let go, they fade (0.25 s). Every button says
+  what it is as it's drawn (the capsule's, the settings', each player's
+  colours, options, attacks, life shortcuts, life, tax, drum, confirm,
+  profile and deck buttons and panels; the profile page's list, buttons,
+  fields and cards; the QR panel's squares and buttons; the number grid's
+  and the keyboard's keys have none), so what's told is what's on the
+  screen; an open QR panel's are the only ones. The settings, touched off
+  their buttons, close as that finger's let go (not as it touches), unless
+  it was held for the tips. Undo, commander tax, a profile's deck and a
+  field keep their own long presses.
 - **Decks.** A seat whose profile has decks has a commander button in the
   five-colour button's place, standing in for it: the deck it plays (the
   one picked, else its first; a profile has no favourite) as its
