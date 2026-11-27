@@ -366,7 +366,8 @@ throws**, each colour as its own element, as damage or commander damage.
   profile will have, large (both names the label's size where both fit,
   else the card's). The right is a big clipboard over "Import from
   Clipboard", greyed, unless the clipboard holds a picture of a profile's
-  code: then "Replace with Joe Smith from clipboard:" wrapped at its top,
+  code (not this profile's own: the same name, initials and decks are no
+  offer): then "Replace with Joe Smith from clipboard:" wrapped at its top,
   its commanders' circles below (smaller where they'd not fit), outlined
   in gold, and the same two buttons. The clipboard's read again only as it changes (Window's count
   of its changes), and only while the page is open. On the list, its
