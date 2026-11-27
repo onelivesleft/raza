@@ -347,16 +347,22 @@ throws**, each colour as its own element, as damage or commander damage.
   page's foot says how many were, a few seconds. The profile page's QR
   button (left of the list and close; greyed, and nothing, till the
   profile has initials, a name and a deck) opens a panel in the middle of the
-  page, over it dimmed: the control slate piped in bronze, the profile's
-  name ("Ann Smith's profile") and a close button over three squares in a
-  row, as big as fit (7 cells at most). The left is its code (on white
-  filling the square, dark squares each a whole number of pixels, a light
-  border five squares round them), a copy badge on its lower right corner:
-  touched, its picture's put on the system's clipboard (PNG and bitmap)
-  and the panel closes. The middle is a big camera over "Import from
-  Camera": touched, it becomes what the camera sees, filling the square,
-  its note on a dark strip along its foot, a round button on its top right
-  corner cycling the cameras where there are several. The right is a big
+  page, over it dimmed: the control slate piped in bronze, three squares
+  in a row on it, as big as fit (7 cells at most), with no title or close
+  button (a touch off it, or Escape, closes it). The left is its code (on
+  white filling the square, dark squares each a whole number of pixels, a
+  light border five squares round them): touched, its picture's put on the
+  system's clipboard (PNG and bitmap), the panel closes, and the page's
+  foot says "Copied to Clipboard" a moment. The middle is a big camera
+  over "Import from Camera": touched, it becomes what the camera sees,
+  filling the square, its note on a dark strip along its foot, a round
+  button on its top right corner cycling the cameras where there are
+  several; once it reads a profile's code, the camera's let go and the
+  square shows that profile, "Replace with Joe Smith:" over its
+  commanders' circles, and two big buttons below them: Replace Decks (this
+  profile's name under it), which takes the code's decks and options but
+  keeps this profile's name and initials, and Replace All (the code's name
+  under it), which takes all of it. The right is a big
   clipboard over "Import from Clipboard", greyed, unless the clipboard
   holds a picture of a profile's code: then "Replace with Joe Smith from
   clipboard:" wrapped at its top, its commanders' circles below (smaller
@@ -378,11 +384,8 @@ throws**, each colour as its own element, as damage or commander damage.
   with a code seen, "Hold it steadier, or closer" for one seen but
   unreadable, or what's wrong with the camera (none, another program's,
   turned off in Windows' privacy settings, gone). From the list, a
-  profile's code is imported as soon as it's read (its editor opened); on
-  a profile's page it's offered below the squares, "Replace with Joe
-  Smith:" over its commanders, and replaces the profile as that's pressed
-  (another code read offers that one). Escape, a touch off the panel, or
-  its close button closes it.
+  profile's code is imported as soon as it's read (its editor opened).
+  Escape, a touch off the panel, or its close button closes it.
 - **Decks.** A seat whose profile has decks has a commander button in the
   five-colour button's place, standing in for it: the deck it plays (the
   one picked, else its first; a profile has no favourite) as its
