@@ -342,14 +342,15 @@ throws**, each colour as its own element, as damage or commander damage.
   holding what a profile can't "That profile code is damaged"; a commander
   this Raza hasn't (a newer one) is left out, and once it's imported the
   page's foot says how many were, a few seconds. The profile page's QR
-  button (left of the list and close) opens a panel in the middle of the
+  button (left of the list and close; greyed, and nothing, till the
+  profile has initials, a name and a deck) opens a panel in the middle of the
   page, over it dimmed: the control slate piped in bronze, the profile's
   name ("Ann Smith's profile") and a close button over three squares in a
   row, as big as fit (7 cells at most). The left is its code (on white
   filling the square, dark squares each a whole number of pixels, a light
   border five squares round them), a copy badge on its lower right corner:
-  touched, its picture's put on the system's clipboard (PNG and bitmap),
-  the badge a tick a moment. The middle is a big camera over "Import from
+  touched, its picture's put on the system's clipboard (PNG and bitmap)
+  and the panel closes. The middle is a big camera over "Import from
   Camera": touched, it becomes what the camera sees, filling the square,
   its note on a dark strip along its foot, a round button on its top right
   corner cycling the cameras where there are several. The right is a big
@@ -369,7 +370,8 @@ throws**, each colour as its own element, as damage or commander damage.
   starts on the back camera, at about 640 by 480 (enough to read a code
   held up to it, and quick to read each frame); each code it sees is
   outlined, green if it's a profile's, red if not, and its line says what
-  it's for ("Hold a Raza profile's code up to the camera"), what's wrong
+  it's for ("Hold a Raza profile's [a QR code's icon] up to the camera":
+  the word "code" in a note is drawn as the icon where it fits), what's wrong
   with a code seen, "Hold it steadier, or closer" for one seen but
   unreadable, or what's wrong with the camera (none, another program's,
   turned off in Windows' privacy settings, gone). From the list, a
