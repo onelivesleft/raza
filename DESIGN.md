@@ -133,22 +133,29 @@ stays behind what's on it.
 throws**, each colour as its own element, as damage or commander damage.
 
 - **Attack icons per player**, at their damage spot, in a line as they see
-  it, each white with a black outline and drop shadow, turned to face them:
-  plain damage's leftmost (a spell's, an ability's, another creature's: life
-  alone, never toward the 21), then each attack they've turned on in their
-  options, in this order: commander damage (Mana ms-commander, bronze, with
-  the power symbol's badge at its lower right: their commander's combat
-  damage, taking life and counting toward the 21 from that commander, as
-  the rules count only that; on to start with), commander damage with
-  lifelink (the same, with lifelink's badge at its lower left too: and they
-  gain as much life), lifelink (ms-ability-lifelink, its heart white and
-  the hands holding it bronze, drawn from the glyph's own two outlines,
-  with the power symbol's badge: life taken, and as much gained), and
-  poison (ms-ability-infect: poison counters, ten and the player is out).
+  it, each in its own semantic colour with a black outline and drop shadow,
+  turned to face them:
+  plain damage's leftmost (cool steel: a spell's, an ability's, another
+  creature's: life alone, never toward the 21), then each attack they've
+  turned on in their options, in this order: commander damage (Mana
+  ms-commander, parchment as the commander tax is, with the steel power
+  symbol's badge at its lower right: their commander's combat damage, taking
+  life and counting toward the 21 from that commander, as the rules count
+  only that; on to start with), commander damage alone (parchment, with
+  sky-cyan first strike's symbol as its badge at its lower right: counted
+  toward the 21, no life taken), commander damage with lifelink (parchment,
+  with the steel power symbol's badge at its lower right and rose lifelink's
+  badge at its lower left: and they gain as much life), lifelink (ms-ability-lifelink, its
+  heart rose and the hands holding it warm ivory, drawn from the glyph's own
+  two outlines, with the steel power symbol's badge: life taken, and as much
+  gained), and poison (ms-ability-infect, venom green: poison counters, ten
+  and the player is out).
   A new player starts with commander damage and commander damage alone on.
-  Badges are white; the options' toggles show the same symbols. The line is centred on the spot; one
+  The options' toggles show the same symbols and colours. The line is centred on the spot; one
   too wide for their part wraps, the rest in lines above it (further from
-  them), never below it, each centred; where they don't fit so they're
+  them), never below it, each centred, plain damage and the commander's
+  kept together in the first line (split only where even they don't fit
+  one), lifelink and poison after them; where they don't fit so they're
   pulled closer together (to 0.8 of their spacing), and only where even
   that won't fit (every option on, in a narrow part) is the whole moved
   down toward them, its lines still going up. Every attack drags
@@ -157,16 +164,19 @@ throws**, each colour as its own element, as damage or commander damage.
 - **Options**, in each player's bottom right corner, mirroring the colour
   toggles in their bottom left: the options button (Mana's
   ms-ability-improvise alone, at the attack icons' size, outlined, at 80%
-  opacity) opens a panel of toggles, four across and three down: +1, +2,
-  life+ and commander damage with lifelink along the top; -1, -2, life-
-  and commander damage below them (each gain above its loss); then
-  lifelink and poison, and commander damage alone (counted toward the 21,
-  no life taken: the commander with first strike's symbol as its badge)
-  under the other commanders.
-  Each is its symbol in a dark circle, white and ringed in white when it's
-  on, dim when it's off. The life shortcuts stand by the life total as
-  hearts in columns, the ones nearest it, then the twos, then life+ and
-  life- (a heart with + or -), which open the number grid, centred where
+  opacity) opens a panel of toggles, four across and three down: +1, -1,
+  lifelink and commander damage along the top; +2, -2, poison and
+  commander damage alone (counted toward the 21, no life taken: the
+  commander with first strike's symbol, Duels', as its badge) below them;
+  then life+ and life-, a place empty, and commander damage with lifelink
+  under the other commanders (each gain on its loss's left; the
+  commander's column in the order their attack icons take, left to right,
+  when they're on).
+  Each is its symbol in a dark circle: tinted toward its colour and ringed in
+  warm white when it's on, dim when it's off. The life shortcuts stand by the
+  life total as hearts in columns (jade green for gains, coral red for losses,
+  their change in white at their lower right), the ones nearest it, then the
+  twos, then life+ and life- (a heart with + or -), which open the number grid, centred where
   they're touched, its tick adding its number to that player's life or
   taking it away.
   The button stays while they're open, and they stay open until it's
@@ -183,12 +193,27 @@ throws**, each colour as its own element, as damage or commander damage.
   has none; the five-colour button beside it, on its right (or the nearest
   place round it inside the part), the toggles coming out of it and
   opening where they always have, the button fading out as they open (and
-  back as they fold). It
+  back as they fold). A part playing a deck takes its commander's colours:
+  its toggles aren't left open after a reset, and fold as a deck's picked
+  or shuffled. Its deck panel's five-colour button gives it its own
+  colours instead (kept with its profile and part): no deck, the toggles
+  opened to choose them, open until the pentagon's middle folds them (no
+  time runs out), the commander button gone while they're open, and from
+  then on its commander button is the five-colour button, opening the deck
+  panel. Symbols (Mana's, in the
+  toggles and options) and icons are centred in their circles by their ink,
+  not by their font's lines or their icon's square. It
   opens a panel as the options' is, each profile's initials in a circle
-  (the seat's ringed) and a pencil. A profile touched goes to the seat
+  (the seat's ringed) and a pencil (in bronze: the tube round it, the
+  pencil bronze, as the deck panel's shuffle is). A profile touched goes to the seat
   (moved from any other; touched at its own seat, taken off it): the seat
   takes its options, which are its own from then on (turned on or off
-  there, the profile keeps them), and its deck's colours. The pencil opens
+  there, the profile keeps them), and its deck's colours. Poison, lifelink
+  and commander damage with lifelink are each deck's own (kept with it:
+  picking or shuffling to another deck takes that deck's); the rest are
+  the profile's whatever it plays. A part playing no deck (its own colours
+  chosen) keeps all of them with the profile; a deck added starts with the
+  profile's own for no deck. The pencil opens
   the profile page.
 - **The profile editor** (profile_editor.rain) covers the screen, on the
   controls' dark slate (the pill's), piped round its edge in bronze (the
@@ -197,28 +222,47 @@ throws**, each colour as its own element, as damage or commander damage.
   the middle: each a lozenge piped round in bronze (the credits' tube),
   its initials on the dark at its left end, a groove, then its name on
   burnished steel, etched into it, or lit gold for the opening seat's
-  profile; the one that adds a profile is its shape, flat and in shadow, a
-  plus where the initials are. A close (top right) closes it. A profile
-  touched opens its editor, an added one's with its name taking the
-  keyboard. Along the editor's top, the profile's plaque as the list draws
-  it, from the first deck's left edge to the third's right: the initials on
+  profile; "Add Profile" is its shape, flat and in shadow, a plus where the
+  initials are. A close (top right) closes it (the touch keyboard let go
+  too). A profile touched opens its editor, an added one's with its name
+  taking the keyboard; a profile left (back, close or Escape) with its name
+  blank is deleted. Along the editor's top, the profile's plaque as the
+  list draws it, from the first deck's left edge to the third's right (on
+  a portrait page, the second's): the initials on
   its dark end (two characters at most; typed over, kept; else made from
   the name's first two words as it's typed), and the name etched in its
   steel; past it (or, without the room, below it) the decks' status ("2
   decks selected", or "All decks active") and a button that clears the
   selection; top right, the list (back:
   adding, to the decks; else to the profiles, as Escape does) and close
-  (back to the game). A field touched takes the keyboard (Windows' touch
-  keyboard, which comes up upright to the screen), its caret (pulsing)
+  (back to the game). A field touched takes the keys, its caret (pulsing)
   where it's touched, a drag selecting, a second touch past its text's end
-  selecting it all; it edits as UI's text fields do (its Line_Edit: Shift
+  selecting it all, and held still a moment, a menu below it: Copy, Paste,
+  Select All. It edits as UI's text fields do (its Line_Edit: Shift
   selecting, Control by words, Home and End, Control+A, C, X and V with the
-  system's clipboard, Control+Z, Control+Shift+Z); Enter, or a touch
-  elsewhere, lets it go. Below, the decks as cards, scrolled by dragging:
+  system's clipboard, Control+Z, Control+Shift+Z), a name's words starting
+  with capitals; Enter, or a touch elsewhere, lets it go. With no keyboard
+  at hand (a convertible in slate mode: the Surface's Type Cover off), the
+  page's own keyboard (keyboard.rain) is along its foot, turned with it,
+  the grid above it (Windows' touch keyboard comes up upright to the
+  screen, whichever way the page faces): the letters, Shift, Clear (an X in
+  a square), Backspace at the right edge (repeating when held), a comma, an apostrophe, the space, a
+  hyphen, a full stop and Enter, each acting as it's touched. It's a
+  bronze typewriter with centred rows, the letters spaced at most 1.2 key heights
+  apart from centre to centre. Its bed is dark, piped in bronze; each key a round
+  of black glass in a bronze ring on its stem (the wide ones long rounds),
+  the space a bar of burnished steel; a key struck sinks, its shadow drawn
+  in under it, and rises as it's let go. A name's
+  words and the initials start shifted, Shift lit, and Shift turns the
+  next letter over. A debug build's F10 pretends no keyboard's at hand
+  (the keys plugged in unheard but F10), and again, that one is. The grid is dragged; let go, it glides on,
+  slowing, and past either end (dragged there, giving half as far as the
+  finger goes, or gliding there) it springs back to that end, a little
+  past it, and settles. Below, the decks as cards:
   each touched is enabled for the session (lit; where none is, every deck
   is, and they're all shown plain). A deck held still shakes, harder and
-  harder, then pops, taken out. After the decks, a dark tile shaped as
-  they are adds one: adding, under the name the profile's decks as small circles
+  harder, then pops, taken out. After the decks, "Add Deck", a tile shaped
+  as they are, coloured as "Add Profile" is: adding, under the name the profile's decks as small circles
   (each framed as a card is; wrapping onto as many rows
   as they take), a filter field (emptied and taking the keys as adding
   begins and as each deck's added), and every commander whose name answers
@@ -243,23 +287,46 @@ throws**, each colour as its own element, as damage or commander damage.
   pages read on four threads of their own as they're first drawn, one made
   an image a frame, 24 kept at most, the open profile's decks' always),
   with every commander's thumbnail (128 pixels at most, on pages of their
-  own) read as Raza starts and kept, so any can be shown at once, small,
-  while its full art's read; circles (decks under the name, the commander
-  button and its panel) are drawn from the thumbnails alone.
+  own) read as Raza starts and kept. The search's results are drawn from
+  the thumbnails alone (many at once, small); every other commander (the
+  commander button, its deck panel, a shuffle, the profile's decks and
+  their circles) from its full art, its thumbnail standing in while that's
+  read (a thumbnail's circle is about 60 pixels across, the commander
+  button 67 at 1440 pixels tall, 117 at the largest UI scale: scaled up,
+  blurred). Every profile's decks' circles are kept between runs, at their
+  full art's size, as QOI files (Raza's cache folder's avatars/,
+  %LOCALAPPDATA%\Raza\avatars, each named by its commander's name's hash
+  and -circle), written as their full art's pages are read: as Raza starts,
+  the parts' decks are read back from them, so their commander buttons are
+  there, sharp, in the first frame (a circle drawn from one till its page
+  comes); a deck with none kept yet has its thumbnails' page read first
+  and waited for.
 - **Decks.** A seat whose profile has decks has a commander button in the
   five-colour button's place, standing in for it: the deck it plays (the
   one picked, else its first; a profile has no favourite) as its
-  commander's avatar circle, framed as a card. It opens a panel of the
-  profile's decks, as circles (the one played ringed), the five-colour
-  button (its toggles opening as they always do) and a shuffle, the
+  commander's avatar circle, framed as a card, at the UI scale (the
+  five-colour button's size at its least, kept that much further from the
+  profile button and the part's sides as it grows). It opens a panel of the
+  profile's decks, as circles in their names' order, as the profile page
+  has them too (the one played ringed; one picked, or a shuffle landing,
+  shows its commander's name by the commander button, outlined, for 1.6 s,
+  then fading over 0.8 s: under it from its left edge where the name fits
+  in the part there, else on its right), the five-colour
+  button (its toggles opening as they always do) and a shuffle (in bronze), the
   shuffle in its bottom right slot and the five-colour button just left of
   it however many decks there are: a deck touched is picked, and the seat
   takes its commander's colour identity; shuffle closes the panel, then
-  flicks the button through the decks enabled for the session (all, where
+  spins the button as a coin, each deck half a turn about its upright (the
+  next deck's face coming round as it passes edge on, its bronze edge,
+  0.16 of its radius thick, showing behind it as it turns), through the
+  decks enabled for the session (all, where
   none is), the part's colours flicking with it (each deck's colour
   identity, shown only: the game takes the one it lands on's), slowing over
   about two seconds, onto one not played this session, while two or more
-  of them haven't been (then any).
+  of them haven't been (then any). A profile's editor left with some deck
+  that was in play as it was entered no longer in play (taken out, or the
+  selection narrowed) starts its shuffle again, none played; more in play
+  leaves it as it was.
 - **Sessions.** A game starts at a restart and ends at the next one (or
   as Raza closes); each seat's deck is played as its game ends. A session
   is the games each starting within two hours of the last one's end: the
@@ -270,7 +337,8 @@ throws**, each colour as its own element, as damage or commander damage.
   in place of the damage dots, with no number flying off as each lands
   (they're no life lost), and the player's
   count shows as a green counter once they have any. It and their
-  commander tax sit either side of their centre line (the line through
+  commander tax (a parchment commander shield with `+tax` in white at its
+  lower right) sit either side of their centre line (the line through
   their life total, straight toward them), the poison on their left and
   the tax on their right, each's near edge as far from that line (the
   wide poison counter's middle further out than the tax's), just below
@@ -333,7 +401,9 @@ damage's, and every colour's the same but for its dots' colours.
   of them have left within 2 s), each flying 0.42 s.
 - **Landing.** As each dot lands the life shown goes down a point (and a
   combat attack's commander damage chip up one), a "-1" flies off the life
-  total along the dot's way, and the life total recoils from the hit (a
+  total along the dot's way (a coin: a lifelink one, flipping to its "+1"
+  on its way back to its attacker, shows its brushed silver edge as it
+  turns), and the life total recoils from the hit (a
   damped spring, moved but not turned; hits at once add). A second after
   the last lands, the volley's gone.
 - **Bounded.** A volley's dots all leave within 2 s, so a huge hit takes
@@ -566,13 +636,25 @@ the toggles and options is a search, so each part's are kept until the
 part changes (a line's drag, its two parts'), the search going out from
 the button in rings and stopping once nothing nearer can fit.
 
-`Raza.exe -quit_after:8` prints when the first frame was shown, and the
-frames' work after it; `-busy` (with it) is a busy table to measure: a
-strike between two players every half second and two players dragging,
-nothing stored. Measured at 2160×1440 on Intel's GPU, with the pipelines
-cached: the first frame 0.6 s from the start; idle, each frame's work about
-1 ms; busy, the frames as fast as the display (120 Hz, its present waiting
-for the display: the work shows about 8.3 ms). The frames a second show top
+`Raza.exe -quit_after:8` prints when the first frame was shown, the frames'
+work after it (to its drawing given to the GPU), present's wait after that
+(the GPU, and the display's refresh), and the slowest frame once it's
+settled (two seconds on, the art's pages read); `-busy` (with it) is a busy
+table to measure: a strike between two players every half second and two
+players dragging, nothing stored. `-scene:name` (scenes.rain) plays one
+screen or animation to measure the same way, nothing stored, the display
+never turned: table, colours, options, profiles, decks, panels (the
+options opening and folding), shuffle, names, settings, counts, spin,
+drums, volleys, grids, large, info, turned, resize, editor, editor_decks,
+adding, typing and scrolling (those with decks given profiles of their
+own, in memory). Measured at 2160×1440 on Intel's GPU (60 Hz), with the
+pipelines cached, release: the first frame 0.6 s from the start; every
+scene at the display's rate, each frame's work 0.7 to 2 ms, the settled
+slowest within two frames, but resize (about 50 a second, as each new size
+remakes Vulkan's swap chain: up to about 110 ms a frame). (A drum's canvas
+is grown, never shrunk, as each part's drum is its own size: resized each
+frame it waited for the GPU, 10 ms a frame; an icon fading is one image
+tinted, Draw's draw_image's tint, not one made for each step of its fade.) The frames a second show top
 right in a debug build, not in a release build; F12 shows or hides them in
 either (F11 is fullscreen or a window), and in a debug build L lights each
 part in order under the overhead spotlight and then turns it off.

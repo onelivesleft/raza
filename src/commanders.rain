@@ -245,6 +245,7 @@ pages_taken: i64
 take_page :: (decoded: Decoded_Page) {
     pages_taken += 1
     if decoded.page < 0 or decoded.page >= atlas_pages.count then return
+    if !decoded.bad then keep_avatars(decoded)
     *page := ^atlas_pages[decoded.page]
     if decoded.bad {
         page.state = .MISSING
@@ -284,18 +285,142 @@ page_ready :: (page: i64 -> bool) {
     return p.state == .READY
 }
 
+// The thumbnail pages of some commanders' first faces asked for ahead of
+// the rest, and waited for (as Raza starts: the parts' decks, there in the
+// first frame rather than coming in a second later, as the others are read),
+// but for those with an avatar kept, drawn from that meanwhile.
+wait_for_thumbs :: (commanders: [] i64) {
+    *pages: [MAX_PLAYERS] i64
+    *count: i64 = 0
+    for commander: commanders {
+        if commander < 0 or commander >= catalog.commanders.count or count == pages.count then continue
+        if avatar_of(commander) != null then continue
+        c := catalog.commanders[commander]
+        if c.images == 0 then continue
+        pages[count] = catalog.portraits[c.first_image].thumb_page
+        count += 1
+        _ := page_ready(pages[count - 1])
+    }
+    loop {
+        *waiting := false
+        for page: pages[:count] {
+            if page >= 0 and page < atlas_pages.count and atlas_pages[page].state == .LOADING then waiting = true
+        }
+        if !waiting then return
+        if job, decoded := decoded_pages.wait() { take_page(decoded) } else if closed { return }
+    }
+}
+
 // Every thumbnails' page asked for and kept (as Raza starts, and each frame
 // after): every commander can be drawn at once, small.
 keep_thumb_pages :: () {
     for page: catalog.thumbs_from < catalog.pages.count { _ := page_ready(page) }
 }
 
-// Every page let go (as the program ends).
+// Every page let go (as the program ends), and the avatars.
 release_pages :: () {
     for *page: atlas_pages {
         if page.state == .READY then page.image.destroy()
         page.state = .NONE
     }
+    for *a: avatars { a.image.destroy() }
+}
+
+////////////////////////////////
+// Avatars kept between runs
+
+// A deck's circle (its first face's), at its full art's size, kept in
+// Raza's cache folder as a QOI file as its full art's page is read (every
+// profile's decks'), and read back as Raza starts: a part's commander
+// button is drawn from it in the first frame, sharp, before the pages come.
+Avatar :: struct {
+    commander: i64
+    image:     Draw.Image
+}
+
+avatars: [..] Avatar
+avatar_folder: string     // (none: the system names no cache folder)
+
+// A commander's avatar read back (null: none).
+avatar_of :: (commander: i64 -> ^Avatar) {
+    for *a: avatars { if a.commander == commander then return ^a }
+    return null
+}
+
+// Where a commander's avatar is kept: by its name's hash (the catalog's
+// order can change as it's made again), in the current arena.
+avatar_path :: (commander: i64 -> string) {
+    hash := Hash.meow([] u8'catalog.commanders[commander].name)
+    low := u64'(hash & 0xFFFF_FFFF_FFFF_FFFF)
+    // (-circle: its circle at its full art's size; the thumbnails' kept
+    // before it, a rectangle, are another name's)
+    return File.join_path(avatar_folder, "«low, ⟨base: 16⟩»-circle.qoi")
+}
+
+// The avatars kept for some commanders (the parts' decks) read back, as
+// Raza starts; those not kept yet left out.
+load_avatars :: (commanders: [] i64) {
+    with scratch.rewind()
+    `scratch {
+        if folder := System.cache_folder() { avatar_folder = `global File.join_path(folder, "avatars") } else if absent { return }
+    }
+    for commander: commanders {
+        if commander < 0 or commander >= catalog.commanders.count or avatar_of(commander) != null then continue
+        path := `scratch avatar_path(commander)
+        `scratch {
+            if bytes := File.read_file(path) {
+                if size, pixels := Image_Files.decode_image([] u8'bytes) {
+                    if image := Draw.image_from_pixels(size, pixels) { `global avatars.add(⟨commander, image⟩) } else if bad_image { }
+                }
+                else if bad_image { }
+            }
+            else if absent or os_error { }
+        }
+    }
+}
+
+// The avatars on a full art's page just read kept, where they aren't yet:
+// every profile's decks' (what a part plays).
+keep_avatars :: (decoded: Decoded_Page) {
+    if avatar_folder == "" or decoded.page >= catalog.thumbs_from then return
+    for p: profiles.list[:profiles.count] {
+        for d: p.decks[:p.deck_count] { keep_avatar(i64'd, decoded) }
+    }
+}
+
+// A commander's avatar kept, from its full art's page just read: the square
+// round its circle, at the art's size on the page (what draw_portrait draws
+// a circle from, as Raza starts, till the page is read again).
+keep_avatar :: (commander: i64, decoded: Decoded_Page) {
+    with scratch.rewind()
+    if commander < 0 or commander >= catalog.commanders.count then return
+    c := catalog.commanders[commander]
+    if c.images == 0 then return
+    p := catalog.portraits[c.first_image]
+    if p.page != decoded.page then return
+    path := `scratch avatar_path(commander)
+    if File.file_exists(path) then return
+    left, top, side := avatar_square(p)
+    across := i64'decoded.size[0]
+    if side <= 0 or left < 0 or top < 0 or left + side > across or top + side > i64'decoded.size[1] then return
+    *pixels: [side * side] u32 in scratch
+    for y: 0 < side {
+        for x: 0 < side { pixels[y * side + x] = decoded.pixels[(top + y) * across + left + x] }
+    }
+    bytes := `scratch Image_Files.encode_qoi(⟨i32'side, i32'side⟩, pixels[:])
+    if File.create_folder(avatar_folder) is os_error then return
+    if File.write_file(path, string'bytes) is { case absent, os_error: _ }
+}
+
+// The square round a portrait's circle on its full art's page: its top
+// left, and its side (pixels).
+avatar_square :: (p: Portrait -> left: i64, top: i64, side: i64) #pure {
+    scale := f32'p.size[0] / f32'Math.max(p.source[0], 1)
+    centre := V2⟨f32'p.at[0], f32'p.at[1]⟩ + p.circle * scale
+    radius := p.radius * scale
+    side = i64'Math.round(2 * radius)
+    left = i64'Math.round(centre.x - radius)
+    top = i64'Math.round(centre.y - radius)
 }
 
 ////////////////////////////////
@@ -317,7 +442,8 @@ portrait_shade :: (from: Draw.Quad_Between, portrait: Shader.Uniforms(Portrait_P
     half := portrait.box.zw
     *distance: f32 = 0
     if portrait.turn.z < 0 {
-        distance = Math.length(local) - half.x
+        // (a circle, or squashed across, an ellipse: a disc spinning)
+        distance = (Math.length(local / half) - 1) * Math.min(half.x, half.y)
     }
     else {
         distance = round_box_distance(local, half, portrait.turn.z)
@@ -335,10 +461,12 @@ PORTRAIT_SHADER :: Portrait_Shader(Draw.SHADER_TARGET)
 // A commander's portrait (its face's, the first unless given) drawn: its
 // art as a rectangle of a size (its corners rounded by corner), or its
 // avatar circle of a radius (size.x / 2), about a middle, turned. From its
-// page where that's read (asked for if it isn't), else from its thumbnail
-// (always read: keep_thumb_pages'), or only from its thumbnail (thumb_only:
-// many at once, small); a dark stand-in where neither is. Whether it was
-// drawn.
+// full art's page (asked for if it isn't read): every portrait is but the
+// search's results, which are only their thumbnails (thumb_only: many at
+// once, small; always read, keep_thumb_pages'). Till its page comes, a
+// circle (the first face's) from its avatar kept, its circle at the full
+// art's size, else from its thumbnail; a dark stand-in where none is.
+// Whether it was drawn.
 draw_portrait :: (canvas: *Draw.Canvas, commander: i64, middle: V2, size: V2, angle: f32, circle: bool, corner: f32 = 0,
                   shows: f32 = 1, face: i64 = 0, thumb_only := false -> drawn: bool) {
     drawn = false
@@ -347,23 +475,35 @@ draw_portrait :: (canvas: *Draw.Canvas, commander: i64, middle: V2, size: V2, an
     if c.images == 0 then return
     p := catalog.portraits[c.first_image + Math.clamp(face, 0, c.images - 1)]
     half := size / 2
-    *from_page := p.page
+    *image := atlas_pages[p.page].image
+    *page_size := V2⟨f32'atlas_pages[p.page].size[0], f32'atlas_pages[p.page].size[1]⟩
     *art_at := V2⟨f32'p.at[0], f32'p.at[1]⟩
     *art_size := V2⟨f32'p.size[0], f32'p.size[1]⟩
+    // (an avatar kept is its circle's square: the source the whole of it)
+    *whole := false
     if thumb_only or !page_ready(p.page) {
-        if !page_ready(p.thumb_page) {
+        kept := if circle and !thumb_only and Math.clamp(face, 0, c.images - 1) == 0 then avatar_of(commander) else null
+        if kept != null {
+            image = kept.image
+            whole = true
+        }
+        else if page_ready(p.thumb_page) {
+            image = atlas_pages[p.thumb_page].image
+            page_size = V2⟨f32'atlas_pages[p.thumb_page].size[0], f32'atlas_pages[p.thumb_page].size[1]⟩
+            art_at = V2⟨f32'p.thumb_at[0], f32'p.thumb_at[1]⟩
+            art_size = V2⟨f32'p.thumb_size[0], f32'p.thumb_size[1]⟩
+        }
+        else {
             if circle then canvas.fill_circle(middle, half.x, Draw.rgba(0x000000, 0.4 * shows))
             else canvas.fill_rounded_rect(middle - half, size, corner, Draw.rgba(0x000000, 0.4 * shows))
             return
         }
-        from_page = p.thumb_page
-        art_at = V2⟨f32'p.thumb_at[0], f32'p.thumb_at[1]⟩
-        art_size = V2⟨f32'p.thumb_size[0], f32'p.thumb_size[1]⟩
     }
-    page := atlas_pages[from_page]
-    page_size := V2⟨f32'page.size[0], f32'page.size[1]⟩
     *source: V4
-    if circle {
+    if whole {
+        source = ⟨0.5, 0.5, 0.5, 0.5⟩
+    }
+    else if circle {
         scale := art_size / V2⟨f32'p.source[0], f32'p.source[1]⟩
         centre := (art_at + p.circle * scale) / page_size
         reach := scale * p.radius / page_size
@@ -377,7 +517,7 @@ draw_portrait :: (canvas: *Draw.Canvas, commander: i64, middle: V2, size: V2, an
     reach := Math.length(half) + 2
     radius: f32 = if circle then -1 else corner
     params := Portrait_Params⟨⟨middle.x, middle.y, half.x, half.y⟩, ⟨Math.cos(angle), Math.sin(angle), radius, shows⟩, source⟩
-    canvas.draw_shader_image(middle - V2⟨reach, reach⟩, V2⟨reach, reach⟩ * 2, PORTRAIT_SHADER.code, PORTRAIT_SHADER.bindings.portrait, params, page.image,
+    canvas.draw_shader_image(middle - V2⟨reach, reach⟩, V2⟨reach, reach⟩ * 2, PORTRAIT_SHADER.code, PORTRAIT_SHADER.bindings.portrait, params, image,
                              PORTRAIT_SHADER.bindings.page, PORTRAIT_SHADER.bindings.filtering)
     drawn = true
 }
@@ -389,6 +529,59 @@ portrait_aspect :: (commander: i64 -> f32) {
     if c.images == 0 then return 626.0 / 457
     p := catalog.portraits[c.first_image]
     return f32'p.size[0] / f32'Math.max(p.size[1], 1)
+}
+
+// A profile's deck's avatar kept as its full art's page is read: the
+// square round its circle, cut from the page, written where it's looked
+// for, and read back the same; not from a thumbnails' page, and not for a
+// deck no profile has.
+avatars_are_kept :: () #test {
+    `global {
+        if read := read_catalog(CATALOG_BYTES) { catalog = read } else if bad_catalog { assert(false, "index.bin isn't read") }
+    }
+    `scratch {
+        if folder := System.cache_folder() { avatar_folder = `global File.join_path(folder, "avatars_test") } else if absent { assert(false, "no cache folder") }
+    }
+    if File.delete_folder(avatar_folder, everything: true) is { case absent, os_error: _ }
+    if kept := commander_named("Aang and Katara") is absent {
+        assert(false, "no Aang and Katara")
+        return
+    }
+    if other := commander_named("Atraxa, Praetors' Voice") is absent {
+        assert(false, "no Atraxa")
+        return
+    }
+    p := catalog.portraits[catalog.commanders[kept].first_image]
+    index := new_profile()
+    toggle_deck(profiles.list[index], i32'kept)
+    // (a page of the art's, each pixel its place)
+    left, top, side := avatar_square(p)
+    assert(side > 60, "its circle at the art's size: «side» across")
+    across := left + side + 3
+    down := top + side + 2
+    *page: [across * down] u32 in scratch
+    for *pixel, i: page { pixel = 0xFF00_0000 | u32'i }
+    path := `scratch avatar_path(kept)
+    keep_avatars(⟨page: p.thumb_page, size: ⟨i32'across, i32'down⟩, pixels: page[:]⟩)
+    assert(!File.file_exists(path), "not from its thumbnails' page")
+    keep_avatars(⟨page: p.page, size: ⟨i32'across, i32'down⟩, pixels: page[:]⟩)
+    `scratch {
+        if bytes := File.read_file(path) {
+            if size, pixels := Image_Files.decode_image([] u8'bytes) {
+                assert(i64'size[0] == side and i64'size[1] == side, "its size: «size»")
+                for y: 0 < side {
+                    for x: 0 < side {
+                        want := 0xFF00_0000 | u32'((top + y) * across + left + x)
+                        assert(pixels[y * side + x] == want, "pixel «x», «y»")
+                    }
+                }
+            }
+            else if bad_image { assert(false, "not a QOI") }
+        }
+        else if absent or os_error { assert(false, "not kept at «path»") }
+    }
+    assert(!File.file_exists(`scratch avatar_path(other)), "a deck no profile has, not kept")
+    if File.delete_folder(avatar_folder, everything: true) is { case absent, os_error: _ }
 }
 
 // The catalog is read whole, every portrait's page is one of its pages,
