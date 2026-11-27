@@ -236,10 +236,13 @@ throws**, each colour as its own element, as damage or commander damage.
   the middle: each a lozenge piped round in bronze (the credits' tube),
   its initials on the dark at its left end, a groove, then its name and
   right-aligned deck count on burnished steel, etched into it, or lit gold
-  for the opening seat's profile; "Add Profile" is its shape, flat and in shadow, a plus where the
-  initials are. A close (top right) closes it (the touch keyboard let go
-  too). A profile touched opens its editor, an added one's with its name
-  taking the keyboard; a profile left (back, close or Escape) with its name
+  for the opening seat's profile; at their right, a column of what makes
+  one: "Add Profile", "Import from Camera" and "Import from Clipboard",
+  each a rounded box in shadow, its icon at its left (all greyed once
+  there are 24 profiles; the clipboard's greyed too unless the clipboard
+  holds a picture of a profile's code: see Sharing profiles). A close
+  (top right) closes it (the touch keyboard let go too). A profile touched
+  opens its editor, an added one's with its name taking the keyboard; a profile left (back, close or Escape) with its name
   blank is deleted. Along the editor's top, the profile's plaque as the
   list draws it, from the first deck's left edge to the third's right (on
   a portrait page, the second's): the initials on
@@ -247,7 +250,8 @@ throws**, each colour as its own element, as damage or commander damage.
   the name's first two words as it's typed), and the name etched in its
   steel with a subtle pencil at its right while unfocused; past it (or, without the room, below it) the decks' status ("2
   decks selected", or "All decks active") and, while some are selected, a
-  button that clears the selection; top right, the list (back:
+  button that clears the selection; top right, the QR code (its panel:
+  see Sharing profiles), the list (back:
   adding, to the decks; else to the profiles, as Escape does) and close
   (back to the game). A field touched takes the keys, its caret (pulsing)
   where it's touched, a drag selecting, a second touch past its text's end
@@ -320,6 +324,53 @@ throws**, each colour as its own element, as damage or commander damage.
   there, sharp, in the first frame (a circle drawn from one till its page
   comes); a deck with none kept yet has its thumbnails' page read first
   and waited for.
+- **Sharing profiles** (profile_code.rain, profile_share.rain). A profile
+  goes from one Raza to another as a QR code of its bytes (byte mode, no
+  text form): "RZ", the format's version (1), then the profile packed a bit
+  at a time: its name and initials (their lengths, then their bytes),
+  whether the initials were typed, its own options (16 bits: the decks'
+  own three and conceding left out), auto-shuffle, how many decks, and
+  each deck's commander by its number (14 bits) and its own three options.
+  Not what's the session's (enabled, played, the last deck). Each
+  commander's number is for good: commanders/numbers.json is every name in
+  number order, made by commanders/number_commanders.rain (run after a
+  refresh, before build_atlas), which numbers those new to it after the
+  rest, in the order Scryfall added them (their earliest printing's
+  released_at, then their names), never renumbering one. A code read is
+  checked: another program's says "That isn't a Raza profile", a newer
+  format's "Made by a newer Raza: update this one", one cut short or
+  holding what a profile can't "That profile code is damaged"; a commander
+  this Raza hasn't (a newer one) is left out, and once it's imported the
+  page's foot says how many were, a few seconds. The profile page's QR
+  button (left of the list and close) opens a panel in the middle of the
+  page, over it dimmed: the control slate piped in bronze, the profile's
+  name over its code (dark squares on white, each a whole number of
+  pixels, its light border round it), then Copy Picture (the code's
+  picture put on the system's clipboard, PNG and bitmap: the button says
+  "Copied" a moment), From Camera, and the clipboard's button. The
+  clipboard's read again only as it changes (Window's count of its
+  changes), and only while the page is open: while it holds a picture of a
+  profile's code, its button names it, "Replace with Joe Smith from
+  clipboard:" on a profile's page or "Import Joe Smith from clipboard:" on
+  the list (on one line, or the name over the rest), over its decks'
+  commanders as small circles (the adding view's), wrapping to its width,
+  outlined in gold; else it's greyed, "Replace from Clipboard" or "Import
+  from Clipboard". On a profile's page, pressing it replaces the profile
+  (its id and place kept, a part at it that picked a deck the code hasn't
+  back to its first); on the list, it makes a new profile and opens its
+  editor. The camera's panel (from either) shows what the camera sees
+  (the back camera first, at about 640 by 480: enough to read a code held
+  up to it, and quick to read each frame), each code in it outlined, green
+  if it's a profile's, red if not, under it a line: what it's for ("Hold a
+  Raza profile's code up to the camera"), what's wrong with a code seen,
+  "Hold it steadier, or closer" for one seen but unreadable, or what's
+  wrong with the camera (none, another program's, turned off in Windows'
+  privacy settings, gone). With several cameras, "Next Camera: its name"
+  cycles them. From the list, a profile's code is imported as soon as
+  it's read (its editor opened); on a profile's page it's offered,
+  "Replace with Joe Smith:" over its commanders, and replaces the profile
+  as that's pressed (another code read offers that one). Escape, a touch
+  off the panel, or its close button closes it.
 - **Decks.** A seat whose profile has decks has a commander button in the
   five-colour button's place, standing in for it: the deck it plays (the
   one picked, else its first; a profile has no favourite) as its

@@ -1,0 +1,89 @@
+// Each commander's number, for good: what a profile's QR code names a deck
+// by. numbers.json is the commanders' names in number order (0 first). A
+// commander keeps its number from the first time it's in the catalog; each
+// one new to it is given the next, in the order Scryfall added them (its
+// earliest printing's released_at, the date commanders.json keeps), then by
+// name. So a refresh only adds numbers after the last: one that comes in
+// late with an old date (unbanned, or newly a commander) is still added
+// after, and no code made before means another commander. Run from Raza's
+// folder or the catalog's, after a refresh and before build_atlas:
+//
+//     rain -run commanders/number_commanders.rain [-folder:commanders]
+
+#import Console
+#import Arguments
+#import File
+#import Json
+#import String
+#import Array
+
+Options :: struct {
+    folder: string ⟦help: "the catalog's folder (commanders.json, numbers.json): the current folder if it has commanders.json, else commanders/"⟧
+}
+
+Card :: struct {
+    name:        string
+    released_at: string        // its earliest printing's (YYYY-MM-DD)
+}
+Catalog :: struct { cards: [..] Card }
+
+// A commander new to the numbering: its date, then its name.
+earlier :: (a: Card, b: Card -> bool) {
+    if a.released_at != b.released_at then return a.released_at < b.released_at
+    return a.name < b.name
+}
+
+main :: (args: [] string) [failed: string] {
+    *options: Options
+    if parsed := args.parse(Options, about: "Number Raza's commanders, each for good, in the order Scryfall added them.") {
+        options = parsed
+    }
+    else if help {
+        write(help)
+        return
+    }
+    else if bad_arguments {
+        fail: failed = bad_arguments
+    }
+    folder := if options.folder != "" then options.folder else if File.file_exists("commanders.json") then "." else "commanders"
+    catalog_path := File.join_path(folder, "commanders.json")
+    numbers_path := File.join_path(folder, "numbers.json")
+    *catalog: Catalog
+    if text := File.read_file(catalog_path) {
+        if read := text.parse_json(Catalog) { catalog = read } else if bad_json { fail: failed = "commanders.json isn't JSON: «bad_json.why» at «bad_json.at»" }
+        else if mismatch { fail: failed = "commanders.json: «mismatch»" }
+    }
+    else if absent or os_error {
+        fail: failed = "can't read «catalog_path»"
+    }
+    // The numbers so far (none, the first time).
+    *names: [..] string
+    if numbers_text := File.read_file(numbers_path) is {
+        case absent: _
+        case os_error: fail: failed = "can't read «numbers_path»"
+    }
+    else {
+        if read := numbers_text.parse_json([..] string) { names = read } else if bad_json { fail: failed = "numbers.json isn't JSON: «bad_json.why» at «bad_json.at»" }
+        else if mismatch { fail: failed = "numbers.json: «mismatch»" }
+    }
+    *known: [..] string
+    known.append(names[:])
+    known.sort()
+    *new: [..] Card
+    for card: catalog.cards {
+        if card.released_at.count == 0 then fail: failed = "«card.name» has no released_at"
+        if !known.contains_in_sorted(card.name) then new.add(card)
+    }
+    new.sort_by(earlier)
+    for card: new { names.add(card.name) }
+    *b: String.Builder
+    b.add("[\n")
+    for name, i: names {
+        Json.write_json_text(b, name)
+        ending := if i + 1 < names.count then ",\n" else "\n"
+        b.add(ending)
+    }
+    b.add("]\n")
+    if File.write_file(numbers_path, b) is absent or os_error then fail: failed = "can't write «numbers_path»"
+    echo("«names.count» numbered, «new.count» new")
+}

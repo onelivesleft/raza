@@ -1,0 +1,370 @@
+// A profile as a QR code's bytes, and back: what one Raza shows and another
+// reads, with a camera or from a picture on the clipboard.
+//
+// The bytes: "RZ", then the format's version (CODE_VERSION), then the
+// profile packed a bit at a time, highest first: the name's length (6 bits)
+// and its bytes, the initials' length (4 bits) and theirs, whether the
+// initials were typed (1), the profile's own options (16: its Attacks, the
+// decks' own bits and conceding left out), auto-shuffle (1), how many decks
+// (6), and each deck's commander by its number (COMMANDER_NUMBER_BITS: the
+// catalog's numbering, each commander's for good, in the order Scryfall
+// added them) and its own three options (3: commander lifelink, lifelink,
+// poison). Not what's this session's: which decks are enabled or played,
+// the last deck played. The QR code's own error correction checks it, so it
+// has no checksum of its own.
+
+CODE_VERSION :: 1
+COMMANDER_NUMBER_BITS :: 14          // room for 16384 commanders
+
+// Each commander's number: its name's place in numbers.json (made by
+// commanders/number_commanders.rain, which never renumbers one), and each
+// number's commander in this catalog, made the first time either's wanted
+// (in the global arena).
+NUMBERS :: #data "../commanders/numbers.json"
+
+numbers_read: bool
+number_of: [] i64           // by the catalog's place: its number, or -1
+numbered: [] i32            // by number: its place in the catalog, or -1 (not in this one)
+
+read_numbers :: () {
+    if numbers_read then return
+    numbers_read = true
+    ensure_catalog()
+    *by_place: [catalog.commanders.count] i64 in global
+    for *n: by_place { n = -1 }
+    *names: [] string
+    text := string'NUMBERS[:]
+    `scratch {
+        if read := text.parse_json([] string) { names = read } else if bad_json or mismatch { names = ⟨⟩ }
+    }
+    *by_number: [names.count] i32 in global
+    for name, k: names {
+        if place := commander_named(name) {
+            by_number[k] = i32'place
+            by_place[place] = k
+        }
+        else if absent {
+            by_number[k] = -1
+        }
+    }
+    number_of = by_place
+    numbered = by_number
+}
+
+// A commander's number (-1: none, which a catalog's commander always has).
+commander_number :: (commander: i32 -> i64) {
+    read_numbers()
+    if commander < 0 or i64'commander >= number_of.count then return -1
+    return number_of[commander]
+}
+
+// The commander a number names, in this catalog: absent if it's past what
+// this Raza knows, or names one it hasn't.
+commander_numbered :: (number: i64 -> commander: i32) [absent] {
+    read_numbers()
+    commander = -1
+    if number < 0 or number >= numbered.count or numbered[number] < 0 then fail: absent
+    commander = numbered[number]
+}
+
+// A profile read from a code: what replaces one, or makes one; and how many
+// of its commanders this Raza's catalog hasn't (left out).
+Profile_Code :: struct {
+    name:           [NAME_BYTES] u8
+    name_count:     i64
+    initials:       [INITIALS_BYTES] u8
+    initials_count: i64
+    own_initials:   bool
+    attacks:        Attacks
+    auto_shuffle:   bool
+    decks:          [MAX_DECKS] i32      // each a commander (its place in the catalog)
+    deck_attacks:   [MAX_DECKS] Attacks
+    deck_count:     i64
+    missing:        i64
+}
+
+// Why a code isn't a profile: another program's, a newer Raza's (its
+// version), or Raza's but broken.
+Code_Fault :: enum u8 { NOT_RAZA; NEWER; DAMAGED }
+
+Code_Bits :: struct {
+    bytes: [CODE_BYTES] u8
+    count: i64              // bits written
+}
+
+// The most a code's bytes are: its mark, its version, the longest name and
+// initials, and every deck.
+CODE_BYTES :: 3 + (6 + 8 * NAME_BYTES + 4 + 8 * INITIALS_BYTES + 1 + 16 + 1 + 6 + MAX_DECKS * (COMMANDER_NUMBER_BITS + 3) + 7) / 8
+
+put_bits :: (b: *Code_Bits, value: i64, n: i64) #pure {
+    for k: n > 0 {
+        if (value >> (k - 1)) & 1 != 0 then b.bytes[b.count / 8] |= u8'(0x80 >> (b.count % 8))
+        b.count += 1
+    }
+}
+
+// The profile's code's bytes, in the current arena.
+code_of_profile :: (p: ^Profile -> [] u8) {
+    *b: Code_Bits
+    put_bits(b, 0x52, 8)            // "R"
+    put_bits(b, 0x5A, 8)            // "Z"
+    put_bits(b, CODE_VERSION, 8)
+    name := name_of(p)
+    put_bits(b, name.count, 6)
+    for c: name { put_bits(b, i64'c, 8) }
+    initials := initials_of(p)
+    put_bits(b, initials.count, 4)
+    for c: initials { put_bits(b, i64'c, 8) }
+    put_bits(b, i64'p.own_initials, 1)
+    put_bits(b, i64'(p.attacks & PROFILE_ATTACKS), 16)
+    put_bits(b, i64'p.auto_shuffle, 1)
+    // (a commander the numbering hasn't, impossible for a deck the catalog
+    // gave, is left out)
+    *kept: i64 = 0
+    for d: p.decks[:p.deck_count] { if commander_number(d) >= 0 then kept += 1 }
+    put_bits(b, kept, 6)
+    for d, i: p.decks[:p.deck_count] {
+        number := commander_number(d)
+        if number < 0 then continue
+        put_bits(b, number, COMMANDER_NUMBER_BITS)
+        put_bits(b, i64'((p.deck_attacks[i] & DECK_ATTACKS) >> 2), 3)
+    }
+    count := (b.count + 7) / 8
+    *out: [count] u8 in #arena
+    for c, i: b.bytes[:count] { out[i] = c }
+    return out
+}
+
+Code_Reader :: struct {
+    bytes: [] u8
+    at: i64                 // bits read
+    over: bool              // it read past the end
+}
+
+take_bits :: (r: *Code_Reader, n: i64 -> i64) #pure {
+    *v: i64 = 0
+    for k: 0 < n {
+        *bit: i64 = 0
+        if r.at / 8 < r.bytes.count {
+            bit = i64'((r.bytes[r.at / 8] >> u8'(7 - r.at % 8)) & 1)
+        }
+        else {
+            r.over = true
+        }
+        v = (v << 1) | bit
+        r.at += 1
+    }
+    return v
+}
+
+// A code's bytes read as a profile. It fails with `fault`: NOT_RAZA if they
+// don't start with Raza's mark, NEWER if a newer Raza made them (a version
+// past this one's), DAMAGED if they stop short or hold what a profile
+// can't (a name too long, more decks than a profile holds).
+profile_of_code :: (bytes: [] u8 -> code: Profile_Code) [fault: Code_Fault] {
+    code = ⟨⟩
+    if bytes.count < 3 or bytes[0] != 0x52 or bytes[1] != 0x5A then fail: fault = .NOT_RAZA
+    if i64'bytes[2] > CODE_VERSION then fail: fault = .NEWER
+    if bytes[2] == 0 then fail: fault = .DAMAGED
+    *r := Code_Reader⟨bytes[3:], 0, false⟩
+    name_count := r.take_bits(6)
+    if name_count > NAME_BYTES then fail: fault = .DAMAGED
+    for k: 0 < name_count { code.name[k] = u8'r.take_bits(8) }
+    code.name_count = name_count
+    initials_count := r.take_bits(4)
+    if initials_count > INITIALS_BYTES then fail: fault = .DAMAGED
+    for k: 0 < initials_count { code.initials[k] = u8'r.take_bits(8) }
+    code.initials_count = initials_count
+    code.own_initials = r.take_bits(1) != 0
+    code.attacks = Attacks'r.take_bits(16) & PROFILE_ATTACKS
+    code.auto_shuffle = r.take_bits(1) != 0
+    decks := r.take_bits(6)
+    if decks > MAX_DECKS then fail: fault = .DAMAGED
+    for k: 0 < decks {
+        number := r.take_bits(COMMANDER_NUMBER_BITS)
+        own := Attacks'(r.take_bits(3) << 2)
+        if commander := commander_numbered(number) {
+            // (a commander given twice is one deck)
+            *again := false
+            for d: code.decks[:code.deck_count] { if d == commander then again = true }
+            if again then continue
+            code.decks[code.deck_count] = commander
+            code.deck_attacks[code.deck_count] = own
+            code.deck_count += 1
+        }
+        else if absent {
+            code.missing += 1
+        }
+    }
+    if r.over then fail: fault = .DAMAGED
+    if !valid_utf8(code.name[:code.name_count]) or !valid_utf8(code.initials[:code.initials_count]) then fail: fault = .DAMAGED
+}
+
+// A profile made what a code says, keeping its place and id: its name,
+// initials, options and decks the code's, what's this session's (enabled,
+// played, the last deck) begun again, and a part it's at that picked a deck
+// the code hasn't back to its first.
+take_code :: (index: i64, code: ^Profile_Code) {
+    if index < 0 or index >= profiles.count then return
+    fill_from_code(profiles.list[index], code)
+    for *d, k: profiles.deck {
+        if profiles.seat[k] == index and d >= 0 and d != OWN_COLOURS and deck_index(^profiles.list[index], d) < 0 then d = -1
+    }
+    profiles.changed = true
+}
+
+fill_from_code :: (p: *Profile, code: ^Profile_Code) {
+    p = ⟨id: p.id⟩
+    for c, i: code.name[:code.name_count] { p.name[i] = c }
+    p.name_count = code.name_count
+    for c, i: code.initials[:code.initials_count] { p.initials[i] = c }
+    p.initials_count = code.initials_count
+    p.own_initials = code.own_initials
+    p.attacks = code.attacks | (STARTING_ATTACKS & ~PROFILE_ATTACKS)
+    p.auto_shuffle = code.auto_shuffle
+    for d, i: code.decks[:code.deck_count] { place_deck(p, d, false, false, code.deck_attacks[i]) }
+}
+
+// A new profile, at the list's end, made what a code says: its place, or
+// `full` when the list has MAX_PROFILES.
+add_code :: (code: ^Profile_Code -> index: i64) [full] {
+    index = new_profile()
+    if index < 0 then fail: full
+    take_code(index, code)
+}
+
+// A profile's code read back is the profile: its name, initials, options,
+// and each deck with its own options; and made again, the same bytes.
+codes_round_trip :: () #test {
+    with scratch.rewind()
+    ensure_catalog()
+    `scratch {
+        saved := profiles
+        defer profiles = saved
+        profiles = ⟨⟩
+        *p: Profile
+        set_name(p, "Joé Smith")
+        set_initials(p, "JS")
+        p.attacks = (p.attacks & ~PROFILE_ATTACKS) | (attack_bit(.GAIN_ONE) & PROFILE_ATTACKS)
+        p.auto_shuffle = true
+        *a: i32 = -1
+        *b: i32 = -1
+        if found := commander_named("Aang and Katara") { a = i32'found } else if absent { assert(false, "no Aang") }
+        if krenko := commander_named("Krenko, Mob Boss") { b = i32'krenko } else if absent { assert(false, "no Krenko") }
+        toggle_deck(p, a)
+        toggle_deck(p, b)
+        p.deck_attacks[deck_index(^p, b)] = attack_bit(.POISON)
+        bytes := code_of_profile(^p)
+        // (3, then 6 + 80 + 4 + 16 + 1 + 16 + 1 + 6 + 2 * 17 bits)
+        assert(bytes.count == 24, "two decks in a few bytes: «bytes.count»")
+        if code := profile_of_code(bytes) {
+            assert(string'code.name[:code.name_count] == "Joé Smith" and string'code.initials[:code.initials_count] == "JS" and code.own_initials, "names")
+            assert(code.auto_shuffle and code.attacks == p.attacks & PROFILE_ATTACKS and code.missing == 0, "options")
+            assert(code.deck_count == 2, "decks")
+            other := new_profile()
+            take_code(other, ^code)
+            q := profiles.list[other]
+            assert(deck_index(^q, a) >= 0 and deck_index(^q, b) >= 0, "the same decks")
+            assert(q.deck_attacks[deck_index(^q, b)] == attack_bit(.POISON) and q.deck_attacks[deck_index(^q, a)] == 0, "each deck's own options")
+            again := code_of_profile(^q)
+            assert(again == bytes, "made again, the same")
+        }
+        else if fault {
+            assert(false, fault_message(fault))
+        }
+    }
+}
+
+// A profile's code as a picture (as Copy Picture puts it on the clipboard)
+// is read back from it, as the clipboard's and the camera's are.
+code_pictures_read_back :: () #test {
+    with scratch.rewind()
+    ensure_catalog()
+    `scratch {
+        *p: Profile
+        set_name(p, "Joe Smith")
+        for name: SAMPLE_DECKS {
+            if sample := commander_named(name) is not absent then toggle_deck(p, i32'sample)
+        }
+        bytes := code_of_profile(^p)
+        if code := QR.encode_bytes(bytes) {
+            size, pixels := code.to_pixels(scale: 8)
+            found, unreadable := QR.decode_all(size, pixels)
+            assert(found.count == 1 and unreadable == 0, "one code seen")
+            if read := profile_of_code(found[0].bytes) {
+                assert(string'read.name[:read.name_count] == "Joe Smith" and read.deck_count == p.deck_count, "the profile")
+            }
+            else if fault {
+                assert(false, fault_message(fault))
+            }
+        }
+        else if too_long {
+            assert(false, "too long")
+        }
+    }
+}
+
+// What isn't a profile's code says why.
+codes_that_are_not_profiles :: () #test {
+    with scratch.rewind()
+    ensure_catalog()
+    `scratch {
+        if _ := profile_of_code([] u8'"https://example.com") { assert(false, "read") } else if fault { assert(fault == .NOT_RAZA, "not Raza's") }
+        if _ := profile_of_code([3] u8⟨0x52, 0x5A, u8'(CODE_VERSION + 1)⟩) { assert(false, "read") } else if fault { assert(fault == .NEWER, "newer") }
+        // (a name of 10 bytes, cut off after 2)
+        if _ := profile_of_code([5] u8⟨0x52, 0x5A, u8'CODE_VERSION, 10 << 2, 0x41⟩) { assert(false, "read") } else if fault { assert(fault == .DAMAGED, "short") }
+    }
+}
+
+// A commander this Raza hasn't (a number past its own) is left out, and
+// counted.
+codes_leave_out_unknown_commanders :: () #test {
+    with scratch.rewind()
+    ensure_catalog()
+    read_numbers()
+    `scratch {
+        *b: Code_Bits
+        put_bits(b, 0x52, 8)
+        put_bits(b, 0x5A, 8)
+        put_bits(b, CODE_VERSION, 8)
+        put_bits(b, 1, 6)
+        put_bits(b, 0x41, 8)
+        put_bits(b, 0, 4)
+        put_bits(b, 0, 1)
+        put_bits(b, 0, 16)
+        put_bits(b, 0, 1)
+        put_bits(b, 2, 6)
+        put_bits(b, 0, COMMANDER_NUMBER_BITS)
+        put_bits(b, 0, 3)
+        put_bits(b, (1 << COMMANDER_NUMBER_BITS) - 1, COMMANDER_NUMBER_BITS)
+        put_bits(b, 0, 3)
+        if code := profile_of_code(b.bytes[:(b.count + 7) / 8]) {
+            assert(code.deck_count == 1 and code.missing == 1, "one kept, one missing")
+        }
+        else if fault {
+            assert(false, fault_message(fault))
+        }
+    }
+}
+
+// Whether bytes are whole UTF-8 (a name read from a code is shown).
+valid_utf8 :: (bytes: [] u8 -> bool) #pure {
+    *at: i64 = 0
+    while at < bytes.count {
+        c := bytes[at]
+        length: i64 = if c < 0x80 then 1 else if c & 0xE0 == 0xC0 then 2 else if c & 0xF0 == 0xE0 then 3 else if c & 0xF8 == 0xF0 then 4 else 0
+        if length == 0 or at + length > bytes.count then return false
+        for k: 1 < length { if bytes[at + k] & 0xC0 != 0x80 then return false }
+        at += length
+    }
+    return true
+}
+
+// What a code says to the player when it can't be read as a profile.
+fault_message :: (fault: Code_Fault -> string) #pure {
+    return if fault is {
+        case .NOT_RAZA: "That isn't a Raza profile"
+        case .NEWER: "Made by a newer Raza: update this one"
+        case .DAMAGED: "That profile code is damaged"
+    }
+}

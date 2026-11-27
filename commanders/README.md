@@ -49,6 +49,14 @@ The builder is a 'rain program, [build_atlas.rain](build_atlas.rain), with no ot
 C:/rain/bin/rain.exe -release -run commanders/build_atlas.rain
 ```
 
+Before it, after a refresh of `commanders.json`, number the commanders new to it:
+
+```text
+C:/rain/bin/rain.exe -run commanders/number_commanders.rain
+```
+
+[numbers.json](numbers.json) is every commander's name in number order: the number a profile's QR code names each deck by. A commander keeps its number for good; those new to the catalog are numbered after the rest, in the order Scryfall added them (their earliest printing's `released_at`, then their names), so a code made by an older Raza still names the same commanders. Raza carries it, embedded.
+
 The default build fits each illustration inside 320 × 320 pixels, preserving its aspect ratio and never enlarging it. Use `-max_edge:1024` to keep more detail, or `-output:build/commander-preview` to build a separate set (`-help` lists the options). Use one builder per output directory. The tool writes content-named pages before replacing the index, then removes obsolete pages it generated.
 
 The packer sorts tiles by height and width and fits them into shelves on pages up to 2048 × 2048. Each crop is scaled by Image_Files' bicubic resampler and has an extruded edge for bilinear filtering. Tiles start on a 16-pixel JPEG block boundary. Pages use optimized baseline JPEG (Image_Files' `encode_jpeg`), quality 86, with 4:2:0 chroma subsampling.
