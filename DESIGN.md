@@ -237,7 +237,7 @@ throws**, each colour as its own element, as damage or commander damage.
   its initials on the dark at its left end, a groove, then its name and
   right-aligned deck count on burnished steel, etched into it, or lit gold
   for the opening seat's profile; at their right, a column of what makes
-  one: "Add Profile", "Import from Camera" and "Import from Clipboard",
+  one: "Create Profile", "Import from Camera" and "Import from Clipboard",
   each a rounded box in shadow, its icon at its left (all greyed once
   there are 24 profiles; the clipboard's greyed too unless the clipboard
   holds a picture of a profile's code: see Sharing profiles). A close
@@ -282,7 +282,7 @@ throws**, each colour as its own element, as damage or commander damage.
   a top-right check badge, while unselected decks dim across their art and
   outer frame alike; where none is, every deck is, and they're all shown plain). A deck held still shakes, harder and
   harder, then pops, taken out. After the decks, "Add Deck", a tile shaped
-  as they are, coloured as "Add Profile" is: adding, under the name the profile's decks as small circles
+  as they are, coloured as "Create Profile" is: adding, under the name the profile's decks as small circles
   (each framed as a card is; wrapping onto as many rows
   as they take), a filter field (emptied and taking the keys as adding
   begins and as each deck's added), and every commander whose name answers
@@ -344,33 +344,40 @@ throws**, each colour as its own element, as damage or commander damage.
   page's foot says how many were, a few seconds. The profile page's QR
   button (left of the list and close) opens a panel in the middle of the
   page, over it dimmed: the control slate piped in bronze, the profile's
-  name over its code (dark squares on white, each a whole number of
-  pixels, its light border round it), then Copy Picture (the code's
-  picture put on the system's clipboard, PNG and bitmap: the button says
-  "Copied" a moment), From Camera, and the clipboard's button. The
-  clipboard's read again only as it changes (Window's count of its
-  changes), and only while the page is open: while it holds a picture of a
-  profile's code, its button names it, "Replace with Joe Smith from
-  clipboard:" on a profile's page or "Import Joe Smith from clipboard:" on
-  the list (on one line, or the name over the rest), over its decks'
-  commanders as small circles (the adding view's), wrapping to its width,
-  outlined in gold; else it's greyed, "Replace from Clipboard" or "Import
-  from Clipboard". On a profile's page, pressing it replaces the profile
-  (its id and place kept, a part at it that picked a deck the code hasn't
-  back to its first); on the list, it makes a new profile and opens its
-  editor. The camera's panel (from either) shows what the camera sees
-  (the back camera first, at about 640 by 480: enough to read a code held
-  up to it, and quick to read each frame), each code in it outlined, green
-  if it's a profile's, red if not, under it a line: what it's for ("Hold a
-  Raza profile's code up to the camera"), what's wrong with a code seen,
-  "Hold it steadier, or closer" for one seen but unreadable, or what's
-  wrong with the camera (none, another program's, turned off in Windows'
-  privacy settings, gone). With several cameras, "Next Camera: its name"
-  cycles them. From the list, a profile's code is imported as soon as
-  it's read (its editor opened); on a profile's page it's offered,
-  "Replace with Joe Smith:" over its commanders, and replaces the profile
-  as that's pressed (another code read offers that one). Escape, a touch
-  off the panel, or its close button closes it.
+  name ("Ann Smith's profile") and a close button over three squares in a
+  row, as big as fit (7 cells at most). The left is its code (on white
+  filling the square, dark squares each a whole number of pixels, a light
+  border five squares round them), a copy badge on its lower right corner:
+  touched, its picture's put on the system's clipboard (PNG and bitmap),
+  the badge a tick a moment. The middle is a big camera over "Import from
+  Camera": touched, it becomes what the camera sees, filling the square,
+  its note on a dark strip along its foot, a round button on its top right
+  corner cycling the cameras where there are several. The right is a big
+  clipboard over "Import from Clipboard", greyed, unless the clipboard
+  holds a picture of a profile's code: then "Replace with Joe Smith from
+  clipboard:" wrapped at its top, its commanders' circles below (smaller
+  where they'd not fit), outlined in gold; touched, it replaces the
+  profile. The clipboard's read again only as it changes (Window's count
+  of its changes), and only while the page is open. On the list, its
+  button says "Import Joe Smith from clipboard:" (on one line, or the name
+  over the rest) over the circles, wrapping to its width, and makes a new
+  profile, opening its editor; else it's greyed, "Import from Clipboard".
+  A code replacing a profile keeps its id and place; a part at it that
+  picked a deck the code hasn't goes back to its first. The list's Import
+  from Camera opens a camera panel of its own, what the camera sees fitted
+  in it, a line under it, "Next Camera: its name" with several. The camera
+  starts on the back camera, at about 640 by 480 (enough to read a code
+  held up to it, and quick to read each frame); each code it sees is
+  outlined, green if it's a profile's, red if not, and its line says what
+  it's for ("Hold a Raza profile's code up to the camera"), what's wrong
+  with a code seen, "Hold it steadier, or closer" for one seen but
+  unreadable, or what's wrong with the camera (none, another program's,
+  turned off in Windows' privacy settings, gone). From the list, a
+  profile's code is imported as soon as it's read (its editor opened); on
+  a profile's page it's offered below the squares, "Replace with Joe
+  Smith:" over its commanders, and replaces the profile as that's pressed
+  (another code read offers that one). Escape, a touch off the panel, or
+  its close button closes it.
 - **Decks.** A seat whose profile has decks has a commander button in the
   five-colour button's place, standing in for it: the deck it plays (the
   one picked, else its first; a profile has no favourite) as its
