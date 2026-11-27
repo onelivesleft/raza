@@ -1,0 +1,692 @@
+////////////////////////////////
+// Profiles shared by QR code. A profile's page has a QR button (left of
+// back and close): it opens a panel in the middle of the page, over it,
+// with the profile's code (profile_code.rain's bytes), a button that copies
+// the code's picture to the clipboard, one that reads a code from the
+// camera, and one that takes the profile from a code pictured on the
+// clipboard. On a profile's page, a code read replaces that profile; on the
+// profiles' list (its right-hand column: Add Profile, Import from Camera,
+// Import from Clipboard), it's made a new profile, whose page then opens.
+//
+// The clipboard's button is greyed unless the clipboard holds a picture of
+// a Raza profile's code; then it names the profile ("Import Joe Smith from
+// clipboard:", "Replace with Joe Smith from clipboard:") over its decks'
+// commanders, small circles. The clipboard's read again only as it changes
+// (Window's count of its changes), and only while the page is open.
+//
+// The camera's panel shows what it sees (the back camera first; a button
+// cycles through them where there are several), each code in it outlined,
+// green if it's a profile's, red if not, with a line saying what's wrong
+// (another program's code, a newer Raza's, a damaged one, or one seen but
+// unreadable). From the list, a profile's code is imported as soon as it's
+// read; on a profile's page it's offered ("Replace with Joe Smith:", over
+// its commanders), and replaces the profile when that's pressed. Escape, a
+// touch off the panel, or its close button closes it.
+
+Share_Panel :: enum u8 { NONE; CODE; CAMERA }
+
+// What the camera's panel says: what it's for, or what's wrong.
+Share_Note :: enum u8 { NONE; STEADIER; NOT_RAZA; NEWER; DAMAGED; NO_CAMERA; IN_USE; DENIED; GONE; CAMERA_FAILED; FULL }
+
+MAX_OUTLINES :: 4
+QR_MOST_WIDTH :: 64              // squares across the biggest profile's code (version 9's 53)
+
+Share :: struct {
+    panel:     Share_Panel
+    replacing: bool              // the camera's for the profile open (its code replaces it), not the list's
+    // (the code shown: its squares, made again as the profile's bytes change)
+    code_bytes: [CODE_BYTES] u8
+    code_count: i64
+    squares:   [QR_MOST_WIDTH * QR_MOST_WIDTH] bool
+    width:     i64               // squares across (0: none made)
+    copied_at: f64 = -10         // when the picture was last copied (its button says so a moment)
+    // (the camera: those attached, the one used, its capture and its
+    // picture; what its last frame's codes were)
+    devices:   [] Camera.Device
+    device:    i64
+    capture:   Camera.Capture
+    capturing: bool
+    preview:   Draw.Image
+    previewing: bool
+    outlines:  [MAX_OUTLINES] [4] V2     // in the frame's pixels
+    outline_good: [MAX_OUTLINES] bool
+    outline_count: i64
+    note:      Share_Note
+    note_at:   f64               // when it was last said (it stays a moment)
+    // (on a profile's page: the code the camera last read, offered)
+    offering:  bool
+    offer:     Profile_Code
+}
+
+sharing: Share
+
+// The clipboard's code: whether it holds a picture of a profile's code,
+// and the profile; checked again only as the clipboard changes.
+Clipboard_Offer :: struct {
+    seen:    u64
+    checked: bool
+    valid:   bool
+    code:    Profile_Code
+}
+
+clipboard_offer: Clipboard_Offer
+
+// After an import, how many of the code's commanders this Raza hasn't (left
+// out), said along the page's foot a while.
+Import_Notice :: struct {
+    missing: i64
+    at:      f64 = -100
+}
+
+import_notice: Import_Notice
+
+NOTE_HOLD :: 1.5         // seconds a note stays after it was last said
+NOTICE_TIME :: 5.0       // ...and an import's notice
+
+QR_ICON        :: icon(Mdi.QRCODE)
+CAMERA_ICON    :: icon(Mdi.CAMERA_OUTLINE)
+SWITCH_ICON    :: icon(Mdi.CAMERA_FLIP_OUTLINE)
+COPY_ICON      :: icon(Mdi.CONTENT_COPY)
+CLIPBOARD_ICON :: icon(Mdi.CLIPBOARD_ARROW_DOWN_OUTLINE)
+
+// The clipboard read again if it's changed since it was last: the first
+// profile's code pictured on it, if there's one.
+watch_clipboard :: () {
+    with scratch.rewind()
+    changes := Window.clipboard_changes()
+    if clipboard_offer.checked and changes == clipboard_offer.seen then return
+    clipboard_offer.seen = changes
+    clipboard_offer.checked = true
+    clipboard_offer.valid = false
+    `scratch {
+        if size, pixels := Window.clipboard_image() {
+            found, _ := QR.decode_all(size, pixels)
+            for f: found {
+                if code := profile_of_code(f.bytes) {
+                    clipboard_offer.code = code
+                    clipboard_offer.valid = true
+                    break
+                }
+                else if fault { }
+            }
+        }
+        else if absent or os_error { }
+    }
+}
+
+// The code's panel opened on the profile's page.
+open_code_panel :: (w: ^Window) {
+    focus_field(w, .NONE)
+    sharing.panel = .CODE
+    sharing.copied_at = -10
+}
+
+// The camera's panel opened: from a profile's page (replacing), or the list.
+// The back camera first, else the first.
+open_camera_panel :: (w: ^Window, replacing: bool) {
+    focus_field(w, .NONE)
+    stop_capture()
+    sharing.panel = .CAMERA
+    sharing.replacing = replacing
+    sharing.offering = false
+    sharing.note = .NONE
+    sharing.outline_count = 0
+    `global {
+        if listed := Camera.devices() { sharing.devices = listed } else if os_error { sharing.devices = ⟨⟩ }
+    }
+    if sharing.devices.count == 0 {
+        say_note(.NO_CAMERA, Time.since_launch().in_seconds())
+        return
+    }
+    sharing.device = 0
+    for d, k: sharing.devices {
+        if d.facing == .BACK {
+            sharing.device = k
+            break
+        }
+    }
+    start_capture()
+}
+
+// The camera chosen opened, at about 640 by 480 (enough to read a code held
+// up to it, and quick to read).
+start_capture :: () {
+    stop_capture()
+    now := Time.since_launch().in_seconds()
+    if sharing.device < 0 or sharing.device >= sharing.devices.count then return
+    if capture := Camera.open(sharing.devices[sharing.device], ⟨⟨640, 480⟩, 0⟩) {
+        sharing.capture = capture
+        sharing.capturing = true
+    }
+    else if absent {
+        say_note(.GONE, now)
+    }
+    else if in_use {
+        say_note(.IN_USE, now)
+    }
+    else if denied {
+        say_note(.DENIED, now)
+    }
+    else if os_error {
+        say_note(.CAMERA_FAILED, now)
+    }
+}
+
+stop_capture :: () {
+    if sharing.capturing {
+        Camera.close(sharing.capture)
+        sharing.capturing = false
+    }
+    sharing.outline_count = 0
+}
+
+// The panel closed, its camera let go.
+close_share :: () {
+    stop_capture()
+    if sharing.previewing {
+        Draw.destroy(sharing.preview)
+        sharing.previewing = false
+    }
+    sharing.panel = .NONE
+    sharing.offering = false
+}
+
+say_note :: (note: Share_Note, now: f64) {
+    sharing.note = note
+    sharing.note_at = now
+}
+
+note_text :: (note: Share_Note -> string) #pure {
+    return if note is {
+        case .NONE: "Hold a Raza profile's code up to the camera"
+        case .STEADIER: "Hold it steadier, or closer"
+        case .NOT_RAZA: "That isn't a Raza profile"
+        case .NEWER: "Made by a newer Raza: update this one"
+        case .DAMAGED: "That profile code is damaged"
+        case .NO_CAMERA: "There's no camera"
+        case .IN_USE: "Another program has the camera"
+        case .DENIED: "The camera's turned off for Raza: Settings, Privacy & security, Camera"
+        case .GONE: "The camera's gone"
+        case .CAMERA_FAILED: "The camera won't open"
+        case .FULL: "There's no room for another profile"
+    }
+}
+
+note_of_fault :: (fault: Code_Fault -> Share_Note) #pure {
+    return if fault is {
+        case .NOT_RAZA: .NOT_RAZA
+        case .NEWER: .NEWER
+        case .DAMAGED: .DAMAGED
+    }
+}
+
+// A profile made from a code, at the list's end, its page opened; or, the
+// list full, said.
+import_code :: (code: ^Profile_Code, now: f64) {
+    if index := add_code(code) {
+        close_share()
+        editor.mode = .DECKS
+        editor.scroll = 0
+        editor.held = false
+        enter_profile(index)
+        import_notice = ⟨code.missing, now⟩
+    }
+    else if full {
+        say_note(.FULL, now)
+    }
+}
+
+// The profile open replaced by a code.
+replace_with_code :: (code: ^Profile_Code, now: f64) {
+    if editor.profile < 0 or editor.profile >= profiles.count then return
+    take_code(editor.profile, code)
+    close_share()
+    editor.mode = .DECKS
+    editor.scroll = 0
+    editor.held = false
+    import_notice = ⟨code.missing, now⟩
+}
+
+// The camera's newest frame: shown, and its codes read. From the list, a
+// profile's is imported at once; on a profile's page, offered.
+step_camera :: (now: f64) {
+    with scratch.rewind()
+    if !sharing.capturing then return
+    *gone := false
+    if frame := sharing.capture.frame() is {
+        case absent: _
+        case lost, os_error: gone = true
+    }
+    else {
+        if sharing.previewing and sharing.preview.size != frame.size {
+            Draw.destroy(sharing.preview)
+            sharing.previewing = false
+        }
+        if !sharing.previewing {
+            if made := Draw.image_from_pixels(frame.size, frame.pixels) {
+                sharing.preview = made
+                sharing.previewing = true
+            }
+            else if bad_image { }
+        }
+        else if Draw.update_image(sharing.preview, frame.pixels) is bad_image { }
+        *read := false
+        *got: Profile_Code
+        `scratch {
+            found, unreadable := QR.decode_all(frame.size, frame.pixels)
+            sharing.outline_count = Math.min(found.count, MAX_OUTLINES)
+            for f, k: found {
+                *good := false
+                if code := profile_of_code(f.bytes) {
+                    good = true
+                    if !read {
+                        read = true
+                        got = code
+                    }
+                }
+                else if fault {
+                    say_note(note_of_fault(fault), now)
+                }
+                if k < MAX_OUTLINES {
+                    for c, i: f.corners { sharing.outlines[k][i] = V2⟨c[0], c[1]⟩ }
+                    sharing.outline_good[k] = good
+                }
+            }
+            if found.count == 0 and unreadable > 0 then say_note(.STEADIER, now)
+        }
+        if read {
+            if sharing.replacing {
+                sharing.offer = got
+                sharing.offering = true
+            }
+            else {
+                import_code(^got, now)
+                return
+            }
+        }
+    }
+    if gone {
+        stop_capture()
+        say_note(.GONE, now)
+    }
+    // (a note let go a moment after it was last said)
+    if sharing.note != .NONE and sharing.capturing and now - sharing.note_at > NOTE_HOLD then sharing.note = .NONE
+}
+
+// The code's squares made again if the profile's bytes have changed.
+make_code_squares :: (p: ^Profile) {
+    with scratch.rewind()
+    bytes := `scratch code_of_profile(p)
+    if sharing.width > 0 and bytes == [] u8'sharing.code_bytes[:sharing.code_count] then return
+    for b, i: bytes { sharing.code_bytes[i] = b }
+    sharing.code_count = bytes.count
+    sharing.width = 0
+    `scratch {
+        if code := QR.encode_bytes(bytes) {
+            if code.width <= QR_MOST_WIDTH {
+                for y: 0 < code.width {
+                    for x: 0 < code.width { sharing.squares[y * code.width + x] = code.is_dark(x, y) }
+                }
+                sharing.width = code.width
+            }
+        }
+        else if too_long { }
+    }
+}
+
+// The profile's code's picture put on the clipboard (each square 8 pixels,
+// its light border round it).
+copy_code_picture :: (p: ^Profile, now: f64) {
+    with scratch.rewind()
+    `scratch {
+        bytes := code_of_profile(p)
+        if code := QR.encode_bytes(bytes) {
+            size, pixels := code.to_pixels(scale: 8)
+            if Window.set_clipboard_image(size, pixels) is os_error { } else { sharing.copied_at = now }
+        }
+        else if too_long { }
+    }
+}
+
+////////////////////////////////
+// Its layout: the panel's parts, in the page's frame, and an offer's (a
+// code's profile named over its commanders' circles).
+
+Share_Parts :: struct {
+    panel:   V4
+    title:   V2           // the title's start, on its middle line
+    close:   V2           // the close button's middle
+    picture: V4           // the code (a square), or the camera's picture
+    copy:    V4           // the code's: copy its picture; the camera's: the next camera (0 wide: none)
+    camera:  V4           // the code's: the camera
+    offer:   V4           // the code's: the clipboard's; the camera's: the code read (0 wide: none)
+    note:    V2           // the camera's: its note's middle
+}
+
+OFFER_INSET :: 0.3        // inside an offer's box, in cells
+OFFER_ICON  :: 0.8        // ...the room its icon takes at its left
+SHARE_RADIUS :: 0.42      // a button's box's corners, in cells
+
+offer_line_pitch :: (font: Draw.Font, cell: f32 -> f32) {
+    return Math.max(0.55 * cell, 1.7 * f32'font.cap_height)
+}
+
+// How many lines an offer's text takes: "verb name tail" on one, or
+// "verb name" over the tail.
+offer_lines :: (font: Draw.Font, verb: string, code: ^Profile_Code, tail: string, width: f32 -> i64) {
+    with scratch.rewind()
+    name := string'code.name[:code.name_count]
+    whole := `scratch String.copy("«verb» «name»«tail»")
+    return if f32'font.text_width(whole) <= width then 1 else 2
+}
+
+// The circles' layout in an offer `width` wide: how many across, and how
+// many rows its decks take.
+offer_dots :: (code: ^Profile_Code, width: f32, cell: f32 -> across: i64, rows: i64) {
+    dot := EDITOR_DECK_DOT * cell
+    pitch := EDITOR_DECK_PITCH * dot
+    inset := OFFER_INSET * cell
+    across = Math.max(1, i64'((width - 2 * inset - 2 * dot) / pitch) + 1)
+    rows = (code.deck_count + across - 1) / across
+}
+
+// An offer's height: a button's, if there's none to make (valid false);
+// else its text's lines and its circles' rows.
+offer_height :: (font: Draw.Font, valid: bool, code: ^Profile_Code, verb: string, tail: string, width: f32, cell: f32 -> f32) {
+    row := LIST_ROW.y * cell
+    if !valid then return row
+    inset := OFFER_INSET * cell
+    lines := offer_lines(font, verb, code, tail, width - 2 * inset - OFFER_ICON * cell)
+    _, rows := offer_dots(code, width, cell)
+    dot := EDITOR_DECK_DOT * cell
+    dots: f32 = if rows > 0 then 0.15 * cell + f32'(rows - 1) * EDITOR_DECK_PITCH * dot + 2 * dot else 0
+    return Math.max(row, 2 * inset + f32'lines * offer_line_pitch(font, cell) + dots)
+}
+
+share_parts :: (layout: Layout, fonts: Fonts -> parts: Share_Parts) {
+    parts = ⟨⟩
+    cell := cell_of(layout)
+    size := editor_size(layout)
+    pad := (INFO_PIPING + 0.4) * cell
+    gap := 0.25 * cell
+    row := LIST_ROW.y * cell
+    bar := 1.0 * cell
+    width := Math.min(size.x - 1.0 * cell, 11 * cell)
+    inner := width - 2 * pad
+    *below: f32 = 0
+    *offer_h: f32 = 0
+    if sharing.panel == .CODE {
+        offer_h = offer_height(fonts.label, clipboard_offer.valid, ^clipboard_offer.code, "Replace with", " from clipboard:", inner, cell)
+        below = gap + row + gap + offer_h
+    }
+    else {
+        below = gap + 0.7 * cell
+        if sharing.devices.count > 1 then below += gap + row
+        if sharing.replacing and sharing.offering {
+            offer_h = offer_height(fonts.label, true, ^sharing.offer, "Replace with", ":", inner, cell)
+            below += gap + offer_h
+        }
+    }
+    room := size.y - 0.8 * cell - 2 * pad - bar - gap - below
+    picture_h := if sharing.panel == .CODE then Math.max(2 * cell, Math.min(inner, room)) else Math.max(2 * cell, Math.min(inner * 0.75, room))
+    picture_w := if sharing.panel == .CODE then picture_h else inner
+    tall := 2 * pad + bar + gap + picture_h + below
+    corner := (size - V2⟨width, tall⟩) / 2
+    parts.panel = ⟨corner.x, corner.y, width, tall⟩
+    *y := corner.y + pad
+    parts.title = V2⟨corner.x + pad, y + bar / 2⟩
+    parts.close = V2⟨corner.x + width - pad - SHARE_RADIUS * cell, y + bar / 2⟩
+    y += bar + gap
+    parts.picture = ⟨corner.x + (width - picture_w) / 2, y, picture_w, picture_h⟩
+    y += picture_h + gap
+    if sharing.panel == .CODE {
+        half := (inner - gap) / 2
+        parts.copy = ⟨corner.x + pad, y, half, row⟩
+        parts.camera = ⟨corner.x + pad + half + gap, y, half, row⟩
+        y += row + gap
+        parts.offer = ⟨corner.x + pad, y, inner, offer_h⟩
+    }
+    else {
+        parts.note = V2⟨corner.x + width / 2, y + 0.35 * cell⟩
+        y += 0.7 * cell
+        if sharing.devices.count > 1 {
+            y += gap
+            parts.copy = ⟨corner.x + pad, y, inner, row⟩
+            y += row
+        }
+        if offer_h > 0 {
+            y += gap
+            parts.offer = ⟨corner.x + pad, y, inner, offer_h⟩
+        }
+    }
+}
+
+////////////////////////////////
+// Its drawing
+
+// A button of the page's frame: its box, an icon at its left end, its text
+// after it; greyed if it can't be pressed.
+draw_action :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, box: V4, drawn: Icons.Icon, text: string, enabled: bool, cell: f32) {
+    with scratch.rewind()
+    radius := Math.min(box.w / 2, SHARE_RADIUS * cell)
+    face := if enabled then Draw.rgba(0x000000, 0.42) else ADD_FACE
+    ink := if enabled then EDITOR_INK else faded(ADD_INK, 0.55)
+    fill_editor_box(canvas, layout, box, radius, face)
+    middle_y := box.y + box.w / 2
+    icon_x := box.x + Math.min(box.w / 2, 0.55 * cell)
+    draw_icon_at(canvas, drawn, editor_place(layout, V2⟨icon_x, middle_y⟩), 0.6 * cell, ink, editor.angle)
+    left := icon_x + 0.45 * cell
+    fitted := `scratch fitted_text(font, text, Math.max(cell, box.x + box.z - 0.3 * cell - left))
+    canvas.draw_text(font, editor_place(layout, V2⟨left, middle_y + f32'font.cap_height / 2⟩), fitted, ink, editor.angle)
+}
+
+// An offer: a code's profile named ("verb name tail", on one line or two),
+// over its commanders' circles, outlined in gold; or (valid false) a button
+// greyed, its text `idle`.
+draw_offer :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, box: V4, drawn: Icons.Icon, valid: bool, code: ^Profile_Code,
+               verb: string, tail: string, idle: string, cell: f32) {
+    with scratch.rewind()
+    if !valid {
+        draw_action(canvas, layout, font, box, drawn, idle, false, cell)
+        return
+    }
+    radius := SHARE_RADIUS * cell
+    fill_editor_box(canvas, layout, box, radius, Draw.rgba(0x000000, 0.42))
+    stroke_editor_box(canvas, layout, box, radius, Math.max(2, 0.035 * cell), faded(EDITOR_LIT, 0.85))
+    inset := OFFER_INSET * cell
+    pitch := offer_line_pitch(font, cell)
+    text_left := box.x + inset + OFFER_ICON * cell
+    room := box.x + box.z - inset - text_left
+    lines := offer_lines(font, verb, code, tail, room)
+    draw_icon_at(canvas, drawn, editor_place(layout, V2⟨box.x + inset + 0.3 * cell, box.y + inset + pitch / 2⟩), 0.6 * cell, EDITOR_INK, editor.angle)
+    name := string'code.name[:code.name_count]
+    for i: 0 < lines {
+        text := if lines == 1 then `scratch String.copy("«verb» «name»«tail»")
+                else if i == 0 then `scratch String.copy("«verb» «name»")
+                else String.trim(tail)
+        fitted := `scratch fitted_text(font, text, room)
+        baseline := V2⟨text_left, box.y + inset + (f32'i + 0.5) * pitch + f32'font.cap_height / 2⟩
+        canvas.draw_text(font, editor_place(layout, baseline), fitted, EDITOR_INK, editor.angle)
+    }
+    dot := EDITOR_DECK_DOT * cell
+    dot_pitch := EDITOR_DECK_PITCH * dot
+    across, _ := offer_dots(code, box.z, cell)
+    top := box.y + inset + f32'lines * pitch + 0.15 * cell
+    for d, i: code.decks[:code.deck_count] {
+        spot := V2⟨box.x + inset + dot + f32'(i % across) * dot_pitch, top + dot + f32'(i / across) * dot_pitch⟩
+        draw_card_circle(canvas, i64'd, editor_place(layout, spot), dot, editor.angle, 0.05 * cell, cell)
+    }
+}
+
+// The panel open, over the page: the page dimmed, the panel's slate piped
+// in bronze, and what's on it.
+draw_share :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
+    with scratch.rewind()
+    if sharing.panel == .NONE then return
+    cell := cell_of(layout)
+    angle := editor.angle
+    now := Time.since_launch().in_seconds()
+    parts := share_parts(layout, fonts)
+    canvas.fill_rect(⟨0, 0⟩, layout.size, Draw.rgba(0x000000, 0.5))
+    low, high := screen_box(layout, parts.panel)
+    radius := INFO_RADIUS * cell
+    canvas.fill_rounded_rect(low + V2⟨0.05, 0.08⟩ * cell, high - low, radius, Draw.rgba(0x000000, 0.5))
+    draw_control_panel(canvas, low, high - low, radius, cell)
+    draw_piped(canvas, layout, parts.panel, radius, INFO_PIPING * cell, false, cell)
+    // (its close button)
+    close := editor_place(layout, parts.close)
+    button_radius := SHARE_RADIUS * cell
+    canvas.fill_circle(close + V2⟨0.03, 0.05⟩ * cell, button_radius, Draw.rgba(0x000000, 0.4))
+    canvas.fill_circle(close, button_radius, CAPSULE)
+    draw_icon_at(canvas, CROSS_ICON, close, button_radius * 1.3, INK, angle)
+    p: ^Profile = if editor.profile >= 0 and editor.profile < profiles.count then ^profiles.list[editor.profile] else null
+    title_room := parts.close.x - button_radius - 0.3 * cell - parts.title.x
+    title_baseline := parts.title + V2⟨0, f32'fonts.label.cap_height / 2⟩
+    if sharing.panel == .CODE {
+        if p == null then return
+        title := `scratch fitted_text(fonts.label, `scratch String.copy("«name_of(p)»'s profile"), title_room)
+        canvas.draw_text(fonts.label, editor_place(layout, title_baseline), title, EDITOR_INK, angle)
+        // (the code: dark squares on white, a whole number of pixels each,
+        // its light border four squares round it)
+        make_code_squares(p)
+        picture_low, picture_high := screen_box(layout, parts.picture)
+        if sharing.width > 0 {
+            across := sharing.width + 8
+            side := Math.min(picture_high.x - picture_low.x, picture_high.y - picture_low.y)
+            square := Math.max(1, Math.floor(side / f32'across))
+            drawn := square * f32'across
+            at := Math.floor((picture_low + picture_high) / 2 - V2⟨drawn, drawn⟩ / 2)
+            canvas.fill_rounded_rect(at, V2⟨drawn, drawn⟩, 2 * square, Draw.rgb(0xFFFFFF))
+            for y: 0 < sharing.width {
+                for x: 0 < sharing.width {
+                    if sharing.squares[y * sharing.width + x] {
+                        canvas.fill_rect(at + V2⟨f32'(x + 4) * square, f32'(y + 4) * square⟩, V2⟨square, square⟩, Draw.rgb(0x000000))
+                    }
+                }
+            }
+        }
+        copy_text := if now - sharing.copied_at < NOTE_HOLD then "Copied" else "Copy Picture"
+        draw_action(canvas, layout, fonts.label, parts.copy, COPY_ICON, copy_text, true, cell)
+        draw_action(canvas, layout, fonts.label, parts.camera, CAMERA_ICON, "From Camera", true, cell)
+        draw_offer(canvas, layout, fonts.label, parts.offer, CLIPBOARD_ICON, clipboard_offer.valid, ^clipboard_offer.code,
+                   "Replace with", " from clipboard:", "Replace from Clipboard", cell)
+        return
+    }
+    // The camera's: what it's for, its picture, its codes outlined, its note.
+    title := if sharing.replacing and p != null then `scratch fitted_text(fonts.label, `scratch String.copy("Replace «name_of(p)»"), title_room)
+             else "Import a Profile"
+    canvas.draw_text(fonts.label, editor_place(layout, title_baseline), title, EDITOR_INK, angle)
+    picture_low, picture_high := screen_box(layout, parts.picture)
+    canvas.fill_rounded_rect(picture_low, picture_high - picture_low, 0.12 * cell, Draw.rgba(0x000000, 0.6))
+    if sharing.previewing and sharing.capturing {
+        frame := V2⟨f32'sharing.preview.size[0], f32'sharing.preview.size[1]⟩
+        room := picture_high - picture_low
+        scale := Math.min(room.x / frame.x, room.y / frame.y)
+        shown := frame * scale
+        at := (picture_low + picture_high) / 2 - shown / 2
+        canvas.draw_image(sharing.preview, at, shown)
+        for k: 0 < sharing.outline_count {
+            colour := if sharing.outline_good[k] then Draw.rgb(0x40E070) else Draw.rgb(0xF05040)
+            for i: 0 < 4 {
+                a := sharing.outlines[k][i]
+                b := sharing.outlines[k][(i + 1) % 4]
+                canvas.draw_line(at + a * scale, at + b * scale, Math.max(2, 0.05 * cell), colour)
+            }
+        }
+    }
+    else {
+        draw_icon_at(canvas, CAMERA_ICON, (picture_low + picture_high) / 2, 1.2 * cell, faded(ADD_INK, 0.5), angle)
+    }
+    note_ink := if sharing.note == .NONE then faded(EDITOR_INK, 0.75) else Draw.rgb(0xFFB070)
+    note := `scratch fitted_text(fonts.label, note_text(sharing.note), parts.panel.z - 1.0 * cell)
+    draw_centred(canvas, fonts.label, editor_place(layout, parts.note), angle, note, note_ink)
+    if parts.copy.z > 0 {
+        camera_name := `scratch String.copy("Next Camera: «sharing.devices[(sharing.device + 1) % sharing.devices.count].name»")
+        draw_action(canvas, layout, fonts.label, parts.copy, SWITCH_ICON, camera_name, true, cell)
+    }
+    if parts.offer.z > 0 {
+        draw_offer(canvas, layout, fonts.label, parts.offer, QR_ICON, true, ^sharing.offer, "Replace with", ":", "", cell)
+    }
+}
+
+// After an import, how many of its commanders were left out, along the
+// page's foot.
+draw_import_notice :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
+    with scratch.rewind()
+    now := Time.since_launch().in_seconds()
+    if import_notice.missing <= 0 or now - import_notice.at > NOTICE_TIME then return
+    cell := cell_of(layout)
+    size := editor_size(layout)
+    text := if import_notice.missing == 1 then "1 of its commanders isn't in this Raza, so it's left out"
+            else `scratch String.copy("«import_notice.missing» of its commanders aren't in this Raza, so they're left out")
+    shown := f32'Math.clamp((NOTICE_TIME - (now - import_notice.at)) / 0.5, 0, 1)
+    width := f32'fonts.label.text_width(text) + 1.0 * cell
+    box := V4⟨(size.x - width) / 2, size.y - 1.8 * cell, width, 0.9 * cell⟩
+    fill_editor_box(canvas, layout, box, box.w / 2, Draw.rgba(0x000000, 0.7 * shown))
+    draw_centred(canvas, fonts.label, editor_place(layout, box.xy + box.zw / 2), editor.angle, text, faded(Draw.rgb(0xFFB070), shown))
+}
+
+////////////////////////////////
+// Its touches
+
+// The panel open, it takes every touch (and the page under it none): its
+// buttons; off it, it closes. Each frame the page's open, the clipboard's
+// checked, and the camera's frame read. Whether the panel took the touches.
+step_share :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer -> bool) {
+    watch_clipboard()
+    if sharing.panel == .NONE then return false
+    now := Time.since_launch().in_seconds()
+    step_camera(now)
+    if sharing.panel == .NONE then return true          // (a code read: imported, the panel closed)
+    parts := share_parts(layout, fonts)
+    cell := cell_of(layout)
+    for pointer: pointers {
+        if !pointer.pressed then continue
+        local := editor_local(layout, pointer.at)
+        if Math.length(local - parts.close) <= SHARE_RADIUS * cell * 1.15 or !inside_box(parts.panel, local) {
+            close_share()
+            return true
+        }
+        p: ^Profile = if editor.profile >= 0 and editor.profile < profiles.count then ^profiles.list[editor.profile] else null
+        if sharing.panel == .CODE {
+            if p == null then continue
+            if inside_box(parts.copy, local) {
+                copy_code_picture(p, now)
+            }
+            else if inside_box(parts.camera, local) {
+                open_camera_panel(w, true)
+                return true
+            }
+            else if inside_box(parts.offer, local) and clipboard_offer.valid {
+                replace_with_code(^clipboard_offer.code, now)
+                return true
+            }
+            continue
+        }
+        if parts.copy.z > 0 and inside_box(parts.copy, local) {
+            sharing.device = (sharing.device + 1) % sharing.devices.count
+            sharing.offering = false
+            start_capture()
+        }
+        else if parts.offer.z > 0 and inside_box(parts.offer, local) and sharing.offering {
+            replace_with_code(^sharing.offer, now)
+            return true
+        }
+    }
+    return true
+}
+
+// The code's commanders' pages kept, as a profile's are, while they're
+// shown: the clipboard's offer, and the camera's.
+keep_offer_pages :: () {
+    if clipboard_offer.valid then keep_code_pages(^clipboard_offer.code)
+    if sharing.offering then keep_code_pages(^sharing.offer)
+}
+
+keep_code_pages :: (code: ^Profile_Code) {
+    for d: code.decks[:code.deck_count] {
+        if d < 0 or i64'd >= catalog.commanders.count then continue
+        c := catalog.commanders[d]
+        for face: 0 < c.images { _ := page_ready(catalog.portraits[c.first_image + face].page) }
+    }
+}

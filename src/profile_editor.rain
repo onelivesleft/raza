@@ -4,12 +4,14 @@
 // falls), on the controls' dark slate piped round in bronze. It opens on
 // the profiles, in the middle: each a lozenge piped in bronze, its
 // initials on the dark at its left end, a groove, its name on steel
-// (etched; the opening part's profile's lit), and one that adds a profile,
-// alike; close closes it. A profile touched opens its editor (one added,
+// (etched; the opening part's profile's lit), and at their right what
+// makes one (Add Profile, Import from Camera, Import from Clipboard:
+// profile_share.rain's); close closes it. A profile touched opens its editor (one added,
 // its editor with its name taking the keys). Along the editor's top: the
 // profile's plaque, as the list has it (its initials, two characters at
 // most, on its dark end; its name etched in its steel);
-// back and close at the right. Below, the profile's decks: each touched is
+// the QR code (its panel: profile_share.rain's), back and close at the
+// right. Below, the profile's decks: each touched is
 // enabled for the session (lit; none lit, every deck is), and one held
 // still shakes, then pops, taken out; after them, a tile that adds one.
 // Adding: the decks as small circles, a filter, and every commander whose
@@ -166,36 +168,58 @@ leave_profile :: (w: ^Window) {
 // Escape on the page (or done): adding, back to the decks; from an editor,
 // back to the profiles; from them, closed.
 escape_editor :: (w: ^Window) {
-    if editor.profile >= 0 and editor.mode == .ADD { leave_adding(w) }
+    if sharing.panel != .NONE { close_share() }
+    else if editor.profile >= 0 and editor.mode == .ADD { leave_adding(w) }
     else if editor.profile >= 0 { leave_profile(w) }
     else { close_editor(w) }
 }
 
-// The profiles' rows, in the page's frame (x, y, width, height): each
-// profile's, then the one that adds one (while there's room for another),
-// in columns centred on the page; and how many.
+// The profiles' rows, in the page's frame (x, y, width, height), in
+// columns, and how many; and at their right a column of what makes one:
+// Add Profile, Import from Camera, Import from Clipboard (taller while the
+// clipboard holds a profile's code, its commanders shown); all centred on
+// the page.
 LIST_ROW :: V2⟨6.0, 1.1⟩       // a row's size, in cells
 LIST_GAP :: 0.25
 
-profile_rows :: (layout: Layout -> rows: [MAX_PROFILES + 1] V4, count: i64) {
+ADD_ACTION       :: 0
+CAMERA_ACTION    :: 1
+CLIPBOARD_ACTION :: 2
+
+profile_rows :: (layout: Layout, fonts: Fonts -> rows: [MAX_PROFILES] V4, count: i64, actions: [3] V4) {
     rows = ⟨⟩
+    actions = ⟨⟩
     cell := cell_of(layout)
     size := editor_size(layout)
-    count = if profiles.count < MAX_PROFILES then profiles.count + 1 else profiles.count
+    count = profiles.count
     margin := 0.4 * cell + 1.4 * cell       // (clear of the done button's bar, top and bottom alike)
     gap := LIST_GAP * cell
-    pitch := LIST_ROW.y * cell + gap
+    row_tall := LIST_ROW.y * cell
+    pitch := row_tall + gap
     per_column := Math.max(1, i64'((size.y - 2 * margin + gap) / pitch))
     columns := (count + per_column - 1) / per_column
-    width := Math.min(LIST_ROW.x * cell, (size.x - 0.8 * cell - f32'(columns - 1) * 2 * gap) / f32'columns)
+    all := columns + 1
+    width := Math.min(LIST_ROW.x * cell, (size.x - 0.8 * cell - f32'(all - 1) * 2 * gap) / f32'all)
     in_first := Math.min(count, per_column)
-    total := V2⟨f32'columns * width + f32'(columns - 1) * 2 * gap, f32'in_first * pitch - gap⟩
+    clipboard_tall := offer_height(fonts.label, list_offers(), ^clipboard_offer.code, "Import", " from clipboard:", width, cell)
+    actions_tall := 2 * pitch + clipboard_tall
+    total := V2⟨f32'all * width + f32'(all - 1) * 2 * gap, Math.max(f32'in_first * pitch - gap, actions_tall)⟩
     corner := (size - total) / 2
     for i: 0 < count {
         column := i / per_column
         row := i % per_column
-        rows[i] = ⟨corner.x + f32'column * (width + 2 * gap), corner.y + f32'row * pitch, width, LIST_ROW.y * cell⟩
+        rows[i] = ⟨corner.x + f32'column * (width + 2 * gap), corner.y + f32'row * pitch, width, row_tall⟩
     }
+    actions_x := corner.x + f32'columns * (width + 2 * gap)
+    actions[ADD_ACTION] = ⟨actions_x, corner.y, width, row_tall⟩
+    actions[CAMERA_ACTION] = ⟨actions_x, corner.y + pitch, width, row_tall⟩
+    actions[CLIPBOARD_ACTION] = ⟨actions_x, corner.y + 2 * pitch, width, clipboard_tall⟩
+}
+
+// Whether the list's clipboard button makes a profile: the clipboard holds
+// a profile's code, and there's room.
+list_offers :: (-> bool) {
+    return clipboard_offer.valid and profiles.count < MAX_PROFILES
 }
 
 // The page's slate, piped round in bronze.
@@ -255,7 +279,13 @@ draw_profile_list :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
     cell := cell_of(layout)
     angle := editor.angle
     draw_editor_background(canvas, layout, cell)
-    rows, count := profile_rows(layout)
+    rows, count, actions := profile_rows(layout, fonts)
+    // (what makes a profile, at the right: greyed once there are MAX_PROFILES)
+    room := profiles.count < MAX_PROFILES
+    draw_action(canvas, layout, fonts.label, actions[ADD_ACTION], ADD_ICON, "Add Profile", room, cell)
+    draw_action(canvas, layout, fonts.label, actions[CAMERA_ACTION], CAMERA_ICON, "Import from Camera", room, cell)
+    draw_offer(canvas, layout, fonts.label, actions[CLIPBOARD_ACTION], CLIPBOARD_ICON, list_offers(), ^clipboard_offer.code,
+               "Import", " from clipboard:", "Import from Clipboard", cell)
     for box, i: rows[:count] {
         lit := i == editor.highlight
         // (its plaque: the initials on the dark at its left end, the name
@@ -264,15 +294,6 @@ draw_profile_list :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
         middle_y := box.y + box.w / 2
         plaque := V4⟨box.x + 0.2 * cell, middle_y - radius, box.z - 0.2 * cell, 2 * radius⟩
         at := editor_place(layout, V2⟨plaque.x + radius, middle_y⟩)
-        if i == profiles.count {
-            // (the one that adds a profile: the plaque's shape, flat and in
-            // shadow, a plus where the initials are)
-            fill_editor_box(canvas, layout, plaque, radius, ADD_FACE)
-            draw_icon_at(canvas, ADD_ICON, at, 0.6 * cell, ADD_INK, angle)
-            add_baseline := V2⟨plaque.x + 2 * radius + 0.3 * cell, middle_y + f32'fonts.label.cap_height / 2⟩
-            canvas.draw_text(fonts.label, editor_place(layout, add_baseline), "Add Profile", ADD_INK, angle)
-            continue
-        }
         groove := draw_name_plaque(canvas, layout, plaque, cell)
         p := ^profiles.list[i]
         draw_centred(canvas, fonts.label, at, angle, initials_of(p), Draw.rgb(0xFFFFFF))
@@ -303,11 +324,13 @@ draw_profile_list :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
 }
 
 // A touch on the profiles: done closes the page; a profile opens its
-// editor; the last row adds one and opens its editor, its name taking the
-// keys.
-step_profile_list :: (w: ^Window, layout: Layout, pointers: [] Pointer) {
+// editor; Add Profile adds one and opens its editor, its name taking the
+// keys; Import from Camera opens the camera's panel; Import from Clipboard
+// (while the clipboard holds a profile's code) makes that profile and opens
+// its editor.
+step_profile_list :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer) {
     parts := editor_parts(layout)
-    rows, count := profile_rows(layout)
+    rows, count, actions := profile_rows(layout, fonts)
     for pointer: pointers {
         if !pointer.pressed then continue
         local := editor_local(layout, pointer.at)
@@ -315,17 +338,29 @@ step_profile_list :: (w: ^Window, layout: Layout, pointers: [] Pointer) {
             close_editor(w)
             return
         }
-        for box, i: rows[:count] {
-            if !inside_box(box, local) then continue
-            if i < profiles.count {
-                enter_profile(i)
-            }
-            else {
+        if profiles.count < MAX_PROFILES {
+            if inside_box(actions[ADD_ACTION], local) {
                 index := new_profile()
                 if index < 0 then return
                 enter_profile(index)
                 focus_field(w, .NAME)
+                editor.mode = .DECKS
+                editor.scroll = 0
+                editor.held = false
+                return
             }
+            if inside_box(actions[CAMERA_ACTION], local) {
+                open_camera_panel(w, false)
+                return
+            }
+            if inside_box(actions[CLIPBOARD_ACTION], local) and list_offers() {
+                import_code(^clipboard_offer.code, Time.since_launch().in_seconds())
+                return
+            }
+        }
+        for box, i: rows[:count] {
+            if !inside_box(box, local) then continue
+            enter_profile(i)
             editor.mode = .DECKS
             editor.scroll = 0
             editor.held = false
@@ -359,7 +394,7 @@ Editor_Parts :: struct {
     keyboard: V4                // the page's keyboard, a field having the keys (none: 0 wide)
     under_keyboard: f32         // ...how much of the grid's foot it covers
     decks:    V4                // the profile's decks, small circles under the name (adding; else none tall)
-    buttons:  [2] V2            // back, close (top right): their middles
+    buttons:  [3] V2            // back, close, the code's (top right, the code's leftmost): their middles
     button_radius: f32
     filter:   V4
     grid:     V4
@@ -380,6 +415,7 @@ DECK_FRAME :: 0.06           // a deck's frame round its art (no name below it),
 STATUS_ROOM :: 4.2           // the room the decks' status takes at most ("48 decks selected"), in cells
 BACK_BUTTON  :: 0
 CLOSE_BUTTON :: 1
+QR_BUTTON    :: 2
 
 editor_parts :: (layout: Layout -> parts: Editor_Parts) {
     parts = ⟨⟩
@@ -392,7 +428,8 @@ editor_parts :: (layout: Layout -> parts: Editor_Parts) {
     r := parts.button_radius
     parts.buttons[CLOSE_BUTTON] = V2⟨size.x - margin - r, margin + bar / 2⟩
     parts.buttons[BACK_BUTTON] = parts.buttons[CLOSE_BUTTON] - V2⟨pitch, 0⟩
-    buttons_left := parts.buttons[BACK_BUTTON].x - r - 0.3 * cell
+    parts.buttons[QR_BUTTON] = parts.buttons[BACK_BUTTON] - V2⟨pitch, 0⟩
+    buttons_left := parts.buttons[QR_BUTTON].x - r - 0.3 * cell
     // (the profile's plaque, as the profiles' list has it: the initials on
     // its dark left end, the name on its steel past the groove; its left
     // edge the decks' first's, its right the third's; then the decks'
@@ -831,8 +868,13 @@ draw_editor :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
     if !editor.open then return
     if editor.profile < 0 or editor.profile >= profiles.count {
         draw_profile_list(canvas, layout, fonts)
+        draw_share(canvas, layout, fonts)
         return
     }
+    // (over it, after it's drawn: an import's notice, and the code's or the
+    // camera's panel)
+    defer draw_share(canvas, layout, fonts)
+    defer draw_import_notice(canvas, layout, fonts)
     cell := cell_of(layout)
     p := ^profiles.list[editor.profile]
     parts := editor_parts(layout)
@@ -873,7 +915,7 @@ draw_editor :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
         at := editor_place(layout, b)
         canvas.fill_circle(at + V2⟨0.03, 0.05⟩ * cell, parts.button_radius, Draw.rgba(0x000000, 0.4))
         canvas.fill_circle(at, parts.button_radius, CAPSULE)
-        drawn := if i == BACK_BUTTON then BACK_ICON else CROSS_ICON
+        drawn := if i == BACK_BUTTON then BACK_ICON else if i == QR_BUTTON then QR_ICON else CROSS_ICON
         draw_icon_at(canvas, drawn, at, parts.button_radius * 1.3, INK, angle)
     }
     // Adding, the profile's decks, small circles under the name, wrapping
@@ -1174,9 +1216,11 @@ field_place :: (font: Draw.Font, text: string, left: f32, x: f32 -> i64) {
 step_editor :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer) {
     with scratch.rewind()
     if !editor.open then return
+    // (the code's or the camera's panel open: it takes every touch)
+    if step_share(w, layout, fonts, pointers) then return
     if editor.profile < 0 or editor.profile >= profiles.count {
         editor.profile = -1
-        step_profile_list(w, layout, pointers)
+        step_profile_list(w, layout, fonts, pointers)
         return
     }
     cell := cell_of(layout)
@@ -1288,7 +1332,7 @@ step_editor :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer) 
                 if Math.length(local - b) <= parts.button_radius * 1.15 then button = i
             }
             if button >= 0 {
-                if button == BACK_BUTTON { escape_editor(w) } else { close_editor(w) }
+                if button == BACK_BUTTON { escape_editor(w) } else if button == QR_BUTTON { open_code_panel(w) } else { close_editor(w) }
                 return
             }
             // (the button past the decks' status: none selected, every deck in play)
@@ -1741,6 +1785,7 @@ nameless_profiles_are_dropped :: () #test {
 }
 
 close_editor :: (w: ^Window) {
+    close_share()
     focus_field(w, .NONE)
     // (closed on a profile left with no name: it's deleted)
     if leave_profile_editor() then editor.profile = -1
