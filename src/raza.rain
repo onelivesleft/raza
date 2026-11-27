@@ -48,6 +48,7 @@ Raza :: program {
 #import Icons(SETS: .MDI)
 #import Console
 #import Image_Files
+#import Hash
 #import File
 #import String
 #import Json
@@ -66,6 +67,8 @@ Raza :: program {
 #include "commanders.rain"
 #include "profiles.rain"
 #include "profile_editor.rain"
+#include "keyboard.rain"
+#include "scenes.rain"
 
 V2 :: #alias Math.Vector2(f32)
 
@@ -146,6 +149,17 @@ prepare :: (kept: *Kept_Canvas, size: Wide.i32x2 -> bool) {
         if kept.canvas.resize(size) is os_error then return false
     }
     return true
+}
+
+// It ready at a size or larger: grown where it's smaller, never shrunk (a
+// resize remakes it on the GPU, waiting for the GPU first: what's drawn at
+// sizes that change from frame to frame, or from one use to the next in a
+// frame, takes what it needs of it). False where it couldn't be.
+prepare_at_least :: (kept: *Kept_Canvas, size: Wide.i32x2 -> bool) {
+    if !kept.made then return kept.prepare(size)
+    have := kept.canvas.size
+    if have[0] >= size[0] and have[1] >= size[1] then return true
+    return kept.prepare(⟨Math.max(have[0], size[0]), Math.max(have[1], size[1])⟩)
 }
 
 // Its canvas destroyed, if it was made.
@@ -581,6 +595,14 @@ unfold_toggles :: (toggles: *Toggles, k: i64) {
     toggles.left[k] = TOGGLE_OPENED
 }
 
+// A player's toggles opened with no time to fold: open until folded by
+// hand (the pentagon's middle touched), as a deck panel's five-colour
+// button opens them, a colour set giving no linger either.
+hold_toggles :: (toggles: *Toggles, k: i64) {
+    toggles.open[k] = true
+    toggles.left[k] = -1
+}
+
 // A player's open pentagon's middle touched: folding now.
 fold_now :: (toggles: *Toggles, k: i64) {
     toggles.open[k] = false
@@ -618,7 +640,7 @@ COMMANDER_GLYPH :: "\u{E9C6}" // Mana ms-commander
 DAMAGE_GLYPH :: "\u{EA2F}" // Mana ms-power-mtga
 LIFELINK_GLYPH :: "\u{EA4B}" // Mana ms-ability-lifelink
 POISON_GLYPH :: "\u{EA73}" // Mana ms-ability-infect
-FIRST_STRIKE_GLYPH :: "\u{E950}" // Mana ms-ability-first-strike
+FIRST_STRIKE_GLYPH :: "\u{EA6C}" // Mana ms-ability-duels-first-strike
 
 // A player's attack icons stand in lines, the first their spot's (centred
 // on it), each further line ATTACK_ROW_PITCH cells above the last (further
@@ -628,15 +650,73 @@ FIRST_STRIKE_GLYPH :: "\u{E950}" // Mana ms-ability-first-strike
 // part (attacks_across), the rest wrapping into the lines above.
 ATTACK_ROW_PITCH :: 1.0
 
-// The i'th of count attack icons, in lines of across, in its player's frame
-// from their spot: the lines after the first above it, never below (toward
-// them), apart and the lines' pitch times squeeze (1 as far apart as they
-// go), and the whole moved down (toward them) by down cells.
-row_place :: (i: i64, count: i64, across: i64, squeeze: f32, down: f32, cell: f32 -> V2) #pure {
-    row := i / across
-    in_row := Math.min(across, count - row * across)
-    column := i - row * across
+// The i'th of count attack icons, in lines of across at most, in its player's
+// frame from their spot: the lines after the first above it, never below
+// (toward them), apart and the lines' pitch times squeeze (1 as far apart as
+// they go), and the whole moved down (toward them) by down cells. The first
+// together (plain damage and the commander's: attacks_of's first) are kept
+// in one line where they'd fit in one, the rest after them as they fit.
+row_place :: (i: i64, count: i64, together: i64, across: i64, squeeze: f32, down: f32, cell: f32 -> V2) #pure {
+    row, column, in_row := attack_line(i, count, together, across)
     return ⟨(f32'column - f32'(in_row - 1) / 2) * 2 * DAMAGE_ICON_APART * squeeze * cell, (down - f32'row * ATTACK_ROW_PITCH * squeeze) * cell⟩
+}
+
+// Which line the i'th of count attack icons is in, its place in it, and how
+// many are in it: lines of across at most, the first together a group that
+// starts its line and isn't split while it fits in one (more than across, a
+// line of across each till the rest fit), each of the rest after it, a new
+// line where one's full.
+attack_line :: (i: i64, count: i64, together: i64, across: i64 -> row: i64, column: i64, in_row: i64) #pure {
+    *rows: [12] i64
+    *columns: [12] i64
+    *widths: [12] i64
+    *line: i64 = 0
+    *used: i64 = 0
+    *at: i64 = 0
+    group := Math.clamp(together, 0, count)
+    while at < count {
+        // (the group whole where it fits, or a full line of it; else one)
+        size := if at < group then Math.min(group - at, across) else 1
+        if used > 0 and used + size > across {
+            line += 1
+            used = 0
+        }
+        for j: 0 < size {
+            rows[at + j] = line
+            columns[at + j] = used + j
+        }
+        used += size
+        widths[line] = used
+        at += size
+    }
+    row = rows[i]
+    column = columns[i]
+    in_row = widths[row]
+}
+
+// Plain damage and the commander's attacks kept in one line, the rest after
+// them: never a commander's in a line of its own while the group fits one.
+attack_lines_keep_the_commanders_together :: () #test {
+    rows_of :: (count: i64, together: i64, across: i64 -> rows: [6] i64) #pure {
+        rows = ⟨⟩
+        for i: 0 < count {
+            row, _, _ := attack_line(i, count, together, across)
+            rows[i] = row
+        }
+    }
+    // (damage and three commanders, then lifelink and poison)
+    assert(rows_of(6, 4, 4) == [6] i64⟨0, 0, 0, 0, 1, 1⟩, "four across: the group, then lifelink and poison")
+    assert(rows_of(6, 4, 5) == [6] i64⟨0, 0, 0, 0, 0, 1⟩, "five across: lifelink after them")
+    // (the same in three across: the group can't be one line, so a full
+    // line of it, then the fourth with the rest)
+    assert(rows_of(6, 4, 3) == [6] i64⟨0, 0, 0, 1, 1, 1⟩, "three across: full lines")
+    // (damage and two commanders, three across: theirs alone; it was
+    // damage, two commanders, then lifelink with the third)
+    assert(rows_of(5, 3, 3) == [6] i64⟨0, 0, 0, 1, 1, 0⟩, "three together, then lifelink and poison")
+    // (damage and one commander, three across: lifelink joins them)
+    assert(rows_of(4, 2, 3) == [6] i64⟨0, 0, 0, 1, 0, 0⟩, "two together, lifelink beside them, poison above")
+    _, column, in_row := attack_line(4, 6, 4, 4)
+    assert(column == 0 and in_row == 2, "lifelink first in its line of two")
 }
 
 // How close attack icons may come, as row_place's squeeze: as far apart as
@@ -670,11 +750,11 @@ attack_fits :: (layout: Layout, seat: Seat, at: V2 -> bool) #pure {
 // narrow part), the least move down toward their player that fits them, at
 // their closest, its lines still going up (and past ATTACK_MOST_DOWN, one
 // a line).
-attack_rows :: (layout: Layout, k: i64, count: i64 -> across: i64, squeeze: f32, down: f32) #pure {
+attack_rows :: (layout: Layout, k: i64, count: i64, together: i64 -> across: i64, squeeze: f32, down: f32) #pure {
     seat := layout.seats[k]
     cell := widget_cell(layout)
-    all_fit :: (layout: Layout, seat: Seat, count: i64, across: i64, squeeze: f32, down: f32, cell: f32 -> bool) #pure {
-        for i: 0 < count { if !attack_fits(layout, seat, placed(seat.icon, seat.angle, row_place(i, count, across, squeeze, down, cell))) then return false }
+    all_fit :: (layout: Layout, seat: Seat, count: i64, together: i64, across: i64, squeeze: f32, down: f32, cell: f32 -> bool) #pure {
+        for i: 0 < count { if !attack_fits(layout, seat, placed(seat.icon, seat.angle, row_place(i, count, together, across, squeeze, down, cell))) then return false }
         return true
     }
     down = 0
@@ -682,12 +762,12 @@ attack_rows :: (layout: Layout, k: i64, count: i64 -> across: i64, squeeze: f32,
         squeeze = close
         across = count
         while across >= 1 {
-            if all_fit(layout, seat, count, across, squeeze, down, cell) {
+            if all_fit(layout, seat, count, together, across, squeeze, down, cell) {
                 if level > 0 {
                     *upper := ATTACK_SQUEEZES[level - 1]
                     for _: 0 < 8 {
                         trial := (upper + squeeze) / 2
-                        if all_fit(layout, seat, count, across, trial, down, cell) then squeeze = trial else upper = trial
+                        if all_fit(layout, seat, count, together, across, trial, down, cell) then squeeze = trial else upper = trial
                     }
                 }
                 return
@@ -701,11 +781,11 @@ attack_rows :: (layout: Layout, k: i64, count: i64 -> across: i64, squeeze: f32,
         down = f32'steps * ATTACK_DOWN_STEP
         across = count
         while across >= 1 {
-            if all_fit(layout, seat, count, across, squeeze, down, cell) {
+            if all_fit(layout, seat, count, together, across, squeeze, down, cell) {
                 *lower := down - ATTACK_DOWN_STEP
                 for _: 0 < 8 {
                     trial := (down + lower) / 2
-                    if all_fit(layout, seat, count, across, squeeze, trial, cell) then down = trial else lower = trial
+                    if all_fit(layout, seat, count, together, across, squeeze, trial, cell) then down = trial else lower = trial
                 }
                 return
             }
@@ -724,13 +804,16 @@ attack_icon :: (layout: Layout, game: Game, k: i64, kind: Attack -> V2) #pure {
     kinds, count := attacks_of(game.attacks[k])
     *n: i64 = 0
     *i: i64 = 0
+    // (plain damage and the commander's first, kept in one line)
+    *together: i64 = 0
     for each: kinds[:count] {
         if self_life_delta(each) != 0 then continue
         if each == kind then i = n
+        if each == .DAMAGE or is_commander(each) then together += 1
         n += 1
     }
-    across, squeeze, down := attack_rows(layout, k, n)
-    return placed(seat.icon, seat.angle, row_place(i, n, across, squeeze, down, widget_cell(layout)))
+    across, squeeze, down := attack_rows(layout, k, n, together)
+    return placed(seat.icon, seat.angle, row_place(i, n, together, across, squeeze, down, widget_cell(layout)))
 
 }
 
@@ -799,40 +882,41 @@ move_split_with_clearance :: (splits: *Splits, k: i64, share: f32, size: V2, wid
     }
 }
 // An attack's symbol, in the player's frame, in both the controls and the
-// pending damage label: commander damage's the commander (bronze) with the
-// power symbol (an attack) as a badge at its lower right, and with
-// lifelink's at its lower left too where it has lifelink; the commander
-// attack that takes no life the commander with first strike's symbol as
-// its badge at its lower right; lifelink's the heart in hands (the hands
-// bronze) with the power symbol's badge.
+// pending damage label: plain damage in cool steel; the commander's in
+// parchment (as the commander tax is), with the steel power symbol as a
+// badge at its lower right for combat damage (and rose lifelink at its
+// lower left too where it has lifelink), or sky-cyan first strike at its
+// lower right when it takes no life; lifelink's rose heart in warm ivory
+// hands with the steel power symbol's badge; poison in venom green.
 draw_damage_symbol :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, cell: f32, kind: Attack, shows: f32, style: Draw.Text_Style) {
     if self_life_delta(kind) != 0 {
         draw_life_shortcut(canvas, fonts, at, angle, cell, kind, shows, style)
         return
     }
     if kind == .LIFELINK {
-        draw_lifelink(canvas, at, angle, f32'i32'(cell * ATTACK_EM), Draw.rgba(0xFFFFFF, shows), faded(COMMANDER_BRONZE, shows), style)
+        draw_lifelink(canvas, at, angle, f32'i32'(cell * ATTACK_EM), faded(LIFELINK_ROSE, shows), faded(LIFELINK_HANDS_IVORY, shows), style)
     }
     else {
         glyph := attack_glyph(kind)
         width := f32'fonts.attack.text_width(glyph)
-        ink := if is_commander(kind) then faded(COMMANDER_BRONZE, shows) else if kind == .POISON then faded(POISON_GREEN, shows) else Draw.rgba(0xFFFFFF, shows)
+        ink := faded(attack_accent(kind), shows)
         canvas.draw_text(fonts.attack, placed(at, angle, ⟨-width / 2, f32'fonts.attack.cap_height / 2⟩),
                          glyph, ink, style, angle)
     }
     *badge_style := style
     badge_style.outline_width = Math.max(1, cell * 0.018)
-    badge :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, glyph: string, shows: f32, style: Draw.Text_Style) {
+    badge :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, glyph: string, colour: Draw.RGBA, style: Draw.Text_Style) {
         width := f32'fonts.commander_badge.text_width(glyph)
         canvas.draw_text(fonts.commander_badge, placed(at, angle, ⟨-width / 2, f32'fonts.commander_badge.cap_height / 2⟩),
-                         glyph, Draw.rgba(0xFFFFFF, shows), style, angle)
+                         glyph, colour, style, angle)
     }
     if is_commander(kind) or kind == .LIFELINK {
         lower_right := if kind == .COMMANDER_ONLY then FIRST_STRIKE_GLYPH else DAMAGE_GLYPH
-        badge(canvas, fonts, placed(at, angle, ⟨cell * 0.17, cell * 0.16⟩), angle, lower_right, shows, badge_style)
+        right_colour := if kind == .COMMANDER_ONLY then FIRST_STRIKE_SKY else DAMAGE_STEEL
+        badge(canvas, fonts, placed(at, angle, ⟨cell * 0.17, cell * 0.16⟩), angle, lower_right, faded(right_colour, shows), badge_style)
     }
     if kind == .COMMANDER_LIFELINK {
-        badge(canvas, fonts, placed(at, angle, ⟨0 - cell * 0.17, cell * 0.16⟩), angle, LIFELINK_GLYPH, shows, badge_style)
+        badge(canvas, fonts, placed(at, angle, ⟨0 - cell * 0.17, cell * 0.16⟩), angle, LIFELINK_GLYPH, faded(LIFELINK_ROSE, shows), badge_style)
     }
 }
 
@@ -854,7 +938,8 @@ draw_life_shortcut :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, c
         offset := V2⟨Math.cos(turn), Math.sin(turn)⟩ * Math.max(1, cell * 0.018)
         Icons.draw_svg(canvas, LIFELINK_HEART, corner + offset, size, Draw.rgba(0x000000, shows), angle)
     }
-    Icons.draw_svg(canvas, LIFELINK_HEART, corner, size, Draw.rgba(0xFFFFFF, shows), angle)
+    heart := if self_life_delta(kind) > 0 then LIFE_GAIN_JADE else LIFE_LOSS_CORAL
+    Icons.draw_svg(canvas, LIFELINK_HEART, corner, size, faded(heart, shows), angle)
     // (life+'s and life-'s their sign alone: the number grid gives the rest)
     text := if kind == .LIFE_UP then "+" else if kind == .LIFE_DOWN then "-" else change_text(i64'self_life_delta(kind))
     label := placed(at, angle, ⟨cell * 0.20, cell * 0.19⟩)
@@ -895,11 +980,30 @@ draw_lifelink :: (canvas: *Draw.Canvas, at: V2, angle: f32, em: f32, heart: Draw
     Icons.draw_svg(canvas, LIFELINK_HANDS, corner, size, hands, angle)
 }
 
-// The commander's symbol (its badge white), in bronze.
-COMMANDER_BRONZE :: Draw.rgb(0xD09A5C)
+// Bronze for the profile and deck buttons, and each attack icon's, life
+// shortcut's and commander tax's semantic colour.
+COMMANDER_BRONZE     :: Draw.rgb(0xD09A5C)
+DAMAGE_STEEL         :: Draw.rgb(0xCEDDF0)
+COMMANDER_PARCHMENT  :: Draw.rgb(0xD9C59E)
+FIRST_STRIKE_SKY     :: Draw.rgb(0x6CC5EB)
+LIFELINK_ROSE        :: Draw.rgb(0xF27896)
+LIFELINK_HANDS_IVORY :: Draw.rgb(0xF2DEC2)
+LIFE_GAIN_JADE       :: Draw.rgb(0x5AD694)
+LIFE_LOSS_CORAL      :: Draw.rgb(0xEE5D52)
 
-// Each player's damage symbols: white, outlined in black, with a soft
-// down-right shadow, turned to match their life total.
+attack_accent :: (kind: Attack -> Draw.RGBA) #pure {
+    return if kind is {
+    case .DAMAGE: DAMAGE_STEEL
+    case .COMMANDER, .COMMANDER_ONLY, .COMMANDER_LIFELINK: COMMANDER_PARCHMENT
+    case .LIFELINK: LIFELINK_ROSE
+    case .POISON: POISON_GREEN
+    case .GAIN_ONE, .GAIN_TWO, .LIFE_UP: LIFE_GAIN_JADE
+    case .LOSE_ONE, .LOSE_TWO, .LIFE_DOWN: LIFE_LOSS_CORAL
+    }
+}
+
+// Each player's damage symbols: in their semantic colours, outlined in
+// black, with a soft down-right shadow, turned to match their life total.
 draw_damage_icons :: (canvas: *Draw.Canvas, layout: Layout, game: Game, screen: Screen_State, fonts: Fonts) {
     cell := widget_cell(layout)
     for k: 0 < layout.count {
@@ -1009,12 +1113,14 @@ fill_toggle_cache :: (layout: Layout) {
 // (OPTIONS_GLYPH) as the colours fold into theirs, and opened by it; turned
 // on and off as the colours are, a run of taps one step to undo.
 
-OPTION_KINDS :: [11] Attack⟨.GAIN_ONE, .GAIN_TWO, .LIFE_UP, .COMMANDER_LIFELINK, .LOSE_ONE, .LOSE_TWO, .LIFE_DOWN, .COMMANDER, .LIFELINK, .POISON,
-                              .COMMANDER_ONLY⟩
+OPTION_KINDS :: [11] Attack⟨.GAIN_ONE, .GAIN_TWO, .LIFE_UP, .COMMANDER, .LOSE_ONE, .LOSE_TWO, .LIFE_DOWN, .COMMANDER_ONLY, .LIFELINK, .POISON,
+                              .COMMANDER_LIFELINK⟩
 // Each option's place in the panel's grid (OPTION_COLUMNS across, row by
-// row): each gain above its loss, the commander's three down the right,
-// lifelink and poison below; one place empty.
-OPTION_SLOTS :: [11] i64⟨0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11⟩
+// row): each gain beside its loss (+1 -1, +2 -2, life+ life-, a row each),
+// lifelink and poison at the ends of the first two rows, the commander's
+// three down the right (damage, damage alone, lifelink: as attacks_of
+// orders them when they're on); one place empty.
+OPTION_SLOTS :: [11] i64⟨0, 4, 8, 3, 1, 5, 9, 7, 2, 6, 11⟩
 OPTIONS_GLYPH :: "\u{E9DE}" // Mana ms-ability-improvise
 
 // Every player's options folded, as they start.
@@ -1124,11 +1230,11 @@ draw_colours :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts,
             at := Math.mix(hub, place, s)
             if has_colour(game.identity[k], colour) {
                 canvas.fill_circle(at, r, faded(MANA_CIRCLES[colour], alpha))
-                draw_centred(canvas, fonts.widget.mana, at, seat.angle, MANA_GLYPHS[colour], faded(MANA_INK, alpha))
+                draw_symbol(canvas, fonts.widget.mana, at, seat.angle, MANA_GLYPHS[colour], faded(MANA_INK, alpha))
             }
             else {
                 canvas.fill_circle(at, r, Draw.rgba(0x000000, 0.34 * alpha))
-                draw_centred(canvas, fonts.widget.mana, at, seat.angle, MANA_GLYPHS[colour], Draw.rgba(0xF4EFE6, 0.5 * alpha))
+                draw_symbol(canvas, fonts.widget.mana, at, seat.angle, MANA_GLYPHS[colour], Draw.rgba(0xF4EFE6, 0.5 * alpha))
             }
         }
     }
@@ -1165,14 +1271,14 @@ draw_options :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts,
             at := Math.mix(centre, spots[i], s)
             canvas.fill_glow(at, r * 1.8, Draw.rgba(0x000000, 0.3 * alpha))
             selected := has_attack(game.attacks[k], kind)
-            poison := kind == .POISON
-            face := if poison then faded(POISON_BADGE_FACE, alpha) else Draw.rgba(0x000000, 0.34 * alpha)
+            accent := attack_accent(kind)
+            face := if !selected then Draw.rgba(0x000000, 0.38 * alpha) else if kind == .POISON then faded(POISON_BADGE_FACE, alpha) else faded(Math.mix(Draw.rgb(0x0C0E12), accent, 0.24), 0.62 * alpha)
             canvas.fill_circle(at, r, face)
             if selected {
-                draw_ring(canvas, at, r, Math.max(1.5, cell * 0.03), Draw.rgba(0xFFFFFF, alpha))
+                draw_ring(canvas, at, r, Math.max(1.5, cell * 0.03), faded(INK, alpha))
             }
-            ink := if poison then POISON_GREEN else Draw.rgb(0xFFFFFF)
-            draw_option_symbol(canvas, as_widget(fonts), at, seat.angle, cell, kind, faded(ink, alpha), faded(COMMANDER_BRONZE, alpha))
+            symbol_alpha := if selected then alpha else 0.72 * alpha
+            draw_option_symbol(canvas, as_widget(fonts), at, seat.angle, cell, kind, symbol_alpha)
         }
     }
 }
@@ -1182,9 +1288,11 @@ draw_options_button :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, scre
     // (the button at the fixed cell: only what it opens is at the widgets' scale)
     cell := cell_of(layout)
     if seat.room < 0.6 * cell then return
-    hub := options_folded(layout, k)
+    // (hidden, as while the count column's open, its place isn't looked for:
+    // that's a search, done again whenever the lines move)
     shows := player_controls_visibility(screen.drums[k], k) * screen.count_ui_visible
     if shows <= 0 then return
+    hub := options_folded(layout, k)
     button_shows := Math.mix(0.5, 0.8, screen.options.shown[k]) * shows
     style := Draw.Text_Style⟨outline: Draw.rgba(0x000000, button_shows), outline_width: Math.max(1.5, cell * 0.025),
                              shadow: Draw.rgba(0x000000, 0.45 * button_shows), shadow_offset: V2⟨0.04, 0.055⟩ * cell, shadow_soft: 0.04 * cell⟩
@@ -1193,29 +1301,26 @@ draw_options_button :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, scre
                      Draw.rgba(0xFFFFFF, button_shows), style, seat.angle)
 }
 
-// An option's symbol in its toggle, as its attack icon is: a commander's
-// (in bronze, bronze_colour) with the power symbol's badge at its lower
-// right (first strike's for the commander attack that takes no life), and
-// lifelink's at its lower left with lifelink; lifelink's heart in hands
-// (the hands bronze) with the power symbol's badge.
-draw_option_symbol :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, cell: f32, kind: Attack, colour: Draw.RGBA, bronze_colour: Draw.RGBA) {
+// An option's symbol in its toggle, in the same colours as its attack icon
+// or life shortcut.
+draw_option_symbol :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, cell: f32, kind: Attack, shows: f32) {
     if self_life_delta(kind) != 0 {
-        draw_life_shortcut(canvas, fonts, at, angle, cell * (MANA_EM / ATTACK_EM), kind, colour.a, ⟨⟩)
+        draw_life_shortcut(canvas, fonts, at, angle, cell * (MANA_EM / ATTACK_EM), kind, shows, ⟨⟩)
         return
     }
     if kind == .LIFELINK {
-        draw_lifelink(canvas, at, angle, f32'i32'(cell * MANA_EM), colour, bronze_colour)
+        draw_lifelink(canvas, at, angle, f32'i32'(cell * MANA_EM), faded(LIFELINK_ROSE, shows), faded(LIFELINK_HANDS_IVORY, shows))
     }
     else {
-        glyph_colour := if is_commander(kind) then bronze_colour else colour
-        draw_centred(canvas, fonts.mana, at, angle, attack_glyph(kind), glyph_colour)
+        draw_symbol(canvas, fonts.mana, at, angle, attack_glyph(kind), faded(attack_accent(kind), shows))
     }
     if is_commander(kind) or kind == .LIFELINK {
         lower_right := if kind == .COMMANDER_ONLY then FIRST_STRIKE_GLYPH else DAMAGE_GLYPH
-        draw_centred(canvas, fonts.option_badge, placed(at, angle, ⟨cell * 0.11, cell * 0.1⟩), angle, lower_right, colour)
+        right_colour := if kind == .COMMANDER_ONLY then FIRST_STRIKE_SKY else DAMAGE_STEEL
+        draw_symbol(canvas, fonts.option_badge, placed(at, angle, ⟨cell * 0.11, cell * 0.1⟩), angle, lower_right, faded(right_colour, shows))
     }
     if kind == .COMMANDER_LIFELINK {
-        draw_centred(canvas, fonts.option_badge, placed(at, angle, ⟨0 - cell * 0.11, cell * 0.1⟩), angle, LIFELINK_GLYPH, colour)
+        draw_symbol(canvas, fonts.option_badge, placed(at, angle, ⟨0 - cell * 0.11, cell * 0.1⟩), angle, LIFELINK_GLYPH, faded(LIFELINK_ROSE, shows))
     }
 }
 
@@ -2036,9 +2141,21 @@ CROSS_ICON  :: icon(Mdi.CLOSE)
 PLUS_ICON   :: icon(Mdi.PLUS)
 MINUS_ICON  :: icon(Mdi.MINUS)
 
-// An icon drawn size across, its middle at a point, turned (radians clockwise).
-draw_icon_at :: (canvas: *Draw.Canvas, drawn: Icons.Icon, middle: V2, size: f32, colour: Draw.RGBA, angle: f32 = 0) {
-    canvas.draw_icon(drawn, middle - V2⟨size, size⟩ / 2, size, colour, angle)
+// An icon drawn size across, its middle at a point, turned (radians
+// clockwise): centred by its ink, or (by_ink false) by its box, for one
+// whose shape is centred in its box though a stroke reaches past it.
+draw_icon_at :: (canvas: *Draw.Canvas, drawn: Icons.Icon, middle: V2, size: f32, colour: Draw.RGBA, angle: f32 = 0, by_ink := true) {
+    // (centred by its ink, not its square: an icon's drawing needn't be
+    // centred in its box; turned, its square turns about its own middle)
+    off := if by_ink then (V2⟨0.5, 0.5⟩ - Icons.ink_middle(svg_of(drawn))) * size else V2⟨0, 0⟩
+    canvas.draw_icon(drawn, middle + placed(⟨0, 0⟩, angle, off) - V2⟨size, size⟩ / 2, size, colour, angle)
+}
+
+// A symbol (a glyph of an icon font: Mana's) centred on a point by its ink,
+// turned: such a glyph needn't sit where a letter does.
+draw_symbol :: (canvas: *Draw.Canvas, font: Draw.Font, middle: V2, angle: f32, symbol: string, colour: Draw.RGBA) {
+    x, y, width, height := Draw.ink_box(font, symbol)
+    canvas.draw_text(font, placed(middle, angle, ⟨0 - (x + width / 2), 0 - (y + height / 2)⟩), symbol, colour, angle)
 }
 
 Capsule_Part :: enum u8 {
@@ -3086,7 +3203,10 @@ draw_drum :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, seat: Seat, fonts: Font
     change_style := Draw.Text_Style⟨outline: Draw.rgb(0x000000), outline_width: Math.max(1.5, change_cap * LIFE_OUTLINE * 1.5)⟩
     source_height := Math.ceil((f32'DRUM_ROWS + 1) * pitch * 2)
     source_width := Math.ceil(shape.change_at + shape.change_half - shape.left + cap * 2)
-    if !drum_source.prepare(⟨i32'source_width, i32'source_height⟩) then return
+    // (each part's drum its own size, changing as its digits do: the canvas
+    // grown to the largest, each taking what it needs)
+    if !drum_source.prepare_at_least(⟨i32'source_width, i32'source_height⟩) then return
+    layer_size := V2⟨f32'drum_source.canvas.size[0], f32'drum_source.canvas.size[1]⟩
     source_middle := V2⟨cap - shape.left, source_height / 2⟩
     drum_source.canvas.clear(Draw.rgb(0x000000))
     // Each wheel: its digit where it's turned to, the digits round it above
@@ -3142,7 +3262,7 @@ draw_drum :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, seat: Seat, fonts: Font
     low = Math.floor(low) - V2⟨2, 2⟩
     high = Math.ceil(high) + V2⟨2, 2⟩
     *params := Drum_Params⟨V4⟨seat.middle.x, seat.middle.y, radius, drum.bend⟩,
-                          V4⟨Math.cos(seat.angle), Math.sin(seat.angle), source_width, source_height⟩,
+                          V4⟨Math.cos(seat.angle), Math.sin(seat.angle), layer_size.x, layer_size.y⟩,
                           V4⟨source_middle.x, source_middle.y, 0, 0⟩,
                           V4⟨shape.left, shape.right, shape.change_at, shape.change_half⟩, V4⟨shape.wheel_width, f32'colours.count, 0, 0⟩,
                           V4⟨colour.r, colour.g, colour.b, colour.a⟩, ⟨⟩⟩
@@ -3332,14 +3452,15 @@ placed_chips :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_
     }
 }
 
-// A commander with the current extra mana cost at its lower-right corner.
+// A commander (in parchment) with the current extra mana cost at its
+// lower-right corner.
 draw_tax_button :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, cell: f32, tax: i32, shows: f32) {
     if shows <= 0 then return
     width := f32'fonts.attack.text_width(COMMANDER_GLYPH)
     style := Draw.Text_Style⟨outline: Draw.rgba(0x000000, shows), outline_width: Math.max(1, cell * 0.018),
                              shadow: Draw.rgba(0x000000, 0.45 * shows), shadow_offset: V2⟨0.03, 0.04⟩ * cell, shadow_soft: cell * 0.025⟩
     canvas.draw_text(fonts.attack, placed(at, angle, ⟨-width / 2, f32'fonts.attack.cap_height / 2⟩),
-                     COMMANDER_GLYPH, Draw.rgba(0xFFFFFF, shows), style, angle)
+                     COMMANDER_GLYPH, faded(COMMANDER_PARCHMENT, shows), style, angle)
     text := "+«tax»"
     badge_width := f32'fonts.small.text_width(text)
     badge := placed(at, angle, ⟨cell * 0.22, cell * 0.23⟩)
@@ -4095,6 +4216,10 @@ Screen_State :: struct {
     show_fps:      bool = #program.mode == .DEBUG   // shown: a debug build's from the start, a release build's not; F12 toggles
 }
 
+// When -quit_after's report counts a run as settled, past starting (pages
+// read and made images), in seconds from the window's opening.
+SETTLED_AFTER :: 2.0
+
 // How often the frames a second shown are worked out again, in seconds.
 FPS_WINDOW :: 0.5
 
@@ -4408,6 +4533,7 @@ INFO_PADDING :: 0.75
 Info_Panel_Params :: struct {
     box:  V4      // its middle, and its half size (pixels)
     more: V4      // its corners' radius, its piping's width, the steel's scale (pixels), and 1 for the piping alone round a screen (its shadow over what's under it, black past it), 2 the piping alone round something (nothing past it)
+    fade: V4 = ⟨1, 0, 0, 0⟩   // how much it shows (a panel's button fading in with it), then unused
 }
 
 // The panel: the channel's brushed steel inside a round bronze tube (lit
@@ -4425,7 +4551,7 @@ info_panel_shade :: (from: Draw.Quad_Between, panel: Shader.Uniforms(Info_Panel_
         if black_past then return ⟨0, 0, 0, 1⟩
         return ⟨0, 0, 0, 0⟩
     }
-    coverage := Math.clamp(0.5 - d, 0, 1)
+    coverage := Math.clamp(0.5 - d, 0, 1) * panel.fade.x
     width := panel.more.y
     *rgb := control_material(steel, filtering, from.pixel / panel.more.z) * 1.06
     // (the tube's shadow on the steel, just inside it)
@@ -5010,14 +5136,44 @@ save_snapshots :: (folder: string) [failed: string] {
                 panels.deck_panels.shown[0] = 1
                 open_options(panels.profile_panels, 1)
                 panels.profile_panels.shown[1] = 1
-                shots := [4] string⟨"profiles", "profile_list", "editor", "editor_add"⟩
+                shots := [7] string⟨"profiles", "deck_named", "deck_spinning", "profile_list", "editor", "editor_add", "editor_landscape"⟩
                 for shot, s: shots {
-                    if s == 1 then open_profiles(layout, 0)
-                    if s == 2 then editor.profile = ann
+                    if s == 1 {
+                        // (the panels shut, the first part's deck just
+                        // picked: its name beside its button)
+                        panels.deck_panels = FOLDED_TOGGLES
+                        panels.profile_panels = FOLDED_TOGGLES
+                        panels.toggles = FOLDED_TOGGLES
+                        name_deck(0, seat_deck(0), Time.since_launch().in_seconds())
+                    }
+                    if s == 2 {
+                        // (its shuffle mid-turn: the coin a third of the way
+                        // round, its bronze edge showing)
+                        deck_named_at[0] = -100
+                        *spinning := Shuffle⟨active: true, step: 2, steps: 10, count: profiles.list[ann].deck_count⟩
+                        for d, j: profiles.list[ann].decks[:profiles.list[ann].deck_count] { spinning.choices[j] = d }
+                        spinning.elapsed = 0.36 * shuffle_step_time(2, 10)
+                        shuffles[0] = spinning
+                    }
                     if s == 3 {
+                        shuffles[0] = ⟨⟩
+                        open_profiles(layout, 0)
+                    }
+                    if s == 4 then editor.profile = ann
+                    if s == 5 {
+                        // (no keyboard at hand: the page's own shown)
                         editor.field = .FILTER
                         editor.mode = .ADD
                         editor.filter_count = set_bytes(editor.filter, "ar")
+                        no_keyboard_pretended = true
+                    }
+                    if s == 6 {
+                        // (the decks again, the page upright: landscape, the
+                        // status beside the plaque)
+                        editor.field = .NONE
+                        editor.mode = .DECKS
+                        editor.angle = 0
+                        no_keyboard_pretended = false
                     }
                     // (drawn once to ask for the pages, again once they're read)
                     draw(canvas, layer, layout, game, fonts, panels)
@@ -5026,6 +5182,7 @@ save_snapshots :: (folder: string) [failed: string] {
                     shot_path := `scratch "«folder»/«names[i]»_«shot».png"
                     if canvas.save_png(shot_path) is os_error then fail: failed = "can't write «shot_path»: «os_error»"
                 }
+                no_keyboard_pretended = false
             }
         }
     }
@@ -5174,6 +5331,7 @@ Options :: struct {
     quit_after: f64 = 0 ⟦help: "quit after this many seconds, as if Quit were pressed (to profile it: rain -profile raza.rain -quit_after:15)"⟧
     busy: bool ⟦help: "a busy table, to measure: a strike between two players every half second and two players dragging, nothing stored (with -quit_after)"⟧
     adding: bool ⟦help: "open on the profile page, adding decks to the first profile, to measure it (with -quit_after)"⟧
+    scene: string ⟦help: "play a scene, to measure it (with -quit_after; nothing's stored): table, colours, options, profiles, decks, panels, shuffle, names, settings, counts, spin, drums, volleys, grids, large, info, turned, resize, editor, editor_decks, adding, typing, scrolling"⟧
 }
 
 apply_life_shortcut :: (timeline: *Timeline, game: *Game, lines: Lines, screen: *Screen_State, player: i64, delta: i32) {
@@ -5246,6 +5404,11 @@ main :: (args: [] string) [failed: string] {
     else if bad_arguments {
         fail: failed = bad_arguments
     }
+    // (a scene to play, to measure: nothing stored while it plays)
+    *scene := Scene.NONE
+    if options.scene != "" {
+        if named := scene_named(options.scene) { scene = named } else if absent { fail: failed = "no scene «options.scene»: -help lists them" }
+    }
     // (the textures decoding, a thread each, while the window and the
     // device are made; made images once they are, take_textures')
     *decoders: [Texture] Thread
@@ -5311,8 +5474,16 @@ main :: (args: [] string) [failed: string] {
     if kept.players == 0 then kept = from_bytes(Defaults.get("game", Game_Of_Bytes⟨players: 0⟩))
     *game, *colours_pending := kept_game(kept)
     // (the players' profiles, as they were left, their decks' art asked for
-    // at once)
+    // at once: the parts' own decks' avatars, kept from the last run, read
+    // back, and where there's none, their thumbnails' pages first, waited
+    // for, so their commander buttons are there in the first frame)
     load_profiles(unix_seconds())
+    {
+        *playing: [MAX_PLAYERS] i64
+        for *d, k: playing { d = if k < game.players then i64'seat_deck(k) else -1 }
+        load_avatars(playing[:])
+        wait_for_thumbs(playing[:])
+    }
     keep_thumb_pages()
     keep_profile_pages()
     *timeline: Timeline
@@ -5358,11 +5529,16 @@ main :: (args: [] string) [failed: string] {
     *steady: f64 = 0
     *steady_slowest: f64 = 0
     *busy_clock: f32 = 0
+    *presents: f64 = 0
+    *present_slowest: f64 = 0
+    *settled_slowest: f64 = 0
     defer if options.quit_after > 0 and busy_frames > 0 {
         echo("«busy_frames» frames in «Time.since_launch().in_seconds() - started, ⟨precision: 1⟩» s; each frame's work «busy / f64'busy_frames * 1000, ⟨precision: 2⟩» ms on average, «slowest * 1000, ⟨precision: 2⟩» ms at most")
         echo("the first frame shown «first_shown * 1000, ⟨precision: 0⟩» ms from the start (the window opened at «started * 1000, ⟨precision: 0⟩» ms)")
         if busy_frames > 1 {
             echo("after it, each frame's work «steady / f64'(busy_frames - 1) * 1000, ⟨precision: 2⟩» ms on average, «steady_slowest * 1000, ⟨precision: 2⟩» ms at most")
+            echo("present's wait (the GPU, the refresh) «presents / f64'(busy_frames - 1) * 1000, ⟨precision: 2⟩» ms on average, «present_slowest * 1000, ⟨precision: 2⟩» ms at most")
+            echo("settled («SETTLED_AFTER, ⟨precision: 0⟩» s on), the slowest frame, its work and present's wait, «settled_slowest * 1000, ⟨precision: 2⟩» ms")
             echo("«f64'(busy_frames - 1) / (Time.since_launch().in_seconds() - first_shown), ⟨precision: 1⟩» frames a second after it")
             echo("«pages_taken» pages read, of «atlas_pages.count»")
         }
@@ -5437,7 +5613,12 @@ main :: (args: [] string) [failed: string] {
             open_editor(layout, 0, 0)
             editor.mode = .ADD
         }
-        step_keys(input, w, screen, timeline, game, splits, volleys, pending)
+        // (a debug build's F10: pretending no keyboard's at hand, or again,
+        // that one is; pretending, the keys go unheard)
+        #if #program.mode == .DEBUG {
+            if w.keys[.F10].PRESSED then no_keyboard_pretended = !no_keyboard_pretended
+        }
+        if !no_keyboard_pretended then step_keys(input, w, screen, timeline, game, splits, volleys, pending)
         if editor.open {
             step_editor(w, layout, fonts, pointers)
         }
@@ -5448,7 +5629,7 @@ main :: (args: [] string) [failed: string] {
             w.destroy()
             break
         }
-        if screen.orientation != stored_orientation {
+        if screen.orientation != stored_orientation and scene == .NONE {
             _ := Window.keep_orientation(display_orientation(screen.orientation))
             if Defaults.set("orientation", screen.orientation) is os_error { }
             stored_orientation = screen.orientation
@@ -5501,6 +5682,7 @@ main :: (args: [] string) [failed: string] {
                 }
             }
         }
+        if scene != .NONE then play_scene(scene, Time.since_launch().in_seconds() - started, w, game, screen, layout, volleys, pending, random, timeline, splits)
         steer_volleys(volleys, pending, seconds)
         if !screen.previewing {
             shown = shown_game(game, pending, volleys)
@@ -5521,7 +5703,7 @@ main :: (args: [] string) [failed: string] {
         }
 
         // What changed this frame, stored (a failure to store isn't the game's).
-        if game != stored_game and !options.busy {
+        if game != stored_game and !options.busy and scene == .NONE {
             if Defaults.set("game", game) is os_error { }
             stored_game = game
         }
@@ -5552,6 +5734,12 @@ main :: (args: [] string) [failed: string] {
         table_opened := Math.max(screen.counts_shown, screen.settings_shown)
         table_held := screen.counts.held or screen.settings_open
         screen.count_ui_visible = step_count_player_ui(screen.count_ui_visible, table_opened, table_held, seconds)
+        // (a part playing a deck takes its commander's colours: its colours
+        // aren't left open waiting to be set, as a reset leaves them; its
+        // deck panel's five-colour button gives it its own)
+        for k: 0 < MAX_PLAYERS {
+            if screen.toggles.open[k] and screen.toggles.left[k] < 0 and plays_commander(k) then fold_now(screen.toggles, k)
+        }
         step_toggles(screen.toggles, seconds)
         step_toggles(screen.options, seconds)
         step_toggles(screen.profile_panels, seconds)
@@ -5560,7 +5748,7 @@ main :: (args: [] string) [failed: string] {
         // and stored if they've changed)
         step_shuffles(game, timeline, splits, seconds)
         follow_profile_options(game)
-        store_profiles(unix_seconds())
+        if scene == .NONE then store_profiles(unix_seconds())
         // (a run of taps ends as its toggles fold: a player's colours', or
         // their options', MAX_PLAYERS on)
         if timeline.colours_of >= 0 {
@@ -5595,8 +5783,20 @@ main :: (args: [] string) [failed: string] {
         else {
             draw(canvas, layer, layout, shown, fonts, screen, volleys)
         }
-        canvas.present(w.handle, vsync: true)
+        // (the frame's work, its drawing given to the GPU; then present's
+        // wait, for the GPU and the screen's refresh)
         worked := Time.since_launch().in_seconds() - frame_start
+        canvas.present(w.handle, vsync: true)
+        presenting := Time.since_launch().in_seconds() - frame_start - worked
+        if busy_frames > 0 {
+            presents += presenting
+            present_slowest = Math.max(present_slowest, presenting)
+        }
+        // (and once it's settled, two seconds on: what starting takes, the
+        // pages read and made images, left out)
+        if Time.since_launch().in_seconds() - started >= SETTLED_AFTER {
+            settled_slowest = Math.max(settled_slowest, worked + presenting)
+        }
         if busy_frames == 0 {
             first_shown = Time.since_launch().in_seconds()
         }

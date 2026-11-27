@@ -47,11 +47,33 @@ Editor :: struct {
     pressed:  V2
     scroll_from: f32
     moved:    bool
-    keyboard: bool              // the touch keyboard asked for
     highlight: i64 = -1         // the profiles' list: the opening part's profile, lit (-1: none)
     // (a deck held still: its place in the grid, and since when; -1, none)
     held_deck: i64 = -1
     held_since: f64
+    // (the page's keyboard: Shift on for the next letter; the key a finger's
+    // on (-1: none), its finger, and when a held Backspace next repeats)
+    board_shift: bool
+    board_key: i64 = -1
+    // (a field's finger dragged, selecting, not held still; held still, its
+    // menu open)
+    field_dragged: bool
+    menu_open: bool
+    board_pointer: u32
+    board_repeat: f64
+    // (the key last let go, rising back, and when it was let go)
+    board_rising: i64 = -1
+    board_let_go: f64
+    // (the decks in play as the profile's editor was entered: any gone as
+    // it's left, its shuffle starts again)
+    in_play:  [MAX_DECKS] i32
+    in_play_count: i64
+    // (the grid's glide: its speed (pixels a second), when it was last
+    // stepped, and the end it's springing back to, past it or at it fast)
+    velocity: f32
+    last_step: f64
+    settling: bool
+    settle_at: f32
     // (the field the keys go into: its caret, selection and history; since
     // when its caret's been where it is, its pulse from then; how far its
     // text's moved along, as it was drawn; a finger selecting in it, and the
@@ -104,13 +126,35 @@ open_profiles :: (layout: Layout, k: i64) {
 // The page opened at a part, straight to a profile's editor.
 open_editor :: (layout: Layout, k: i64, index: i64) {
     open_profiles(layout, k)
-    editor.profile = index
+    enter_profile(index)
 }
 
-// Back from a profile's editor to the profiles.
+// A profile's editor opened: the decks in play as it's entered remembered.
+enter_profile :: (index: i64) {
+    editor.profile = index
+    editor.in_play_count = 0
+    if index < 0 or index >= profiles.count then return
+    decks, count, _, _ := shuffle_choices(^profiles.list[index])
+    editor.in_play = decks
+    editor.in_play_count = count
+}
+
+// A profile's editor left: some deck in play as it was entered not in play
+// now (taken out, or the selection narrowed), its shuffle's started again
+// (more in play is no matter); left with no name, it's deleted. Whether it
+// was deleted.
+leave_profile_editor :: (-> deleted: bool) {
+    deleted = false
+    if editor.profile < 0 or editor.profile >= profiles.count then return
+    if lost_any(editor.in_play[:editor.in_play_count], ^profiles.list[editor.profile]) then restart_shuffle(profiles.list[editor.profile])
+    deleted = drop_if_nameless()
+}
+
+// Back from a profile's editor to the profiles: left with no name, the
+// profile's deleted.
 leave_profile :: (w: ^Window) {
     focus_field(w, .NONE)
-    editor.highlight = editor.profile
+    editor.highlight = if leave_profile_editor() then -1 else editor.profile
     editor.profile = -1
     editor.mode = .DECKS
     editor.scroll = 0
@@ -223,10 +267,10 @@ draw_profile_list :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
         if i == profiles.count {
             // (the one that adds a profile: the plaque's shape, flat and in
             // shadow, a plus where the initials are)
-            fill_editor_box(canvas, layout, plaque, radius, Draw.rgba(0x000000, 0.34))
-            draw_icon_at(canvas, ADD_ICON, at, 0.6 * cell, Draw.rgba(0xE9E4DA, 0.55), angle)
+            fill_editor_box(canvas, layout, plaque, radius, ADD_FACE)
+            draw_icon_at(canvas, ADD_ICON, at, 0.6 * cell, ADD_INK, angle)
             add_baseline := V2⟨plaque.x + 2 * radius + 0.3 * cell, middle_y + f32'fonts.label.cap_height / 2⟩
-            canvas.draw_text(fonts.label, editor_place(layout, add_baseline), "Add a profile", Draw.rgba(0xE9E4DA, 0.55), angle)
+            canvas.draw_text(fonts.label, editor_place(layout, add_baseline), "Add Profile", ADD_INK, angle)
             continue
         }
         groove := draw_name_plaque(canvas, layout, plaque, cell)
@@ -268,12 +312,12 @@ step_profile_list :: (w: ^Window, layout: Layout, pointers: [] Pointer) {
         for box, i: rows[:count] {
             if !inside_box(box, local) then continue
             if i < profiles.count {
-                editor.profile = i
+                enter_profile(i)
             }
             else {
                 index := new_profile()
                 if index < 0 then return
-                editor.profile = index
+                enter_profile(index)
                 focus_field(w, .NAME)
             }
             editor.mode = .DECKS
@@ -306,6 +350,7 @@ Editor_Parts :: struct {
     initials: V4                // ...its dark left end
     name:     V4
     status:   V2                // where the decks' status starts (its middle's height), past the plaque
+    keyboard: V4                // the page's keyboard, a field having the keys (none: 0 wide)
     decks:    V4                // the profile's decks, small circles under the name (adding; else none tall)
     buttons:  [2] V2            // back, close (top right): their middles
     button_radius: f32
@@ -349,8 +394,10 @@ editor_parts :: (layout: Layout -> parts: Editor_Parts) {
     tile := EDITOR_TILE * cell
     deck_columns := Math.max(1, i64'((size.x - 2 * margin + gap) / (tile + gap)))
     deck_left := margin + (size.x - 2 * margin - (f32'deck_columns * tile + f32'(deck_columns - 1) * gap)) / 2
-    three := Math.min(3, deck_columns)
-    plaque_width := Math.max(4 * cell, Math.min(f32'three * tile + f32'(three - 1) * gap, buttons_left - deck_left))
+    // (to the third slot's right edge; on a portrait page, the second's)
+    slots: i64 = if size.x < size.y then 2 else 3
+    reach := Math.min(slots, deck_columns)
+    plaque_width := Math.max(4 * cell, Math.min(f32'reach * tile + f32'(reach - 1) * gap, buttons_left - deck_left))
     parts.plaque = ⟨deck_left, margin, plaque_width, bar⟩
     parts.initials = ⟨deck_left, margin, bar, bar⟩
     parts.name = ⟨deck_left + bar, margin, plaque_width - bar, bar⟩
@@ -374,7 +421,14 @@ editor_parts :: (layout: Layout -> parts: Editor_Parts) {
         parts.filter = ⟨margin, top, size.x - 2 * margin, bar⟩
         top += bar + 0.35 * cell
     }
-    parts.grid = ⟨margin, top, size.x - 2 * margin, size.y - top - margin⟩
+    // (a field having the keys, the page's keyboard along its foot, the grid
+    // stopping above it)
+    *bottom := size.y - margin
+    if editor.field != .NONE and !keyboard_at_hand() {
+        parts.keyboard = keyboard_box(size, cell)
+        bottom = parts.keyboard.y - 0.25 * cell
+    }
+    parts.grid = ⟨margin, top, size.x - 2 * margin, Math.max(bottom - top, cell)⟩
     parts.gap = 0.25 * cell
     width: f32 = if editor.mode == .ADD then EDITOR_THUMB else EDITOR_TILE
     parts.strip = if editor.mode == .ADD then EDITOR_STRIP * cell else 0
@@ -573,6 +627,18 @@ draw_card_frame :: (canvas: *Draw.Canvas, commander: i64, middle: V2, half: V2, 
                              CARD_FRAME.bindings.atlas, CARD_FRAME.bindings.filtering)
 }
 
+// A card's frame as an ellipse turned by an angle (its half sizes across
+// and up in that frame): a circle's, squashed across as it spins.
+draw_card_frame_ellipse :: (canvas: *Draw.Canvas, commander: i64, middle: V2, half: V2, angle: f32, cell: f32, shows: f32) {
+    identity := commander_identity(commander)
+    tint := frame_colour(identity)
+    frame := Card_Frame_Params⟨V4⟨middle.x, middle.y, half.x, half.y⟩, V4⟨0, f32'material_tile(identity), 3 * cell, shows⟩,
+                                V4⟨tint.r, tint.g, tint.b, CARD_FRAME_TINT⟩, V4⟨Math.cos(angle), Math.sin(angle), 1, 0⟩⟩
+    reach := Math.max(half.x, half.y) + 2
+    canvas.draw_shader_image(middle - V2⟨reach, reach⟩, V2⟨reach, reach⟩ * 2, CARD_FRAME.code, CARD_FRAME.bindings.frame, frame, material_image,
+                             CARD_FRAME.bindings.atlas, CARD_FRAME.bindings.filtering)
+}
+
 // How far a frame's surface is drawn toward its colour's own (its look's
 // ground), keeping its texture's light and dark: the materials are a
 // part's, lit and shaded by its shader, and raw, green's forest read brown.
@@ -581,11 +647,76 @@ CARD_FRAME_TINT :: 0.6
 // A card as a circle, at a point of the screen: its soft shadow, its frame
 // round it `edge` wide (as a card box's: Magic's original frame for its
 // colour identity), and its art, showing `shows`.
-draw_card_circle :: (canvas: *Draw.Canvas, commander: i64, at: V2, radius: f32, angle: f32, edge: f32, cell: f32, shows: f32 = 1) {
-    canvas.fill_glow(at + V2⟨0.08, 0.14⟩ * radius, radius * 1.3, Draw.rgba(0x000000, 0.7 * shows))
+// (across: how much of its width shows, 1 face on: less, squashed across
+// in its frame as a coin spinning about its upright is, its bronze edge,
+// COIN_DEPTH of its radius thick, showing behind it as it turns)
+draw_card_circle :: (canvas: *Draw.Canvas, commander: i64, at: V2, radius: f32, angle: f32, edge: f32, cell: f32, shows: f32 = 1, across: f32 = 1) {
+    canvas.fill_glow(at + V2⟨0.08, 0.14⟩ * radius, radius * Math.mix(0.8, 1.3, across), Draw.rgba(0x000000, 0.7 * shows))
     outer := radius + edge
-    draw_card_frame(canvas, commander, at, V2⟨outer, outer⟩, outer, cell, shows)
-    _ := draw_portrait(canvas, commander, at, V2⟨radius, radius⟩ * 2, angle, true, shows: shows, thumb_only: true)
+    if across >= 1 {
+        draw_card_frame(canvas, commander, at, V2⟨outer, outer⟩, outer, cell, shows)
+        _ := draw_portrait(canvas, commander, at, V2⟨radius, radius⟩ * 2, angle, true, shows: shows)
+        return
+    }
+    // (its edge as much as its turn shows of its thickness, the face before
+    // it, the two about its middle)
+    back := COIN_DEPTH * outer * Math.sqrt(Math.max(1 - across * across, 0))
+    way := V2⟨Math.cos(angle), Math.sin(angle)⟩
+    face := at - way * (back / 2)
+    draw_coin_edge(canvas, face, V2⟨outer * across, outer⟩, angle, back, shows)
+    draw_card_frame_ellipse(canvas, commander, face, V2⟨outer * across, outer⟩, angle, cell, shows)
+    _ := draw_portrait(canvas, commander, face, V2⟨radius * across, radius⟩ * 2, angle, true, shows: shows)
+}
+
+COIN_DEPTH :: 0.16     // a spinning coin's thickness, of its radius
+
+Coin_Edge_Params :: struct {
+    box:   V4     // its face's middle, and its half size across and up (pixels, in its frame)
+    turn:  V4     // its frame's angle's cosine and sine, how far back across its edge reaches (pixels), how much it shows
+    metal: V4     // its metal's colour (rgb), and 1 for it brushed (fine lines round the rim)
+    shine: V4     // its bright line's colour (rgb), then unused
+}
+
+// The metals a coin's edge is: the commander coin's bronze (the piping's),
+// the life tokens' brushed silver.
+BRONZE_EDGE :: [2] V4⟨⟨0.55, 0.37, 0.19, 0⟩, ⟨1.0, 0.86, 0.62, 0⟩⟩
+SILVER_EDGE :: [2] V4⟨⟨0.66, 0.68, 0.72, 1⟩, ⟨1.0, 1.0, 1.0, 0⟩⟩
+
+// A coin's edge, behind its face: the face's ellipse swept back across,
+// its metal lit as a rim is, brightest along its top with a bright line
+// (brushed, fine lines round it).
+coin_edge_shade :: (from: Draw.Quad_Between, edge: Shader.Uniforms(Coin_Edge_Params) -> colour: V4) {
+    p := from.pixel - edge.box.xy
+    c := edge.turn.x
+    s := edge.turn.y
+    local := V2⟨p.x * c + p.y * s, p.y * c - p.x * s⟩
+    up := Math.max(edge.box.w, 1)
+    v := Math.clamp(local.y / up, -1, 1)
+    half_width := Math.max(edge.box.z, 0.5) * Math.sqrt(Math.max(1 - v * v, 0))
+    // (inside: between the face's left and the back's right, at its height)
+    d := Math.max(Math.max(0 - half_width - local.x, local.x - half_width - edge.turn.z), Math.abs(local.y) - up)
+    coverage := Math.clamp(0.5 - d, 0, 1) * edge.turn.w
+    if coverage <= 0 then return ⟨0, 0, 0, 0⟩
+    light := 0.5 - 0.5 * v
+    shine := Math.pow(Math.max(0, 1 - Math.abs(v + 0.55) * 3), 2)
+    // (brushed: each fine line round the rim a little lighter or darker)
+    line := Math.floor(local.y * 0.9)
+    grain := Math.fract(Math.sin(line * 12.9898) * 43758.547)
+    brushed := 1 + edge.metal.w * (grain - 0.5) * 0.3
+    rgb := edge.metal.xyz * ((0.3 + 0.8 * light) * brushed) + edge.shine.xyz * (shine * 0.55)
+    colour = V4⟨rgb.x, rgb.y, rgb.z, 1⟩ * coverage
+}
+
+Coin_Edge :: shader { vertex: Draw.quad_place; fragment: coin_edge_shade }
+COIN_EDGE :: Coin_Edge(Draw.SHADER_TARGET)
+
+// A coin's edge drawn behind its face (at face, half its size), reaching
+// back across its frame, in a metal (BRONZE_EDGE, SILVER_EDGE).
+draw_coin_edge :: (canvas: *Draw.Canvas, face: V2, half: V2, angle: f32, back: f32, shows: f32, metal: [2] V4 = BRONZE_EDGE) {
+    if back <= 0.5 then return
+    params := Coin_Edge_Params⟨⟨face.x, face.y, half.x, half.y⟩, ⟨Math.cos(angle), Math.sin(angle), back, shows⟩, metal[0], metal[1]⟩
+    reach := Math.max(half.x + back, half.y) + 2
+    canvas.draw_shader(face - V2⟨reach, reach⟩, V2⟨reach, reach⟩ * 2, COIN_EDGE.code, COIN_EDGE.bindings.edge, params)
 }
 
 // A card as a rectangle, a box of the editor's frame: its shadow, its
@@ -606,13 +737,19 @@ Card_Frame_Params :: struct {
     box:  V4      // its middle, and its half size (pixels)
     more: V4      // its corners' radius, its surface's tile in the materials (material_tile's), the pixels a repeat of it spans, how much it shows
     tint: V4      // its colour's own (rgb), and how far it's drawn toward it
+    turn: V4 = ⟨1, 0, 0, 0⟩   // an ellipse's angle's cosine and sine, and 1 for an ellipse (0: the rounded box, upright), then unused
 }
 
 // A card's frame: its colour's original surface (the materials' tile the
-// parts are made of), in a rounded box.
+// parts are made of), in a rounded box (or an ellipse, turned: a disc
+// spinning).
 card_frame_shade :: (from: Draw.Quad_Between, frame: Shader.Uniforms(Card_Frame_Params), atlas: Shader.Texture_2D, filtering: Shader.Sampler -> colour: V4) {
     p := from.pixel - frame.box.xy
-    d := round_box_distance(p, frame.box.zw, frame.more.x)
+    *d := round_box_distance(p, frame.box.zw, frame.more.x)
+    if frame.turn.z > 0.5 {
+        local := V2⟨p.x * frame.turn.x + p.y * frame.turn.y, p.y * frame.turn.x - p.x * frame.turn.y⟩
+        d = (Math.length(local / frame.box.zw) - 1) * Math.min(frame.box.z, frame.box.w)
+    }
     if d > 1 then return ⟨0, 0, 0, 0⟩
     coverage := Math.clamp(0.5 - d, 0, 1)
     surface := material_at(atlas, filtering, i32'frame.more.y, from.pixel / frame.more.z)
@@ -702,8 +839,13 @@ draw_editor :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
         shows: f32 = if selected_decks(p) > 0 then 1 else 0.4
         canvas.fill_circle(at + V2⟨0.03, 0.05⟩ * cell, parts.button_radius, Draw.rgba(0x000000, 0.4 * shows))
         canvas.fill_circle(at, parts.button_radius, faded(CAPSULE, shows))
-        draw_icon_at(canvas, CLEAR_ICON, at, parts.button_radius * 1.2, faded(INK, shows), angle)
+        // (centred by its dashed square, which fills its box's middle: its
+        // slash reaches past the square's corners, so its ink's middle isn't
+        // the square's)
+        draw_icon_at(canvas, CLEAR_ICON, at, parts.button_radius * 1.2, faded(INK, shows), angle, by_ink: false)
     }
+    // A field having the keys, the page's keyboard along its foot.
+    if parts.keyboard.z > 0 then draw_keyboard(canvas, layout, fonts, parts.keyboard, cell)
     // The buttons: back (adding, to the decks; else to the profiles), and
     // close (back to the game).
     for b, i: parts.buttons {
@@ -734,7 +876,9 @@ draw_editor :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
     }
     items := `scratch editor_items()
     count := tile_count(items.count)
-    editor.scroll = Math.clamp(editor.scroll, 0, most_scroll(parts, count))
+    // (past either end only so far as a drag gives or a glide springs: the
+    // grid's steps bring it back)
+    editor.scroll = Math.clamp(editor.scroll, 0 - parts.grid.w / 2, most_scroll(parts, count) + parts.grid.w / 2)
     // (cut a little outside the grid, so the outline round a card at its
     // edge isn't cut off)
     inside_low, inside_high := screen_box(layout, parts.grid)
@@ -793,17 +937,26 @@ draw_editor :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
         }
     }
     draw_pop(canvas, layout, cell, now)
+    // (a field's menu over all of it, the grid's cut let go)
+    if editor.menu_open and editor.field != .NONE {
+        canvas.unclip()
+        draw_field_menu(canvas, layout, fonts, parts, cell)
+    }
 }
 
-// The tile after the decks that adds one: a plus, and "Add a deck".
+// The tile after the decks that adds one, coloured as the one that adds a
+// profile is: flat and in shadow, a plus, and "Add Deck".
 draw_add_tile :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, parts: Editor_Parts, top_left: V2, cell: f32) {
     box := V4⟨top_left.x, top_left.y, parts.tile.x, parts.tile.y⟩
-    fill_editor_box(canvas, layout, box, CARD_CORNER * cell, Draw.rgba(0x000000, 0.38))
-    stroke_editor_box(canvas, layout, box, CARD_CORNER * cell, EDITOR_BORDER, Draw.rgba(0xE9E4DA, 0.18))
+    fill_editor_box(canvas, layout, box, CARD_CORNER * cell, ADD_FACE)
     middle := top_left + parts.tile / 2
-    draw_icon_at(canvas, ADD_ICON, editor_place(layout, middle - V2⟨0, 0.15 * cell⟩), 0.8 * cell, EDITOR_INK, editor.angle)
-    draw_centred(canvas, fonts.card, editor_place(layout, middle + V2⟨0, 0.5 * cell⟩), editor.angle, "Add a deck", EDITOR_INK)
+    draw_icon_at(canvas, ADD_ICON, editor_place(layout, middle - V2⟨0, 0.15 * cell⟩), 0.8 * cell, ADD_INK, editor.angle)
+    draw_centred(canvas, fonts.card, editor_place(layout, middle + V2⟨0, 0.5 * cell⟩), editor.angle, "Add Deck", ADD_INK)
 }
+
+// What adds a profile or a deck: flat, in shadow, its ink dim.
+ADD_FACE :: Draw.rgba(0x000000, 0.34)
+ADD_INK  :: Draw.rgba(0xE9E4DA, 0.55)
 
 // The deck that popped, as it pops: a flash, a ring of its frame's colour
 // flung out, and sparks, fading.
@@ -973,51 +1126,36 @@ step_editor :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer) 
     p := ^profiles.list[editor.profile]
     parts := editor_parts(layout)
     now := Time.since_launch().in_seconds()
-    // The keys: into the field that has them, edited as UI's lines are
-    // (the caret and selection, words, copy, cut and paste with the
-    // system's clipboard, undo and redo); the initials two characters at
-    // most.
-    if editor.field != .NONE {
+    // The keys: a keyboard's into the field that has them (the page's own
+    // keyboard's too: press_board_key), edited as UI's lines are (the
+    // caret and selection, words, copy, cut and paste with the system's
+    // clipboard, undo and redo); the initials two characters at most.
+    if editor.field != .NONE and !no_keyboard_pretended {
+        for e: w.events {
+            if e is key_down { field_key(key_down.key, key_down.modifiers, now) }
+        }
         `scratch {
-            *text: [..] u8
-            text.append([] u8'field_text(editor.field))
-            *changed := false
-            for e: w.events {
-                if e is key_down {
-                    editor.caret_since = now
-                    *pasted: [] u8
-                    if UI.line_pastes(key_down.key, key_down.modifiers) {
-                        if got := Window.clipboard_text() { pasted = fit_field(text, [] u8'got) } else if absent or os_error { }
-                    }
-                    *copied: [..] u8
-                    if editor.line.line_key(text, key_down.key, key_down.modifiers, copied, pasted) then changed = true
-                    if copied.count > 0 {
-                        if Window.set_clipboard_text(string'copied) is os_error { }
-                    }
-                }
-            }
             *typed: [..] u8
             for c: w.typed { if c >= 0x20 and c != 0x7F then typed.add(c) }
-            if typed.count > 0 then editor.caret_since = now
-            if editor.line.line_type(text, fit_field(text, typed)) then changed = true
-            if changed {
-                if editor.field is {
-                case .NAME: set_name(profiles.list[editor.profile], string'text)
-                case .INITIALS: set_initials(profiles.list[editor.profile], string'text)
-                case .FILTER:
-                    editor.filter_count = set_bytes(editor.filter, string'text)
-                    editor.scroll = 0
-                    editor.chosen = 0
-                case .NONE: _
-                }
-            }
+            field_type(typed, now)
         }
     }
     items := `scratch editor_items()
+    most := most_scroll(parts, tile_count(items.count))
+    dt := f32'Math.clamp(now - editor.last_step, 0, 0.05)
+    editor.last_step = now
+    // (the page's keyboard's Backspace held: it repeats)
+    if editor.board_key >= 0 and parts.keyboard.z > 0 {
+        keys, count := board_keys(parts.keyboard, cell)
+        if editor.board_key < count and keys[editor.board_key].kind == .BACKSPACE and now >= editor.board_repeat {
+            field_key(.BACKSPACE, ⟨⟩, now)
+            editor.board_repeat = now + BOARD_REPEAT_EVERY
+        }
+    }
     // Adding: Tab and Shift+Tab move the result Enter adds (kept in sight);
     // Enter adds it (the search emptied for the next), or with no search,
     // stops adding. Elsewhere, Enter lets the keyboard go.
-    if editor.mode == .ADD and items.count > 0 {
+    if editor.mode == .ADD and items.count > 0 and !no_keyboard_pretended {
         for e: w.events {
             if e is key_down {
                 if key_down.key == .TAB {
@@ -1028,22 +1166,7 @@ step_editor :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer) 
             }
         }
     }
-    if w.keys[.ENTER].PRESSED {
-        if editor.mode == .ADD and editor.field != .NAME and editor.field != .INITIALS {
-            if editor.filter_count == 0 {
-                leave_adding(w)
-            }
-            else if items.count > 0 {
-                commander := items[Math.clamp(editor.chosen, 0, items.count - 1)]
-                if deck_index(p, commander) < 0 then toggle_deck(profiles.list[editor.profile], commander)
-                clear_filter()
-                focus_field(w, .FILTER)
-            }
-        }
-        else {
-            focus_field(w, .NONE)
-        }
-    }
+    if w.keys[.ENTER].PRESSED and !no_keyboard_pretended then press_enter(w, items, p)
     // A finger: on a button or a field at once (in a field, the caret where
     // it is, a drag selecting, a second touch past its end selecting it
     // all); on the grid, a tap as it's let go where it went down, or a drag
@@ -1056,10 +1179,49 @@ step_editor :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer) 
                 editor.selecting = false
             }
             else if !pointer.pressed and editor.field != .NONE {
-                text := field_text(editor.field)
-                left, _ := field_text_start(fonts.label, editor.field, field_box(parts, editor.field), text, cell)
-                editor.line.cursor = field_place(fonts.label, text, left, local.x)
-                editor.caret_since = now
+                // (dragged, selecting; held still a moment, its menu)
+                if Math.length(local - editor.last_touch_at) > 0.15 * cell then editor.field_dragged = true
+                if editor.field_dragged {
+                    text := field_text(editor.field)
+                    left, _ := field_text_start(fonts.label, editor.field, field_box(parts, editor.field), text, cell)
+                    editor.line.cursor = field_place(fonts.label, text, left, local.x)
+                    editor.caret_since = now
+                }
+                else if now - editor.last_touch >= FIELD_MENU_AFTER {
+                    editor.menu_open = true
+                    editor.selecting = false
+                }
+            }
+            continue
+        }
+        // (a field's menu open: one of its items touched, done; a touch
+        // anywhere else closes it, and goes on as it would)
+        if editor.menu_open and pointer.pressed {
+            editor.menu_open = false
+            boxes := field_menu(parts, fonts, cell)
+            *chosen: i64 = -1
+            for b, i: boxes { if inside_box(b, local) then chosen = i }
+            if chosen >= 0 {
+                key: Window.Key = if chosen == 0 then .C else if chosen == 1 then .V else .A
+                field_key(key, .CONTROL, now)
+                continue
+            }
+        }
+        // (the page's keyboard: a key acts as it's touched, Backspace held
+        // repeating till it's let go)
+        if editor.board_key >= 0 and pointer.id == editor.board_pointer {
+            if pointer.released then let_go_of_key(now)
+            continue
+        }
+        if pointer.pressed and !editor.held and parts.keyboard.z > 0 and inside_box(parts.keyboard, local) {
+            keys, count := board_keys(parts.keyboard, cell)
+            at := board_key_at(keys[:count], local)
+            if at >= 0 {
+                editor.board_key = at
+                editor.board_pointer = pointer.id
+                editor.board_repeat = now + BOARD_REPEAT_AFTER
+                press_board_key(w, keys[at], items, p, now)
+                if pointer.released then let_go_of_key(now)
             }
             continue
         }
@@ -1102,12 +1264,29 @@ step_editor :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer) 
             editor.pressed = local
             editor.scroll_from = editor.scroll
             editor.moved = false
+            // (a finger down stops a glide where it is)
+            editor.velocity = 0
+            editor.settling = false
             editor.held_deck = if editor.mode == .DECKS then tile_under(parts, p.deck_count, local) else -1
             editor.held_since = now
         }
         if !editor.held or pointer.id != editor.pointer then continue
-        if Math.abs(local.y - editor.pressed.y) > 0.15 * cell then editor.moved = true
-        if editor.moved then editor.scroll = editor.scroll_from - (local.y - editor.pressed.y)
+        if !editor.moved and Math.abs(local.y - editor.pressed.y) > 0.15 * cell {
+            // (a drag from here, from where the finger is: no jump)
+            editor.moved = true
+            editor.pressed = local
+            editor.scroll_from = editor.scroll
+        }
+        if editor.moved {
+            // (past either end it gives, half as far as the finger goes;
+            // the finger's speed kept, for the glide when it's let go)
+            *wanted := editor.scroll_from - (local.y - editor.pressed.y)
+            if wanted < 0 then wanted = wanted * 0.5
+            else if wanted > most then wanted = most + (wanted - most) * 0.5
+            if dt > 0 then editor.velocity = Math.mix(editor.velocity, (wanted - editor.scroll) / dt, 0.5)
+            editor.scroll = wanted
+            editor.settling = false
+        }
         if pointer.released {
             editor.held = false
             long := editor.held_deck >= 0 and now - editor.held_since >= LONG_PRESS
@@ -1134,6 +1313,131 @@ step_editor :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer) 
     }
     if editor.held and !editor.moved and editor.held_deck >= 0 and now - editor.held_since >= LONG_PRESS + SHAKE_TIME {
         pop_deck(parts, now, cell)
+    }
+    // Let go, the grid glides on, slowing; past either end (or reaching it
+    // fast) it springs back to that end, a little past it, and settles.
+    if !(editor.held and editor.moved) and dt > 0 {
+        if !editor.settling {
+            if editor.scroll < 0 or editor.scroll > most {
+                editor.settling = true
+                editor.settle_at = if editor.scroll < 0 then 0 else most
+            }
+        }
+        if editor.settling {
+            editor.velocity += (0 - GLIDE_SPRING * (editor.scroll - editor.settle_at) - GLIDE_DAMPING * editor.velocity) * dt
+            editor.scroll += editor.velocity * dt
+            if Math.abs(editor.scroll - editor.settle_at) < 0.5 and Math.abs(editor.velocity) < 8 {
+                editor.scroll = editor.settle_at
+                editor.velocity = 0
+                editor.settling = false
+            }
+        }
+        else if editor.velocity != 0 {
+            editor.velocity *= Math.exp(0 - GLIDE_FRICTION * dt)
+            editor.scroll += editor.velocity * dt
+            if Math.abs(editor.velocity) < 4 then editor.velocity = 0
+        }
+    }
+}
+
+// The grid's glide: how fast it slows let go (its speed a share e^-f a
+// second), and the spring that brings it back past an end (how stiff, and
+// how damped: a little bounce, then still).
+GLIDE_FRICTION :: 2.2
+GLIDE_SPRING   :: 160.0
+GLIDE_DAMPING  :: 11.0
+
+// Enter (a keyboard's, or the page's own): adding, the result outlined
+// added (the search emptied for the next), or with no search, adding
+// stopped; elsewhere, the keyboard let go.
+press_enter :: (w: ^Window, items: [] i32, p: ^Profile) {
+    if editor.mode == .ADD and editor.field != .NAME and editor.field != .INITIALS {
+        if editor.filter_count == 0 {
+            leave_adding(w)
+        }
+        else if items.count > 0 {
+            commander := items[Math.clamp(editor.chosen, 0, items.count - 1)]
+            if deck_index(p, commander) < 0 then toggle_deck(profiles.list[editor.profile], commander)
+            clear_filter()
+            focus_field(w, .FILTER)
+        }
+    }
+    else {
+        focus_field(w, .NONE)
+    }
+}
+
+// A key pressed in the field that has the keys (its text set again if it
+// changed): the line's editing of it, copying and pasting with the
+// system's clipboard.
+field_key :: (key: Window.Key, modifiers: Window.Modifiers, now: f64) {
+    if editor.field == .NONE then return
+    editor.caret_since = now
+    `scratch {
+        *text: [..] u8
+        text.append([] u8'field_text(editor.field))
+        *pasted: [] u8
+        if UI.line_pastes(key, modifiers) {
+            if got := Window.clipboard_text() { pasted = fit_field(text, [] u8'got) } else if absent or os_error { }
+        }
+        *copied: [..] u8
+        changed := editor.line.line_key(text, key, modifiers, copied, pasted)
+        if copied.count > 0 {
+            if Window.set_clipboard_text(string'copied) is os_error { }
+        }
+        if changed then store_field(text)
+    }
+}
+
+// Text typed into the field that has the keys (as much as it takes): into
+// a name, each word's first letter a capital (unless the page's keyboard,
+// whose Shift may say otherwise, has decided).
+field_type :: (typed: [] u8, now: f64, capitalise := true) {
+    if editor.field == .NONE or typed.count == 0 then return
+    editor.caret_since = now
+    `scratch {
+        *text: [..] u8
+        text.append([] u8'field_text(editor.field))
+        *put: [..] u8
+        put.append(typed)
+        if editor.field == .NAME and capitalise {
+            at := Math.clamp(Math.min(editor.line.cursor, editor.line.anchor), 0, text.count)
+            *previous: u8 = if at == 0 then 0x20 else text[at - 1]
+            for *c: put {
+                if previous == 0x20 then c = board_character(c, true)
+                previous = c
+            }
+        }
+        if editor.line.line_type(text, fit_field(text, put)) then store_field(text)
+    }
+}
+
+// A name's words start with capitals as they're typed.
+names_are_capitalised :: () #test {
+    saved := profiles
+    defer profiles = saved
+    saved_editor := editor
+    defer editor = saved_editor
+    profiles = ⟨⟩
+    index := new_profile()
+    editor = ⟨open: true, profile: index, field: .NAME⟩
+    field_type([] u8'"ann smith", 0)
+    assert(name_of(^profiles.list[index]) == "Ann Smith", "«name_of(^profiles.list[index])»")
+    editor.field = .FILTER
+    field_type([] u8'"krenko", 0)
+    assert(string'editor.filter[:editor.filter_count] == "krenko", "a search as typed")
+}
+
+// The field that has the keys given its text.
+store_field :: (text: [] u8) {
+    if editor.field is {
+    case .NAME: set_name(profiles.list[editor.profile], string'text)
+    case .INITIALS: set_initials(profiles.list[editor.profile], string'text)
+    case .FILTER:
+        editor.filter_count = set_bytes(editor.filter, string'text)
+        editor.scroll = 0
+        editor.chosen = 0
+    case .NONE: _
     }
 }
 
@@ -1215,6 +1519,8 @@ touch_field :: (w: ^Window, fonts: Fonts, parts: Editor_Parts, which: Editor_Fie
     double := now - editor.last_touch < DOUBLE_TOUCH and Math.length(local - editor.last_touch_at) < 0.4 * cell
     editor.last_touch = now
     editor.last_touch_at = local
+    editor.field_dragged = false
+    editor.menu_open = false
     editor.line.typing = false
     editor.caret_since = now
     if double and local.x >= left + f32'fonts.label.text_width(text) {
@@ -1228,6 +1534,44 @@ touch_field :: (w: ^Window, fonts: Fonts, parts: Editor_Parts, which: Editor_Fie
     editor.line.anchor = at
     editor.selecting = true
     editor.field_pointer = pointer
+}
+
+// A field held still this long opens its menu: Copy, Paste, Select All.
+FIELD_MENU_AFTER :: 0.5
+FIELD_MENU_ITEMS :: [3] string⟨"Copy", "Paste", "Select All"⟩
+
+// The field's menu's items, boxes of the editor's frame: in a row just
+// below the field, about where it was held.
+field_menu :: (parts: Editor_Parts, fonts: Fonts, cell: f32 -> boxes: [3] V4) {
+    boxes = ⟨⟩
+    box := field_box(parts, editor.field)
+    height := 0.8 * cell
+    *total: f32 = 0
+    *widths: [3] f32
+    for label, i: FIELD_MENU_ITEMS {
+        widths[i] = f32'fonts.label.text_width(label) + 0.7 * cell
+        total += widths[i]
+    }
+    *x := Math.clamp(editor.last_touch_at.x - total / 2, box.x, Math.max(box.x, box.x + box.z - total))
+    y := box.y + box.w + 0.15 * cell
+    for width, i: widths {
+        boxes[i] = ⟨x, y, width, height⟩
+        x += width
+    }
+}
+
+// The field's menu drawn: a dark bar under the field, its items apart by
+// fine lines.
+draw_field_menu :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, parts: Editor_Parts, cell: f32) {
+    boxes := field_menu(parts, fonts, cell)
+    whole := V4⟨boxes[0].x, boxes[0].y, boxes[2].x + boxes[2].z - boxes[0].x, boxes[0].w⟩
+    fill_editor_box(canvas, layout, ⟨whole.x + 0.04 * cell, whole.y + 0.07 * cell, whole.z, whole.w⟩, 0.2 * cell, Draw.rgba(0x000000, 0.5))
+    fill_editor_box(canvas, layout, whole, 0.2 * cell, Draw.rgb(0x15191F))
+    draw_piped(canvas, layout, whole, 0.2 * cell, PIPING * 0.7 * cell, false, cell)
+    for b, i: boxes {
+        if i > 0 then fill_editor_box(canvas, layout, ⟨b.x, b.y + 0.18 * cell, Math.max(1, 0.015 * cell), b.w - 0.36 * cell⟩, 0, Draw.rgba(0xE9E4DA, 0.25))
+        draw_centred(canvas, fonts.label, editor_place(layout, b.xy + b.zw / 2), editor.angle, FIELD_MENU_ITEMS[i], EDITOR_INK)
+    }
 }
 
 // What of an insertion the field the keys are in takes: the initials only
@@ -1282,15 +1626,65 @@ focus_field :: (w: ^Window, field: Editor_Field) {
     editor.line.line_reset([] u8'field_text(field))
     editor.field_offset = 0
     editor.selecting = false
-    want := field != .NONE
-    if want != editor.keyboard {
-        editor.keyboard = want
-        if _ := OS_Windows.show_touch_keyboard(w.handle, want) is com_error { }
-    }
+    editor.board_key = -1
+    editor.board_shift = false
+    editor.menu_open = false
+}
+
+// The profile the editor's on deleted if its name's blank (spaces alone
+// too): whether it was.
+drop_if_nameless :: (-> bool) {
+    if editor.profile < 0 or editor.profile >= profiles.count then return false
+    if String.trim(name_of(^profiles.list[editor.profile])) != "" then return false
+    remove_profile(editor.profile)
+    return true
+}
+
+// A profile's editor left with fewer decks in play than it was entered
+// with starts its shuffle again; with more, it doesn't.
+narrowing_restarts_the_shuffle :: () #test {
+    saved := profiles
+    defer profiles = saved
+    saved_editor := editor
+    defer editor = saved_editor
+    profiles = ⟨⟩
+    index := new_profile()
+    set_name(profiles.list[index], "Ann")
+    for c: 0 < 3 { toggle_deck(profiles.list[index], i32'c) }
+    profiles.list[index].enabled[0] = true
+    profiles.list[index].played[0] = true
+    editor = ⟨open: true⟩
+    enter_profile(index)
+    profiles.list[index].enabled[1] = true
+    _ := leave_profile_editor()
+    assert(profiles.list[index].played[0], "one more in play: the shuffle as it was")
+    enter_profile(index)
+    profiles.list[index].enabled[0] = false
+    _ := leave_profile_editor()
+    assert(!profiles.list[index].played[0], "one fewer: started again")
+}
+
+// A profile left with a blank name is deleted; one with a name stays.
+nameless_profiles_are_dropped :: () #test {
+    saved := profiles
+    defer profiles = saved
+    saved_editor := editor
+    defer editor = saved_editor
+    profiles = ⟨⟩
+    ann := new_profile()
+    set_name(profiles.list[ann], "Ann")
+    blank := new_profile()
+    set_name(profiles.list[blank], "  ")
+    editor = ⟨open: true, profile: ann⟩
+    assert(!drop_if_nameless() and profiles.count == 2, "a named one stays")
+    editor.profile = blank
+    assert(drop_if_nameless() and profiles.count == 1 and name_of(^profiles.list[0]) == "Ann", "a blank one's deleted")
 }
 
 close_editor :: (w: ^Window) {
     focus_field(w, .NONE)
+    // (closed on a profile left with no name: it's deleted)
+    if leave_profile_editor() then editor.profile = -1
     editor.open = false
     profiles.changed = true
 }

@@ -1,0 +1,237 @@
+////////////////////////////////
+// Scenes, to measure: -scene:name opens a screen, or keeps an animation
+// going, while -quit_after times each frame's work (and rain -profile, where
+// it goes). Nothing's stored while one plays (the game, the profiles: those
+// a scene makes are its own), and the display is never turned.
+
+Scene :: enum u8 {
+    NONE
+    TABLE        // the table at rest
+    COLOURS      // every part's colour toggles open
+    OPTIONS      // every part's options open
+    PROFILES     // every part's profile panel open
+    DECKS        // every part's deck panel open (each part a profile with decks)
+    PANELS       // the options opening and folding, over and over
+    SHUFFLE      // every part's deck shuffling, over and over
+    NAMES        // every part's deck picked, its name shown, over and over
+    SETTINGS     // the settings opening and closing
+    COUNTS       // the count column held, the lines moving through the counts
+    SPIN         // Restart's spin, over and over
+    DRUMS        // every part's life drum spinning
+    VOLLEYS      // strikes of every kind (lifelink's tokens flipping, poison)
+    GRIDS        // every part's number grid open
+    LARGE        // the table at rest at the largest UI scale
+    INFO         // the credits' panel open
+    TURNED       // the table drawn turned onto the window
+    RESIZE       // the window resized, back and forth
+    EDITOR       // the profile page: the profiles
+    EDITOR_DECKS // ...a profile's decks
+    ADDING       // ...adding decks, every commander shown
+    TYPING       // ...a search typed and cleared, over and over, on the page's keyboard
+    SCROLLING    // ...the commanders scrolled through
+}
+
+scene_named :: (name: string -> Scene) [absent] {
+    return if name is {
+    case "table": .TABLE
+    case "colours": .COLOURS
+    case "options": .OPTIONS
+    case "profiles": .PROFILES
+    case "decks": .DECKS
+    case "panels": .PANELS
+    case "shuffle": .SHUFFLE
+    case "names": .NAMES
+    case "settings": .SETTINGS
+    case "counts": .COUNTS
+    case "spin": .SPIN
+    case "drums": .DRUMS
+    case "volleys": .VOLLEYS
+    case "grids": .GRIDS
+    case "large": .LARGE
+    case "info": .INFO
+    case "turned": .TURNED
+    case "resize": .RESIZE
+    case "editor": .EDITOR
+    case "editor_decks": .EDITOR_DECKS
+    case "adding": .ADDING
+    case "typing": .TYPING
+    case "scrolling": .SCROLLING
+    case: fail: absent
+    }
+}
+
+// What a scene's left from frame to frame.
+Scene_State :: struct {
+    ready:      bool       // its first frame's set up
+    next_at:    f64        // when it next does what it repeats
+    flip:       bool       // ...and which way it last went
+    window:     Wide.i32x2 // the window's size as it began (RESIZE's)
+    typed:      i64        // TYPING's letters typed since it last cleared
+}
+
+scene_state: Scene_State
+
+// The profiles a scene plays with: one a part, each with seven decks spread
+// through the catalog, seated (kept in memory, never stored).
+SCENE_DECKS :: 7
+
+scene_profiles :: (players: i64) {
+    profiles = ⟨⟩
+    if catalog.commanders.count == 0 then return
+    for k: 0 < players {
+        index := new_profile()
+        if index < 0 then return
+        set_name(profiles.list[index], "Player «k + 1»")
+        for j: 0 < SCENE_DECKS {
+            commander := (k * 97 + j * 331) % catalog.commanders.count
+            toggle_deck(profiles.list[index], i32'commander)
+        }
+        profiles.seat[k] = index
+    }
+    profiles.changed = false
+}
+
+// A scene moved on a frame: `now` seconds since it started.
+play_scene :: (scene: Scene, now: f64, w: ^Window, game: *Game, screen: *Screen_State, layout: Layout, volleys: *Volleys,
+               pending: *[MAX_PLAYERS] [MAX_PLAYERS] i32, random: *Random.Generator, timeline: *Timeline, splits: Lines) {
+    s := ^scene_state
+    first := !s.ready
+    if first {
+        s.ready = true
+        s.next_at = now
+        s.window = w.size
+        if scene is {
+        case .DECKS, .SHUFFLE, .NAMES, .EDITOR, .EDITOR_DECKS, .ADDING, .TYPING, .SCROLLING: scene_profiles(game.players)
+        case .NONE, .TABLE, .COLOURS, .OPTIONS, .PROFILES, .PANELS, .SETTINGS, .COUNTS, .SPIN, .DRUMS, .VOLLEYS, .GRIDS, .LARGE, .INFO, .TURNED, .RESIZE: _
+        }
+    }
+    due := now >= s.next_at
+    if scene is {
+    case .NONE, .TABLE: _
+    case .INFO:
+        screen.info_open = true
+    case .COLOURS:
+        for k: 0 < game.players { hold_toggles(screen.toggles, k) }
+    case .OPTIONS:
+        for k: 0 < game.players { open_options(screen.options, k) }
+    case .PROFILES:
+        for k: 0 < game.players { open_options(screen.profile_panels, k) }
+    case .DECKS:
+        for k: 0 < game.players { open_options(screen.deck_panels, k) }
+    case .PANELS:
+        if due {
+            s.flip = !s.flip
+            s.next_at = now + 0.8
+            for k: 0 < game.players { if s.flip { open_options(screen.options, k) } else { fold_now(screen.options, k) } }
+        }
+    case .SHUFFLE:
+        for k: 0 < game.players { if !shuffles[k].active then begin_shuffle(random, k) }
+    case .NAMES:
+        if due {
+            s.next_at = now + 1.5
+            for k: 0 < game.players {
+                p := profile_at(k)
+                if p == null or p.deck_count == 0 then continue
+                pick_deck(game, timeline, splits, k, p.decks[random.below(p.deck_count)])
+            }
+        }
+    case .SETTINGS:
+        if due {
+            s.next_at = now + 1.0
+            screen.settings_open = !screen.settings_open
+        }
+    case .COUNTS:
+        screen.counts.open = true
+        screen.counts.held = true
+        screen.counts.shown = 2 + 4 * (0.5 + 0.5 * Math.sin(f32'now * 0.9))
+    case .SPIN:
+        if !screen.start_spin.active then screen.start_spin = begin_start_spin(random, game.players)
+    case .DRUMS:
+        for k: 0 < game.players {
+            if !screen.drums[k].open {
+                press_drum(screen.drums[k], game, k, ⟨0, 0⟩, 1)
+                _, _ := release_drum(screen.drums[k], game)
+            }
+            if !screen.drums[k].spinning and !screen.drums[k].pressed {
+                screen.drums[k].from = game.life[k]
+                screen.drums[k].turned = 0
+                screen.drums[k].speed = 12 + 8 * f32'random.through(0.0, 1.0)
+                screen.drums[k].spinning = true
+            }
+        }
+    case .VOLLEYS:
+        if due and game.players >= 2 {
+            s.next_at = now + 0.4
+            kinds := [5] Attack⟨.DAMAGE, .COMMANDER, .LIFELINK, .COMMANDER_LIFELINK, .POISON⟩
+            from := random.below(game.players)
+            to := (from + 1 + random.below(game.players - 1)) % game.players
+            strike(game, volleys, layout, pending, from, to, i32'random.through(1, 6), kinds[random.below(kinds.count)])
+            *low := false
+            for life: game.life[:game.players] { if life < 12 then low = true }
+            for poison: game.poison[:game.players] { if poison > 8 then low = true }
+            if low {
+                call_off_volleys(volleys, pending)
+                game = new_game(game.players, game.identity, game.attacks)
+            }
+        }
+    case .GRIDS:
+        for k: 0 < game.players {
+            if !screen.pickers[k].open then screen.pickers[k] = ⟨open: true, from: k, to: k, kind: .LIFE_UP, at: layout.seats[k].middle⟩
+        }
+    case .LARGE:
+        screen.widget_scale = MAX_WIDGET_SCALE
+    case .TURNED:
+        // (the other way to the window, as a kept orientation draws it)
+        screen.orientation = if w.size[1] > w.size[0] then .LANDSCAPE else .PORTRAIT
+    case .RESIZE:
+        if due {
+            s.next_at = now + 0.5
+            s.flip = !s.flip
+            smaller := Wide.i32x2⟨s.window[0] * 4 / 5, s.window[1] * 4 / 5⟩
+            size := if s.flip then smaller else s.window
+            w.set_size(size)
+        }
+    case .EDITOR:
+        if first then open_profiles(layout, 0)
+    case .EDITOR_DECKS:
+        if first then open_editor(layout, 0, 0)
+    case .ADDING:
+        if first {
+            open_editor(layout, 0, 0)
+            editor.mode = .ADD
+        }
+    case .TYPING:
+        if first {
+            open_editor(layout, 0, 0)
+            editor.mode = .ADD
+            no_keyboard_pretended = true
+            focus_field(w, .FILTER)
+        }
+        if due {
+            s.next_at = now + 0.25
+            letters := "atraxa"
+            if s.typed >= letters.count {
+                field_key(.A, .CONTROL, now)
+                field_key(.BACKSPACE, ⟨⟩, now)
+                s.typed = 0
+            }
+            else {
+                field_type(([] u8'letters)[s.typed:s.typed + 1], now, capitalise: false)
+                s.typed += 1
+            }
+        }
+    case .SCROLLING:
+        if first {
+            open_editor(layout, 0, 0)
+            editor.mode = .ADD
+        }
+        // (a fling one way, then back, as a finger would)
+        if due {
+            s.next_at = now + 1.5
+            s.flip = !s.flip
+            editor.velocity = if s.flip then 6000 else -6000
+        }
+    }
+    // (what a scene makes is its own: never stored)
+    profiles.changed = false
+}

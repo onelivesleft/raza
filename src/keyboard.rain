@@ -1,0 +1,245 @@
+////////////////////////////////
+// The profile page's own keyboard: along the page's foot, turned with it,
+// while one of its fields has the keys and no keyboard's at hand (a tablet
+// with its keyboard away; Windows' touch keyboard comes up
+// upright to the screen, whichever way the page faces the player). Four
+// rows: the letters, Shift before the last of them and Clear (the whole
+// field, as one undo) and Backspace, at the right edge, after, then a comma (a search's
+// alternatives), an apostrophe, the space, a hyphen, a full stop and
+// Enter. It's a typewriter's, in bronze: round glass keys in bronze rings,
+// a steel space bar. A key acts as it's touched, sinking on its stem as it
+// does; Backspace held repeats. A name's words and the initials start with capitals, Shift lit;
+// Shift touched turns the next letter over (a capital, or not). A debug
+// build's F10 pretends no keyboard's at hand, and again, that one is.
+
+// Whether a keyboard's at hand: Windows' word (not a convertible in slate
+// mode), unless a debug build's F10 has it pretend there's none (the page's
+// keyboard shown, the keys plugged in heard only for F10 itself).
+keyboard_at_hand :: (-> bool) {
+    if no_keyboard_pretended then return false
+    return OS_Windows.keyboard_attached()
+}
+
+no_keyboard_pretended: bool
+
+Board_Kind :: enum u8 { CHARACTER; SHIFT; BACKSPACE; CLEAR; SPACE; ENTER }
+
+// A key: what it is, its box in the editor's frame, and (a character's)
+// the byte it types.
+Board_Key :: struct {
+    kind:      Board_Kind
+    box:       V4
+    character: u8
+}
+
+LETTER_ROWS :: [3] string⟨"qwertyuiop", "asdfghjkl", "zxcvbnm"⟩
+
+MAX_BOARD_KEYS :: 40
+BOARD_ROW :: 0.95            // a key's height, in cells
+BOARD_GAP :: 0.14            // ...and the gap round it
+BOARD_WIDEST :: 12.6         // the keyboard's width at most, in cells
+
+// The keyboard's box in the editor's frame: along its foot, centred, as
+// wide as the page lets it be.
+keyboard_box :: (size: V2, cell: f32 -> V4) #pure {
+    margin := 0.4 * cell
+    width := Math.min(size.x - 2 * margin, BOARD_WIDEST * cell)
+    height := 4 * BOARD_ROW * cell + 5 * BOARD_GAP * cell
+    return ⟨(size.x - width) / 2, size.y - margin - height, width, height⟩
+}
+
+// Its keys, laid out in its box: ten units across, a letter's a unit.
+board_keys :: (box: V4, cell: f32 -> keys: [MAX_BOARD_KEYS] Board_Key, count: i64) #pure {
+    keys = ⟨⟩
+    count = 0
+    gap := BOARD_GAP * cell
+    row_height := BOARD_ROW * cell
+    unit := Math.min((box.z - gap) / 10, 1.2 * row_height)
+    left := box.x + (box.z - 10 * unit - gap) / 2
+    rows := LETTER_ROWS
+    put :: (keys: *[MAX_BOARD_KEYS] Board_Key, count: *i64, kind: Board_Kind, x: f32, y: f32, units: f32, unit: f32, height: f32, gap: f32, character: u8) {
+        keys[count] = ⟨kind, ⟨x + gap, y, units * unit - gap, height⟩, character⟩
+        count += 1
+    }
+    for row, r: rows {
+        y := box.y + gap + f32'r * (row_height + gap)
+        // (each row centred: its letters; the last Shift, its letters,
+        // Clear and Backspace (at the right edge), a unit each)
+        if r == 2 {
+            put(keys, count, .SHIFT, left, y, 1, unit, row_height, gap, 0)
+            for c, i: row { put(keys, count, .CHARACTER, left + (1 + f32'i) * unit, y, 1, unit, row_height, gap, c) }
+            put(keys, count, .CLEAR, left + 8 * unit, y, 1, unit, row_height, gap, 0)
+            put(keys, count, .BACKSPACE, left + 9 * unit, y, 1, unit, row_height, gap, 0)
+        }
+        else {
+            start := (10 - f32'row.count) / 2
+            for c, i: row { put(keys, count, .CHARACTER, left + (start + f32'i) * unit, y, 1, unit, row_height, gap, c) }
+        }
+    }
+    y := box.y + gap + 3 * (row_height + gap)
+    put(keys, count, .CHARACTER, left, y, 1, unit, row_height, gap, 0x2C)                    // ,
+    put(keys, count, .CHARACTER, left + unit, y, 1, unit, row_height, gap, 0x27)             // '
+    put(keys, count, .SPACE, left + 2 * unit, y, 4.5, unit, row_height, gap, 0x20)
+    put(keys, count, .CHARACTER, left + 6.5 * unit, y, 1, unit, row_height, gap, 0x2D)       // -
+    put(keys, count, .CHARACTER, left + 7.5 * unit, y, 1, unit, row_height, gap, 0x2E)       // .
+    put(keys, count, .ENTER, left + 8.5 * unit, y, 1.5, unit, row_height, gap, 0)
+}
+
+// The key at a point of the editor's frame (-1: none).
+board_key_at :: (keys: [] Board_Key, local: V2 -> i64) #pure {
+    for k, i: keys { if inside_box(k.box, local) then return i }
+    return -1
+}
+
+// Whether the next letter's a capital: the initials', or a name's word's
+// first; Shift touched turning that over (a capital where it wouldn't be,
+// or not where it would).
+board_shifted :: (-> bool) {
+    return automatic_capital() != editor.board_shift
+}
+
+automatic_capital :: (-> bool) {
+    if editor.field == .INITIALS then return true
+    if editor.field != .NAME then return false
+    text := field_text(.NAME)
+    at := Math.clamp(Math.min(editor.line.cursor, editor.line.anchor), 0, text.count)
+    return at == 0 or text[at - 1] == 0x20
+}
+
+// A character as its key shows it and types it: a letter a capital when
+// shifted.
+board_character :: (c: u8, shifted: bool -> u8) #pure {
+    return if shifted and c >= 0x61 and c <= 0x7A then c - 0x20 else c
+}
+
+BOARD_SHIFT_ICON     :: icon(Mdi.ARROW_UP_BOLD_OUTLINE)
+BOARD_BACKSPACE_ICON :: icon(Mdi.BACKSPACE_OUTLINE)
+BOARD_ENTER_ICON     :: icon(Mdi.KEYBOARD_RETURN)
+BOARD_CLEAR_ICON     :: icon(Mdi.CLOSE_BOX_OUTLINE)
+
+// The keyboard drawn as a typewriter's: its bed, dark, piped round in
+// bronze; each key a round of black glass in a bronze ring on its stem (the
+// wide ones, Shift, Backspace, Clear and Enter, long rounds), the space a
+// bar of burnished steel piped in bronze. A key struck sinks on its stem,
+// its shadow drawn in under it, and rises as it's let go; Shift on, its
+// symbol glows gold.
+draw_keyboard :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, box: V4, cell: f32) {
+    with scratch.rewind()
+    now := Time.since_launch().in_seconds()
+    fill_editor_box(canvas, layout, ⟨box.x + 0.04 * cell, box.y + 0.07 * cell, box.z, box.w⟩, 0.3 * cell, Draw.rgba(0x000000, 0.45))
+    fill_editor_box(canvas, layout, box, 0.3 * cell, Draw.rgb(0x101317))
+    draw_piped(canvas, layout, box, 0.3 * cell, PIPING * cell, false, cell)
+    keys, count := board_keys(box, cell)
+    shifted := board_shifted()
+    pip := 0.6 * PIPING * cell
+    for k, i: keys[:count] {
+        sunk := key_sunk(i, now)
+        cap := key_cap(k)
+        // (its shadow, cast down from the stem, drawn in as it sinks; then
+        // the key itself, lower by its travel)
+        top := V4⟨cap.x, cap.y + sunk * KEY_TRAVEL * cell, cap.z, cap.w⟩
+        reach := (1 - sunk) * KEY_TRAVEL * cell + 0.02 * cell
+        fill_editor_box(canvas, layout, ⟨top.x + 0.3 * reach, top.y + reach, top.z, top.w⟩, top.w / 2, Draw.rgba(0x000000, 0.55))
+        middle := editor_place(layout, top.xy + top.zw / 2)
+        if k.kind == .SPACE {
+            draw_piped(canvas, layout, top, top.w / 2, pip, true, cell)
+            continue
+        }
+        draw_piped(canvas, layout, top, top.w / 2, pip, false, cell)
+        glass := V4⟨top.x + pip, top.y + pip, top.z - 2 * pip, top.w - 2 * pip⟩
+        fill_editor_box(canvas, layout, glass, glass.w / 2, Draw.rgb(0x0C0E11))
+        // (the glass's sheen, high on its left, dimmer as it's pressed)
+        sheen := editor_place(layout, V2⟨glass.x + Math.min(glass.z, glass.w) * 0.32, glass.y + glass.w * 0.3⟩)
+        canvas.fill_glow(sheen, glass.w * 0.42, Draw.rgba(0xFFFFFF, 0.1 * (1 - 0.5 * sunk)))
+        lit := k.kind == .SHIFT and shifted
+        ink := if lit then Draw.rgb(0xFFD27A) else Draw.rgb(0xF1E8D6)
+        if lit then canvas.fill_glow(middle, glass.w * 0.45, Draw.rgba(0xFFB040, 0.35))
+        if k.kind is {
+        case .CHARACTER:
+            *one: [1] u8
+            one[0] = board_character(k.character, shifted)
+            draw_symbol(canvas, fonts.label, middle, editor.angle, `scratch String.copy(string'one[:]), ink)
+        case .SHIFT: draw_icon_at(canvas, BOARD_SHIFT_ICON, middle, 0.5 * cell, ink, editor.angle)
+        case .BACKSPACE: draw_icon_at(canvas, BOARD_BACKSPACE_ICON, middle, 0.5 * cell, ink, editor.angle)
+        case .CLEAR: draw_icon_at(canvas, BOARD_CLEAR_ICON, middle, 0.5 * cell, ink, editor.angle)
+        case .ENTER: draw_icon_at(canvas, BOARD_ENTER_ICON, middle, 0.5 * cell, ink, editor.angle)
+        case .SPACE: _
+        }
+    }
+}
+
+KEY_TRAVEL :: 0.08    // how far a struck key sinks, in cells
+KEY_RISE   :: 0.14    // seconds a key let go takes to rise again
+
+// A key's top as it's drawn, inside its box (its place to touch): a letter's
+// a round as wide as the row is tall, the wide keys' a long round across
+// their box, the space bar a slimmer one.
+key_cap :: (k: Board_Key -> V4) #pure {
+    if k.kind == .CHARACTER {
+        side := Math.min(k.box.z, k.box.w)
+        return ⟨k.box.x + (k.box.z - side) / 2, k.box.y + (k.box.w - side) / 2, side, side⟩
+    }
+    if k.kind == .SPACE {
+        tall := 0.6 * k.box.w
+        return ⟨k.box.x, k.box.y + (k.box.w - tall) / 2, k.box.z, tall⟩
+    }
+    return k.box
+}
+
+// How far a key's sunk, 0 up to 1: held, all the way; let go, rising over
+// KEY_RISE seconds.
+key_sunk :: (i: i64, now: f64 -> f32) {
+    if editor.board_key == i then return 1
+    if editor.board_rising != i then return 0
+    return Math.clamp(1 - f32'((now - editor.board_let_go) / KEY_RISE), 0, 1)
+}
+
+// The key held let go: rising from now.
+let_go_of_key :: (now: f64) {
+    editor.board_rising = editor.board_key
+    editor.board_let_go = now
+    editor.board_key = -1
+}
+
+// A key touched: a character typed (Shift then let go), Shift turned on
+// or off, Backspace, the space, or Enter (as a keyboard's).
+press_board_key :: (w: ^Window, key: Board_Key, items: [] i32, p: ^Profile, now: f64) {
+    if key.kind is {
+    case .CHARACTER, .SPACE:
+        *one: [1] u8
+        one[0] = board_character(key.character, board_shifted())
+        field_type(one[:], now, capitalise: false)
+        editor.board_shift = false
+    case .SHIFT: editor.board_shift = !editor.board_shift
+    case .BACKSPACE: field_key(.BACKSPACE, ⟨⟩, now)
+    case .CLEAR:
+        // (all of it selected, then taken out: one edit, undone whole)
+        field_key(.A, .CONTROL, now)
+        field_key(.BACKSPACE, ⟨⟩, now)
+    case .ENTER: press_enter(w, items, p)
+    }
+}
+
+BOARD_REPEAT_AFTER :: 0.45   // seconds Backspace is held before it repeats
+BOARD_REPEAT_EVERY :: 0.06   // ...and then between repeats
+
+// The keyboard's lay-out: its keys where they should be, each its own,
+// Shift and Backspace either side of the last letters, the space widest.
+keys_are_laid_out :: () #test {
+    box := keyboard_box(⟨2000, 1400⟩, 80)
+    keys, count := board_keys(box, 80)
+    assert(count == 10 + 9 + 3 + 7 + 6, "«count» keys")
+    assert(Math.abs(keys[1].box.x - keys[0].box.x - 1.2 * key_cap(keys[0]).w) < 0.01, "letter spacing")
+    for a, i: keys[:count] {
+        assert(board_key_at(keys[:count], a.box.xy + a.box.zw / 2) == i, "key «i» hit at its centre")
+        assert(a.box.x >= box.x - 0.5 and a.box.x + a.box.z <= box.x + box.z + 0.5, "key «i» inside")
+        for b, j: keys[:count] {
+            if j <= i then continue
+            apart := a.box.x + a.box.z <= b.box.x + 0.01 or b.box.x + b.box.z <= a.box.x + 0.01 or a.box.y + a.box.w <= b.box.y + 0.01 or b.box.y + b.box.w <= a.box.y + 0.01
+            assert(apart, "keys «i» and «j» apart")
+        }
+    }
+    space := keys[board_key_at(keys[:count], ⟨box.x + box.z / 2, keys[count - 1].box.y + 1⟩)]
+    assert(space.kind == .SPACE, "the space in the middle of the last row")
+    assert(board_character(0x61, true) == 0x41 and board_character(0x31, true) == 0x31, "a capital A; a figure as it is")
+}
