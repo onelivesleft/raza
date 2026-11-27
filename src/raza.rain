@@ -1115,12 +1115,15 @@ fill_toggle_cache :: (layout: Layout) {
 
 OPTION_KINDS :: [11] Attack⟨.GAIN_ONE, .GAIN_TWO, .LIFE_UP, .COMMANDER, .LOSE_ONE, .LOSE_TWO, .LIFE_DOWN, .COMMANDER_ONLY, .LIFELINK, .POISON,
                               .COMMANDER_LIFELINK⟩
+CONCEDE_OPTION_INDEX :: OPTION_KINDS.count
+CONCEDE_CORAL        :: Draw.rgb(0xE86A5E)
 // Each option's place in the panel's grid (OPTION_COLUMNS across, row by
 // row): each gain beside its loss (+1 -1, +2 -2, life+ life-, a row each),
 // lifelink and poison at the ends of the first two rows, the commander's
 // three down the right (damage, damage alone, lifelink: as attacks_of
-// orders them when they're on); one place empty.
-OPTION_SLOTS :: [11] i64⟨0, 4, 8, 3, 1, 5, 9, 7, 2, 6, 11⟩
+// orders them when they're on), and concede between life- and commander
+// lifelink on the bottom row.
+OPTION_SLOTS :: [12] i64⟨0, 4, 8, 3, 1, 5, 9, 7, 2, 6, 11, 10⟩
 OPTIONS_GLYPH :: "\u{E9DE}" // Mana ms-ability-improvise
 
 // Every player's options folded, as they start.
@@ -1159,6 +1162,22 @@ option_at :: (layout: Layout, screen: Screen_State, p: V2 -> seat: i64, kind: At
                 kind = each
                 return
             }
+        }
+    }
+    fail: absent
+}
+
+// The concede toggle in an open options panel at a point: its part; or absent.
+concede_option_at :: (layout: Layout, screen: Screen_State, p: V2 -> seat: i64) [absent] {
+    seat = 0
+    r := TOGGLE_RADIUS * widget_cell(layout)
+    for i: 0 < layout.count {
+        k := layout.count - 1 - i
+        if controls_hidden(layout, screen, k) or !screen.options.open[k] then continue
+        places := options_of(layout, k)
+        if Math.length(p - places[CONCEDE_OPTION_INDEX]) <= r * 1.15 {
+            seat = k
+            return
         }
     }
     fail: absent
@@ -1280,6 +1299,16 @@ draw_options :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts,
             symbol_alpha := if selected then alpha else 0.72 * alpha
             draw_option_symbol(canvas, as_widget(fonts), at, seat.angle, cell, kind, symbol_alpha)
         }
+        concede_at := Math.mix(centre, spots[CONCEDE_OPTION_INDEX], s)
+        conceded := has_conceded(game, k)
+        canvas.fill_glow(concede_at, r * 1.8, Draw.rgba(0x000000, 0.3 * alpha))
+        concede_face := if conceded then faded(Math.mix(Draw.rgb(0x0C0E12), CONCEDE_CORAL, 0.32), 0.72 * alpha) else Draw.rgba(0x000000, 0.38 * alpha)
+        canvas.fill_circle(concede_at, r, concede_face)
+        if conceded {
+            draw_ring(canvas, concede_at, r, Math.max(1.5, cell * 0.03), faded(CONCEDE_CORAL, alpha))
+        }
+        flag_alpha := if conceded then alpha else 0.72 * alpha
+        draw_icon_at(canvas, CONCEDE_ICON, concede_at, cell * MANA_EM * 1.05, faded(CONCEDE_CORAL, flag_alpha), seat.angle)
     }
 }
 
@@ -1653,7 +1682,7 @@ step_history :: (screen: *Screen_State, timeline: *Timeline, game: *Game, lines:
     before := game
     moved := if again then timeline.redo(game, lines) else timeline.undo(game, lines)
     if !moved then return false
-    screen.start_spin = ⟨⟩
+    call_off_spin(screen)
     show_history_changes(screen, before, game, !again)
     return true
 }
@@ -1776,12 +1805,6 @@ debug_light_state :: (elapsed: f32 -> sweep: f32, strength: f32) #pure {
     strength = Math.smoothstep(0.0, 0.08, phase) * (1 - Math.smoothstep(day_span - 0.08, day_span, phase))
 }
 
-// Whether Restart's spin has landed and is bouncing still (SPIN_SETTLE
-// seconds from landing; its fade after).
-spin_bouncing :: (spin: Start_Spin -> bool) #pure {
-    return spin.active and spin.step >= spin.steps and spin.elapsed < SPIN_SETTLE
-}
-
 step_start_spin :: (spin: *Start_Spin, seconds: f32) {
     if !spin.active then return
     spin.elapsed += Math.max(seconds, 0)
@@ -1794,6 +1817,31 @@ step_start_spin :: (spin: *Start_Spin, seconds: f32) {
     if spin.elapsed >= SPIN_SETTLE + SPIN_FADE {
         spin = ⟨⟩
     }
+}
+
+// Restart's spin begun: at once, or, a part's deck shuffling first (its
+// toggle on, or shuffling already), once they've all landed
+// (step_restart_wait's).
+begin_restart_spin :: (screen: *Screen_State, random: *Random.Generator, players: i64) {
+    auto_shuffle(players, random)
+    screen.start_spin = ⟨⟩
+    screen.spin_waits = any_shuffling()
+    if !screen.spin_waits then screen.start_spin = begin_start_spin(random, players)
+}
+
+// Restart's spin, waiting for the decks it shuffled: begun once they've all
+// landed.
+step_restart_wait :: (screen: *Screen_State, random: *Random.Generator, players: i64) {
+    if !screen.spin_waits or any_shuffling() then return
+    screen.spin_waits = false
+    screen.start_spin = begin_start_spin(random, players)
+}
+
+// Restart's spin called off (an undo, a new count, a reset, the debug
+// light), and its wait for the shuffles with it.
+call_off_spin :: (screen: *Screen_State) {
+    screen.start_spin = ⟨⟩
+    screen.spin_waits = false
 }
 
 // The player first dragging and whom they're aimed at (or whose damage is
@@ -1941,8 +1989,8 @@ picker_frame :: (layout: Layout, picker: Picker -> origin: V2, angle: f32, pitch
 // (a colour, and how much of it); and the chosen keys' colour.
 PICK_BUTTON_GAP  :: 0.12
 PICK_BUTTON_TALL :: 0.8
-PICK_CROSS_TINT  :: V4⟨0.85, 0.12, 0.10, 0.38⟩
-PICK_TICK_TINT   :: V4⟨0.15, 0.75, 0.30, 0.38⟩
+PICK_CROSS_TINT  :: V4⟨0.82, 0.16, 0.15, 0.56⟩
+PICK_TICK_TINT   :: V4⟨0.14, 0.68, 0.34, 0.56⟩
 PICK_CHOSEN      :: Draw.rgb(0x7CE08C)
 
 // The number grid's cross or tick, in its frame (x across as its player
@@ -2047,8 +2095,7 @@ Confirm_Button :: struct {
 // origin (the amount's button's middle, where the finger let go, moved if
 // it must be to keep them all a little in from the screen's edges) and the
 // way it faces (its dragger's); the amount's a square, wide across
-// (confirm_width's), one either side as wide and half as tall, two either
-// side half as wide and half as tall.
+// (confirm_width's), the alternatives as wide and half as tall.
 confirm_buttons :: (layout: Layout, confirm: Confirm, wide: f32 -> buttons: [5] Confirm_Button, count: i64, origin: V2, angle: f32) #pure {
     cell := cell_of(layout)
     attacker := layout.seats[confirm.from]
@@ -2056,12 +2103,11 @@ confirm_buttons :: (layout: Layout, confirm: Confirm, wide: f32 -> buttons: [5] 
     angle = if Math.length(toward) > 0.001 then Math.atan2(0 - toward.x, toward.y) else attacker.angle
     big := V2⟨wide / 2, wide / 2⟩
     small := V2⟨wide / 2, wide / 4⟩
-    narrow := V2⟨wide / 4, wide / 4⟩
     one := big.y + CONFIRM_GAP * cell + small.y
-    two := one + small.y + CONFIRM_GAP * cell + narrow.y
+    two := one + small.y + CONFIRM_GAP * cell + small.y
     a := confirm.amount
     all := [5] Confirm_Button⟨⟨⟨0, 0⟩, big, a⟩, ⟨⟨0, 0 - one⟩, small, a + 1⟩, ⟨⟨0, one⟩, small, a - 1⟩,
-                                ⟨⟨0, 0 - two⟩, narrow, a + 2⟩, ⟨⟨0, two⟩, narrow, a - 2⟩⟩
+                                ⟨⟨0, 0 - two⟩, small, a + 2⟩, ⟨⟨0, two⟩, small, a - 2⟩⟩
     buttons = ⟨⟩
     count = 0
     for button: all {
@@ -2090,7 +2136,9 @@ confirm_buttons :: (layout: Layout, confirm: Confirm, wide: f32 -> buttons: [5] 
 // How wide a confirm's amount's button is: as wide as its drag's amount's
 // label.
 confirm_width :: (fonts: Fonts, confirm: Confirm, cell: f32 -> f32) {
-    return 2 * amount_label(fonts, cell, confirm.kind).half.x
+    label := amount_label(fonts, cell, confirm.kind)
+    number := Math.max(f32'fonts.confirming.text_width("«confirm.amount»"), f32'fonts.output.text_width("«confirm.amount + 2»"))
+    return label.symbol_width + label.gap + Math.max(number, label.room) + 0.4 * cell
 }
 
 // The damage of a confirm's button at a point of the screen, or absent
@@ -2121,7 +2169,12 @@ draw_confirm :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, confirm: Co
                                   shadow: Draw.rgba(0x000000, 0.65), shadow_offset: V2⟨0.1, 0.14⟩ * cap, shadow_soft: 0.07 * cap⟩
         text := "«button.damage»"
         width := f32'font.text_width(text)
-        canvas.draw_text(font, placed(origin, angle, button.middle + V2⟨0 - width / 2, cap / 2⟩), text, Draw.rgb(0xFFFFFF), style, angle)
+        label := amount_label(fonts, cell, confirm.kind)
+        left := 0 - (label.symbol_width + label.gap + width) / 2
+        symbol_at := placed(origin, angle, button.middle + V2⟨left + label.symbol_width / 2, 0⟩)
+        draw_damage_symbol(canvas, fonts, symbol_at, angle, cell, confirm.kind, 1, style)
+        number_at := placed(origin, angle, button.middle + V2⟨left + label.symbol_width + label.gap, cap / 2⟩)
+        canvas.draw_text(font, number_at, text, Draw.rgb(0xFFFFFF), style, angle)
     }
 }
 
@@ -2141,11 +2194,13 @@ REDO_ICON   :: icon(Mdi.REDO)
 RESTART_ICON :: icon(Mdi.RESTORE)
 SYSTEM_ICON :: icon(Mdi.DOTS_HORIZONTAL)
 QUIT_ICON   :: icon(Mdi.POWER)
-PERSON_ICON :: icon(Mdi.ACCOUNT)
-TICK_ICON   :: icon(Mdi.CHECK)
-CROSS_ICON  :: icon(Mdi.CLOSE)
-PLUS_ICON   :: icon(Mdi.PLUS)
-MINUS_ICON  :: icon(Mdi.MINUS)
+PERSON_ICON  :: icon(Mdi.ACCOUNT)
+TICK_ICON    :: icon(Mdi.CHECK)
+CROSS_ICON   :: icon(Mdi.CLOSE)
+PLUS_ICON    :: icon(Mdi.PLUS)
+MINUS_ICON   :: icon(Mdi.MINUS)
+CONCEDE_ICON :: icon(Mdi.FLAG_VARIANT)
+PENCIL_ICON  :: icon(Mdi.PENCIL)
 
 // An icon drawn size across, its middle at a point, turned (radians
 // clockwise): centred by its ink, or (by_ink false) by its box, for one
@@ -2527,13 +2582,15 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
     // as they read it) and a little to their right, as a drop shadow falls,
     // on any part.
     cap := f32'fonts.life.cap_height
-    life_colour := if out then Draw.rgba(0xFFFFFF, 0.55) else Draw.rgb(0xFFFFFF)
+    life_colour := if out then Draw.rgba(0xD8D4CC, 0.44) else Draw.rgb(0xFFFFFF)
     *away := seat.toward
     if Math.length(seat.middle - layout.centre) > 1 then away = Math.normalize(seat.middle - layout.centre)
     reader_right := V2⟨Math.cos(seat.angle), Math.sin(seat.angle)⟩
     falls := Math.normalize(away + reader_right * LIFE_SHADOW_RIGHT)
-    life_style := Draw.Text_Style⟨outline: Draw.rgb(0x000000), outline_width: Math.max(2, cap * LIFE_OUTLINE),
-                                  shadow: Draw.rgba(0x000000, 0.55), shadow_offset: falls * (cap * LIFE_SHADOW * 1.4), shadow_soft: cap * LIFE_SHADOW⟩
+    outline_alpha: f32 = if out then 0.55 else 1
+    shadow_alpha: f32 = if out then 0.30 else 0.55
+    life_style := Draw.Text_Style⟨outline: Draw.rgba(0x000000, outline_alpha), outline_width: Math.max(2, cap * LIFE_OUTLINE),
+                                  shadow: Draw.rgba(0x000000, shadow_alpha), shadow_offset: falls * (cap * LIFE_SHADOW * 1.4), shadow_soft: cap * LIFE_SHADOW⟩
     life_text := "«game.life[k]»"
     // (what's round it placed by its place's width, life_area_width's; the
     // number centred in it)
@@ -2550,25 +2607,33 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
     // life (chip_places'), one for each other commander: a dark hollow
     // until they have dealt damage, then a chip in their colour.
     // (the chips, poison and tax at the widgets' scale, as the rest round
-    // the life total is)
+    // the life total is; faded out while a live player's drum is open)
     widget := widget_cell(layout)
     chips := chip_places(layout, k, life_width, cap, game.poison[k] > 0)
-    for from: 0 < layout.count {
-        if from == k then continue
-        d := if from < game.players then game.commander[k][from] else 0
-        middle := chips[from]
-        if d <= 0 {
-            canvas.fill_circle(middle, CHIP_RADIUS * widget, Draw.rgba(0x000000, 0.22))
-            continue
+    chip_shows: f32 = if out then 1 else player_controls_visibility(drum, k)
+    if chip_shows > 0 {
+        for from: 0 < layout.count {
+            if from == k then continue
+            d := if from < game.players then game.commander[k][from] else 0
+            middle := chips[from]
+            if d <= 0 {
+                canvas.fill_circle(middle, CHIP_RADIUS * widget, Draw.rgba(0x000000, 0.045 * chip_shows))
+                continue
+            }
+            // (in the colour of the commander that did it: lethal ringed in
+            // crimson, near-lethal 18..20 in warm amber)
+            lethal := d >= LETHAL_COMMANDER_DAMAGE
+            near_lethal := !lethal and d >= LETHAL_COMMANDER_DAMAGE - 3
+            source := accent_of(game.identity[from], artifact)
+            if lethal {
+                canvas.fill_glow(middle, CHIP_RADIUS * widget * 1.75, Draw.rgba(0xEF4540, 0.5 * chip_shows))
+            }
+            ring := if lethal then Draw.rgb(0xEF4540) else if near_lethal then Draw.rgb(0xF0B849) else Math.mix(source, BACKGROUND, 0.35)
+            rim_width := if lethal or near_lethal then Math.max(2.5, 0.055 * widget) else Math.max(2, 0.04 * widget)
+            canvas.fill_circle(middle, CHIP_RADIUS * widget, faded(ring, chip_shows))
+            canvas.fill_circle(middle, CHIP_RADIUS * widget - rim_width, faded(source, chip_shows))
+            draw_centred(canvas, fonts.widget.small, middle, seat.angle, "«d»", faded(ink_on(source), chip_shows))
         }
-        // (in the colour of the commander that did it: a lethal one ringed
-        // in the life total's ink)
-        lethal := d >= LETHAL_COMMANDER_DAMAGE
-        source := accent_of(game.identity[from], artifact)
-        ring := if lethal then ink else Math.mix(source, BACKGROUND, 0.35)
-        canvas.fill_circle(middle, CHIP_RADIUS * widget, ring)
-        canvas.fill_circle(middle, CHIP_RADIUS * widget - Math.max(2, 0.04 * widget), source)
-        draw_centred(canvas, fonts.widget.small, middle, seat.angle, "«d»", ink_on(source))
     }
     if !out {
         visibility := player_controls_visibility(drum, k)
@@ -2584,7 +2649,19 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
     if poison_visible {
         draw_poison_badge(canvas, poison_at, seat.angle, as_widget(fonts), game.poison[k], widget, poison_bump)
     }
-    if !out then draw_tax_button(canvas, as_widget(fonts), tax_at, seat.angle, widget, game.tax[k], player_controls_visibility(drum, k))
+    if !out {
+        draw_tax_button(canvas, as_widget(fonts), tax_at, seat.angle, widget, game.tax[k], player_controls_visibility(drum, k))
+    }
+    else if has_conceded(game, k) and !drum_showing(drum, k) {
+        flag_size := 0.54 * widget
+        ring := Math.max(1.5, widget * 0.025)
+        draw_icon_at(canvas, CONCEDE_ICON, tax_at + V2⟨0.03, 0.045⟩ * widget, flag_size, Draw.rgba(0x000000, 0.5), seat.angle)
+        for step: 0 < 8 {
+            a := f32'step * f32'Math.TAU / 8
+            draw_icon_at(canvas, CONCEDE_ICON, tax_at + V2⟨Math.cos(a), Math.sin(a)⟩ * ring, flag_size, Draw.rgba(0x000000, 0.85), seat.angle)
+        }
+        draw_icon_at(canvas, CONCEDE_ICON, tax_at, flag_size, faded(CONCEDE_CORAL, 0.92), seat.angle)
+    }
     if drum_showing(drum, k) {
         // (the spinner moved onto the screen as it opens: drum_middle's)
         *spinning := seat
@@ -3344,6 +3421,9 @@ draw_poison_badge :: (canvas: *Draw.Canvas, slot: V2, angle: f32, fonts: Fonts, 
     y := 0 - 0.12 * cell * bump
     a := placed(slot, angle, ⟨left + radius, y⟩)
     b := placed(slot, angle, ⟨left + width - radius, y⟩)
+    if count >= LETHAL_POISON {
+        canvas.fill_glow((a + b) / 2, width * 0.72, Draw.rgba(0xEF4540, 0.45))
+    }
     rim := if count >= LETHAL_POISON then Draw.rgb(0xEF4540) else if count == LETHAL_POISON - 1 then Draw.rgb(0xBBF466) else POISON_BADGE_RIM
     canvas.draw_line(a, b, radius * 2, rim)
     canvas.draw_line(a, b, radius * 2 - 2 * Math.max(1, 0.025 * cell), POISON_BADGE_FACE)
@@ -3459,19 +3539,20 @@ placed_chips :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_
 }
 
 // A commander (in parchment) with the current extra mana cost at its
-// lower-right corner.
+// lower-right corner, subtly dimmed at +0 until cast.
 draw_tax_button :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, cell: f32, tax: i32, shows: f32) {
     if shows <= 0 then return
+    alpha := if tax > 0 then shows else 0.55 * shows
     width := f32'fonts.attack.text_width(COMMANDER_GLYPH)
-    style := Draw.Text_Style⟨outline: Draw.rgba(0x000000, shows), outline_width: Math.max(1, cell * 0.018),
-                             shadow: Draw.rgba(0x000000, 0.45 * shows), shadow_offset: V2⟨0.03, 0.04⟩ * cell, shadow_soft: cell * 0.025⟩
+    style := Draw.Text_Style⟨outline: Draw.rgba(0x000000, alpha), outline_width: Math.max(1, cell * 0.018),
+                             shadow: Draw.rgba(0x000000, 0.45 * alpha), shadow_offset: V2⟨0.03, 0.04⟩ * cell, shadow_soft: cell * 0.025⟩
     canvas.draw_text(fonts.attack, placed(at, angle, ⟨-width / 2, f32'fonts.attack.cap_height / 2⟩),
-                     COMMANDER_GLYPH, faded(COMMANDER_PARCHMENT, shows), style, angle)
+                     COMMANDER_GLYPH, faded(COMMANDER_PARCHMENT, alpha), style, angle)
     text := "+«tax»"
     badge_width := f32'fonts.small.text_width(text)
     badge := placed(at, angle, ⟨cell * 0.22, cell * 0.23⟩)
     canvas.draw_text(fonts.small, placed(badge, angle, ⟨-badge_width / 2, f32'fonts.small.cap_height / 2⟩),
-                     text, Draw.rgba(0xFFFFFF, shows), style, angle)
+                     text, Draw.rgba(0xFFFFFF, alpha), style, angle)
 }
 
 // A player's poison counter and commander tax sit either side of their
@@ -3685,10 +3766,19 @@ tax_button_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_State
     fail: absent
 }
 
+TAX_TAP_COOLDOWN :: 0.16
+TAX_HOLD_SECONDS :: 0.45
+
 raise_commander_tax :: (game: *Game, ready_at: *f64, player: i64, now: f64 -> bool) {
     if now < ready_at then return false
     game.tax[player] += 2
-    ready_at = now + 1
+    ready_at = now + TAX_TAP_COOLDOWN
+    return true
+}
+
+lower_commander_tax :: (game: *Game, player: i64 -> bool) {
+    if game.tax[player] <= 0 then return false
+    game.tax[player] = Math.max(game.tax[player] - 2, 0)
     return true
 }
 
@@ -3709,13 +3799,14 @@ foil_shade :: (from: Draw.Quad_Between, foil: Shader.Uniforms(Foil_Params) -> co
     d := round_box_distance(p, foil.box.zw, cell * 0.17)
     coverage := Math.clamp(0.5 - d, 0, 1)
     // The user's pinned foil (glass_foil) in the panel's own frame, moving
-    // with time (turn.w, seconds), over a dark glass.
+    // with time (turn.w, seconds), warmed to Old-Frame gold-champagne over
+    // smoked glass.
     shine := glass_foil(p / Math.max(Math.min(foil.box.z, foil.box.w), 1), foil.turn.w)
     rim := Math.smoothstep(0 - Math.max(1.5, cell * 0.025), 0, d)
     backing := Math.smoothstep(0, 0.18 * cell, 0 - d)
-    glass := Math.mix(V3⟨0.16, 0.17, 0.20⟩, shine * 1.15, 0.85 - 0.12 * backing)
-    rgb := Math.mix(glass, V3⟨0.98, 0.80, 0.47⟩, rim * 0.70)
-    alpha := coverage * (0.62 + 0.33 * backing + rim * 0.13)
+    glass := Math.mix(V3⟨0.12, 0.13, 0.16⟩, shine * 0.92, 0.58 - 0.10 * backing)
+    rgb := Math.mix(glass, V3⟨0.96, 0.80, 0.50⟩, rim * 0.72)
+    alpha := coverage * (0.76 + 0.20 * backing + rim * 0.10)
     return V4⟨rgb.x, rgb.y, rgb.z, 1⟩ * alpha
 }
 Attack_Foil :: shader { vertex: Draw.quad_place; fragment: foil_shade }
@@ -3833,8 +3924,9 @@ glass_foil :: (p: V2, t: f32 -> V3) {
         uv.x += FOIL_SWIRL / step * Math.sin(step * 1.5 * uv.y - t)
         uv.y += FOIL_SWIRL / step * Math.cos(step * 1.5 * uv.x + t)
     }
-    bands := V3⟨0.5, 0.5, 0.5⟩ + Math.sin(V3⟨t + uv.x, t + uv.y + 2, t + uv.x + 4⟩) * 0.5
-    return bands / Math.max(2.1 * Math.abs(Math.cos(t - uv.y - uv.x)), FOIL_STREAK)
+    spectrum := V3⟨0.5, 0.5, 0.5⟩ + Math.sin(V3⟨t + uv.x, t + uv.y + 1.15, t + uv.x + 2.4⟩) * V3⟨0.28, 0.22, 0.18⟩
+    warm := Math.mix(V3⟨0.76, 0.62, 0.40⟩, spectrum, 0.42)
+    return warm / Math.max(2.25 * Math.abs(Math.cos(t - uv.y - uv.x)), FOIL_STREAK)
 }
 
 glass_shade :: (from: Draw.Quad_Between, glass: Shader.Uniforms(Glass_Params), scene: Shader.Texture_2D, filtering: Shader.Sampler -> colour: V4) {
@@ -3856,7 +3948,11 @@ glass_shade :: (from: Draw.Quad_Between, glass: Shader.Uniforms(Glass_Params), s
             weights += w
         }
     }
-    *rgb := Math.mix(sum / weights, V3⟨0.82, 0.85, 0.9⟩, 0.18) * 0.8
+    blurred := sum / weights
+    tamed := blurred / (V3⟨1, 1, 1⟩ + blurred * 0.65)
+    *rgb := Math.mix(tamed, V3⟨0.76, 0.80, 0.86⟩, 0.16) * 0.64
+    luma := Math.dot(rgb, LUMA)
+    rgb = Math.mix(rgb, V3⟨luma, luma, luma⟩, glass.tint.w * 0.78)
     rgb = Math.mix(rgb, glass.tint.xyz, glass.tint.w)
     // (the rim: brightest where it faces the light)
     rim := 1 - Math.smoothstep(0, 2.5, 0 - d)
@@ -4032,7 +4128,7 @@ draw_pane :: (canvas: *Draw.Canvas, origin: V2, angle: f32, middle: V2, half: V2
     }
     else {
         plain := Math.mix(V3⟨0.078, 0.086, 0.102⟩, tint.xyz, tint.w)
-        canvas.fill_rounded_rect(low, high - low, radius, Draw.RGBA⟨plain.x, plain.y, plain.z, 0.7 * shows⟩)
+        canvas.fill_rounded_rect(low, high - low, radius, Draw.RGBA⟨plain.x, plain.y, plain.z, 0.86 * shows⟩)
     }
 }
 
@@ -4191,6 +4287,8 @@ Screen_State :: struct {
     moving_end:    i64 = -1      // the line whose end is being dragged along the edge
     line_finger:   V2            // ...and where its finger is
     turning:       bool          // ...and a second finger's on a line: every line turns together
+    undo_text:     [160] u8
+    undo_length:   i64
     can_undo:      bool
     can_redo:      bool
     orientation:   Orientation   // which way it's drawn (the settings' choice)
@@ -4213,6 +4311,7 @@ Screen_State :: struct {
     deck_panels:    Toggles = FOLDED_TOGGLES   // each part's deck panel: open or folded into its commander button
     confirms:      [MAX_PLAYERS] Confirm   // each player's damage being confirmed (confirms[k].from is k)
     start_spin:    Start_Spin    // Restart's anticlockwise spin choosing the starting player
+    spin_waits:    bool          // ...waiting for the decks Restart shuffled (their toggles on) to land
     debug_lit:     i64 = -1      // debug build's L key: the seat held lit (0..players-1), or -1 for off
     debug_light_time: f32        // seconds into debug_lit's spotlight sweep across the part
     foil_phase: f32
@@ -4269,7 +4368,8 @@ AUTO_TURN_ICON :: icon(Mdi.SCREEN_ROTATION)
 TABLET_ICON    :: icon(Mdi.TABLET)
 
 Settings_Part :: union {
-    animation: Motion   // a directly selected animation speed
+    animation: Motion   // a directly selected animation speed (landscape)
+    motion_cycle        // the grouped motion button, cycling to the next speed (portrait)
     brightness: f32     // the brightness slider, at the brightness where it's touched
     scale: f32          // the scale slider, at the widget scale where it's touched
     orientation         // the orientation's button: on to the next
@@ -4277,6 +4377,10 @@ Settings_Part :: union {
     info                // the info button: the credits
     quit
     close               // anywhere else
+}
+
+portrait_settings :: (layout: Layout -> bool) #pure {
+    return layout.size.y > layout.size.x
 }
 
 // The orientation the button goes to from one: auto, kept landscape, kept
@@ -4302,15 +4406,32 @@ next_motion :: (motion: Motion -> Motion) #pure {
 
 
 // Where each of the settings' buttons is, in places from the pill's middle
-// (a place CAPSULE_PITCH cells): the motion left of undo; right of the
-// system's button, Reset, then the orientation's, then the brightness
-// slider, and Quit at the channel's far right.
-ANIMATION_PLACE :: V2⟨-3, 0⟩
+// (a place CAPSULE_PITCH cells): in landscape, the four motion buttons and
+// the widget scale slider left of undo, and Reset, Orientation, Brightness,
+// Info and Quit right of the system's button; in portrait, two rows in a
+// taller seam: Info and a single grouped Motion button above the widget
+// scale slider on the left, and Reset, Orientation and Quit above the
+// brightness slider on the right.
+PORTRAIT_BUTTON_Y :: -0.44
+PORTRAIT_SLIDER_Y :: 0.44
+ANIMATION_PLACE   :: V2⟨-3, 0⟩
 animation_place :: (motion: Motion -> V2) #pure {
     return ANIMATION_PLACE + V2⟨(f32'i32'motion - 3) * 0.7, 0⟩
 }
+grouped_motion_place :: (layout: Layout -> V2) #pure {
+    return if portrait_settings(layout) then V2⟨-3.12, PORTRAIT_BUTTON_Y⟩ else ANIMATION_PLACE
+}
 RESET_PLACE       :: V2⟨3, 0⟩
 ORIENTATION_PLACE :: V2⟨4, 0⟩
+reset_place :: (layout: Layout -> V2) #pure {
+    return if portrait_settings(layout) then V2⟨3.10, PORTRAIT_BUTTON_Y⟩ else RESET_PLACE
+}
+orientation_place :: (layout: Layout -> V2) #pure {
+    return if portrait_settings(layout) then V2⟨4.03, PORTRAIT_BUTTON_Y⟩ else ORIENTATION_PLACE
+}
+settings_slider_y :: (layout: Layout -> f32) #pure {
+    return if portrait_settings(layout) then PORTRAIT_SLIDER_Y else 0
+}
 SETTINGS_BUTTON :: 0.46        // a settings button's radius, in cells
 
 // Quit's place: at the channel's far right, its button QUIT_MARGIN places
@@ -4318,20 +4439,27 @@ SETTINGS_BUTTON :: 0.46        // a settings button's radius, in cells
 QUIT_MARGIN :: 0.6
 quit_place :: (layout: Layout -> V2) #pure {
     half := layout.size.x / 2 / (CAPSULE_PITCH * cell_of(layout))
+    if portrait_settings(layout) {
+        return V2⟨Math.max(half - QUIT_MARGIN, orientation_place(layout).x + 0.93), PORTRAIT_BUTTON_Y⟩
+    }
     return V2⟨Math.max(half - QUIT_MARGIN, ORIENTATION_PLACE.x + 0.9), 0⟩
 }
 
 // The brightness: everything drawn dimmed toward black, from 1 (as drawn)
 // down to MIN_BRIGHTNESS. Its slider is between the orientation's button
-// and Quit, in places as theirs are, at most BRIGHTNESS_LONGEST places
-// long; on a screen with no room there (portrait), it isn't shown (fits
-// false).
+// and Quit in landscape, and along the lower right row in portrait.
 MIN_BRIGHTNESS     :: 0.3
 BRIGHTNESS_LONGEST :: 2.4
 BRIGHTNESS_SUN     :: 0.3      // the room past either end of its travel, for its bar, in places
 BRIGHTNESS_KNOB    :: V2⟨0.28, 0.28⟩   // its knob's half width and half height, in cells: a circle
 
 brightness_track :: (layout: Layout -> from: f32, to: f32, fits: bool) #pure {
+    if portrait_settings(layout) {
+        from = 3.05
+        to = quit_place(layout).x
+        fits = to - from >= 1
+        return
+    }
     info, has_info := info_place(layout)
     right := if has_info then info.x else quit_place(layout).x
     from = ORIENTATION_PLACE.x + 0.4 + 0.1 + BRIGHTNESS_SUN
@@ -4339,11 +4467,17 @@ brightness_track :: (layout: Layout -> from: f32, to: f32, fits: bool) #pure {
     fits = to - from >= 1
 }
 
-// The info button's place: INFO_APART places left of Quit, where that's
-// clear of the orientation's button (not in portrait: fits false).
+// The info button's place: INFO_APART places left of Quit in landscape, or
+// left of the grouped motion button on the upper left row in portrait.
 INFO_APART :: 0.85
 INFO_ICON  :: icon(Mdi.INFORMATION_VARIANT)
 info_place :: (layout: Layout -> place: V2, fits: bool) #pure {
+    if portrait_settings(layout) {
+        half := layout.size.x / 2 / (CAPSULE_PITCH * cell_of(layout))
+        place = V2⟨-4.15, PORTRAIT_BUTTON_Y⟩
+        fits = place.x - SETTINGS_BUTTON / CAPSULE_PITCH > 0 - half
+        return
+    }
     place = quit_place(layout) - V2⟨INFO_APART, 0⟩
     fits = place.x - ORIENTATION_PLACE.x >= INFO_APART
 }
@@ -4364,16 +4498,16 @@ brightness_at :: (layout: Layout, x: f32 -> f32) #pure {
 }
 
 // The players' widgets' scale (their attack icons, life shortcuts, colour
-// toggles and options; not the life totals, commander damage, poison or
-// tax): from MIN_WIDGET_SCALE (as they were first drawn) to
-// MAX_WIDGET_SCALE, in steps of WIDGET_SCALE_STEP (each step's fonts made
-// once, not one a frame as it slides). Its slider mirrors the brightness's
-// in the channel's left side: between the screen's left edge and the
-// motion's buttons, its left end the smallest; on a screen with no room
-// there (portrait), it isn't shown (fits false).
-MIN_WIDGET_SCALE  :: 1.0
-MAX_WIDGET_SCALE  :: 1.75
-WIDGET_SCALE_STEP :: 0.05
+// toggles and options, and commander damage, poison and tax; not the life
+// totals, number grid, confirm buttons or folded buttons): from
+// MIN_WIDGET_SCALE (as they were first drawn) to MAX_WIDGET_SCALE, starting
+// halfway at DEFAULT_WIDGET_SCALE, in steps of WIDGET_SCALE_STEP. Its slider
+// mirrors the brightness's in the channel's left side (along the lower left
+// row in portrait).
+MIN_WIDGET_SCALE     :: 1.0
+MAX_WIDGET_SCALE     :: 1.75
+DEFAULT_WIDGET_SCALE :: (MIN_WIDGET_SCALE + MAX_WIDGET_SCALE) / 2
+WIDGET_SCALE_STEP    :: 0.05
 // (while it's held, the players' widgets fade in over the opened table, to
 // see the scale, and out once it's let go, over this many seconds)
 SCALE_PREVIEW_TIME :: 0.2
@@ -4388,6 +4522,12 @@ SCALE_ICON :: icon(Mdi.RESIZE)
 
 scale_track :: (layout: Layout -> from: f32, to: f32, fits: bool) #pure {
     half := layout.size.x / 2 / (CAPSULE_PITCH * cell_of(layout))
+    if portrait_settings(layout) {
+        to = -3.05
+        from = Math.max(0.55 - half, to - 1.95)
+        fits = to - from >= 1
+        return
+    }
     to = animation_place(.OFF).x - 0.4 - 0.1 - 2 * BRIGHTNESS_SUN
     from = Math.max(0.2 + 2 * BRIGHTNESS_SUN - half, to - BRIGHTNESS_LONGEST)
     fits = to - from >= 1
@@ -4408,8 +4548,9 @@ draw_channel_slider :: (canvas: *Draw.Canvas, layout: Layout, from: f32, to: f32
     cell := cell_of(layout)
     pitch := CAPSULE_PITCH * cell
     c := layout.centre
-    low := c + V2⟨from * pitch, 0⟩
-    high := c + V2⟨to * pitch, 0⟩
+    y := settings_slider_y(layout) * pitch
+    low := c + V2⟨from * pitch, y⟩
+    high := c + V2⟨to * pitch, y⟩
     knob = Math.mix(low, high, Math.clamp(share, 0, 1))
     // (the groove, its ends where the bar's middle stops; the steel round
     // it drawn again with it, as the count bed's)
@@ -4427,27 +4568,35 @@ draw_channel_slider :: (canvas: *Draw.Canvas, layout: Layout, from: f32, to: f32
 
 settings_part_at :: (layout: Layout, p: V2 -> Settings_Part) #pure {
     local := (p - layout.centre) / (cell_of(layout) * CAPSULE_PITCH)
-    on :: (q: V2, place: V2 -> bool) #pure {
+    portrait := portrait_settings(layout)
+    half_y: f32 = if portrait then 0.38 else 0.45
+    on :: (q: V2, place: V2, ry: f32 -> bool) #pure {
         // (a button's half a place across, less a little)
-        return Math.abs(q.x - place.x) <= 0.45 and Math.abs(q.y - place.y) <= 0.45
+        return Math.abs(q.x - place.x) <= 0.45 and Math.abs(q.y - place.y) <= ry
     }
-    for choice: [4] Motion⟨.OFF, .SLOW, .MEDIUM, .FAST⟩ {
-        place := animation_place(choice)
-        if Math.abs(local.x - place.x) <= 0.32 and Math.abs(local.y - place.y) <= 0.38 then return Settings_Part.animation(choice)
+    if portrait {
+        if on(local, grouped_motion_place(layout), half_y) then return Settings_Part.motion_cycle
     }
+    else {
+        for choice: [4] Motion⟨.OFF, .SLOW, .MEDIUM, .FAST⟩ {
+            place := animation_place(choice)
+            if Math.abs(local.x - place.x) <= 0.32 and Math.abs(local.y - place.y) <= 0.38 then return Settings_Part.animation(choice)
+        }
+    }
+    slider_y := settings_slider_y(layout)
     from, to, fits := brightness_track(layout)
-    if fits and Math.abs(local.y) <= 0.38 and local.x >= from - BRIGHTNESS_SUN and local.x <= to + BRIGHTNESS_SUN {
+    if fits and Math.abs(local.y - slider_y) <= 0.38 and local.x >= from - BRIGHTNESS_SUN and local.x <= to + BRIGHTNESS_SUN {
         return Settings_Part.brightness(brightness_at(layout, local.x))
     }
     low, high, room := scale_track(layout)
-    if room and Math.abs(local.y) <= 0.38 and local.x >= low - BRIGHTNESS_SUN and local.x <= high + BRIGHTNESS_SUN {
+    if room and Math.abs(local.y - slider_y) <= 0.38 and local.x >= low - BRIGHTNESS_SUN and local.x <= high + BRIGHTNESS_SUN {
         return Settings_Part.scale(scale_at(layout, local.x))
     }
-    if on(local, RESET_PLACE) then return Settings_Part.reset
-    if on(local, ORIENTATION_PLACE) then return Settings_Part.orientation
-    if on(local, quit_place(layout)) then return Settings_Part.quit
+    if on(local, reset_place(layout), half_y) then return Settings_Part.reset
+    if on(local, orientation_place(layout), half_y) then return Settings_Part.orientation
+    if on(local, quit_place(layout), half_y) then return Settings_Part.quit
     info, has_info := info_place(layout)
-    if has_info and on(local, info) then return Settings_Part.info
+    if has_info and on(local, info, half_y) then return Settings_Part.info
     return Settings_Part.close
 }
 
@@ -4476,32 +4625,44 @@ draw_settings :: (canvas: *Draw.Canvas, layout: Layout, motion: Motion, shown: f
         draw_icon_at(canvas, SCALE_ICON, knob + V2⟨0, 0.015 * cell⟩, 0.3 * cell, Draw.rgba(0x171C22, 0.45 * shown))
         draw_icon_at(canvas, SCALE_ICON, knob, 0.3 * cell, Draw.rgba(0xFFF1D8, shown))
     }
+    reset := reset_place(layout)
+    orient := orientation_place(layout)
     quit := quit_place(layout)
     info, has_info := info_place(layout)
-    for place: [4] V2⟨RESET_PLACE, ORIENTATION_PLACE, quit, info⟩ {
+    for place: [4] V2⟨reset, orient, quit, info⟩ {
         if place == info and !has_info then continue
         canvas.fill_circle(c + place * pitch + V2⟨0.03, 0.05⟩ * cell, SETTINGS_BUTTON * cell, Draw.rgba(0x000000, 0.4 * shown))
         face := if place == quit then Math.mix(CAPSULE, Draw.rgb(0x913935), 0.22) else CAPSULE
         canvas.fill_circle(c + place * pitch, SETTINGS_BUTTON * cell, faded(lighter(face, 0.18), shown))
         canvas.fill_circle(c + place * pitch, (SETTINGS_BUTTON - 0.04) * cell, faded(face, shown))
     }
-    turning := c + ORIENTATION_PLACE * pitch
+    turning := c + orient * pitch
     if orientation is {
     case .AUTO: draw_icon_at(canvas, AUTO_TURN_ICON, turning, size, ink)
     case .LANDSCAPE: draw_icon_at(canvas, TABLET_ICON, turning, size, ink)
     case .PORTRAIT: draw_icon_at(canvas, TABLET_ICON, turning, size, ink, f32'Math.TAU / 4)
     }
-    for choice: [4] Motion⟨.OFF, .SLOW, .MEDIUM, .FAST⟩ {
-        at := c + animation_place(choice) * pitch
-        selected := choice == motion
-        rim := if selected then Draw.rgb(0xBA925A) else lighter(CAPSULE, 0.18)
-        strength: f32 = if selected then 1 else 0.45
-        canvas.fill_circle(at + V2⟨0.03, 0.05⟩ * cell, 0.38 * cell, Draw.rgba(0x000000, 0.4 * shown))
-        canvas.fill_circle(at, 0.38 * cell, faded(rim, shown))
-        canvas.fill_circle(at, 0.34 * cell, faded(CAPSULE, shown))
-        draw_motion(canvas, at, choice, 0.55 * cell, faded(INK, shown * strength))
+    if portrait_settings(layout) {
+        at := c + grouped_motion_place(layout) * pitch
+        rim := if motion != .OFF then Draw.rgb(0xBA925A) else lighter(CAPSULE, 0.18)
+        canvas.fill_circle(at + V2⟨0.03, 0.05⟩ * cell, SETTINGS_BUTTON * cell, Draw.rgba(0x000000, 0.4 * shown))
+        canvas.fill_circle(at, SETTINGS_BUTTON * cell, faded(rim, shown))
+        canvas.fill_circle(at, (SETTINGS_BUTTON - 0.04) * cell, faded(CAPSULE, shown))
+        draw_motion(canvas, at, motion, size, ink)
     }
-    draw_icon_at(canvas, RESET_ICON, c + RESET_PLACE * pitch, size, ink)
+    else {
+        for choice: [4] Motion⟨.OFF, .SLOW, .MEDIUM, .FAST⟩ {
+            at := c + animation_place(choice) * pitch
+            selected := choice == motion
+            rim := if selected then Draw.rgb(0xBA925A) else lighter(CAPSULE, 0.18)
+            strength: f32 = if selected then 1 else 0.45
+            canvas.fill_circle(at + V2⟨0.03, 0.05⟩ * cell, 0.38 * cell, Draw.rgba(0x000000, 0.4 * shown))
+            canvas.fill_circle(at, 0.38 * cell, faded(rim, shown))
+            canvas.fill_circle(at, 0.34 * cell, faded(CAPSULE, shown))
+            draw_motion(canvas, at, choice, 0.55 * cell, faded(INK, shown * strength))
+        }
+    }
+    draw_icon_at(canvas, RESET_ICON, c + reset * pitch, size, ink)
     draw_icon_at(canvas, QUIT_ICON, c + quit * pitch, size, ink)
     if has_info then draw_icon_at(canvas, INFO_ICON, c + info * pitch, size, ink)
 }
@@ -4962,6 +5123,11 @@ save_snapshots :: (folder: string) [failed: string] {
             draw(canvas, layer, layout, fresh, fonts, spun)
             spin_path := `scratch "«folder»/raza_spin«turned_name».png"
             if canvas.save_png(spin_path) is os_error then fail: failed = "can't write «spin_path»: «os_error»"
+            if size[1] > size[0] {
+                draw(canvas, layer, layout, game, fonts, ⟨settings_open: true, settings_shown: 1, motion: .SLOW, can_undo: true, brightness: 0.75, widget_scale: DEFAULT_WIDGET_SCALE⟩)
+                portrait_settings_path := `scratch "«folder»/raza_settings_portrait.png"
+                if canvas.save_png(portrait_settings_path) is os_error then fail: failed = "can't write «portrait_settings_path»: «os_error»"
+            }
         }
         if counts[i] == 5 and size[0] > size[1] {
             // (the number grid of a slanted seat's player, as raza_grid_5.png)
@@ -5044,7 +5210,7 @@ save_snapshots :: (folder: string) [failed: string] {
                 *pending: [MAX_PLAYERS] [MAX_PLAYERS] i32
                 *dealt := optioned
                 dealt.deal_attack(.POISON, 1, 0, 3)
-                draw(canvas, layer, layout, shown_game(dealt, pending, volleys), fonts, ⟨options: opened, can_undo: true⟩, volleys)
+                draw(canvas, layer, layout, shown_game(dealt, pending, volleys), fonts, ⟨options: opened, can_undo: true, keep_surfaces: true⟩, volleys)
                 options_path := `scratch "«folder»/raza_options.png"
                 if canvas.save_png(options_path) is os_error then fail: failed = "can't write «options_path»: «os_error»"
             }
@@ -5065,7 +5231,7 @@ save_snapshots :: (folder: string) [failed: string] {
                 *colours_open: Toggles = FOLDED_TOGGLES
                 colours_open.open[1] = true
                 colours_open.shown[1] = 1
-                draw(canvas, layer, grown, scaled, fonts, ⟨options: opened, toggles: colours_open, can_undo: true, widget_scale: MAX_WIDGET_SCALE⟩)
+                draw(canvas, layer, grown, scaled, fonts, ⟨options: opened, toggles: colours_open, can_undo: true, widget_scale: MAX_WIDGET_SCALE, keep_surfaces: true⟩)
                 scaled_path := `scratch "«folder»/raza_scaled.png"
                 if canvas.save_png(scaled_path) is os_error then fail: failed = "can't write «scaled_path»: «os_error»"
                 if fonts.resize_widget_fonts(layout) is os_error then fail: failed = "no font: «os_error»"
@@ -5137,7 +5303,7 @@ save_snapshots :: (folder: string) [failed: string] {
                 set_name(profiles.list[bo], "Bo")
                 profiles.seat[0] = ann
                 profiles.seat[1] = bo
-                *panels: Screen_State = ⟨can_undo: true⟩
+                *panels: Screen_State = ⟨can_undo: true, keep_surfaces: true⟩
                 open_options(panels.deck_panels, 0)
                 panels.deck_panels.shown[0] = 1
                 open_options(panels.profile_panels, 1)
@@ -5247,7 +5413,16 @@ Lines :: #alias [MAX_PLAYERS + 1] Splits
 
 // What undo goes back to: the game, and each count's lines (a portrait
 // table's, or a landscape one's).
+History_Action :: struct {
+    from: i64 = -1
+    to: i64
+    amount: i32
+    attack: Attack
+    title: string
+}
+
 Moment :: struct {
+    action: History_Action
     game:     Game
     lines:    Lines
     portrait: bool
@@ -5268,8 +5443,8 @@ Timeline :: struct {
 
 // The game and the lines as they are, kept to undo to, before something's
 // done to them.
-remember :: (timeline: *Timeline, game: Game, lines: Lines) {
-    timeline.past.add(⟨game, lines, timeline.portrait⟩)
+remember :: (timeline: *Timeline, game: Game, lines: Lines, action: History_Action = ⟨⟩) {
+    timeline.past.add(⟨action, game, lines, timeline.portrait⟩)
     timeline.future.clear()
     timeline.colours_of = -1
 }
@@ -5285,8 +5460,8 @@ remember_colours :: (timeline: *Timeline, game: Game, lines: Lines, player: i64)
 // The moment before this one (undo) or after it (redo), if there's one.
 undo :: (timeline: *Timeline, game: *Game, lines: *Lines -> bool) {
     if timeline.past.count == 0 then return false
-    timeline.future.add(⟨game, lines, timeline.portrait⟩)
     moment := timeline.past.pop()
+    timeline.future.add(⟨moment.action, game, lines, timeline.portrait⟩)
     game = moment.game
     if moment.portrait == timeline.portrait then lines = moment.lines
     timeline.colours_of = -1
@@ -5295,8 +5470,8 @@ undo :: (timeline: *Timeline, game: *Game, lines: *Lines -> bool) {
 
 redo :: (timeline: *Timeline, game: *Game, lines: *Lines -> bool) {
     if timeline.future.count == 0 then return false
-    timeline.past.add(⟨game, lines, timeline.portrait⟩)
     moment := timeline.future.pop()
+    timeline.past.add(⟨moment.action, game, lines, timeline.portrait⟩)
     game = moment.game
     if moment.portrait == timeline.portrait then lines = moment.lines
     timeline.colours_of = -1
@@ -5365,7 +5540,7 @@ show_history_changes :: (screen: *Screen_State, before: Game, after: Game, undon
 // motion back to slow, and the colour toggles open.
 reset_table :: (timeline: *Timeline, game: *Game, splits: *Lines, screen: *Screen_State,
                 volleys: *Volleys, pending: *[MAX_PLAYERS] [MAX_PLAYERS] i32, layout: *Layout, size: V2) {
-    timeline.remember(game, splits)
+    timeline.remember(game, splits, ⟨title: "Table reset"⟩)
     with scratch.rewind() {
         for n: 2 <= MAX_PLAYERS {
             splits[n] = ⟨⟩
@@ -5380,7 +5555,7 @@ reset_table :: (timeline: *Timeline, game: *Game, splits: *Lines, screen: *Scree
     call_off_volleys(volleys, pending)
     screen.drums = ⟨⟩
     screen.history_changes = ⟨⟩
-    screen.start_spin = ⟨⟩
+    call_off_spin(screen)
     screen.debug_lit = -1
     screen.motion = .SLOW
     open_toggles(screen.toggles)
@@ -5460,7 +5635,7 @@ main :: (args: [] string) [failed: string] {
     screen.orientation = Defaults.get("orientation", Orientation.AUTO)
     screen.motion = Defaults.get("motion", Motion.SLOW)
     screen.brightness = Math.clamp(Defaults.get("brightness", f32'1), MIN_BRIGHTNESS, 1)
-    screen.widget_scale = Math.clamp(Defaults.get("widget_scale", f32'MAX_WIDGET_SCALE), MIN_WIDGET_SCALE, MAX_WIDGET_SCALE)
+    screen.widget_scale = Math.clamp(Defaults.get("widget_scale", f32'DEFAULT_WIDGET_SCALE), MIN_WIDGET_SCALE, MAX_WIDGET_SCALE)
     _ := Window.keep_orientation(display_orientation(screen.orientation))
     *canvas: Draw.Canvas
     if c := Draw.create_canvas(w.size, w.handle) { canvas = c } else if os_error { fail: failed = "no canvas: «os_error»" }
@@ -5773,11 +5948,10 @@ main :: (args: [] string) [failed: string] {
                 game.life[k] = drum.settled_life
             }
         }
-        // (Restart's spin finished bouncing: each part whose profile shuffles
-        // then, its deck shuffled)
-        bouncing := spin_bouncing(screen.start_spin)
+        // (Restart's spin, waiting for the decks Restart shuffled: begun once
+        // they've all landed)
+        step_restart_wait(screen, random, game.players)
         step_start_spin(screen.start_spin, seconds)
-        if bouncing and screen.start_spin.active and !spin_bouncing(screen.start_spin) then auto_shuffle(game.players, random)
         if screen.debug_lit >= 0 {
             screen.debug_light_time = Math.fract((screen.debug_light_time + seconds) / DEBUG_LIGHT_PERIOD) * DEBUG_LIGHT_PERIOD
         }

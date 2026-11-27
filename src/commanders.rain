@@ -104,39 +104,118 @@ commander_named :: (name: string -> index: i64) [absent] {
     fail: absent
 }
 
-// The commanders whose names answer the text (in any case, name_matches'),
-// in the catalog's order (by name), in the current arena; all of them for
-// no words.
+// The commanders whose names answer the text (in any case), best first by
+// name_score (each word's place summed: for one word, those it starts,
+// then those with a word it starts, then those it's inside a word of,
+// "far": "Farthest ..." before "Jafar"), those that score alike in the
+// catalog's order (by name); in the current arena. All of them, in order,
+// for no words.
 commanders_matching :: (text: string -> found: [] i64) {
-    *out: [..] i64
     query := `scratch String.to_lower(text)
+    *scores: [catalog.lower.count] i64 in scratch
+    *best: i64 = 0
     for name, i: catalog.lower {
-        `scratch {
-            if name_matches(name, query) then out.add(i)
-        }
+        score := `scratch name_score(name, query)
+        scores[i] = score
+        best = Math.max(best, score)
+    }
+    // (each score's in the catalog's order, the best first)
+    *out: [..] i64
+    *score := best
+    while score > 0 {
+        for s, i: scores { if s == score then out.add(i) }
+        score -= 1
     }
     found = out
 }
 
-// Whether a name answers a query: any of its comma-separated alternatives,
-// each of whose space-separated words the name holds ("elf king, atraxa":
-// a name with both "elf" and "king" in it, or one with "atraxa"). A query
-// with no words answers every name.
-name_matches :: (name: string, query: string -> bool) {
+// How well a name answers a query, 0 if it doesn't: its best
+// comma-separated alternative, every one of whose space-separated words
+// the name must hold ("elf king, atraxa": a name with both "elf" and
+// "king" in it, or one with "atraxa"); each word scores WORD_STARTS_NAME
+// where it starts the name, WORD_STARTS_WORD where it starts one of the
+// name's words, WORD_INSIDE elsewhere (the best of where it's found),
+// summed. (Prefix-weighted, as fuzzy finders rank a match at a word's start
+// over one inside it.) A query with no words answers every name, with 1.
+WORD_STARTS_NAME :: 3
+WORD_STARTS_WORD :: 2
+WORD_INSIDE      :: 1
+
+name_score :: (name: string, query: string -> i64) {
     *any_words := false
+    *best: i64 = 0
     for alternative: String.split(query, ",") {
         *words := 0
-        *all := true
+        *sum: i64 = 0
         for word: String.split(alternative, " ") {
             if word == "" then continue
             words += 1
-            if _ := String.first_index(name, word) is absent { all = false }
+            score := word_score(name, word)
+            if score == 0 {
+                sum = 0
+                break
+            }
+            sum += score
         }
         if words == 0 then continue
         any_words = true
-        if all then return true
+        best = Math.max(best, sum)
     }
-    return !any_words
+    return if any_words then best else 1
+}
+
+// How well a word's found in a name: the best of where it is (each place
+// it's found looked at), 0 if it isn't.
+word_score :: (name: string, word: string -> i64) #pure {
+    *best: i64 = 0
+    if word.count == 0 or word.count > name.count then return 0
+    for at: 0 <= name.count - word.count {
+        if name[at:at + word.count] != word then continue
+        if at == 0 then return WORD_STARTS_NAME
+        // (after a space, a comma, a hyphen, an apostrophe or the like: a
+        // word's start; a byte of a letter outside ASCII counts as a letter)
+        before := name[at - 1]
+        letter := (before >= 0x61 and before <= 0x7A) or (before >= 0x30 and before <= 0x39) or before >= 0x80
+        here: i64 = if letter then WORD_INSIDE else WORD_STARTS_WORD
+        best = Math.max(best, here)
+    }
+    return best
+}
+
+// In the catalog, "far" finds the names it starts first, then those with a
+// word it starts, then those it's inside a word of, each kind by name.
+searches_rank_word_starts_first :: () #test {
+    `global {
+        if read := read_catalog(CATALOG_BYTES) { catalog = read } else if bad_catalog { assert(false, "index.bin isn't read") }
+    }
+    found := `scratch commanders_matching("far")
+    assert(found.count > 2, "«found.count» found")
+    *last: i64 = WORD_STARTS_NAME
+    *any_inside := false
+    for c, i: found {
+        score := word_score(catalog.lower[c], "far")
+        assert(score <= last, "«catalog.commanders[c].name» («score») after one that scored «last»")
+        if i > 0 and score == last then assert(catalog.lower[found[i - 1]] < catalog.lower[c], "by name within a kind")
+        last = score
+        if score == WORD_INSIDE then any_inside = true
+    }
+    assert(word_score(catalog.lower[found[0]], "far") > WORD_INSIDE and any_inside, "word starts first, insides after")
+}
+
+// Whether a name answers a query at all (name_score's).
+name_matches :: (name: string, query: string -> bool) {
+    return name_score(name, query) > 0
+}
+
+names_rank_by_where_words_start :: () #test {
+    assert(word_score("farthest", "far") == WORD_STARTS_NAME, "the name's start")
+    assert(word_score("jafar", "far") == WORD_INSIDE, "inside a word")
+    assert(word_score("kenrith, the far king", "far") == WORD_STARTS_WORD, "a word's start")
+    assert(word_score("jafar, far one", "far") == WORD_STARTS_WORD, "the best of its places")
+    assert(word_score("o-kagachi", "kaga") == WORD_STARTS_WORD, "after a hyphen")
+    assert(name_score("krenko, mob boss", "mob krenko") == WORD_STARTS_NAME + WORD_STARTS_WORD, "words summed")
+    assert(name_score("krenko, mob boss", "rek, mob") == WORD_STARTS_WORD, "the best alternative")
+    assert(name_score("krenko, mob boss", "zzz") == 0, "none")
 }
 
 names_match_words_and_alternatives :: () #test {

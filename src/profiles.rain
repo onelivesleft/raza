@@ -43,7 +43,7 @@ Profile :: struct {
     enabled:        [MAX_DECKS] bool     // enabled for this session (none: every deck)
     played:         [MAX_DECKS] bool     // played this session
     last_deck:      i32 = -1             // the deck it last played (OWN_COLOURS: its own colours; -1: none), taken again as it's seated
-    auto_shuffle:   bool                 // its deck shuffled as Restart's spin finishes bouncing (its deck panel's toggle)
+    auto_shuffle:   bool                 // its deck shuffled as Restart's pressed, before its spin (its deck panel's toggle)
 }
 
 Profiles :: struct {
@@ -188,9 +188,13 @@ remove_profile :: (index: i64) {
         if s == index {
             s = -1
             profiles.deck[k] = -1
+            forget_part(k)
         }
         else if s > index {
             s -= 1
+            // (what the part took from it kept: the same profile, renumbered)
+            if parts_taken[k].profile == s + 1 then parts_taken[k].profile = s
+            if parts_taken[k].shuffles_from == s + 1 then parts_taken[k].shuffles_from = s
         }
     }
     profiles.changed = true
@@ -240,7 +244,7 @@ place_deck :: (p: *Profile, commander: i32, enabled: bool, played: bool, attacks
 // or two, and the life shortcuts (life+ and life-, the number grid); plain
 // damage's always on.
 DECK_ATTACKS :: Attacks'0x1C
-PROFILE_ATTACKS :: ~DECK_ATTACKS
+PROFILE_ATTACKS :: ~(DECK_ATTACKS | CONCEDED_BIT)
 
 deck_attacks_are_theirs :: () #test {
     assert(DECK_ATTACKS == attack_bit(.COMMANDER_LIFELINK) | attack_bit(.LIFELINK) | attack_bit(.POISON), "the deck's three")
@@ -300,19 +304,20 @@ options_follow_the_deck :: () #test {
 seat_attacks :: (p: ^Profile, deck: i32 -> Attacks) {
     at := deck_index(p, deck)
     of_deck := if at >= 0 then p.deck_attacks[at] else p.attacks
-    return (p.attacks & PROFILE_ATTACKS) | (of_deck & ~PROFILE_ATTACKS)
+    return (p.attacks & PROFILE_ATTACKS) | (of_deck & DECK_ATTACKS)
 }
 
 // A part's options, changed there, kept: the profile's own in it, the rest
 // in the deck it plays (none: in the profile, for no deck).
 keep_seat_attacks :: (p: *Profile, deck: i32, attacks: Attacks) {
+    clean := attacks & ~CONCEDED_BIT
     at := deck_index(^p, deck)
     if at >= 0 {
-        p.attacks = (p.attacks & ~PROFILE_ATTACKS) | (attacks & PROFILE_ATTACKS)
-        p.deck_attacks[at] = attacks & ~PROFILE_ATTACKS
+        p.attacks = (p.attacks & ~PROFILE_ATTACKS) | (clean & PROFILE_ATTACKS)
+        p.deck_attacks[at] = clean & DECK_ATTACKS
     }
     else {
-        p.attacks = attacks
+        p.attacks = clean
     }
 }
 
@@ -369,26 +374,30 @@ take_commander_colours :: (game: *Game, timeline: *Timeline, lines: Lines, k: i6
     game.identity[k] = identity
 }
 
-// A profile put at a part (taken from any other it was at; at the part it's
+// A profile put at a part (any part, others it's at too; at the part it's
 // at already, taken from it): the part takes its options, and its deck's
 // colours.
 choose_profile :: (game: *Game, timeline: *Timeline, lines: Lines, k: i64, index: i64) {
+    forget_part(k)
     if profiles.seat[k] == index {
         profiles.seat[k] = -1
         profiles.deck[k] = -1
         profiles.changed = true
         return
     }
-    for *s, j: profiles.seat {
-        if s == index {
-            s = -1
-            profiles.deck[j] = -1
-        }
-    }
     profiles.seat[k] = index
-    // (the deck it last played, where it still has it, or its own colours)
-    last := profiles.list[index].last_deck
-    profiles.deck[k] = if last == OWN_COLOURS or deck_index(^profiles.list[index], last) >= 0 then last else -1
+    // (the deck it last played, where it still has it, or its own colours;
+    // one another part with the profile plays, the first of its decks no
+    // other part plays, the enabled first)
+    p := ^profiles.list[index]
+    last := p.last_deck
+    profiles.deck[k] = if last == OWN_COLOURS or deck_index(p, last) >= 0 then last else -1
+    playing := seat_deck(k)
+    if playing >= 0 and deck_taken_elsewhere(k, playing, game.players) {
+        enabled, enabled_count, _, _ := shuffle_choices(p)
+        free, free_count := free_decks(k, enabled[:enabled_count], game.players)
+        if free_count > 0 then profiles.deck[k] = free[0]
+    }
     take_seat_attacks(game, timeline, lines, k)
     take_commander_colours(game, timeline, lines, k, seat_deck(k))
     profiles.changed = true
@@ -399,7 +408,7 @@ choose_profile :: (game: *Game, timeline: *Timeline, lines: Lines, k: i64, index
 // beside its commander button a moment.
 pick_deck :: (game: *Game, timeline: *Timeline, lines: Lines, k: i64, commander: i32) {
     profiles.deck[k] = commander
-    remember_deck(k)
+    remember_deck(k, game.players)
     name_deck(k, commander, Time.since_launch().in_seconds())
     take_seat_attacks(game, timeline, lines, k)
     take_commander_colours(game, timeline, lines, k, commander)
@@ -442,11 +451,55 @@ last_decks_come_back :: () #test {
     }
 }
 
+// A profile seated at a second part stays at the first; while it's at both,
+// an option turned on at one part is that part's alone, kept there (its
+// deck changing too), not stored in the profile, nor its deck picked there;
+// at one part again, what that part has is stored. Seated again, the second
+// part takes a deck the first doesn't play.
+profiles_sit_at_several_parts :: () #test {
+    with scratch.rewind()
+    ensure_catalog()
+    `scratch {
+        saved := profiles
+        defer profiles = saved
+        profiles = ⟨⟩
+        *game := new_game(4)
+        *timeline: Timeline
+        lines: Lines = ⟨⟩
+        index := new_profile()
+        toggle_deck(profiles.list[index], 5)
+        choose_profile(game, timeline, lines, 0, index)
+        choose_profile(game, timeline, lines, 2, index)
+        assert(profiles.seat[0] == index and profiles.seat[2] == index, "at both parts")
+        follow_profile_options(game)
+        game.attacks[0] |= attack_bit(.GAIN_ONE)
+        for _: 0 < 3 { follow_profile_options(game) }
+        assert(has_attack(game.attacks[0], .GAIN_ONE) and !has_attack(game.attacks[2], .GAIN_ONE), "that part's alone, kept")
+        assert(!has_attack(profiles.list[index].attacks, .GAIN_ONE), "not stored")
+        toggle_deck(profiles.list[index], 9)
+        pick_deck(game, timeline, lines, 0, 9)
+        follow_profile_options(game)
+        assert(profiles.list[index].last_deck == -1, "nor the deck picked")
+        assert(has_attack(game.attacks[0], .GAIN_ONE), "kept as its deck changes")
+        // (taken off the other part: alone again, what it has is stored)
+        choose_profile(game, timeline, lines, 2, index)
+        follow_profile_options(game)
+        assert(has_attack(profiles.list[index].attacks, .GAIN_ONE), "alone: what it has stored")
+        game.attacks[0] |= attack_bit(.GAIN_TWO)
+        follow_profile_options(game)
+        assert(has_attack(profiles.list[index].attacks, .GAIN_TWO), "stored, alone")
+        // (seated again: not the deck part 0 plays, 9, but the other, 5)
+        choose_profile(game, timeline, lines, 2, index)
+        assert(seat_deck(0) == 9 and seat_deck(2) == 5, "the second part takes a deck the first doesn't play")
+    }
+}
+
 // A part's deck (or its own colours) remembered as its profile's last, to
-// take again as the profile's next seated.
-remember_deck :: (k: i64) {
+// take again as the profile's next seated: only while the profile's at this
+// part alone (shared, it stores nothing).
+remember_deck :: (k: i64, players: i64) {
     index := profiles.seat[k]
-    if index < 0 or index >= profiles.count then return
+    if index < 0 or index >= profiles.count or !seated_alone(index, players) then return
     profiles.list[index].last_deck = profiles.deck[k]
     profiles.changed = true
 }
@@ -457,9 +510,9 @@ take_seat_attacks :: (game: *Game, timeline: *Timeline, lines: Lines, k: i64) {
     p := profile_at(k)
     if p == null then return
     deck := seat_deck(k)
-    options_deck[k] = deck
-    options_profile[k] = profiles.seat[k]
-    wanted := seat_attacks(p, deck)
+    wanted := taken_attacks(k, game.attacks[k], deck)
+    parts_taken[k].profile = profiles.seat[k]
+    parts_taken[k].deck = deck
     if game.attacks[k] == wanted then return
     timeline.remember_colours(game, lines, MAX_PLAYERS + k)
     game.attacks[k] = wanted
@@ -519,11 +572,38 @@ deck_names_fade :: () #test {
     assert(deck_name_shows(0, 20 + DECK_NAME_SHOWN + DECK_NAME_FADE) == 0, "gone")
 }
 
-// The profile and deck each part's options were last taken from (-3: none
-// yet): one changed by other means (its deck taken out, its own colours
-// chosen, Raza starting), its options are taken again, not kept in it.
-options_deck: [MAX_PLAYERS] i32 = ⟨-3, -3, -3, -3, -3, -3⟩
-options_profile: [MAX_PLAYERS] i64 = ⟨-3, -3, -3, -3, -3, -3⟩
+// What each part took from its profile: the profile and deck its options
+// were last taken for (-3: none yet; one changed by other means, its deck
+// taken out, its own colours chosen, Raza starting, its options are taken
+// again, not kept in it), and its shuffle toggle with the profile that was
+// read from (-3: none yet): the part's own, stored in its profile only
+// while that's at this part alone, as its options are.
+Part_Profile :: struct {
+    profile:       i64 = -3
+    deck:          i32 = -3
+    shuffles:      bool
+    shuffles_from: i64 = -3
+}
+
+parts_taken: [MAX_PLAYERS] Part_Profile
+
+// What a part took from its profile forgotten (another profile seated
+// there, or none, or its profile removed): taken afresh.
+forget_part :: (k: i64) {
+    parts_taken[k] = ⟨⟩
+}
+
+// The options a part takes as its profile or deck changes: all its
+// profile's, the profile new to it; else the deck's own for the deck, and
+// the profile's as the part has them (shared, the part's own, kept; alone,
+// the profile's).
+taken_attacks :: (k: i64, had: Attacks, deck: i32 -> Attacks) {
+    index := profiles.seat[k]
+    wanted := seat_attacks(^profiles.list[index], deck)
+    kept_conceded := had & CONCEDED_BIT
+    if parts_taken[k].profile != index then return wanted | kept_conceded
+    return (had & PROFILE_ATTACKS) | (wanted & DECK_ATTACKS) | kept_conceded
+}
 
 // A part's deck panel's five-colour button chosen: no deck, its colours its
 // own (its commander button the five-colour button, opening the panel).
@@ -537,26 +617,41 @@ plays_commander :: (k: i64 -> bool) {
 }
 
 // Each part's options kept as its profile's and its deck's (they're changed
-// at the part); a part whose profile or deck has changed since its options
-// were taken takes them again (not remembered for undo: nothing a player
-// did there).
+// at the part) while the profile's at this part alone; a part whose profile
+// or deck has changed since its options were taken takes them again
+// (taken_attacks': not remembered for undo, nothing a player did there). A
+// profile at several parts stores nothing: each part's options are its own
+// while it's shared, the profile's kept as the part has them as its deck
+// changes (a pick, a shuffle landing); alone again, what the part has is
+// stored.
 follow_profile_options :: (game: *Game) {
     for k: 0 < game.players {
         index := profiles.seat[k]
         if index < 0 or index >= profiles.count then continue
-        p := ^profiles.list[index]
         deck := seat_deck(k)
-        if options_deck[k] != deck or options_profile[k] != index {
-            options_deck[k] = deck
-            options_profile[k] = index
-            game.attacks[k] = seat_attacks(p, deck)
-            continue
+        if parts_taken[k].deck != deck or parts_taken[k].profile != index {
+            game.attacks[k] = taken_attacks(k, game.attacks[k], deck)
+            parts_taken[k].profile = index
+            parts_taken[k].deck = deck
         }
-        if seat_attacks(p, deck) != game.attacks[k] {
+        else if seated_alone(index, game.players) and (game.attacks[k] & ~CONCEDED_BIT) != seat_attacks(^profiles.list[index], deck) {
             keep_seat_attacks(profiles.list[index], deck, game.attacks[k])
             profiles.changed = true
         }
     }
+}
+
+// The profiles at the parts in play (the players'): the -1s none's.
+seats_in_play :: (players: i64 -> [] i64) {
+    return profiles.seat[:Math.clamp(players, 0, MAX_PLAYERS)]
+}
+
+// Whether a profile is at one part in play only: only then is what's
+// changed at its part stored in it.
+seated_alone :: (index: i64, players: i64 -> bool) {
+    *count := 0
+    for s: seats_in_play(players) { if s == index then count += 1 }
+    return count <= 1
 }
 
 // A game ended (at a restart, a reset, or the end of a run): each part's
@@ -653,25 +748,31 @@ restart_shuffle :: (p: *Profile) {
     profiles.changed = true
 }
 
-shuffle_choices :: (p: ^Profile -> enabled: [MAX_DECKS] i32, enabled_count: i64, pool: [MAX_DECKS] i32, pool_count: i64) #pure {
+available_decks :: (p: ^Profile -> enabled: [MAX_DECKS] i32, enabled_count: i64) #pure {
     enabled = ⟨⟩
-    pool = ⟨⟩
     enabled_count = 0
-    pool_count = 0
-    *any := false
-    for e: p.enabled[:p.deck_count] { if e then any = true }
+    if p == null then return
+    any := selected_decks(p) > 0
     for d, i: p.decks[:p.deck_count] {
         if any and !p.enabled[i] then continue
         enabled[enabled_count] = d
         enabled_count += 1
     }
+}
+
+shuffle_choices :: (p: ^Profile -> enabled: [MAX_DECKS] i32, enabled_count: i64, pool: [MAX_DECKS] i32, pool_count: i64) #pure {
+    choices, count := available_decks(p)
+    enabled = choices
+    enabled_count = count
+    pool = ⟨⟩
+    pool_count = 0
+    some_selected := enabled_count < p.deck_count
     *unplayed: i64 = 0
-    for d, i: p.decks[:p.deck_count] {
-        if (any and !p.enabled[i]) or p.played[i] then continue
-        unplayed += 1
+    for _, i: p.decks[:p.deck_count] {
+        if (!some_selected or p.enabled[i]) and !p.played[i] then unplayed += 1
     }
     for d, i: p.decks[:p.deck_count] {
-        if any and !p.enabled[i] then continue
+        if some_selected and !p.enabled[i] then continue
         if unplayed >= 2 and p.played[i] then continue
         pool[pool_count] = d
         pool_count += 1
@@ -700,13 +801,20 @@ shuffle_avoids_played_decks :: () #test {
 }
 
 // A part's shuffle begun: it flicks through the decks from where the part
-// is, slowing, landing on one of the pool.
-begin_shuffle :: (random: *Random.Generator, k: i64) {
+// is, slowing, landing on one of the pool, but never on a deck another part
+// with its profile plays (or is shuffling to); none of the pool free, on
+// any free deck it flicks through; none free at all, it doesn't shuffle.
+begin_shuffle :: (random: *Random.Generator, k: i64, players: i64) {
     p := profile_at(k)
     if p == null then return
     enabled, count, pool, pool_count := shuffle_choices(p)
     if count == 0 or pool_count == 0 then return
-    winner := pool[random.below(pool_count)]
+    pooled, pooled_count := free_decks(k, pool[:pool_count], players)
+    others, others_count := free_decks(k, enabled[:count], players)
+    free := if pooled_count > 0 then pooled else others
+    free_count := if pooled_count > 0 then pooled_count else others_count
+    if free_count == 0 then return
+    winner := free[random.below(free_count)]
     *s: Shuffle
     s.active = true
     s.choices = enabled
@@ -724,45 +832,190 @@ begin_shuffle :: (random: *Random.Generator, k: i64) {
     shuffles[k] = s
 }
 
-// Each part whose profile shuffles as Restart's spin finishes (its toggle
-// on, with decks to shuffle), its deck shuffled.
-auto_shuffle :: (players: i64, random: *Random.Generator) {
-    for k: 0 < players {
-        p := profile_at(k)
-        if p == null or !p.auto_shuffle or p.deck_count == 0 or shuffles[k].active then continue
-        begin_shuffle(random, k)
+// Whether another part in play with this part's profile plays a deck (or a
+// shuffle there is landing on it).
+deck_taken_elsewhere :: (k: i64, deck: i32, players: i64 -> bool) {
+    index := profiles.seat[k]
+    for s, j: seats_in_play(players) {
+        if j == k or s != index then continue
+        playing := if shuffles[j].active then shuffles[j].winner else seat_deck(j)
+        if playing == deck then return true
+    }
+    return false
+}
+
+// Those of some decks no other part in play with this part's profile plays
+// (or is shuffling to), in their order.
+free_decks :: (k: i64, decks: [] i32, players: i64 -> free: [MAX_DECKS] i32, count: i64) {
+    free = ⟨⟩
+    count = 0
+    for d: decks {
+        if deck_taken_elsewhere(k, d, players) then continue
+        free[count] = d
+        count += 1
     }
 }
 
-// As Restart's spin stops bouncing, a part whose profile's toggle is on
-// shuffles, and one whose toggle's off doesn't.
-spins_end_in_a_shuffle :: () #test {
+// A profile at two parts: a shuffle at one never lands on the deck the
+// other plays, nor on the one the other's shuffling to; with no other deck
+// free, it doesn't shuffle.
+shuffles_leave_others_decks :: () #test {
     saved := profiles
     defer profiles = saved
     profiles = ⟨⟩
-    for k: 0 < 2 {
-        index := new_profile()
-        toggle_deck(profiles.list[index], i32'(3 + k))
-        toggle_deck(profiles.list[index], i32'(7 + k))
-        profiles.seat[k] = index
-    }
-    profiles.list[profiles.seat[0]].auto_shuffle = true
-    *random := Random.generator(seed: 3)
-    *spin := begin_start_spin(random, 4)
-    *ended := false
-    for _: 0 < 2000 {
-        bouncing := spin_bouncing(spin)
-        step_start_spin(spin, 1.0 / 60)
-        if bouncing and spin.active and !spin_bouncing(spin) {
-            assert(spin.elapsed >= SPIN_SETTLE, "it's done bouncing")
-            auto_shuffle(4, random)
-            ended = true
-            break
-        }
-    }
-    assert(ended, "the spin stops bouncing")
-    assert(shuffles[0].active and !shuffles[1].active, "the toggle on, shuffled; off, not")
+    index := new_profile()
+    toggle_deck(profiles.list[index], 3)
+    toggle_deck(profiles.list[index], 7)
+    toggle_deck(profiles.list[index], 9)
+    profiles.seat[0] = index
+    profiles.seat[1] = index
+    profiles.deck[1] = 7
+    *random := Random.generator(seed: 5)
     shuffles = ⟨⟩
+    for _: 0 < 30 {
+        begin_shuffle(random, 0, 4)
+        assert(shuffles[0].active and shuffles[0].winner != 7, "never the deck the other part plays: «shuffles[0].winner»")
+        begin_shuffle(random, 2, 4)   // (no profile there)
+    }
+    profiles.seat[2] = index
+    begin_shuffle(random, 2, 4)
+    assert(shuffles[2].active and shuffles[2].winner != 7 and shuffles[2].winner != shuffles[0].winner, "nor the one another's shuffling to")
+    profiles.seat[3] = index
+    shuffles[3] = ⟨⟩
+    begin_shuffle(random, 3, 4)
+    assert(!shuffles[3].active, "none free: no shuffle")
+    // (a part out of play, with the profile, takes no deck: four players,
+    // the fifth part's deck free)
+    shuffles = ⟨⟩
+    profiles.seat[1] = -1
+    profiles.seat[2] = -1
+    profiles.seat[3] = -1
+    profiles.seat[4] = index
+    profiles.deck[4] = 7
+    *landed_on_7 := false
+    for _: 0 < 30 {
+        begin_shuffle(random, 0, 4)
+        if shuffles[0].winner == 7 then landed_on_7 = true
+    }
+    assert(landed_on_7, "a part out of play's deck is free")
+    shuffles = ⟨⟩
+}
+
+// Each part that shuffles as Restart's pressed (its toggle on, with decks
+// to shuffle), its deck shuffled (Restart's spin waits for any shuffling
+// to land: begin_restart_spin's).
+auto_shuffle :: (players: i64, random: *Random.Generator) {
+    for k: 0 < players {
+        p := profile_at(k)
+        if p == null or !shuffles_on(k) or p.deck_count == 0 or shuffles[k].active then continue
+        begin_shuffle(random, k, players)
+    }
+}
+
+// Whether a part shuffles as Restart's pressed: its toggle (its profile's
+// as it's seated there, then its own: parts_taken's).
+shuffles_on :: (k: i64 -> bool) {
+    index := profiles.seat[k]
+    if parts_taken[k].shuffles_from != index {
+        parts_taken[k].shuffles_from = index
+        parts_taken[k].shuffles = index >= 0 and index < profiles.count and profiles.list[index].auto_shuffle
+    }
+    return parts_taken[k].shuffles
+}
+
+// A part's shuffle toggle turned over: its own, and its profile's while the
+// profile's at this part alone.
+toggle_shuffles :: (k: i64, players: i64) {
+    on := !shuffles_on(k)
+    parts_taken[k].shuffles = on
+    index := profiles.seat[k]
+    if index < 0 or index >= profiles.count or !seated_alone(index, players) then return
+    profiles.list[index].auto_shuffle = on
+    profiles.changed = true
+}
+
+shuffle_toggles_store_alone :: () #test {
+    saved := profiles
+    defer profiles = saved
+    profiles = ⟨⟩
+    parts_taken = ⟨⟩
+    index := new_profile()
+    profiles.seat[0] = index
+    toggle_shuffles(0, 4)
+    assert(shuffles_on(0) and profiles.list[index].auto_shuffle, "alone: on, and stored")
+    profiles.seat[1] = index
+    assert(shuffles_on(1), "seated again: the profile's")
+    toggle_shuffles(1, 4)
+    assert(!shuffles_on(1) and shuffles_on(0) and profiles.list[index].auto_shuffle, "shared: that part's alone, not stored")
+}
+
+// A part's toggle is its profile's, not one removed before it: a profile
+// removed, another taking its place in the list, seated where it was.
+shuffle_toggles_forget_removed_profiles :: () #test {
+    with scratch.rewind()
+    ensure_catalog()
+    `scratch {
+        saved := profiles
+        defer profiles = saved
+        profiles = ⟨⟩
+        parts_taken = ⟨⟩
+        *game := new_game(4)
+        *timeline: Timeline
+        lines: Lines = ⟨⟩
+        a := new_profile()
+        b := new_profile()
+        profiles.list[a].auto_shuffle = true
+        choose_profile(game, timeline, lines, 0, a)
+        assert(shuffles_on(0), "A's: on")
+        remove_profile(a)
+        choose_profile(game, timeline, lines, 0, b - 1)
+        assert(profiles.seat[0] == a and !shuffles_on(0), "B in A's place: B's, off")
+        // (a profile renumbered as one before it goes keeps the part's own)
+        c := new_profile()
+        choose_profile(game, timeline, lines, 1, c)
+        toggle_shuffles(1, 4)
+        profiles.list[c].auto_shuffle = false   // (the part's own other than the profile's, as if shared)
+        remove_profile(0)
+        assert(profiles.seat[1] == c - 1 and shuffles_on(1), "renumbered, its own kept")
+    }
+}
+
+// As Restart's pressed, a part whose toggle is on shuffles first, and one
+// whose toggle's off doesn't; the shuffles land in a few seconds (Restart's
+// spin begun then); none on, nothing to wait for.
+restarts_shuffle_first :: () #test {
+    with scratch.rewind()
+    ensure_catalog()
+    `scratch {
+        saved := profiles
+        defer profiles = saved
+        profiles = ⟨⟩
+        parts_taken = ⟨⟩
+        shuffles = ⟨⟩
+        *game := new_game(4)
+        *timeline: Timeline
+        lines: Lines = ⟨⟩
+        for k: 0 < 2 {
+            index := new_profile()
+            toggle_deck(profiles.list[index], i32'(3 + k))
+            toggle_deck(profiles.list[index], i32'(7 + k))
+            profiles.seat[k] = index
+        }
+        *random := Random.generator(seed: 3)
+        auto_shuffle(4, random)
+        assert(!any_shuffling(), "none on: nothing to wait for")
+        profiles.list[profiles.seat[0]].auto_shuffle = true
+        parts_taken = ⟨⟩
+        auto_shuffle(4, random)
+        assert(shuffles[0].active and !shuffles[1].active, "the toggle on, shuffled; off, not")
+        *frames := 0
+        while any_shuffling() and frames < 600 {
+            step_shuffles(game, timeline, lines, 1.0 / 60)
+            frames += 1
+        }
+        assert(!any_shuffling() and frames < 600, "landed, in «frames» frames")
+        shuffles = ⟨⟩
+    }
 }
 
 any_shuffling :: (-> bool) {
@@ -850,7 +1103,7 @@ shuffles_land_on_their_winner :: () #test {
     for c: 0 < 5 { toggle_deck(profiles.list[index], i32'(20 + c)) }
     profiles.seat[1] = index
     for _: 0 < 20 {
-        begin_shuffle(random, 1)
+        begin_shuffle(random, 1, 4)
         s := shuffles[1]
         assert(s.active and s.count == 5, "five to flick through")
         assert(s.choices[s.steps % s.count] == s.winner, "its last step shows its winner")
@@ -940,13 +1193,14 @@ read_profiles :: (text: string -> read: Profiles) [bad_profiles] {
         return -1
     }
     for s: stored.profiles[:Math.min(stored.profiles.count, MAX_PROFILES)] {
-        *p := Profile⟨id: s.id, own_initials: s.own_initials, attacks: Attacks's.attacks⟩
+        *p := Profile⟨id: s.id, own_initials: s.own_initials, attacks: Attacks's.attacks & ~CONCEDED_BIT⟩
         p.name_count = set_bytes(p.name, s.name)
         p.initials_count = set_bytes(p.initials, s.initials)
         for name, i: s.decks {
             d := find(name)
             if d < 0 or p.deck_count >= MAX_DECKS or deck_index(^p, d) >= 0 then continue
-            attacks := if i < s.deck_attacks.count then Attacks's.deck_attacks[i] else p.attacks
+            raw_attacks := if i < s.deck_attacks.count then Attacks's.deck_attacks[i] else p.attacks
+            attacks := raw_attacks & ~CONCEDED_BIT
             place_deck(p, d, has_name(s.enabled, name), has_name(s.played, name), attacks)
         }
         p.last_deck = if s.last_deck == OWN_COLOURS_NAME then OWN_COLOURS else if s.last_deck == "" then -1 else find(s.last_deck)
@@ -1079,7 +1333,7 @@ SAMPLE_DECKS :: [6] string⟨"Aang and Katara", "Atraxa, Praetors' Voice", "Edga
 PERSON_ICON_SMALL :: icon(Mdi.ACCOUNT)
 EDIT_ICON         :: icon(Mdi.ACCOUNT_EDIT)
 SHUFFLE_ICON      :: icon(Mdi.DICE_MULTIPLE)        // the deck panel's shuffle, now
-AUTO_SHUFFLE_ON_ICON  :: icon(Mdi.SHUFFLE_VARIANT)   // ...its toggle: shuffled as Restart's spin finishes
+AUTO_SHUFFLE_ON_ICON  :: icon(Mdi.SHUFFLE_VARIANT)   // ...its toggle: shuffled as Restart's pressed
 AUTO_SHUFFLE_OFF_ICON :: icon(Mdi.SHUFFLE_DISABLED)  // ...or not
 
 // A button beside another (its anchor), inside the part: one way from it
@@ -1236,14 +1490,12 @@ profile_panel :: (layout: Layout, k: i64 -> places: [MAX_PANEL] V2, middle: V2, 
 
 // The deck panel's circles: each deck's, then the colours' (the five-colour
 // button the commander button stands in for), the shuffle's (now), and the
-// shuffle toggle's (as Restart's spin finishes). However many decks, the
+// shuffle toggle's (as Restart's pressed). However many decks, the
 // toggle's in its bottom right slot, the shuffle just left of it and the
 // colours left of that, the decks in the slots before them, in order.
 DECK_PANEL_EXTRAS :: 3
 
-deck_panel :: (layout: Layout, k: i64 -> places: [MAX_PANEL] V2, middle: V2, half: V2) {
-    p := profile_at(k)
-    decks := if p == null then 0 else p.deck_count
+deck_panel :: (layout: Layout, k: i64, decks: i64 -> places: [MAX_PANEL] V2, middle: V2, half: V2) {
     n := decks + DECK_PANEL_EXTRAS
     columns := panel_columns(n)
     slots := Math.min((n + columns - 1) / columns * columns, MAX_PANEL)
@@ -1266,7 +1518,7 @@ deck_panel_ends_bottom_right :: () #test {
     layout := laid_out(4, LANDSCAPE)
     for decks: 1 <= 13 {
         toggle_deck(profiles.list[index], i32'decks)
-        places, middle, _ := deck_panel(layout, 0)
+        places, middle, _ := deck_panel(layout, 0, decks)
         angle := layout.seats[0].angle
         toggle := local_of(middle, angle, places[decks + 2])
         shuffle := local_of(middle, angle, places[decks + 1])
@@ -1382,25 +1634,26 @@ draw_profile_controls :: (canvas: *Draw.Canvas, layout: Layout, game: Game, font
     if deck_opened > 0 and p != null {
         s := deck_opened * deck_opened * (3 - 2 * deck_opened)
         alpha := s * shows
-        places, middle, half := deck_panel(layout, k)
+        decks, count := available_decks(p)
+        places, middle, half := deck_panel(layout, k, count)
         draw_pane(canvas, middle, seat.angle, ⟨0, 0⟩, half * s, 0.17 * widget * s, ⟨0, 0, 0, 0⟩, kept_surfaces.kept.canvas, surfaces_kept_now, widget, alpha)
         chosen := seat_deck(k)
         radius_now := r * (0.5 + 0.5 * s)
-        for d, i: p.decks[:p.deck_count] {
+        for d, i: decks[:count] {
             at := Math.mix(middle, places[i], s)
             draw_card_circle(canvas, i64'd, at, radius_now - 0.04 * widget, seat.angle, 0.04 * widget, widget, alpha)
             if d == chosen then draw_ring(canvas, at, radius_now + 0.03 * widget, Math.max(1.5, widget * 0.03), Draw.rgba(0xFFFFFF, alpha))
         }
         // (then the colours, the five-colour button the commander button
         // stands in for; then the shuffle, now; then the shuffle toggle, on
-        // or off, as Restart's spin finishes)
-        colours_at := Math.mix(middle, places[p.deck_count], s)
+        // or off, as Restart's pressed)
+        colours_at := Math.mix(middle, places[count], s)
         canvas.fill_glow(colours_at, radius_now * 1.8, Draw.rgba(0x000000, 0.3 * alpha))
         draw_five_colours(canvas, colours_at, 2 * radius_now, seat.angle, alpha, game.identity[k])
         if profiles.deck[k] == OWN_COLOURS then draw_ring(canvas, colours_at, radius_now + 0.03 * widget, Math.max(1.5, widget * 0.03), Draw.rgba(0xFFFFFF, alpha))
-        draw_bronze_button(canvas, SHUFFLE_ICON, Math.mix(middle, places[p.deck_count + 1], s), radius_now, seat.angle, alpha, widget)
-        toggle := if p.auto_shuffle then AUTO_SHUFFLE_ON_ICON else AUTO_SHUFFLE_OFF_ICON
-        draw_bronze_button(canvas, toggle, Math.mix(middle, places[p.deck_count + 2], s), radius_now, seat.angle, alpha, widget)
+        draw_bronze_button(canvas, SHUFFLE_ICON, Math.mix(middle, places[count + 1], s), radius_now, seat.angle, alpha, widget)
+        toggle := if shuffles_on(k) then AUTO_SHUFFLE_ON_ICON else AUTO_SHUFFLE_OFF_ICON
+        draw_bronze_button(canvas, toggle, Math.mix(middle, places[count + 2], s), radius_now, seat.angle, alpha, widget)
     }
 }
 
@@ -1434,11 +1687,12 @@ profile_touch_at :: (layout: Layout, screen: Screen_State, at: V2 -> Profile_Tou
         }
         p := profile_at(k)
         if screen.deck_panels.open[k] and p != null {
-            places, middle, half := deck_panel(layout, k)
-            for d, i: p.decks[:p.deck_count] { if Math.length(at - places[i]) <= r then return Profile_Touch.deck(⟨k, d⟩) }
-            if Math.length(at - places[p.deck_count]) <= r then return Profile_Touch.colours(k)
-            if Math.length(at - places[p.deck_count + 1]) <= r then return Profile_Touch.shuffle(k)
-            if Math.length(at - places[p.deck_count + 2]) <= r then return Profile_Touch.shuffle_toggle(k)
+            decks, count := available_decks(p)
+            places, middle, half := deck_panel(layout, k, count)
+            for d, i: decks[:count] { if Math.length(at - places[i]) <= r then return Profile_Touch.deck(⟨k, d⟩) }
+            if Math.length(at - places[count]) <= r then return Profile_Touch.colours(k)
+            if Math.length(at - places[count + 1]) <= r then return Profile_Touch.shuffle(k)
+            if Math.length(at - places[count + 2]) <= r then return Profile_Touch.shuffle_toggle(k)
             local := local_of(middle, layout.seats[k].angle, at)
             if Math.abs(local.x) <= half.x and Math.abs(local.y) <= half.y then return Profile_Touch.panel(k)
         }
@@ -1480,21 +1734,18 @@ touch_profiles :: (screen: *Screen_State, timeline: *Timeline, game: *Game, spli
         // them, the commander button the five-colour button from now on)
         shuffles[colours] = ⟨⟩
         profiles.deck[colours] = OWN_COLOURS
-        remember_deck(colours)
+        remember_deck(colours, game.players)
         profiles.changed = true
         fold_now(screen.deck_panels, colours)
         hold_toggles(screen.toggles, colours)
     case shuffle:
         fold_now(screen.deck_panels, shuffle)
         fold_now(screen.toggles, shuffle)
-        begin_shuffle(random, shuffle)
+        begin_shuffle(random, shuffle, game.players)
     case shuffle_toggle:
-        // (on or off, kept with the profile; the panel stays open to show it)
-        index := profiles.seat[shuffle_toggle]
-        if index >= 0 and index < profiles.count {
-            profiles.list[index].auto_shuffle = !profiles.list[index].auto_shuffle
-            profiles.changed = true
-        }
+        // (on or off, the part's, kept with the profile while it's at this
+        // part alone; the panel stays open to show it)
+        toggle_shuffles(shuffle_toggle, game.players)
     case panel: _
     case none:
         return false
