@@ -243,7 +243,10 @@ throws**, each colour as its own element, as damage or commander damage.
   holds a picture of a profile's code: see Sharing profiles). A close
   (top right) closes it (the touch keyboard let go too). A profile touched
   opens its editor, an added one's with its name taking the keyboard; a profile left (back, close or Escape) with its name
-  blank is deleted. Along the editor's top, the profile's plaque as the
+  blank is deleted, and any other with no name (left so by Raza's closing
+  as it was made, or stored by an older Raza) is erased as the profiles
+  are read and while the list's open; a code whose profile has no name is
+  damaged. Along the editor's top, the profile's plaque as the
   list draws it, from the first deck's left edge to the third's right (on
   a portrait page, the second's): the initials on
   its dark end (two characters at most; typed over, kept; else made from
