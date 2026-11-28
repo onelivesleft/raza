@@ -3509,6 +3509,8 @@ draw_poison_badge :: (canvas: *Draw.Canvas, slot: V2, angle: f32, fonts: Fonts, 
 // beside each other (cells).
 CHIP_RADIUS :: 0.28
 CHIP_GAP    :: 0.06
+CHIP_SWEEP  :: 0.04       // radians a step, a chip moved round its life total
+CHIP_SWEEP_STEPS :: 79    // ...as far as half a turn each way
 
 // Each part's chips (and its poison and tax's middle), kept: placing them
 // searches (own_pair_place's grid, at worst thousands of fits), and what
@@ -3587,34 +3589,93 @@ placed_chips :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_
         if Math.length(places[j] - poison) < clear or Math.length(places[j] - tax) < clear then fits[j] = false
         for m: 0 < j { if m != k and Math.length(places[j] - places[m]) < apart then fits[j] = false }
     }
-    // (one that doesn't fit: of the free places, the nearest its own and the
-    // life total both, so it stays by the life total)
-    beside := life_width / 2 + r + 0.25 * cell
-    *spots: [..] V2 in scratch
-    for y: [5] f32⟨below, below + apart, below + 2 * apart, 0 - below, 0 - below - apart⟩ {
-        for i: -10 <= 10 { `scratch spots.add(V2⟨f32'i * 0.5 * apart, y⟩) }
+    // (one that doesn't fit: moved as little as it can be. Round the life
+    // total from its own place, each way, the way stopping at another chip
+    // (or the poison and tax): it isn't carried past them; and the same a
+    // ring further out, then two. Of those it fits, the nearest its own.)
+    ring_place :: (seat: Seat, way: V2, life_width: f32, life_height: f32, reach: f32 -> V2) #pure {
+        local := local_of(V2⟨0, 0⟩, seat.angle, way)
+        edge_x := (life_width / 2 + reach) / Math.max(Math.abs(local.x), 0.001)
+        edge_y := (life_height / 2 + reach) / Math.max(Math.abs(local.y), 0.001)
+        return seat.middle + way * Math.min(edge_x, edge_y)
     }
-    for x: [4] f32⟨beside, beside + apart, 0 - beside, 0 - beside - apart⟩ {
-        for i: -5 <= 5 { `scratch spots.add(V2⟨x, f32'i * 0.5 * apart⟩) }
-    }
-    for j: 0 < layout.count {
-        if fits[j] then continue
+    // (where each is round the life total now: placed, its place; not yet,
+    // its commander's direction)
+    *done: [MAX_PLAYERS] bool
+    for j: 0 < n { done[j] = fits[j] }
+    for j: 0 < n {
+        if done[j] then continue
         own := places[j]
-        *best: f32 = 1e30
-        for local: spots {
-            if Math.abs(local.x) < life_width / 2 + r and Math.abs(local.y) < life_height / 2 + r then continue
-            at := placed(seat.middle, seat.angle, local)
-            score := Math.length(at - own) + Math.length(local)
-            if score >= best or !chip_fits(at, points, toggles, r, widget) or !off_buttons(at, buttons, button_clear) then continue
-            *taken := Math.length(at - poison) < clear or Math.length(at - tax) < clear
-            for m: 0 < layout.count {
-                if m == j or m == k or !(fits[m] or m < j) then continue
-                if Math.length(at - places[m]) < apart then taken = true
-            }
-            if taken then continue
-            best = score
-            places[j] = at
+        ideal := Math.normalize(layout.seats[j].middle - layout.centre)
+        ideal_angle := Math.atan2(ideal.y, ideal.x)
+        // (its arc: between the nearest others each way round, which it
+        // isn't carried past)
+        *low := 0 - f32'Math.PI
+        *high := f32'Math.PI
+        for m: 0 < n {
+            if m == j or m == k then continue
+            there := if done[m] then places[m] - seat.middle else layout.seats[m].middle - layout.centre
+            d := turn_between(ideal_angle, Math.atan2(there.y, there.x))
+            if d > 0 and d < high then high = d
+            if d < 0 and d > low then low = d
         }
+        in_arc :: (at: V2, middle: V2, ideal_angle: f32, low: f32, high: f32 -> bool) #pure {
+            way := at - middle
+            d := turn_between(ideal_angle, Math.atan2(way.y, way.x))
+            return d > low and d < high
+        }
+        clear_of_others :: (at: V2, places: [MAX_PLAYERS] V2, done: [MAX_PLAYERS] bool, j: i64, k: i64, n: i64, apart: f32 -> bool) #pure {
+            for m: 0 < n { if m != j and m != k and done[m] and Math.length(at - places[m]) < apart then return false }
+            return true
+        }
+        *best_distance: f32 = 1e30
+        for ring: 0 < 3 {
+            reach := r + 0.20 * cell + f32'ring * apart
+            for side: [2] f32⟨1, -1⟩ {
+                for step: 0 <= CHIP_SWEEP_STEPS {
+                    a := side * f32'step * CHIP_SWEEP
+                    if a <= low or a >= high then break
+                    c := Math.cos(a)
+                    s := Math.sin(a)
+                    at := ring_place(seat, V2⟨ideal.x * c - ideal.y * s, ideal.x * s + ideal.y * c⟩, life_width, life_height, reach)
+                    if Math.length(at - own) >= best_distance then break
+                    // (the poison and tax, or a chip, in the way: no further)
+                    if Math.length(at - poison) < clear or Math.length(at - tax) < clear then break
+                    if !clear_of_others(at, places, done, j, k, n, apart) then break
+                    if !chip_fits(at, points, toggles, r, widget) or !off_buttons(at, buttons, button_clear) then continue
+                    best_distance = Math.length(at - own)
+                    places[j] = at
+                    break
+                }
+            }
+        }
+        // (none that way: of the free places in its arc, the nearest its own
+        // and the life total both, so it stays by the life total)
+        if best_distance == 1e30 {
+            beside := life_width / 2 + r + 0.25 * cell
+            *best: f32 = 1e30
+            for y: [5] f32⟨below, below + apart, below + 2 * apart, 0 - below, 0 - below - apart⟩ { for i: -10 <= 10 {
+                local := V2⟨f32'i * 0.5 * apart, y⟩
+                at := placed(seat.middle, seat.angle, local)
+                score := Math.length(at - own) + Math.length(local)
+                if score >= best or Math.abs(local.x) < life_width / 2 + r and Math.abs(local.y) < life_height / 2 + r then continue
+                if !in_arc(at, seat.middle, ideal_angle, low, high) or !chip_fits(at, points, toggles, r, widget) or !off_buttons(at, buttons, button_clear) then continue
+                if Math.length(at - poison) < clear or Math.length(at - tax) < clear or !clear_of_others(at, places, done, j, k, n, apart) then continue
+                best = score
+                places[j] = at
+            } }
+            for x: [4] f32⟨beside, beside + apart, 0 - beside, 0 - beside - apart⟩ { for i: -5 <= 5 {
+                local := V2⟨x, f32'i * 0.5 * apart⟩
+                at := placed(seat.middle, seat.angle, local)
+                score := Math.length(at - own) + Math.length(local)
+                if score >= best then continue
+                if !in_arc(at, seat.middle, ideal_angle, low, high) or !chip_fits(at, points, toggles, r, widget) or !off_buttons(at, buttons, button_clear) then continue
+                if Math.length(at - poison) < clear or Math.length(at - tax) < clear or !clear_of_others(at, places, done, j, k, n, apart) then continue
+                best = score
+                places[j] = at
+            } }
+        }
+        done[j] = true
     }
 }
 
