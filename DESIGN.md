@@ -73,7 +73,10 @@ stays behind what's on it.
   wide as a toggle, turned to face them) right in the player's bottom left
   corner, as near it as fits; the icon stays while they're open, and the
   pentagon is as near it as fits, clear of it, so it moves out as little as
-  it can. After a reset (every seat its starting colours) they're open, and
+  it can. Open, they sit on a pentagon of the number grid's glass (its
+  shader's rounded pentagon), a corner behind each toggle, its sides a
+  toggle's radius and 0.12 cells past the toggles beside them, growing out
+  of the icon with them. After a reset (every seat its starting colours) they're open, and
   stay so until the player sets one; then they fold 2 s after the last one
   set (each set starts it again), drawing in to the icon, 0.2 s. The icon
   touched opens them for 3 s, each one set then giving 2 s from then;
@@ -364,29 +367,40 @@ throws**, each colour as its own element, as damage or commander damage.
   button (a touch off it, or Escape, closes it); the list's has the two
   import squares alone. The left is the profile's code (on
   white filling the square, dark squares each a whole number of pixels, a
-  light border five squares round them): touched, its picture's put on the
+  light border four squares round them; made at error correction H, the
+  most, so its middle, a square 28% across it, is left clear, the
+  profile's initials there over a copy icon, saying what a touch does: a
+  code from 1 byte to the biggest a profile makes still reads with it
+  cleared and dark in it, a test says): touched, its picture (whole, with
+  no hole) is put on the
   system's clipboard (PNG and bitmap), the panel closes, and the page's
   middle says "Copied to Clipboard" a moment. The middle is a big camera
   over "Import from Camera": touched, it becomes what the camera sees,
   filling the square, its note on a dark strip along its foot; where
   there are several cameras, which this is at the strip's right ("1/2"),
   and a touch on the square the next; once it reads a profile's code, the camera's let go and the
-  square shows "Camera:" over the code's commanders' circles, and two big
-  buttons side by side below them, Add and Replace, each its word large
-  and under it, small, an arrow to how many decks the profile will have:
+  square shows "Camera:" over the code's commanders' circles, and below
+  them the square's foot divided into two regions (no boxes inside the
+  square: a gold line across it, and one between them, the square's own
+  corners rounding theirs), Add and Replace, a line each (1.05 cells
+  tall), in the largest font both lines fit: the word, then the decks it
+  adds in green and removes in coral, "Add +2" and "Replace +2 -1" (Add
+  greyed, and doing nothing, where it would add none):
   both bring the code's decks, each with its own options, into this
   profile and change nothing else of it (its name, initials and own
   options kept); Add puts them with its own (one it has already taking
   the code's options; none past 48), Replace in place of them (those it
-  keeps keeping what's this session's of them). On the list it's "Import
-  Joe Smith:" and one button across the square, Import as New Profile
-  (with an arrow to the name, large; greyed with 28 profiles), which makes
+  keeps keeping what's this session's of them). On the list it's "Camera:"
+  too, and its foot one region, its words, "Import as New Profile",
+  in the largest font they fit, over the profile it makes as the profiles'
+  list shows one (its plaque: its initials on the dark, its name etched in
+  the steel; greyed with 28 profiles), which makes
   the code a new profile and opens its editor. The right is a big
   clipboard over "Import from Clipboard", greyed, unless the clipboard
   holds a picture of a profile's code (on a profile's page, not one whose
   decks and their options are this profile's already; on the list, not
-  one listed: the same name, initials and decks): then "Clipboard:"
-  ("Import Joe Smith from clipboard:" on the list) at its top, its
+  one listed: the same name, initials and decks): then "Clipboard:" (on
+  the list too) at its top, its
   commanders' circles below (smaller where they'd not fit), outlined in
   gold, and the same buttons. The
   clipboard's read again only as it changes (Window's count of its
@@ -414,8 +428,9 @@ throws**, each colour as its own element, as damage or commander damage.
   profile and deck buttons and panels; the profile page's list, buttons,
   fields and cards; the QR panel's squares and buttons; the number grid's
   and the keyboard's keys have none), so what's told is what's on the
-  screen; an open QR panel's are the only ones. A tip's moved along to lie
-  wholly on the screen. The settings, touched off
+  screen; an open QR panel's are the only ones. The rounded panel and its
+  rim turn with the lettering at every seat angle. Placement accounts for
+  all four corners so the whole tip stays on screen. The settings, touched off
   their buttons, close as that finger's let go (not as it touches), unless
   it was held for the tips. Undo, commander tax, a profile's deck and a
   field keep their own long presses.
@@ -483,7 +498,7 @@ throws**, each colour as its own element, as damage or commander damage.
 - **Light glows.** Each dot's light goes into a light layer added with
   bloom (Draw's `add_light`).
 
-Empty commander-damage positions are faint (4.5% black). Recorded damage uses the attacker’s colour. The brightest material reflections soften around the life total and its controls.
+Empty commander-damage positions are faint (4.5% black). Recorded damage is a chip in the table's materials, not a disc of the attacker's colour (a green one's read as poison): a bronze rim (lethal crimson, 18 to 20 warm amber), inside it a ring of the attacker's colour, and a dark face, the damage in white on it; poison stays a dark pill with its skull. The brightest material reflections soften around the life total and its controls.
 
 ## Selecting: the arrow while dragging
 
@@ -493,7 +508,7 @@ and down onto the chosen victim's life total, or, with the finger over the
 dragger's own life total (only there), onto it: their own life paid, the
 amount asked for by the number grid as it's let go. A soft down-right shadow falls
 over everything beneath it, including the table, controls and life counts.
-The arrow is drawn after those layers. Its shaft is 80% of an attack button's diameter. Before a victim is selected, its head points along the drag direction, away from the pressed button. It appears immediately on dragging, pointing at the finger until an eligible victim is selected. Its shadow lifts only through the arch, with both ends touching the table. The pending amount, on foil glass, sits just beyond the arrow's tip (its nearest edge a little past it, along the way the arrow points), in the attacker's frame, facing the attacker, and kept on the screen (near an edge it may overlap the arrowhead). The same label lies over the attack icon the drag began at, so it's read where the drag started too.
+The arrow is drawn after those layers. Its shaft is 80% of an attack button's diameter. Before a victim is selected, its head points along the drag direction, away from the pressed button. It appears immediately on dragging, pointing at the finger until an eligible victim is selected. Its shadow lifts only through the arch, with both ends touching the table. The pending amount, on foil glass, sits just beyond the arrow's tip (its nearest edge a little past it, along the way the arrow points), facing the victim (in their frame, so the player about to take it reads it), and kept on the screen (near an edge it may overlap the arrowhead). The same label lies over the attack icon the drag began at, facing the attacker, so it's read where the drag started too.
 Nothing else is drawn while selecting.
 
 ## Confirming: the buttons on release
@@ -512,6 +527,14 @@ nothing more. While it's open something's under way, so undo waits. A
 drag past the life total still opens the number grid instead.
 
 ## The attack: the volley on release
+
+A player out (no life, 10 poison, 21 commander damage from one, or
+conceded) has their part greyed and their life total dimmed (30%), and laid
+across it, facing them, a dark plate rimmed in crimson saying why: "No life
+left", "12 poison counters", "21 commander damage" over "from Atraxa" (the
+attacker's commander, or their seat's name), or "Conceded". It's worked out
+from the game, so it stays for as long as they're out, and goes with Undo
+or a restart.
 
 The game changes as the damage is confirmed (so undo is simple); what's shown counts down as
 the attack lands (life, and a commander damage attack's chip). Undo,
@@ -568,8 +591,15 @@ before entering the chosen part, 3 to 5 s in all; then, keeping the pace it
 entered at and slowing under the same friction, going back and forth across
 it, off its anticlockwise and clockwise channels in turn, twice each (which
 flash warm ivory-gold on impact), and coming to rest overhead 3 s after it
-entered, before fading very slowly back to normal (7 s).
-Undo, a reset or a new player count calls the spin off.
+entered, before fading very slowly back to normal (7 s). As the light
+enters that last part, its two channels rise out of their grooves into
+bronze piping (0.6 s, eased): the insert on each channel's floor widens
+into a round bead filling it, its sides sloping more as it rises, lit where
+they face the light, a glint along its crest, a soft shadow on the surface
+beside it. The piping stays after the light's gone, until a game action is
+taken (anything Undo would undo: damage, a life changed, a colour, the
+tax), then sinks back into the grooves; raised and still, the frames idle
+as at rest. Undo, a reset or a new player count calls the spin off.
 
 The settings' channel has a brightness slider between the orientation's
 button and Quit in landscape (and along the lower right row in portrait), as the count runner is: a narrow bronze-lined groove in
@@ -672,8 +702,11 @@ menu button Reset, the orientation's button, the brightness slider, the
 info button and Quit; in portrait, a taller two-row channel with the info
 button and one grouped motion button (cycling pause, ▶ slow, ▶▶ medium, ▶▶▶
 fast) above the widgets' scale slider on the left, and Reset, Orientation
-and Quit above the brightness slider on the right. The menu button, touched
-again, closes the table, as a tap anywhere else, or Escape, does.
+and Quit above the brightness slider on the right. Quit's chip is tinted
+crimson, and Reset's amber, its icon amber too: it wipes more than the
+pill's Restart (its lines, colours and options as well), so the two are
+told apart at a glance. The menu button, touched again, closes the table,
+as a tap anywhere else, or Escape, does.
 
 ## Ideas kept for later
 
@@ -838,12 +871,13 @@ that region to the counter, the amounts 1 to 9 taking 3, 2, 1, 1, 1, 1, 1, 1
 and 1 of them (the small amounts, the commonest, are wider to hit); beyond
 it is ?. Sideways movement does
 not change the amount. Releasing on ? opens the number grid, five keys
-across and four up (a cell apart), facing the dragger to the nearest
-quarter turn and kept on the screen:
+across and three up (a cell apart, the tens' row 0.2 cells further up,
+apart from the units), facing the dragger to the nearest quarter turn and
+kept on the screen. The tens are a page at a time, > and < (chevrons)
+turning to the next page and back; it opens on the first:
 
 ```
-50 60 70 80 90
-00 10 20 30 40
+00 10 20 30  >      <  40 50 60  >      <  70 80 90
  5  6  7  8  9
  0  1  2  3  4
 ```
@@ -851,11 +885,14 @@ quarter turn and kept on the screen:
 The grid (its keys and buttons together) is centred on where it was asked
 for (where the finger let go, or the life+, life- or drum's + or - was
 touched), moved onto the screen if it must be; the player's damage icons,
-shortcuts and tax stay as they are, and work as they do without it. Below its keys are two glass buttons, each half the grid's
+shortcuts and tax stay as they are, and work as they do without it. It's
+drawn over the corner controls (the colour toggles, the options), as the
+damage confirm strip is, so an open pentagon never covers it. Below its keys are two glass buttons, each half the grid's
 width: the cross on their left, its glass tinted red, and on their right one
-tinted green showing the attack it makes (the damage icon's symbol, the
-commander's or plain damage's). It opens at 10 (10 and 0 chosen, shown
-green). A tens or a units touched is chosen; the green button deals the two
+tinted green showing the attack icon beside the selected total. Choosing
+20 and 3 shows the icon and 23 together on that button. It opens at 10 (10 and 0 chosen, each
+on an emerald pill rimmed in lighter green: green text alone was lost on a
+green part). A tens or a units touched is chosen; the green button deals the two
 together (00 and 0, nothing) and the cross cancels. Only those two end it:
 a touch anywhere else does whatever it would without the grid. Behind the grid
 is a pane of frosted glass (the table under it blurred, seven by seven

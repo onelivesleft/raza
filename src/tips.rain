@@ -21,17 +21,19 @@ Tip_Kind :: enum u8 {
     PROFILE; COMMANDER; PROFILE_CHOICE; EDIT_PROFILE; DECK_CHOICE; SHUFFLE; AUTO_SHUFFLE; OWN_COLOURS
     // the profile page
     LIST_PROFILE; CREATE_PROFILE; IMPORT_PROFILE; PAGE_CLOSE
-    SHARE; BACK; CLEAR_SELECTION; INITIALS; NAME; FILTER; DECK; ADD_DECK; FOUND
+    SHARE; BACK; DELETE_PROFILE; CLEAR_SELECTION; INITIALS; NAME; FILTER; DECK; ADD_DECK; FOUND
     // the QR panel
-    CODE; CAMERA; CLIPBOARD; NEXT_CAMERA; ADD_CODE_DECKS; REPLACE_CODE_DECKS; IMPORT_NEW
+    CODE; CAMERA; CLIPBOARD; NEXT_CAMERA; RESCAN; ADD_CODE_DECKS; REPLACE_CODE_DECKS; IMPORT_NEW
 }
 
-// What a button does, a line. `detail` is the attack, the colour or the
-// motion of one of several alike.
+// What a button does, a line; or several, each ended by a newline, one
+// starting "@tap " or "@hold " led by that gesture's icon in place of the
+// words (what a tap does, and a hold). `detail` is the attack, the colour or
+// the motion of one of several alike.
 tip_text :: (kind: Tip_Kind, detail: u8 -> string) {
     return if kind is {
         case .SETTINGS: "Settings: brightness, motion, size, turning, reset, quit"
-        case .UNDO: "Undo (hold: what it undoes)"
+        case .UNDO: "Undo\n@hold What it undoes"
         case .REDO: "Redo"
         case .RESTART: "Restart: a new game, everyone back to 40"
         case .PLAYERS: "Players: drag up or down for how many"
@@ -43,7 +45,7 @@ tip_text :: (kind: Tip_Kind, detail: u8 -> string) {
         case .BRIGHTNESS: "Brightness: slide to dim the screen"
         case .SCALE: "Size of the players' buttons: slide"
         case .LIFE: "Life: tap to turn it up or down"
-        case .TAX: "Commander tax: tap adds 2, hold takes 2 off"
+        case .TAX: "Commander tax\n@tap Add 2\n@hold Take 2 off"
         case .COLOUR: colour_tip(detail)
         case .FIVE_COLOURS: "Colours: tap to choose this player's"
         case .ATTACK: attack_tip(detail)
@@ -71,17 +73,19 @@ tip_text :: (kind: Tip_Kind, detail: u8 -> string) {
         case .PAGE_CLOSE: "Back to the game"
         case .SHARE: "Share: this profile's QR code, or import one"
         case .BACK: "Back"
+        case .DELETE_PROFILE: "Delete profile: tap, then tap again while it's open"
         case .CLEAR_SELECTION: "Clear the selection: every deck in play"
         case .INITIALS: "Initials: two characters at most"
         case .NAME: "Name"
         case .FILTER: "Find a commander: words, or alternatives by commas"
-        case .DECK: "Tap: select it for this session; hold: take it out"
+        case .DECK: "@tap Select it for this session\n@hold Remove it"
         case .ADD_DECK: "Add decks"
         case .FOUND: "Add this commander's deck"
         case .CODE: "Copy this QR code's picture to the clipboard"
         case .CAMERA: "Read a profile's QR code with the camera"
         case .CLIPBOARD: "A profile's QR code from the clipboard"
         case .NEXT_CAMERA: "Tap for the next camera"
+        case .RESCAN: "Scan another QR code with the camera"
         case .ADD_CODE_DECKS: "Add its decks, with their options, to this profile's"
         case .REPLACE_CODE_DECKS: "This profile's decks become its decks, with their options"
         case .IMPORT_NEW: "Make a new profile of it"
@@ -306,6 +310,41 @@ shift_into :: (low: f32, high: f32, size: f32, margin: f32 -> f32) #pure {
     return 0
 }
 
+// A tilted label needs the projections of both of its local axes.
+tip_extent :: (half: V2, angle: f32 -> V2) #pure {
+    c := Math.abs(Math.cos(angle))
+    s := Math.abs(Math.sin(angle))
+    return ⟨c * half.x + s * half.y, s * half.x + c * half.y⟩
+}
+
+tilted_tip_contains_all_four_corners :: () #test {
+    half := V2⟨120, 18⟩
+    for angle: [4] f32⟨0, 0.78, -1.12, 2.5⟩ {
+        extent := tip_extent(half, angle)
+        *furthest := V2⟨0, 0⟩
+        for corner: [4] V2⟨⟨-1, -1⟩, ⟨1, -1⟩, ⟨1, 1⟩, ⟨-1, 1⟩⟩ {
+            p := placed(⟨0, 0⟩, angle, half * corner)
+            furthest = V2⟨Math.max(furthest.x, Math.abs(p.x)), Math.max(furthest.y, Math.abs(p.y))⟩
+        }
+        assert(Math.length(furthest - extent) < 0.001)
+    }
+}
+
+// Build the rounded outline in the same local frame as the words.
+fill_tip_panel :: (canvas: *Draw.Canvas, middle: V2, angle: f32, half: V2, radius: f32, ink: Draw.RGBA) {
+    STEPS :: 8
+    *points: [4 * (STEPS + 1)] V2
+    inset := half - V2⟨radius, radius⟩
+    for corner, i: [4] V2⟨⟨1, 1⟩, ⟨-1, 1⟩, ⟨-1, -1⟩, ⟨1, -1⟩⟩ {
+        centre := placed(middle, angle, inset * corner)
+        for j: 0 <= STEPS {
+            a := angle + (f32'i + f32'j / STEPS) * f32'Math.PI / 2
+            points[i * (STEPS + 1) + j] = centre + radius * V2⟨Math.cos(a), Math.sin(a)⟩
+        }
+    }
+    canvas.fill_polygon(points[:], ink)
+}
+
 tips_stay_on_screen :: () #test {
     assert(on_screen_shift(V4⟨-30, 10, 70, 40⟩, V2⟨800, 600⟩, 5) == V2⟨35, 0⟩, "off the left: moved right")
     assert(on_screen_shift(V4⟨700, 590, 820, 640⟩, V2⟨800, 600⟩, 5) == V2⟨-25, -45⟩, "off the bottom right: moved up and left")
@@ -318,10 +357,121 @@ let_go_of_tips :: (now: f64) {
     tooltips.showing = false
 }
 
+// A tap's lead is a finger; a hold's the same finger with a clock at its
+// top right (MDI's own tap-hold differs only by a halo, lost at this size).
+TAP_ICON  :: icon(Mdi.GESTURE_TAP)
+HOLD_ICON :: icon(Mdi.CLOCK_OUTLINE)
+
+Tip_Lead :: enum u8 { NONE; TAP; HOLD }
+TIP_LINES_MOST :: 4
+
+// A tip's lines: its text's own, split at its newlines, each "@tap " or
+// "@hold " at a line's start taken off and that gesture its lead; or, one
+// line, split in two balanced where it's wider than `max_width`.
+tip_lines :: (font: Draw.Font, text: string, max_width: f32 -> lines: [TIP_LINES_MOST] string, leads: [TIP_LINES_MOST] Tip_Lead, count: i64) {
+    lines = ⟨⟩
+    leads = ⟨⟩
+    count = 0
+    if !String.contains(text, "\n") {
+        _, two_count, widest := split_tip_lines(font, text, max_width)
+        lines[0] = text
+        count = 1
+        if two_count == 2 {
+            // (where split_tip_lines split it: the space whose halves are
+            // that widest)
+            for c, i: text {
+                if c != " " or i == 0 or i + 1 >= text.count then continue
+                if Math.max(f32'font.text_width(text[:i]), f32'font.text_width(text[i + 1:])) == widest {
+                    lines[0] = text[:i]
+                    lines[1] = text[i + 1:]
+                    count = 2
+                    break
+                }
+            }
+        }
+        return
+    }
+    for piece: text.split("\n") {
+        if count >= TIP_LINES_MOST then break
+        *line := piece
+        *lead := Tip_Lead.NONE
+        if line.starts_with("@tap ") {
+            lead = .TAP
+            line = line[5:]
+        }
+        else if line.starts_with("@hold ") {
+            lead = .HOLD
+            line = line[6:]
+        }
+        lines[count] = line
+        leads[count] = lead
+        count += 1
+    }
+}
+
+tip_lines_are_led :: () #test {
+    lines, leads, count := tip_lines(⟨⟩, "Commander tax\n@tap Add 2\n@hold Take 2 off", 1e9)
+    assert(count == 3 and lines[0] == "Commander tax" and leads[0] == .NONE, "its title")
+    assert(lines[1] == "Add 2" and leads[1] == .TAP and lines[2] == "Take 2 off" and leads[2] == .HOLD, "led by tap and hold")
+    // (every tip's marks at a line's start, or none)
+    for k: 0 < #values_of(Tip_Kind).count {
+        with scratch.rewind()
+        kind := Tip_Kind'k
+        text := tip_text(kind, 0)
+        for piece: `scratch text.split("\n") {
+            if piece.starts_with("@tap ") or piece.starts_with("@hold ") then continue
+            assert(!String.contains(piece, "@"), "«kind»: a mark at a line's start")
+        }
+    }
+}
+
+// A tooltip's text split into 1 or 2 balanced lines if wider than `max_width`.
+split_tip_lines :: (font: Draw.Font, text: string, max_width: f32 -> lines: [2] string, count: i64, widest: f32) {
+    lines = ⟨⟩
+    whole := f32'font.text_width(text)
+    if whole <= max_width {
+        lines[0] = text
+        count = 1
+        widest = whole
+        return
+    }
+    *best: i64 = -1
+    *best_w: f32 = 1e30
+    for c, i: text {
+        if c != " " or i == 0 or i + 1 >= text.count then continue
+        w := Math.max(f32'font.text_width(text[:i]), f32'font.text_width(text[i + 1:]))
+        if w < best_w {
+            best_w = w
+            best = i
+        }
+    }
+    if best < 0 {
+        lines[0] = text
+        count = 1
+        widest = whole
+        return
+    }
+    lines[0] = text[:best]
+    lines[1] = text[best + 1:]
+    count = 2
+    widest = best_w
+}
+
 // The tips by the buttons near the finger (or near where it was let go, as
-// they fade), over everything.
+// they fade), over everything; while the finger is still building up toward
+// TIP_HOLD, a subtle expanding gold reticle marks the hold.
 draw_tips :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, now: f64) {
     with scratch.rewind()
+    cell := cell_of(layout)
+    if tooltips.down and !tooltips.showing {
+        held := now - tooltips.since
+        if held > 0.12 {
+            progress := f32'Math.clamp((held - 0.12) / Math.max(TIP_HOLD - 0.12, 0.05), 0, 1)
+            r := (0.24 + 0.24 * progress) * cell
+            canvas.fill_glow(tooltips.pressed, r * 1.6, Draw.rgba(0xFFE7B3, 0.16 * progress))
+            draw_ring(canvas, tooltips.pressed, r, Math.max(1.5, 0.03 * cell), Draw.rgba(0xFFE7B3, 0.55 * progress))
+        }
+    }
     *shown: f32 = 0
     if tooltips.showing {
         shown = f32'Math.clamp((now - tooltips.since - TIP_HOLD) / 0.15, 0, 1)
@@ -330,9 +480,9 @@ draw_tips :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, now: f64) {
         shown = f32'Math.clamp(1 - (now - tooltips.let_go) / TIP_FADE, 0, 1)
     }
     if shown <= 0 then return
-    cell := cell_of(layout)
     near := TIP_NEAR * cell
     font := fonts.small
+    max_text_w := Math.min(5.2 * cell, Math.min(layout.size.x, layout.size.y) - 0.9 * cell)
     // (the nearest few, nearest first; a label that would lie over one
     // placed already goes on its button's other side, or isn't shown)
     *order: [MAX_TIPS] i64
@@ -360,20 +510,38 @@ draw_tips :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, now: f64) {
         alpha := shown * nearness
         if alpha <= 0.01 then continue
         reach := if t.half.x > 0 then t.half.y else t.radius
-        text := tip_text(t.kind, t.detail)
-        width := f32'font.text_width(text) + 0.5 * cell
-        tall := f32'font.cap_height + 0.4 * cell
+        lines, leads, line_count := tip_lines(font, tip_text(t.kind, t.detail), max_text_w)
+        cap := f32'font.cap_height
+        // (a line led by a gesture: its icon, then its words; all the
+        // lines then from the left, so the icons stand in a column)
+        icon_size := 2.3 * cap
+        icon_gap := 0.4 * cap
+        *led := false
+        *widest: f32 = 0
+        for line, l: lines[:line_count] {
+            lead_width: f32 = if leads[l] == .NONE then 0 else icon_size + icon_gap
+            if leads[l] != .NONE then led = true
+            widest = Math.max(widest, lead_width + f32'font.text_width(line))
+        }
+        line_pitch := if led then icon_size * 1.08 else cap * 1.48
+        width := widest + 0.5 * cell
+        first_tall := if led then icon_size else cap
+        tall := first_tall + f32'(line_count - 1) * line_pitch + 0.36 * cell
+        half := V2⟨width / 2, tall / 2⟩
+        rim_pad := Math.max(1.5, 0.022 * cell)
+        outer_half := half + V2⟨rim_pad, rim_pad⟩
+        extent := tip_extent(outer_half, t.angle)
+        stem_gap := 0.22 * cell
         // (beside it, away from its player, so the finger, nearer them,
         // isn't over it; else toward them)
         *found := false
         *middle := t.at
         *box := V4⟨0, 0, 0, 0⟩
+        *picked_side: f32 = -1
         for side: [2] f32⟨-1, 1⟩ {
             if found then break
-            *spot := placed(t.at, t.angle, V2⟨0, side * (reach + 0.15 * cell + tall / 2)⟩)
-            a := placed(spot, t.angle, V2⟨0 - width / 2, 0 - tall / 2⟩)
-            b := placed(spot, t.angle, V2⟨width / 2, tall / 2⟩)
-            *candidate := V4⟨Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y)⟩
+            *spot := placed(t.at, t.angle, V2⟨0, side * (reach + stem_gap + tall / 2)⟩)
+            *candidate := V4⟨spot.x - extent.x, spot.y - extent.y, spot.x + extent.x, spot.y + extent.y⟩
             // (moved along, to lie wholly on the screen)
             shift := on_screen_shift(candidate, layout.size, 0.15 * cell)
             spot += shift
@@ -386,6 +554,7 @@ draw_tips :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, now: f64) {
                 found = true
                 middle = spot
                 box = candidate
+                picked_side = side
             }
         }
         if !found then continue
@@ -395,16 +564,47 @@ draw_tips :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, now: f64) {
         // page's are)
         ring_ink := Draw.rgba(0xFFE7B3, 0.8 * alpha)
         width_line := Math.max(2, 0.04 * cell)
+        out := 0.06 * cell
         if t.half.x > 0 {
-            out := 0.06 * cell
             corners := [4] V2⟨placed(t.at, t.angle, V2⟨0 - t.half.x - out, 0 - t.half.y - out⟩), placed(t.at, t.angle, V2⟨t.half.x + out, 0 - t.half.y - out⟩),
                                placed(t.at, t.angle, V2⟨t.half.x + out, t.half.y + out⟩), placed(t.at, t.angle, V2⟨0 - t.half.x - out, t.half.y + out⟩)⟩
             for c, k: corners { canvas.draw_line(c, corners[(k + 1) % 4], width_line, ring_ink) }
         }
         else {
-            draw_ring(canvas, t.at, t.radius + 0.06 * cell, width_line, ring_ink)
+            draw_ring(canvas, t.at, t.radius + out, width_line, ring_ink)
         }
-        fill_turned_box(canvas, middle, t.angle, V2⟨0 - width / 2, 0 - tall / 2⟩, V2⟨width, tall⟩, tall / 2, Draw.rgba(0x0B0D11, 0.88 * alpha))
-        draw_centred(canvas, font, middle, t.angle, text, faded(Draw.rgb(0xF4EFE6), alpha))
+        // (short gold leader connecting the ringed button to its pill so
+        // adjacent ringed buttons are unambiguously paired)
+        pill_corner := Math.min(tall / 2, 0.28 * cell)
+        button_local := local_of(middle, t.angle, t.at)
+        stem_x := Math.clamp(button_local.x, 0 - width / 2 + pill_corner, width / 2 - pill_corner)
+        pill_edge := placed(middle, t.angle, V2⟨stem_x, (0 - picked_side) * tall / 2⟩)
+        ring_anchor := placed(t.at, t.angle, V2⟨0, picked_side * (reach + out)⟩)
+        canvas.draw_line(ring_anchor, pill_edge, Math.max(1.5, 0.03 * cell), Draw.rgba(0xFFE7B3, 0.72 * alpha))
+        canvas.fill_circle(pill_edge, Math.max(2, 0.045 * cell), Draw.rgba(0xFFE7B3, 0.85 * alpha))
+        fill_tip_panel(canvas, middle, t.angle, outer_half, pill_corner + rim_pad, Draw.rgba(0xFFE7B3, 0.32 * alpha))
+        fill_tip_panel(canvas, middle, t.angle, half, pill_corner, Draw.rgba(0x0B0D11, 0.92 * alpha))
+        ink := faded(Draw.rgb(0xF4EFE6), alpha)
+        for line, l: lines[:line_count] {
+            y_off := (f32'l - f32'(line_count - 1) / 2) * line_pitch
+            if !led {
+                draw_centred(canvas, font, placed(middle, t.angle, V2⟨0, y_off⟩), t.angle, line, ink)
+                continue
+            }
+            *x := 0 - widest / 2
+            if leads[l] != .NONE {
+                gold := faded(Draw.rgb(0xFFE7B3), alpha)
+                draw_icon_at(canvas, TAP_ICON, placed(middle, t.angle, V2⟨x + icon_size / 2, y_off⟩), icon_size, gold, t.angle)
+                if leads[l] == .HOLD {
+                    // (the clock on a dark disc, so it reads over the finger)
+                    clock := 0.55 * icon_size
+                    at := placed(middle, t.angle, V2⟨x + icon_size - clock * 0.4, y_off - icon_size / 2 + clock * 0.4⟩)
+                    canvas.fill_circle(at, clock * 0.62, Draw.rgba(0x0B0D11, 0.95 * alpha))
+                    draw_icon_at(canvas, HOLD_ICON, at, clock, gold, t.angle, by_ink: false)
+                }
+                x += icon_size + icon_gap
+            }
+            canvas.draw_text(font, placed(middle, t.angle, V2⟨x, y_off + cap / 2⟩), line, ink, t.angle)
+        }
     }
 }

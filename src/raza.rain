@@ -180,6 +180,11 @@ release :: (kept: *Kept_Canvas) {
 
 TOGGLE_RADIUS :: 0.26          // in cells
 TOGGLE_RING   :: 0.56          // from the pentagon's middle to each toggle's
+// The glass pentagon under them, open: its sides each toggle's radius and
+// a margin past the toggle nearest them (the two either side), its corners
+// rounded.
+TOGGLE_PANE       :: TOGGLE_RING * 0.809016994 + TOGGLE_RADIUS + 0.12
+TOGGLE_PANE_ROUND :: 0.2
 
 // Whether toggles of radius r at the places (the first count) are inside
 // the part and clear of its sides.
@@ -1277,6 +1282,11 @@ draw_colours :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts,
     r := TOGGLE_RADIUS * cell * (0.5 + 0.5 * s)
     alpha := s * shows
     if alpha > 0 {
+        // (on a pentagon of glass, a corner behind each toggle, growing out
+        // of the button with them)
+        apothem := TOGGLE_PANE * cell * s
+        draw_pentagon_pane(canvas, Math.mix(hub, toggle_middle(layout, k), s), seat.angle, apothem, TOGGLE_PANE_ROUND * cell * s,
+                           kept_surfaces.kept.canvas, surfaces_kept_now, cell, alpha)
         for place: places { canvas.fill_glow(Math.mix(hub, place, s), r * 1.8, Draw.rgba(0x000000, 0.3 * alpha)) }
         for place, i: places {
             colour := Mana'i
@@ -1775,6 +1785,36 @@ Start_Spin :: struct {
     step:    i64        // how many steps into the spin it is (steps: landed on winner)
     steps:   i64        // total steps before landing on winner
     elapsed: f32        // seconds into this step, or since entering winner once step == steps
+    // (its part's two channels raised out of their grooves into bronze
+    // piping as the light enters it, its light fading as ever once it's
+    // landed, and the piping kept until a game
+    // action's taken (one the timeline remembers: its moments no longer the
+    // count they were as it began), then lowered again)
+    moments: i64 = -1   // the timeline's moments as it began (-1: not yet seen)
+    released: bool      // a game action since: the channels lowering
+    raise: f32          // how far its channels are raised, 0 (grooves) to 1 (piping)
+}
+
+CHANNEL_RAISE :: 0.6    // seconds the channels take to rise, or to sink back
+
+// A spin's watch on the game: a game action taken since it began (the
+// timeline's moments changed) lowers its channels once they're raised.
+follow_start_spin :: (spin: *Start_Spin, moments: i64) {
+    if !spin.active or spin.released then return
+    if spin.moments < 0 {
+        spin.moments = moments
+        return
+    }
+    if moments != spin.moments then spin.released = true
+}
+
+// Whether a spin is moving (stepping, settling, its light fading, its
+// channels rising or sinking): landed, faded and raised, it's still, and the
+// frames can idle.
+spin_moving :: (spin: Start_Spin -> bool) #pure {
+    if !spin.active then return false
+    if spin.step < spin.steps or spin.elapsed < SPIN_SETTLE + SPIN_FADE then return true
+    return if spin.released then spin.raise > 0 else spin.raise < 1
 }
 
 begin_start_spin :: (random: *Random.Generator, players: i64 -> Start_Spin) {
@@ -1879,9 +1919,25 @@ step_start_spin :: (spin: *Start_Spin, seconds: f32) {
         spin.elapsed -= duration
         spin.step += 1
     }
-    if spin.elapsed >= SPIN_SETTLE + SPIN_FADE {
+    // (in its last part, from the moment the light enters it: its channels
+    // raised, kept so until a game action, then lowered; over once they're
+    // down and its light's faded)
+    moved := Math.max(seconds, 0) / CHANNEL_RAISE
+    if spin.released then spin.raise = Math.max(spin.raise - moved, 0)
+    else spin.raise = Math.min(spin.raise + moved, 1)
+    spin.elapsed = Math.min(spin.elapsed, SPIN_SETTLE + SPIN_FADE)
+    if spin.released and spin.raise <= 0 and spin.elapsed >= SPIN_SETTLE + SPIN_FADE {
         spin = ⟨⟩
     }
+}
+
+// The seat whose channels a spin's raised, and how far (eased): -1, none.
+raised_channels :: (spin: Start_Spin -> seat: i64, amount: f32) #pure {
+    seat = -1
+    amount = 0
+    if !spin.active or spin.raise <= 0 then return
+    seat = spin.winner
+    amount = spin.raise * spin.raise * (3 - 2 * spin.raise)
 }
 
 // Restart's spin begun: at once, or, a part's deck shuffling first (its
@@ -1983,8 +2039,11 @@ on_own_life :: (layout: Layout, game: Game, k: i64, at: V2 -> bool) #pure {
 // the aim line, by life+ or life-, or by an open drum's + or -: five keys
 // across and four up, keys and buttons together centred where it was asked
 // for (at). The two rows nearest its player are the units, 0 to 4 then 5
-// to 9; the two above, the tens, 00 to 40 then 50 to 90. It opens at 10 (10 and 0 chosen, shown green); a tens
-// or a units touched is chosen. Below its keys are two glass buttons, each
+// to 9; above them, set a little apart, one row of the tens, a page of them
+// at a time: 00 10 20 30 >, then < 40 50 60 >, then < 70 80 90 (> and <
+// turning to the next page and back). It opens at 10 (10 and 0 chosen,
+// shown green) on the first page; a tens or a units touched is chosen.
+// Below its keys are two glass buttons, each
 // half its width: the cross (tinted red, on its player's left) cancels,
 // and the tick (tinted green, showing the attack it makes) deals the two
 // together (00 and 0 none). Only they end it: a touch anywhere else is
@@ -1995,6 +2054,7 @@ Picker :: struct {
     to:          i64
     tens:        i32 = 10      // the tens chosen (0, 10, ... 90)
     units:       i32           // the units chosen (0 to 9)
+    tens_page:   i64           // the tens' page shown (0 to TENS_PAGES - 1)
     kind:        Attack = .COMMANDER   // the drag's attack (life+'s or life-'s: its player's own life)
     at:          V2            // where it was asked for: where the finger let go, or touched
 }
@@ -2004,14 +2064,21 @@ pick :: (picker: *Picker, part: Picker_Part) {
     if part is {
     case tens: picker.tens = tens
     case units: picker.units = units
-    case accept, cancel, outside: _
+    case previous: picker.tens_page = Math.max(picker.tens_page - 1, 0)
+    case next: picker.tens_page = Math.min(picker.tens_page + 1, TENS_PAGES - 1)
+    case accept, cancel, outside, blank: _
     }
 }
 
-// A key's pitch in the grid, in cells, and the grid's keys across and up.
-PICK_PITCH   :: 1.0
-PICK_COLUMNS :: 5
-PICK_ROWS    :: 4
+// A key's pitch in the grid, in cells, and the grid's keys across and up;
+// the gap that sets the tens' row apart from the units (pitches), and how
+// tall the keys are together (pitches); the tens' pages.
+PICK_PITCH     :: 1.0
+PICK_COLUMNS   :: 5
+PICK_ROWS      :: 3
+PICK_TENS_GAP  :: 0.2
+PICK_KEYS_TALL :: f32'PICK_ROWS + PICK_TENS_GAP
+TENS_PAGES     :: 3
 
 // The way the number grid faces: its player's, as their life total does.
 picker_angle :: (layout: Layout, picker: Picker -> f32) #pure {
@@ -2022,14 +2089,14 @@ picker_angle :: (layout: Layout, picker: Picker -> f32) #pure {
 // buttons together centred on where it was asked for, moved so the grid's
 // on the screen), the way it faces, and a key's pitch. In its frame the
 // keys are PICK_COLUMNS pitches across, centred on that point, and
-// PICK_ROWS up from it.
+// PICK_KEYS_TALL up from it.
 picker_frame :: (layout: Layout, picker: Picker -> origin: V2, angle: f32, pitch: f32) #pure {
     cell := cell_of(layout)
     pitch = PICK_PITCH * cell
     angle = picker_angle(layout, picker)
     margin := 0.15 * cell
     half := f32'PICK_COLUMNS / 2 * pitch + GLASS_PAD * cell
-    up := f32'PICK_ROWS * pitch
+    up := PICK_KEYS_TALL * pitch
     below := (GLASS_PAD + PICK_BUTTON_GAP + PICK_BUTTON_TALL) * cell
     origin = placed(picker.at, angle, V2⟨0, (up - below) / 2⟩)
     // (moved, if it must be, to keep the keys and the buttons below them a
@@ -2057,6 +2124,17 @@ PICK_BUTTON_TALL :: 0.8
 PICK_CROSS_TINT  :: V4⟨0.82, 0.16, 0.15, 0.56⟩
 PICK_TICK_TINT   :: V4⟨0.14, 0.68, 0.34, 0.56⟩
 PICK_CHOSEN      :: Draw.rgb(0x7CE08C)
+PICK_PILL        :: Draw.rgb(0x14774A)          // the chosen keys' pill: emerald (opaque: its rim's under it)
+PICK_PILL_RIM    :: Draw.rgba(0x7CE08C, 0.85)
+
+// A chosen key's pill, behind its number: emerald, rimmed in a lighter
+// green, a little narrower than its pitch.
+draw_chosen_key :: (canvas: *Draw.Canvas, origin: V2, angle: f32, middle: V2, pitch: f32) {
+    half := V2⟨0.46, 0.38⟩ * pitch
+    rim := Math.max(1.5, 0.03 * pitch)
+    fill_turned_box(canvas, origin, angle, middle - half - V2⟨rim, rim⟩, 2 * half + V2⟨2 * rim, 2 * rim⟩, half.y + rim, PICK_PILL_RIM)
+    fill_turned_box(canvas, origin, angle, middle - half, 2 * half, half.y, PICK_PILL)
+}
 
 // The number grid's cross or tick, in its frame (x across as its player
 // sees it, y down from its keys' bottom): a glass button below the keys'
@@ -2074,28 +2152,59 @@ picker_button :: (layout: Layout, tick: bool -> middle: V2, half: V2) #pure {
 }
 
 // Where in the grid's frame a key's middle is, by its row (0 the bottom)
-// and column (0 the left).
+// and column (0 the left): the tens' row PICK_TENS_GAP higher.
 pick_key_middle :: (row: i64, column: i64, pitch: f32 -> V2) #pure {
-    return V2⟨(f32'column - f32'(PICK_COLUMNS - 1) / 2) * pitch, 0 - (f32'row + 0.5) * pitch⟩
+    lift: f32 = if row >= 2 then PICK_TENS_GAP else 0
+    return V2⟨(f32'column - f32'(PICK_COLUMNS - 1) / 2) * pitch, 0 - (f32'row + 0.5 + lift) * pitch⟩
 }
 
 Picker_Part :: union {
     tens: i32         // a tens key: 0, 10, ... 90
     units: i32        // a units key: 0 to 9
+    previous          // the tens' <: their page before
+    next              // the tens' >: their page after
+    blank             // a place in the tens' row with no key (the last page's end)
     accept            // the tick: the grid's button on its player's right
     cancel            // the cross: its button on their left
     outside
 }
 
-// The key at a row (0 the bottom) and column: the units 0 to 4, then 5 to
-// 9; the tens 00 to 40, then 50 to 90.
-pick_key :: (row: i64, column: i64 -> Picker_Part) #pure {
+// The key at a row (0 the bottom) and column, the tens on a page: the
+// units 0 to 4, then 5 to 9; the tens 00 10 20 30 >, < 40 50 60 >, or
+// < 70 80 90 and a blank.
+pick_key :: (row: i64, column: i64, page: i64 -> Picker_Part) #pure {
     return if row is {
         case 0: Picker_Part.units(i32'column)
         case 1: Picker_Part.units(i32'(5 + column))
-        case 2: Picker_Part.tens(i32'(column * 10))
-        case: Picker_Part.tens(i32'((5 + column) * 10))
+        case: tens_key(column, page)
     }
+}
+
+tens_key :: (column: i64, page: i64 -> Picker_Part) #pure {
+    if page > 0 and column == 0 then return Picker_Part.previous
+    if column == PICK_COLUMNS - 1 then return if page < TENS_PAGES - 1 then Picker_Part.next else Picker_Part.blank
+    // (each page three after the last; the first's starting a column sooner,
+    // with no < before it)
+    return Picker_Part.tens(i32'((page * 3 + column) * 10))
+}
+
+// The tens' pages: 00 to 30 with >, < 40 to 60 >, < 70 to 90.
+tens_pages_hold_every_ten :: () #test {
+    *seen: [10] bool
+    for page: 0 < TENS_PAGES {
+        for column: 0 < PICK_COLUMNS {
+            if tens_key(column, page) is {
+            case tens:
+                assert(!seen[tens / 10], "«tens» on one page only")
+                seen[tens / 10] = true
+            case previous: assert(page > 0 and column == 0, "< leading a page after the first")
+            case next: assert(page < TENS_PAGES - 1 and column == PICK_COLUMNS - 1, "> ending a page before the last")
+            case blank: assert(page == TENS_PAGES - 1 and column == PICK_COLUMNS - 1, "the last page's end blank")
+            case units, accept, cancel, outside: assert(false, "a tens' row key")
+            }
+        }
+    }
+    for s, i: seen { assert(s, "«i * 10» on a page") }
 }
 
 // A tick (accept) or a cross (cancel) at a point of the screen, given where
@@ -2119,9 +2228,12 @@ picker_part_at :: (layout: Layout, picker: Picker, at: V2 -> Picker_Part) #pure 
     }
     p := local / pitch
     column := i64'Math.floor(p.x + f32'PICK_COLUMNS / 2)
-    row := i64'Math.floor(0 - p.y)
-    if column < 0 or column >= PICK_COLUMNS or row < 0 or row >= PICK_ROWS then return Picker_Part.outside
-    return pick_key(row, column)
+    // (up from the keys' foot; the gap below the tens' row its nearer
+    // row's)
+    up := 0 - p.y
+    if column < 0 or column >= PICK_COLUMNS or up < 0 or up >= PICK_KEYS_TALL then return Picker_Part.outside
+    row: i64 = if up < 2 + PICK_TENS_GAP / 2 then Math.min(i64'Math.floor(up), 1) else 2
+    return pick_key(row, column, picker.tens_page)
 }
 
 ////////////////////////////////
@@ -2232,16 +2344,21 @@ draw_confirm :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, confirm: Co
         cap := f32'font.cap_height
         style := Draw.Text_Style⟨outline: Draw.rgb(0x000000), outline_width: Math.max(1.5, cap * 0.04),
                                   shadow: Draw.rgba(0x000000, 0.65), shadow_offset: V2⟨0.1, 0.14⟩ * cap, shadow_soft: 0.07 * cap⟩
-        text := "«button.damage»"
-        width := f32'font.text_width(text)
-        label := amount_label(fonts, cell, confirm.kind)
-        left := 0 - (label.symbol_width + label.gap + width) / 2
-        symbol_at := placed(origin, angle, button.middle + V2⟨left + label.symbol_width / 2, 0⟩)
-        draw_damage_symbol(canvas, fonts, symbol_at, angle, cell, confirm.kind, 1, style)
-        number_at := placed(origin, angle, button.middle + V2⟨left + label.symbol_width + label.gap, cap / 2⟩)
-        canvas.draw_text(font, number_at, text, Draw.rgb(0xFFFFFF), style, angle)
+        draw_confirm_amount(canvas, fonts, font, placed(origin, angle, button.middle), angle, cell, confirm.kind, button.damage, style)
         button_tip(.CONFIRM, placed(origin, angle, button.middle), Math.min(button.half.x, button.half.y), angle)
     }
+}
+
+// The attack and amount centred together on a confirmation button.
+draw_confirm_amount :: (canvas: *Draw.Canvas, fonts: Fonts, font: Draw.Font, at: V2, angle: f32, cell: f32,
+                        kind: Attack, amount: i32, style: Draw.Text_Style) {
+    text := "«amount»"
+    label := amount_label(fonts, cell, kind)
+    left := 0 - (label.symbol_width + label.gap + f32'font.text_width(text)) / 2
+    symbol_at := placed(at, angle, ⟨left + label.symbol_width / 2, 0⟩)
+    draw_damage_symbol(canvas, fonts, symbol_at, angle, cell, kind, 1, style)
+    number_at := placed(at, angle, ⟨left + label.symbol_width + label.gap, f32'font.cap_height / 2⟩)
+    canvas.draw_text(font, number_at, text, Draw.rgb(0xFFFFFF), style, angle)
 }
 
 // Whether any player's damage is being confirmed.
@@ -2263,6 +2380,8 @@ QUIT_ICON   :: icon(Mdi.POWER)
 PERSON_ICON  :: icon(Mdi.ACCOUNT)
 TICK_ICON    :: icon(Mdi.CHECK)
 CROSS_ICON   :: icon(Mdi.CLOSE)
+PREVIOUS_ICON :: icon(Mdi.CHEVRON_LEFT)     // the number grid's tens: their page before
+NEXT_ICON    :: icon(Mdi.CHEVRON_RIGHT)     // ...and after
 PLUS_ICON    :: icon(Mdi.PLUS)
 MINUS_ICON   :: icon(Mdi.MINUS)
 CONCEDE_ICON :: icon(Mdi.FLAG_VARIANT)
@@ -2369,6 +2488,34 @@ RECESS_WALL :: 0.06             // how wide its bronze piping is, round its edge
 round_box_distance :: (p: V2, half: V2, radius: f32 -> f32) #pure {
     q := Math.abs(p) - half + V2⟨radius, radius⟩
     return Math.length(Math.max(q, 0.0)) + Math.min(Math.max(q.x, q.y), 0) - radius
+}
+
+PENTAGON_COS :: 0.809016994       // cos 36°: a pentagon's sides' distance over its corners'
+
+// How far a point is outside a regular pentagon about the origin (negative
+// inside), a corner at its top (-y) and a side at its foot, its sides
+// `apothem` from its middle, its corners rounded to `radius` (Inigo
+// Quilez's pentagon: the point folded into one side's sector).
+round_pentagon_distance :: (p: V2, apothem: f32, radius: f32 -> f32) #pure {
+    k := V3⟨PENTAGON_COS, 0.587785252, 0.726542528⟩
+    inner := apothem - radius
+    *q := V2⟨Math.abs(p.x), p.y⟩
+    a := V2⟨0 - k.x, k.y⟩
+    q = q - a * (2 * Math.min(Math.dot(a, q), 0))
+    b := V2⟨k.x, k.y⟩
+    q = q - b * (2 * Math.min(Math.dot(b, q), 0))
+    q = q - V2⟨Math.clamp(q.x, 0 - inner * k.z, inner * k.z), inner⟩
+    outside: f32 = if q.y < 0 then -1 else 1
+    return Math.length(q) * outside - radius
+}
+
+pentagon_distances :: () #test {
+    // (its corners' rounding aside: a side at its foot, the apothem down; a
+    // corner at its top, apothem / cos 36° up)
+    assert(Math.abs(round_pentagon_distance(V2⟨0, 10⟩, 10, 0)) < 0.001, "the foot's side")
+    assert(Math.abs(round_pentagon_distance(V2⟨0, -10 / PENTAGON_COS⟩, 10, 0)) < 0.001, "the top corner")
+    assert(round_pentagon_distance(V2⟨0, 0⟩, 10, 2) < -9.9, "its middle inside")
+    assert(round_pentagon_distance(V2⟨0, -12.2⟩, 10, 0) < 0 and round_pentagon_distance(V2⟨0, -12.2⟩, 10, 3) > 0, "a rounded corner cuts off the sharp one's tip")
 }
 
 // How far a point (from the controls' middle) is outside the recess
@@ -2648,7 +2795,8 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
     // as they read it) and a little to their right, as a drop shadow falls,
     // on any part.
     cap := f32'fonts.life.cap_height
-    life_colour := if out then Draw.rgba(0xD8D4CC, 0.44) else Draw.rgb(0xFFFFFF)
+    // (out: dimmed further, under the label saying why: draw_out_label's)
+    life_colour := if out then Draw.rgba(0xD8D4CC, 0.3) else Draw.rgb(0xFFFFFF)
     *away := seat.toward
     if Math.length(seat.middle - layout.centre) > 1 then away = Math.normalize(seat.middle - layout.centre)
     reader_right := V2⟨Math.cos(seat.angle), Math.sin(seat.angle)⟩
@@ -2666,6 +2814,7 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
     // beside it a while)
     if !drum_showing(drum, k) {
         canvas.draw_text(fonts.life, placed(seat.middle + recoil, seat.angle + recoil_turn, ⟨-text_width / 2, cap / 2⟩), life_text, life_colour, life_style, seat.angle + recoil_turn)
+        if out then draw_out_label(canvas, layout, game, fonts, k)
         shows := change_showing(drum, k)
         if shows > 0 then draw_change(canvas, seat, fonts, drum, life_colour, shows, life_width)
     }
@@ -2686,19 +2835,24 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
                 canvas.fill_circle(middle, CHIP_RADIUS * widget, Draw.rgba(0x000000, 0.045 * chip_shows))
                 continue
             }
-            // (in the colour of the commander that did it: lethal ringed in
-            // crimson, near-lethal 18..20 in warm amber)
+            // (in the table's materials, not a disc of the commander's colour,
+            // which a green one's was a poison badge's: a bronze rim (lethal
+            // crimson, near-lethal 18..20 warm amber), inside it a ring of
+            // the colour of the commander that did it, and a dark face, the
+            // damage white on it)
             lethal := d >= LETHAL_COMMANDER_DAMAGE
             near_lethal := !lethal and d >= LETHAL_COMMANDER_DAMAGE - 3
             source := accent_of(game.identity[from], artifact)
             if lethal {
                 canvas.fill_glow(middle, CHIP_RADIUS * widget * 1.75, Draw.rgba(0xEF4540, 0.5 * chip_shows))
             }
-            ring := if lethal then Draw.rgb(0xEF4540) else if near_lethal then Draw.rgb(0xF0B849) else Math.mix(source, BACKGROUND, 0.35)
+            rim := if lethal then Draw.rgb(0xEF4540) else if near_lethal then Draw.rgb(0xF0B849) else CHIP_BRONZE
             rim_width := if lethal or near_lethal then Math.max(2.5, 0.055 * widget) else Math.max(2, 0.04 * widget)
-            canvas.fill_circle(middle, CHIP_RADIUS * widget, faded(ring, chip_shows))
+            band := Math.max(2, CHIP_BAND * widget)
+            canvas.fill_circle(middle, CHIP_RADIUS * widget, faded(rim, chip_shows))
             canvas.fill_circle(middle, CHIP_RADIUS * widget - rim_width, faded(source, chip_shows))
-            draw_centred(canvas, fonts.widget.small, middle, seat.angle, "«d»", faded(ink_on(source), chip_shows))
+            canvas.fill_circle(middle, CHIP_RADIUS * widget - rim_width - band, faded(CHIP_FACE, chip_shows))
+            draw_centred(canvas, fonts.widget.small, middle, seat.angle, "«d»", faded(Draw.rgb(0xFFFFFF), chip_shows))
         }
     }
     if !out {
@@ -3509,6 +3663,9 @@ draw_poison_badge :: (canvas: *Draw.Canvas, slot: V2, angle: f32, fonts: Fonts, 
 // beside each other (cells).
 CHIP_RADIUS :: 0.28
 CHIP_GAP    :: 0.06
+CHIP_BAND   :: 0.06        // the commander's colour, a ring inside the rim (cells)
+CHIP_BRONZE :: Draw.rgb(0xBA925A)
+CHIP_FACE   :: Draw.rgb(0x1A1D22)
 CHIP_SWEEP  :: 0.04       // radians a step, a chip moved round its life total
 CHIP_SWEEP_STEPS :: 79    // ...as far as half a turn each way
 
@@ -3954,30 +4111,33 @@ ATTACK_FOIL :: Attack_Foil(Draw.SHADER_TARGET)
 
 // A drag's arrow, from its damage icon to the life total it's aimed at (or
 // to the finger, aimed at no one), and its amount on glass (labelled) at
-// the tip and over the attack icon it was dragged from, facing whoever's
-// dragging.
+// the tip, facing the victim, and over the attack icon it was dragged from,
+// facing whoever's dragging.
 draw_drag :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, drag: Drag, foil_time: f32, labelled := true) {
     cell := cell_of(layout)
     seat := layout.seats[drag.from]
     if to, amount := aim(layout, game, drag.from, drag.finger, drag.kind) is not missed {
         tip := layout.seats[to].middle
         back := layout.seats[to].toward * -1.0
-        draw_target_arrow(canvas, layout, game, drag, tip, back)
+        draw_target_arrow(canvas, layout, game, drag, tip, back, foil_time)
         if !labelled then return
         text := if amount is { case damage: "«damage»"; case asked: "?" }
         label := amount_label(fonts, cell, drag.kind)
-        c := Math.cos(seat.angle)
-        sn := Math.sin(seat.angle)
+        // (at the tip, facing the victim, who it's aimed at; over the
+        // attack icon, facing the attacker)
+        victim_angle := layout.seats[to].angle
+        c := Math.cos(victim_angle)
+        sn := Math.sin(victim_angle)
         // (beyond the arrow's tip, along the way it points: the box's
         // nearest edge a little past the tip, so it's not over the arrow)
         ahead := back * -1.0
         across := Math.abs(Math.dot(ahead, V2⟨c, sn⟩)) * label.half.x + Math.abs(Math.dot(ahead, V2⟨0 - sn, c⟩)) * label.half.y
-        draw_amount_label(canvas, layout, fonts, label, drag.kind, text, tip + ahead * (across + 0.15 * cell), seat.angle, foil_time)
+        draw_amount_label(canvas, layout, fonts, label, drag.kind, text, tip + ahead * (across + 0.15 * cell), victim_angle, foil_time)
         draw_amount_label(canvas, layout, fonts, label, drag.kind, text, attack_icon(layout, game, drag.from, drag.kind), seat.angle, foil_time)
     }
     else {
         back := free_arrow_back(attack_icon(layout, game, drag.from, drag.kind), drag.finger, seat.toward)
-        draw_target_arrow(canvas, layout, game, drag, drag.finger, back)
+        draw_target_arrow(canvas, layout, game, drag, drag.finger, back, foil_time)
     }
 }
 
@@ -3997,7 +4157,10 @@ Amount_Label :: struct {
 AMOUNT_ROOM :: "88"
 
 amount_label :: (fonts: Fonts, cell: f32, kind: Attack -> label: Amount_Label) {
-    label.symbol_width = Math.max(f32'fonts.attack.text_width(attack_glyph(kind)), cell * 0.6)
+    // (life+ and life-, and the shortcuts, draw a heart, not an attack's
+    // glyph: theirs as wide as an attack's em)
+    symbol: f32 = if self_life_delta(kind) != 0 then cell * ATTACK_EM else f32'fonts.attack.text_width(attack_glyph(kind))
+    label.symbol_width = Math.max(symbol, cell * 0.6)
     label.gap = 0.16 * cell
     label.room = f32'fonts.output.text_width(AMOUNT_ROOM)
     label.left = (0 - label.symbol_width - label.gap - label.room) / 2
@@ -4036,7 +4199,7 @@ GLASS_PAD  :: 0.15
 Glass_Params :: struct {
     box:   V4    // its middle and half size (pixels)
     style: V4    // its corners' radius, the blur's step (pixels), the scene's size
-    turn:  V4    // the cosine and sine of its turn (as placed's), how much it shows (0 to 1), unused
+    turn:  V4    // the cosine and sine of its turn (as placed's), how much it shows (0 to 1), its shape (0 a rounded box; 1 a pentagon, box.z its sides' distance)
     tint:  V4    // a colour it's tinted, and how much (0: clear)
 }
 
@@ -4073,7 +4236,7 @@ glass_shade :: (from: Draw.Quad_Between, glass: Shader.Uniforms(Glass_Params), s
     // (into the pane's own frame)
     offset := from.pixel - glass.box.xy
     p := V2⟨offset.x * glass.turn.x + offset.y * glass.turn.y, offset.y * glass.turn.x - offset.x * glass.turn.y⟩
-    d := round_box_distance(p, glass.box.zw, glass.style.x)
+    d := if glass.turn.w > 0.5 then round_pentagon_distance(p, glass.box.z, glass.style.x) else round_box_distance(p, glass.box.zw, glass.style.x)
     if d > 1 then return ⟨0, 0, 0, 0⟩
     coverage := Math.clamp(0.5 - d, 0, 1)
     *sum := V3⟨0, 0, 0⟩
@@ -4088,9 +4251,7 @@ glass_shade :: (from: Draw.Quad_Between, glass: Shader.Uniforms(Glass_Params), s
             weights += w
         }
     }
-    blurred := sum / weights
-    tamed := blurred / (V3⟨1, 1, 1⟩ + blurred * 0.65)
-    *rgb := Math.mix(tamed, V3⟨0.76, 0.80, 0.86⟩, 0.16) * 0.64
+    *rgb := Math.mix(sum / weights, V3⟨0.82, 0.85, 0.9⟩, 0.18) * 0.8
     luma := Math.dot(rgb, LUMA)
     rgb = Math.mix(rgb, V3⟨luma, luma, luma⟩, glass.tint.w * 0.78)
     rgb = Math.mix(rgb, glass.tint.xyz, glass.tint.w)
@@ -4199,12 +4360,13 @@ draw_picker :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, picker: Pick
     origin, angle, pitch := picker_frame(layout, picker)
     // The glass: the grid's keys, and GLASS_PAD round them.
     pad := GLASS_PAD * cell
-    tall := f32'PICK_ROWS * pitch
+    tall := PICK_KEYS_TALL * pitch
     draw_pane(canvas, origin, angle, V2⟨0, 0 - tall / 2⟩, V2⟨f32'PICK_COLUMNS / 2 * pitch + pad, tall / 2 + pad⟩, 0.3 * cell, V4⟨0, 0, 0, 0⟩,
               scene, holds_table, cell)
-    // Each key's number straight over the table: white (the tens and units
-    // chosen green), outlined in black, with a drop shadow down and to the
-    // right, as the life totals have.
+    // Each key's number straight over the table: white, outlined in black,
+    // with a drop shadow down and to the right, as the life totals have; the
+    // tens and units chosen on an emerald pill (green text alone is lost on
+    // a green part).
     cap := f32'fonts.output.cap_height
     style := Draw.Text_Style⟨outline: Draw.rgb(0x000000), outline_width: Math.max(1.5, cell * 0.03),
                               shadow: Draw.rgba(0x000000, 0.65), shadow_offset: V2⟨0.1, 0.14⟩ * cap, shadow_soft: 0.07 * cap⟩
@@ -4212,23 +4374,27 @@ draw_picker :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, picker: Pick
         for column: 0 < PICK_COLUMNS {
             *label := ""
             *colour := Draw.rgb(0xFFFFFF)
-            if pick_key(row, column) is {
+            middle := pick_key_middle(row, column, pitch)
+            if pick_key(row, column, picker.tens_page) is {
             case tens:
                 label = if tens == 0 then "00" else "«tens»"
-                if tens == picker.tens then colour = PICK_CHOSEN
+                if tens == picker.tens then draw_chosen_key(canvas, origin, angle, middle, pitch)
             case units:
                 label = "«units»"
-                if units == picker.units then colour = PICK_CHOSEN
-            case accept, cancel, outside: _
+                if units == picker.units then draw_chosen_key(canvas, origin, angle, middle, pitch)
+            case previous, next:
+                // (the tens' page turned: a chevron, as the numbers are drawn)
+                chevron := if pick_key(row, column, picker.tens_page) is previous then PREVIOUS_ICON else NEXT_ICON
+                draw_outlined_icon(canvas, layout, chevron, placed(origin, angle, middle), angle, style.shadow_offset, 1)
+                continue
+            case blank, accept, cancel, outside: continue
             }
             width := f32'fonts.output.text_width(label)
-            middle := pick_key_middle(row, column, pitch)
             canvas.draw_text(fonts.output, placed(origin, angle, middle + V2⟨0 - width / 2, cap / 2⟩), label, colour, style, angle)
         }
     }
     // The cross and the tick: glass buttons below the keys' pane, tinted red
-    // and green, the cross's a cross and the tick's the attack it makes (its
-    // damage icon's symbol).
+    // and green, the cross's a cross and the tick shows the attack and its selected amount.
     icon_style := Draw.Text_Style⟨outline: Draw.rgb(0x000000), outline_width: Math.max(1.5, cell * 0.025),
                                    shadow: Draw.rgba(0x000000, 0.55), shadow_offset: V2⟨0.04, 0.055⟩ * cell, shadow_soft: 0.04 * cell⟩
     for tick: [2] bool⟨false, true⟩ {
@@ -4237,7 +4403,7 @@ draw_picker :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, picker: Pick
         draw_pane(canvas, origin, angle, middle, half, 0.2 * cell, tint, scene, holds_table, cell)
         at := placed(origin, angle, middle)
         if tick {
-            draw_damage_symbol(canvas, fonts, at, angle, cell, picker.kind, 1, icon_style)
+            draw_confirm_amount(canvas, fonts, fonts.output, at, angle, cell, picker.kind, picker.tens + picker.units, icon_style)
         }
         else {
             draw_outlined_icon(canvas, layout, CROSS_ICON, at, angle, style.shadow_offset, 1)
@@ -4269,6 +4435,27 @@ draw_pane :: (canvas: *Draw.Canvas, origin: V2, angle: f32, middle: V2, half: V2
     else {
         plain := Math.mix(V3⟨0.078, 0.086, 0.102⟩, tint.xyz, tint.w)
         canvas.fill_rounded_rect(low, high - low, radius, Draw.RGBA⟨plain.x, plain.y, plain.z, 0.86 * shows⟩)
+    }
+}
+
+// A pentagon of the same glass about a point of the screen, turned as its
+// player's text (a corner at their top, as the colour toggles' pentagon
+// has white): its sides `apothem` from its middle, its corners rounded to
+// `radius`; where it doesn't hold the table, a plain dark pentagon.
+draw_pentagon_pane :: (canvas: *Draw.Canvas, centre: V2, angle: f32, apothem: f32, radius: f32, scene: *Draw.Canvas, holds_table: bool, cell: f32, shows: f32) {
+    corner := apothem / PENTAGON_COS
+    if holds_table {
+        reach := corner + 2
+        params := Glass_Params⟨V4⟨centre.x, centre.y, apothem, apothem⟩,
+                                V4⟨radius, GLASS_BLUR * cell, f32'scene.size[0], f32'scene.size[1]⟩,
+                                V4⟨Math.cos(angle), Math.sin(angle), shows, 1⟩, ⟨0, 0, 0, 0⟩⟩
+        canvas.draw_shader_canvas(centre - V2⟨reach, reach⟩, V2⟨2 * reach, 2 * reach⟩, GLASS.code, GLASS.bindings.glass, params, scene,
+                                  GLASS.bindings.scene, GLASS.bindings.filtering)
+    }
+    else {
+        *corners: [5] V2
+        for way, i: PENTAGON_WAYS { corners[i] = placed(centre, angle, way * corner) }
+        canvas.fill_polygon(corners, Draw.rgba(0x14161A, 0.86 * shows))
     }
 }
 
@@ -4507,6 +4694,7 @@ SETTINGS_TIME :: 0.16
 
 PAUSE_ICON :: icon(Mdi.PAUSE)
 RESET_ICON :: icon(Mdi.BACKUP_RESTORE)
+RESET_AMBER :: Draw.rgb(0xF2A65A)
 // (the orientation's: auto's a screen turning; kept, a tablet, upright for
 // portrait)
 AUTO_TURN_ICON :: icon(Mdi.SCREEN_ROTATION)
@@ -4779,7 +4967,8 @@ draw_settings :: (canvas: *Draw.Canvas, layout: Layout, motion: Motion, shown: f
     for place: [4] V2⟨reset, orient, quit, info⟩ {
         if place == info and !has_info then continue
         canvas.fill_circle(c + place * pitch + V2⟨0.03, 0.05⟩ * cell, SETTINGS_BUTTON * cell, Draw.rgba(0x000000, 0.4 * shown))
-        face := if place == quit then Math.mix(CAPSULE, Draw.rgb(0x913935), 0.22) else CAPSULE
+        // (Quit's face tinted crimson, Reset's amber)
+        face := if place == quit then Math.mix(CAPSULE, Draw.rgb(0x913935), 0.22) else if place == reset then Math.mix(CAPSULE, Draw.rgb(0xA8692C), 0.24) else CAPSULE
         canvas.fill_circle(c + place * pitch, SETTINGS_BUTTON * cell, faded(lighter(face, 0.18), shown))
         canvas.fill_circle(c + place * pitch, (SETTINGS_BUTTON - 0.04) * cell, faded(face, shown))
     }
@@ -4795,7 +4984,16 @@ draw_settings :: (canvas: *Draw.Canvas, layout: Layout, motion: Motion, shown: f
         canvas.fill_circle(at + V2⟨0.03, 0.05⟩ * cell, SETTINGS_BUTTON * cell, Draw.rgba(0x000000, 0.4 * shown))
         canvas.fill_circle(at, SETTINGS_BUTTON * cell, faded(rim, shown))
         canvas.fill_circle(at, (SETTINGS_BUTTON - 0.04) * cell, faded(CAPSULE, shown))
-        draw_motion(canvas, at, motion, size, ink)
+        draw_motion(canvas, at - V2⟨0, 0.06 * cell⟩, motion, 0.5 * cell, ink)
+        // (three tiny speed pips under the glyph: 0 = off, 1 = slow, 2 = medium, 3 = fast)
+        tier: i64 = if motion == .OFF then 0 else if motion == .SLOW then 1 else if motion == .MEDIUM then 2 else 3
+        pip_r := 0.042 * cell
+        pip_gap := 0.13 * cell
+        for j: 0 < 3 {
+            pip_at := at + V2⟨(f32'j - 1) * pip_gap, 0.22 * cell⟩
+            pip_col := if j < tier then Draw.rgba(0xFFE7B3, shown) else Draw.rgba(0xF4EFE6, 0.22 * shown)
+            canvas.fill_circle(pip_at, pip_r, pip_col)
+        }
     }
     else {
         for choice: [4] Motion⟨.OFF, .SLOW, .MEDIUM, .FAST⟩ {
@@ -4809,7 +5007,9 @@ draw_settings :: (canvas: *Draw.Canvas, layout: Layout, motion: Motion, shown: f
             draw_motion(canvas, at, choice, 0.55 * cell, faded(INK, shown * strength))
         }
     }
-    draw_icon_at(canvas, RESET_ICON, c + reset * pitch, size, ink)
+    // (Reset warm amber: it wipes more than Restart does, its lines, colours
+    // and options too, so it's told apart from Restart's arrow at a glance)
+    draw_icon_at(canvas, RESET_ICON, c + reset * pitch, size, faded(RESET_AMBER, shown))
     draw_icon_at(canvas, QUIT_ICON, c + quit * pitch, size, ink)
     if has_info then draw_icon_at(canvas, INFO_ICON, c + info * pitch, size, ink)
     // (what each is, for a finger held near them)
@@ -4839,8 +5039,9 @@ draw_settings :: (canvas: *Draw.Canvas, layout: Layout, motion: Motion, shown: f
 // (portrait), the credits go below the name. A touch anywhere (or Escape)
 // closes it.
 
-INFO_TITLE  :: "Raza"
-INFO_BYLINE :: "by Iain King"
+INFO_TITLE    :: "Raza"
+INFO_BYLINE   :: "by Iain King"
+INFO_TIP_HINT :: "Hold empty space anywhere for button tips"
 CREDITS :: [4] string⟨
     "Symbols: Mana, by Andrew Gioia",
     "Type: Crimson Pro, by Jacques Le Bailly",
@@ -4982,7 +5183,7 @@ draw_info :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, time: f32) {
     for line: CREDITS { right_width = Math.max(right_width, f32'fonts.credits.text_width(line)) }
     right_tall := pitch * f32'CREDITS.count
     foot_pitch := 1.9 * f32'fonts.small.cap_height
-    *foot_width: f32 = 0
+    *foot_width: f32 = f32'fonts.small.text_width(INFO_TIP_HINT)
     for line: WIZARDS_NOTICES { foot_width = Math.max(foot_width, f32'fonts.small.text_width(line)) }
     gap := 1.2 * cell
     side_by_side := title_width + gap + right_width
@@ -4990,8 +5191,9 @@ draw_info :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, time: f32) {
     top_width := if beside then side_by_side else Math.max(title_width, right_width)
     inner_width := Math.max(top_width, foot_width)
     top_tall := if beside then Math.max(left_tall, right_tall) else left_tall + 0.8 * cell + right_tall
-    rule_gap := 0.45 * cell
-    inner_tall := top_tall + 2 * rule_gap + foot_pitch * f32'WIZARDS_NOTICES.count
+    rule_gap := 0.42 * cell
+    tip_tall := foot_pitch + 0.2 * cell
+    inner_tall := top_tall + tip_tall + 2 * rule_gap + foot_pitch * f32'WIZARDS_NOTICES.count
     half := V2⟨inner_width / 2 + pad, inner_tall / 2 + pad⟩
     middle := layout.centre
     inner := middle - half + V2⟨pad, pad⟩
@@ -5030,8 +5232,9 @@ draw_info :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, time: f32) {
         width := f32'fonts.credits.text_width(line)
         draw_etched(canvas, fonts.credits, V2⟨credits_left + width / 2, credits_top + (f32'i + 0.5) * pitch⟩, line, cell)
     }
-    // Wizards of the Coast's notices along its foot, below a fine etched rule.
-    rule_y := inner.y + top_tall + rule_gap
+    // Gesture hint above the fine etched rule, then Wizards of the Coast's notices.
+    draw_etched(canvas, fonts.small, V2⟨middle.x, inner.y + top_tall + 0.2 * cell + 0.5 * foot_pitch⟩, INFO_TIP_HINT, cell)
+    rule_y := inner.y + top_tall + tip_tall + rule_gap
     canvas.fill_rect(V2⟨inner.x, rule_y⟩, V2⟨inner_width, Math.max(1, 0.012 * cell)⟩, Draw.rgba(0x1A1F25, 0.45))
     canvas.fill_rect(V2⟨inner.x, rule_y + Math.max(1, 0.012 * cell)⟩, V2⟨inner_width, Math.max(1, 0.012 * cell)⟩, Draw.rgba(0xFFFFFF, 0.35))
     for line, i: WIZARDS_NOTICES {
@@ -5072,6 +5275,60 @@ channel_touch_shade :: (from: Draw.Quad_Between, touch: Shader.Uniforms(Channel_
 }
 Channel_Touch :: shader { vertex: Draw.quad_place; fragment: channel_touch_shade }
 CHANNEL_TOUCH :: Channel_Touch(Draw.SHADER_TARGET)
+
+// Why a player's out, in a line or two: conceded; the commander damage that
+// did it, and whose (their commander's name, or their seat's); the poison;
+// or no life left. (From the game as it is, so it's said for as long as
+// they're out: several at once, the first of those.)
+elimination_cause :: (game: Game, k: i64 -> title: string, source: string) {
+    source = ""
+    if has_conceded(game, k) {
+        title = "Conceded"
+        return
+    }
+    for d, from: game.commander[k][:game.players] {
+        if d < LETHAL_COMMANDER_DAMAGE then continue
+        title = "«d» commander damage"
+        deck := seat_deck(from)
+        name := if deck >= 0 then commander_name(deck) else history_seat(game, from)
+        source = "from «name»"
+        return
+    }
+    if game.poison[k] >= LETHAL_POISON {
+        title = "«game.poison[k]» poison counters"
+        return
+    }
+    title = "No life left"
+}
+
+// An out player's label, laid across their dimmed life total (the chips
+// have the room below it): why they're out, white on a dark crimson-rimmed
+// plate, turned to them.
+OUT_CRIMSON :: Draw.rgb(0xC8423C)
+draw_out_label :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, k: i64) {
+    with scratch.rewind()
+    seat := layout.seats[k]
+    cell := cell_of(layout)
+    font := fonts.small
+    `scratch {
+        title, whose := elimination_cause(game, k)
+        source := fitted_text(font, whose, 5 * cell)
+        pitch := f32'font.cap_height * 1.65
+        lines: i64 = if source == "" then 1 else 2
+        half := V2⟨Math.max(f32'font.text_width(title), f32'font.text_width(source)) / 2 + 0.22 * cell,
+                   (f32'(lines - 1) * pitch + f32'font.cap_height) / 2 + 0.16 * cell⟩
+        rim := Math.max(1.5, 0.035 * cell)
+        radius := Math.min(half.y, 0.22 * cell)
+        fill_turned_box(canvas, seat.middle, seat.angle, V2⟨0, 0⟩ - half - V2⟨rim, rim⟩, 2 * half + V2⟨2 * rim, 2 * rim⟩, radius + rim, OUT_CRIMSON)
+        fill_turned_box(canvas, seat.middle, seat.angle, V2⟨0, 0⟩ - half, 2 * half, radius, Draw.rgb(0x1A1214))
+        for line, i: [2] string⟨title, source⟩ {
+            if line == "" then continue
+            y := (f32'i - f32'(lines - 1) / 2) * pitch
+            at := placed(seat.middle, seat.angle, ⟨0 - f32'font.text_width(line) / 2, y + f32'font.cap_height / 2⟩)
+            canvas.draw_text(font, at, line, Draw.rgb(0xF4EFE6), seat.angle)
+        }
+    }
+}
 
 draw_player_ui :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, screen: Screen_State,
                    volleys: Volleys, targeted: i64) {
@@ -5154,6 +5411,16 @@ draw_table :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: 
             lit_sweep = sweep
             acw_flash = acw
             cw_flash = cw
+        }
+    }
+    // (a landed spin's part's channels raised into piping, as far as they've risen)
+    raised_seat = -1
+    raised_amount = 0
+    if !screen.previewing {
+        seat, amount := raised_channels(screen.start_spin)
+        if seat < layout.count {
+            raised_seat = seat
+            raised_amount = amount
         }
     }
     kept := screen.keep_surfaces and keep_surfaces(layout, game, targeted, screen.surface_time)
@@ -5273,6 +5540,22 @@ save_snapshots :: (folder: string) [failed: string] {
         draw(canvas, layer, layout, game, fonts, dragged)
         path := `scratch "«folder»/«names[i]».png"
         if canvas.save_png(path) is os_error then fail: failed = "can't write «path»: «os_error»"
+        if counts[i] == 6 {
+            // A diagonal seat exercises tooltip angles between quarter turns.
+            saved_tips := tooltips
+            defer tooltips = saved_tips
+            *diagonal := layout.seats[0]
+            for seat: layout.seats[:layout.count] {
+                if Math.abs(Math.sin(2 * seat.angle)) > Math.abs(Math.sin(2 * diagonal.angle)) then diagonal = seat
+            }
+            tooltips.showing = true
+            tooltips.since = -100
+            tooltips.finger = Math.mix(diagonal.icon, diagonal.middle, 0.5)
+            begin_tips()
+            draw(canvas, layer, layout, game, fonts, ⟨can_undo: true⟩)
+            tip_path := `scratch "«folder»/«names[i]»_tips.png"
+            if canvas.save_png(tip_path) is os_error then fail: failed = "can't write «tip_path»: «os_error»"
+        }
         if counts[i] == 4 {
             // (a finger held still between the first player's buttons and the
             // capsule: the tips of the buttons near it, as raza_tips.png and
@@ -5291,6 +5574,22 @@ save_snapshots :: (folder: string) [failed: string] {
                 portrait_name := if size[0] > size[1] then "" else "_portrait"
                 tips_path := `scratch "«folder»/raza_tips«portrait_name».png"
                 if canvas.save_png(tips_path) is os_error then fail: failed = "can't write «tips_path»: «os_error»"
+                // (and held on Undo, then on the first player's tax: tips
+                // led by a tap's icon and a hold's, as raza_tips_undo.png and
+                // raza_tips_tax.png)
+                for led: [2] Tip_Kind⟨.UNDO, .TAX⟩ {
+                    for t: tooltips.shown[:tooltips.shown_count] {
+                        if t.kind == led {
+                            tooltips.finger = t.at
+                            break
+                        }
+                    }
+                    begin_tips()
+                    draw(canvas, layer, layout, game, fonts, ⟨can_undo: true⟩)
+                    led_name := if led == .UNDO then "undo" else "tax"
+                    led_path := `scratch "«folder»/raza_tips_«led_name»«portrait_name».png"
+                    if canvas.save_png(led_path) is os_error then fail: failed = "can't write «led_path»: «os_error»"
+                }
             }
             // (that drag let go there, its damage asked for, as
             // raza_confirm.png and raza_confirm_portrait.png)
@@ -5308,6 +5607,15 @@ save_snapshots :: (folder: string) [failed: string] {
             draw(canvas, layer, layout, fresh, fonts, spun)
             spin_path := `scratch "«folder»/raza_spin«turned_name».png"
             if canvas.save_png(spin_path) is os_error then fail: failed = "can't write «spin_path»: «os_error»"
+            // (and long after: its light faded, its channels raised into
+            // piping, as raza_spin_raised.png; and halfway up)
+            for raise, r: [2] f32⟨1, 0.5⟩ {
+                spun.start_spin = ⟨active: true, winner: spin_winner, step: 20, steps: 20, elapsed: SPIN_SETTLE + SPIN_FADE, raise: raise⟩
+                draw(canvas, layer, layout, fresh, fonts, spun)
+                raised_name := if r == 0 then "raised" else "rising"
+                raised_path := `scratch "«folder»/raza_spin_«raised_name»«turned_name».png"
+                if canvas.save_png(raised_path) is os_error then fail: failed = "can't write «raised_path»: «os_error»"
+            }
             if size[1] > size[0] {
                 draw(canvas, layer, layout, game, fonts, ⟨settings_open: true, settings_shown: 1, motion: .SLOW, can_undo: true, brightness: 0.75, widget_scale: DEFAULT_WIDGET_SCALE⟩)
                 portrait_settings_path := `scratch "«folder»/raza_settings_portrait.png"
@@ -5332,6 +5640,18 @@ save_snapshots :: (folder: string) [failed: string] {
                                        TURN.bindings.drawing, TURN.bindings.filtering)
             turned_path := `scratch "«folder»/raza_turned.png"
             if upright.save_png(turned_path) is os_error then fail: failed = "can't write «turned_path»: «os_error»"
+            // A lethal commander volley just after the last bolt (its
+            // volleys in scratch).
+            `scratch {
+                *lethal := game
+                lethal.life[0] = 40
+                lethal.commander[0][1] = LETHAL_COMMANDER_DAMAGE - 3
+                hits := `scratch settled_volleys(layout, lethal, 1, 0, 3, 0.9)
+                lethal.deal(1, 0, 3)
+                draw(canvas, layer, layout, lethal, fonts, ⟨⟩, hits)
+                loss_path := `scratch "«folder»/raza_elimination.png"
+                if canvas.save_png(loss_path) is os_error then fail: failed = "can't write «loss_path»: «os_error»"
+            }
             // A volley of 12 from the second to the first, in flight, then landing.
             for age, a: [2] f32⟨0.35, 0.72⟩ {
                 volleys := settled_volleys(layout, game, 1, 0, 12, age)
@@ -5356,10 +5676,16 @@ save_snapshots :: (folder: string) [failed: string] {
                 if canvas.save_png(black_path) is os_error then fail: failed = "can't write «black_path»: «os_error»"
             }
             *gridded: Screen_State = ⟨can_undo: true⟩
-            gridded.pickers[1] = ⟨open: true, from: 1, to: 0, at: finger⟩
+            gridded.pickers[1] = ⟨open: true, from: 1, to: 0, at: finger, tens: 20, units: 3⟩
             draw(canvas, layer, layout, game, fonts, gridded)
             grid_path := `scratch "«folder»/raza_grid.png"
             if canvas.save_png(grid_path) is os_error then fail: failed = "can't write «grid_path»: «os_error»"
+            // (and asked for by life+: its tick a heart, not an attack;
+            // its second page, as raza_grid_life.png)
+            gridded.pickers[1] = ⟨open: true, from: 1, to: 1, at: finger, kind: .LIFE_UP, tens: 50, units: 2, tens_page: 1⟩
+            draw(canvas, layer, layout, game, fonts, gridded)
+            life_grid_path := `scratch "«folder»/raza_grid_life.png"
+            if canvas.save_png(life_grid_path) is os_error then fail: failed = "can't write «life_grid_path»: «os_error»"
             // The column dragged past five: the lines half way through
             // snapping from four's to five's, the game as five shown.
             *none: [MAX_PLAYERS + 1] Splits
@@ -6214,6 +6540,7 @@ main :: (args: [] string) [failed: string] {
         // (Restart's spin, waiting for the decks Restart shuffled: begun once
         // they've all landed)
         step_restart_wait(screen, random, game.players)
+        follow_start_spin(screen.start_spin, timeline.past.count)
         step_start_spin(screen.start_spin, seconds)
         if screen.debug_lit >= 0 {
             screen.debug_light_time = Math.fract((screen.debug_light_time + seconds) / DEBUG_LIGHT_PERIOD) * DEBUG_LIGHT_PERIOD
@@ -6255,7 +6582,7 @@ main :: (args: [] string) [failed: string] {
         slowest = Math.max(slowest, worked)
         busy_frames += 1
         scratch.reset()
-        still := !dragging(screen) and !screen.start_spin.active and screen.debug_lit < 0 and screen.moving_end < 0 and !screen.counts.held and !screen.counts.settling and !screen.previewing and !any_shuffling()
+        still := !dragging(screen) and !spin_moving(screen.start_spin) and screen.debug_lit < 0 and screen.moving_end < 0 and !screen.counts.held and !screen.counts.settling and !screen.previewing and !any_shuffling()
         // (still, it waits for input, but only for what's left of the frame
         // after its work: it's drawn at IDLE_FPS even so, as the surfaces
         // move, and anything touched is answered at once)
