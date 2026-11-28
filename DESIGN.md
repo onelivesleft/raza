@@ -172,14 +172,16 @@ throws**, each colour as its own element, as damage or commander damage.
   then life+ and life-, a gap, and commander damage with lifelink
   under the other commanders (each gain on its loss's left; the
   commander's column in the order their attack icons take, left to right,
-  when they're on). Below the panel, as wide as it on the same glass,
-  Surrender: a coral flag and the word, which marks the player out while
-  keeping their life total (lit coral while they are), and tapped again
-  brings them back; undone as a step of its own, cleared on a new game or
-  reset, and never stored in a profile's options. The panel and the
-  button are placed together, as near the options button as they fit
-  clear of it: on the screen, the gap from its edges, but not held to
-  the player's part (they may lie over another's).
+  when they're on). The panel is above the options button as its player
+  sees it, its right edge the button's; left of the button, level with
+  it, Concede on the same glass: a white flag and the word, its left edge
+  the panel's and no wider than they need, which marks the player out
+  while keeping their life total (lit coral while they are), and tapped
+  again brings them back; undone as a step of its own, cleared on a new
+  game or reset, and never stored in a profile's options. They're not
+  held to the player's part (they may lie over another's), only to the
+  screen: where they'd be off it, the panel and Concede are moved onto it
+  together, the options button staying where it is.
   Each is its symbol in a dark circle: tinted toward its colour and ringed in
   warm white when it's on, dim when it's off. The life shortcuts stand by the
   life total as hearts in columns (jade green for gains, coral red for losses,
