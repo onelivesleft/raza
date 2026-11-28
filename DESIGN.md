@@ -236,12 +236,11 @@ throws**, each colour as its own element, as damage or commander damage.
   the middle: each a lozenge piped round in bronze (the credits' tube),
   its initials on the dark at its left end, a groove, then its name and
   right-aligned deck count on burnished steel, etched into it, or lit gold
-  for the opening seat's profile; at their right, a column of what makes
-  one: "Create Profile", "Import from Camera" and "Import from Clipboard",
-  each a rounded box in shadow, its icon at its left (all greyed once
-  there are 24 profiles; the clipboard's greyed too unless the clipboard
-  holds a picture of a profile's code: see Sharing profiles). A close
-  (top right) closes it (the touch keyboard let go too). A profile touched
+  for the opening seat's profile; after them (while there are fewer than
+  24), "Create Profile", the plaque's shape flat and in shadow, a plus
+  where the initials are. Top right, the QR code (its panel: see Sharing
+  profiles) and close, which closes it (the touch keyboard let go too).
+  A profile touched
   opens its editor, an added one's with its name taking the keyboard; a profile left (back, close or Escape) with its name
   blank is deleted, and any other with no name (left so by Raza's closing
   as it was made, or stored by an older Raza) is erased as the profiles
@@ -346,10 +345,14 @@ throws**, each colour as its own element, as damage or commander damage.
   this Raza hasn't (a newer one) is left out, and once it's imported the
   page's foot says how many were, a few seconds. The profile page's QR
   button (left of the list and close; greyed, and nothing, till the
-  profile has initials, a name and a deck) opens a panel in the middle of the
+  profile has initials, a name and a deck), and the list's (left of close),
+  open a panel in the middle of the
   page, over it dimmed: the control slate piped in bronze, three squares
   in a row on it, as big as fit (7 cells at most), with no title or close
-  button (a touch off it, or Escape, closes it). The left is its code (on
+  button (a touch off it, or Escape, closes it). The left is the profile's
+  code (on the list, the opening seat's profile's; where that isn't one
+  with initials, a name and a deck, a QR code's icon greyed over "No
+  profile to share") (on
   white filling the square, dark squares each a whole number of pixels, a
   light border five squares round them): touched, its picture's put on the
   system's clipboard (PNG and bitmap), the panel closes, and the page's
@@ -360,34 +363,30 @@ throws**, each colour as its own element, as damage or commander damage.
   several; once it reads a profile's code, the camera's let go and the
   square shows that profile, "Replace with Joe Smith:" over its
   commanders' circles, and two big buttons side by side below them:
-  Replace Decks, which takes the code's decks and options but keeps this
-  profile's name and initials, and Replace All, which takes all of it,
+  Import Decks, which takes the code's decks and options but keeps this
+  profile's name and initials, and Import All, which takes all of it,
   each with its words small and under them an arrow to the name the
   profile will have, large (both names the label's size where both fit,
-  else the card's). The right is a big clipboard over "Import from
-  Clipboard", greyed, unless the clipboard holds a picture of a profile's
-  code (not this profile's own: the same name, initials and decks are no
-  offer): then "Replace with Joe Smith from clipboard:" wrapped at its top,
-  its commanders' circles below (smaller where they'd not fit), outlined
-  in gold, and the same two buttons. The clipboard's read again only as it changes (Window's count
-  of its changes), and only while the page is open. On the list, its
-  button says "Import Joe Smith from clipboard:" (on one line, or the name
-  over the rest) over the circles, wrapping to its width, and makes a new
-  profile, opening its editor; else it's greyed, "Import from Clipboard".
-  A code replacing a profile keeps its id and place; a part at it that
-  picked a deck the code hasn't goes back to its first. The list's Import
-  from Camera opens a camera panel of its own, what the camera sees fitted
-  in it, a line under it, "Next Camera: its name" with several. The camera
-  starts on the back camera, at about 640 by 480 (enough to read a code
+  else the card's). On the list it's "Import Joe Smith:" and one button
+  across the square, Import as New Profile (greyed with 24 profiles),
+  which makes the code a new profile and opens its editor. The right is
+  a big clipboard over "Import from Clipboard", greyed, unless the
+  clipboard holds a picture of a profile's code (not this profile's own,
+  nor on the list one listed: the same name, initials and decks are no
+  offer): then "Replace with Joe Smith from clipboard:" ("Import ..." on
+  the list) wrapped at its top, its commanders' circles below (smaller
+  where they'd not fit), outlined in gold, and the same buttons. The
+  clipboard's read again only as it changes (Window's count of its
+  changes), and only while the page is open. A code replacing a profile
+  keeps its id and place; a part at it that picked a deck the code hasn't
+  goes back to its first. The camera starts on the back camera, at about 640 by 480 (enough to read a code
   held up to it, and quick to read each frame); each code it sees is
   outlined, green if it's a profile's, red if not, and its line says what
   it's for ("Hold a Raza profile's [a QR code's icon] up to the camera":
   the word "code" in a note is drawn as the icon where it fits), what's wrong
   with a code seen, "Hold it steadier, or closer" for one seen but
   unreadable, or what's wrong with the camera (none, another program's,
-  turned off in Windows' privacy settings, gone). From the list, a
-  profile's code is imported as soon as it's read (its editor opened).
-  Escape, a touch off the panel, or its close button closes it.
+  turned off in Windows' privacy settings, gone).
 - **Tooltips** (tips.rain). Buttons act as they're touched, so a long press
   on one would already have acted: a finger held still (0.45 s, moving less
   than 0.2 cells) where no button takes it shows what the buttons near it
@@ -402,7 +401,8 @@ throws**, each colour as its own element, as damage or commander damage.
   profile and deck buttons and panels; the profile page's list, buttons,
   fields and cards; the QR panel's squares and buttons; the number grid's
   and the keyboard's keys have none), so what's told is what's on the
-  screen; an open QR panel's are the only ones. The settings, touched off
+  screen; an open QR panel's are the only ones. A tip's moved along to lie
+  wholly on the screen. The settings, touched off
   their buttons, close as that finger's let go (not as it touches), unless
   it was held for the tips. Undo, commander tax, a profile's deck and a
   field keep their own long presses.
