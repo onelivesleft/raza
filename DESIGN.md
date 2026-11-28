@@ -174,11 +174,14 @@ throws**, each colour as its own element, as damage or commander damage.
   commander's column in the order their attack icons take, left to right,
   when they're on). The panel is above the options button as its player
   sees it, its right edge the button's; left of the button, level with
-  it, Concede on the same glass: a white flag and the word, its left edge
-  the panel's and no wider than they need, which marks the player out
-  while keeping their life total (lit coral while they are), and tapped
-  again brings them back; undone as a step of its own, cleared on a new
-  game or reset, and never stored in a profile's options. They're not
+  it, Concede on the same glass, its left edge the panel's: a white flag
+  in a circle, which touched opens (0.15 s) to the flag and "Concede",
+  no wider than they need, tinted coral; touched again while it's open
+  (2.5 s), it concedes, else it closes again. Conceding marks the player
+  out while keeping their life total, the button then open and lit coral
+  as Rejoin, which one touch brings them back by; undone as a step of its
+  own, cleared on a new game or reset, and never stored in a profile's
+  options. They're not
   held to the player's part (they may lie over another's), only to the
   screen: where they'd be off it, the panel and Concede are moved onto it
   together, the options button staying where it is.
