@@ -203,9 +203,19 @@ profile_rows :: (layout: Layout -> rows: [MAX_PROFILES + 1] V4, count: i64) {
     }
 }
 
-// The list's QR button: where the page's back is, left of close.
-list_qr_at :: (parts: Editor_Parts -> V2) {
-    return parts.buttons[BACK_BUTTON]
+// The last row's two halves, Create Profile and Import Profile, each a
+// lozenge the plaque's height, a gap between.
+CREATE_HALF :: 0
+IMPORT_HALF :: 1
+
+making_halves :: (box: V4, cell: f32 -> halves: [2] V4) {
+    radius := 0.42 * cell
+    gap := 0.2 * cell
+    left := box.x + 0.2 * cell
+    wide := (box.x + box.z - left - gap) / 2
+    top := box.y + box.w / 2 - radius
+    halves[CREATE_HALF] = ⟨left, top, wide, 2 * radius⟩
+    halves[IMPORT_HALF] = ⟨left + wide + gap, top, wide, 2 * radius⟩
 }
 
 // The page's slate, piped round in bronze.
@@ -259,7 +269,7 @@ draw_name_plaque :: (canvas: *Draw.Canvas, layout: Layout, plaque: V4, cell: f32
 }
 
 // The profiles, each's initials and name, the opening part's lit; the row
-// that creates one; the QR button and close.
+// that creates one or imports one; and close.
 draw_profile_list :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
     with scratch.rewind()
     cell := cell_of(layout)
@@ -267,8 +277,13 @@ draw_profile_list :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
     draw_editor_background(canvas, layout, cell)
     rows, count := profile_rows(layout)
     for box, i: rows[:count] {
-        kind: Tip_Kind = if i == profiles.count then .CREATE_PROFILE else .LIST_PROFILE
-        page_tip(kind, layout, box)
+        if i < profiles.count {
+            page_tip(.LIST_PROFILE, layout, box)
+            continue
+        }
+        halves := making_halves(box, cell)
+        page_tip(.CREATE_PROFILE, layout, halves[CREATE_HALF])
+        page_tip(.IMPORT_PROFILE, layout, halves[IMPORT_HALF])
     }
     for box, i: rows[:count] {
         lit := i == editor.highlight
@@ -279,12 +294,31 @@ draw_profile_list :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
         plaque := V4⟨box.x + 0.2 * cell, middle_y - radius, box.z - 0.2 * cell, 2 * radius⟩
         at := editor_place(layout, V2⟨plaque.x + radius, middle_y⟩)
         if i == profiles.count {
-            // (the one that creates a profile: the plaque's shape, flat and in
-            // shadow, a plus where the initials are)
-            fill_editor_box(canvas, layout, plaque, radius, ADD_FACE)
-            draw_icon_at(canvas, ADD_ICON, at, 0.6 * cell, ADD_INK, angle)
-            add_baseline := V2⟨plaque.x + 2 * radius + 0.3 * cell, middle_y + f32'fonts.label.cap_height / 2⟩
-            canvas.draw_text(fonts.label, editor_place(layout, add_baseline), "Create Profile", ADD_INK, angle)
+            // (the last: Create Profile and Import Profile, each the plaque's
+            // shape, flat and in shadow, a plus or a QR code where the
+            // initials are; their words the label's size where both fit,
+            // else the card's, else "Create..." and "Import...", likewise)
+            halves := making_halves(box, cell)
+            room := halves[CREATE_HALF].z - 2 * radius - 0.3 * cell
+            *font := fonts.label
+            *whole := true
+            for choice: 0 < 4 {
+                font = if choice % 2 == 0 then fonts.label else fonts.card
+                whole = choice < 2
+                create_words := if whole then "Create Profile" else "Create..."
+                import_words := if whole then "Import Profile" else "Import..."
+                if f32'font.text_width(create_words) <= room and f32'font.text_width(import_words) <= room then break
+            }
+            for half, h: halves {
+                fill_editor_box(canvas, layout, half, radius, ADD_FACE)
+                drawn := if h == CREATE_HALF then ADD_ICON else QR_ICON
+                draw_icon_at(canvas, drawn, editor_place(layout, V2⟨half.x + radius, middle_y⟩), 0.6 * cell, ADD_INK, angle)
+                verb := if h == CREATE_HALF then "Create" else "Import"
+                words := if whole then `scratch String.copy("«verb» Profile") else `scratch String.copy("«verb»...")
+                fitted := `scratch fitted_text(font, words, room)
+                baseline := V2⟨half.x + 2 * radius + 0.15 * cell, middle_y + f32'font.cap_height / 2⟩
+                canvas.draw_text(font, editor_place(layout, baseline), fitted, ADD_INK, angle)
+            }
             continue
         }
         groove := draw_name_plaque(canvas, layout, plaque, cell)
@@ -310,30 +344,17 @@ draw_profile_list :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
         }
     }
     parts := editor_parts(layout)
-    for spot, k: [2] V2⟨list_qr_at(parts), parts.buttons[CLOSE_BUTTON]⟩ {
-        at := editor_place(layout, spot)
-        canvas.fill_circle(at + V2⟨0.03, 0.05⟩ * cell, parts.button_radius, Draw.rgba(0x000000, 0.4))
-        canvas.fill_circle(at, parts.button_radius, CAPSULE)
-        drawn := if k == 0 then QR_ICON else CROSS_ICON
-        draw_icon_at(canvas, drawn, at, parts.button_radius * 1.3, INK, angle)
-        if k == 0 {
-            // (the QR's an import: a badge on its lower right, an arrow into
-            // a tray)
-            badge_r := 0.5 * parts.button_radius
-            badge := editor_place(layout, spot + V2⟨0.68, 0.68⟩ * parts.button_radius)
-            canvas.fill_circle(badge, badge_r + Math.max(1.5, 0.03 * cell), Draw.rgba(0x000000, 0.6))
-            canvas.fill_circle(badge, badge_r, EDITOR_LIT)
-            draw_icon_at(canvas, IMPORT_ICON, badge, badge_r * 1.4, CAPSULE, angle)
-        }
-        kind: Tip_Kind = if k == 0 then .LIST_SHARE else .PAGE_CLOSE
-        button_tip(kind, at, parts.button_radius, angle)
-    }
+    close := editor_place(layout, parts.buttons[CLOSE_BUTTON])
+    canvas.fill_circle(close + V2⟨0.03, 0.05⟩ * cell, parts.button_radius, Draw.rgba(0x000000, 0.4))
+    canvas.fill_circle(close, parts.button_radius, CAPSULE)
+    draw_icon_at(canvas, CROSS_ICON, close, parts.button_radius * 1.3, INK, angle)
+    button_tip(.PAGE_CLOSE, close, parts.button_radius, angle)
 }
 
-// A touch on the profiles: done closes the page; the QR button opens the
-// code's panel (the opening seat's profile's code; a code read, a new
-// profile); a profile opens its editor; the last row creates one and opens
-// its editor, its name taking the keys.
+// A touch on the profiles: done closes the page; a profile opens its
+// editor; the last row's Create Profile creates one and opens its editor,
+// its name taking the keys, and its Import Profile opens the import panel
+// (the camera's and the clipboard's squares; a code read, a new profile).
 step_profile_list :: (w: ^Window, layout: Layout, pointers: [] Pointer) {
     // (none listed has no name)
     erase_nameless()
@@ -346,14 +367,14 @@ step_profile_list :: (w: ^Window, layout: Layout, pointers: [] Pointer) {
             close_editor(w)
             return
         }
-        if Math.length(local - list_qr_at(parts)) <= parts.button_radius * 1.15 {
-            open_code_panel(w)
-            return
-        }
         for box, i: rows[:count] {
             if !inside_box(box, local) then continue
             if i < profiles.count {
                 enter_profile(i)
+            }
+            else if local.x >= making_halves(box, cell_of(layout))[IMPORT_HALF].x - 0.1 * cell_of(layout) {
+                open_code_panel(w)
+                return
             }
             else {
                 index := new_profile()

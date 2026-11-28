@@ -237,9 +237,12 @@ throws**, each colour as its own element, as damage or commander damage.
   its initials on the dark at its left end, a groove, then its name and
   right-aligned deck count on burnished steel, etched into it, or lit gold
   for the opening seat's profile; after them (while there are fewer than
-  24), "Create Profile", the plaque's shape flat and in shadow, a plus
-  where the initials are. Top right, the QR code (its panel: see Sharing
-  profiles) and close, which closes it (the touch keyboard let go too).
+  24), a row split in two, "Create Profile" and "Import Profile", each
+  the plaque's shape flat and in shadow, a plus or a QR code where the
+  initials are (their words the label's size where both fit, else the
+  card's, else "Create..." and "Import..."); Import Profile opens the
+  import panel (see Sharing profiles). Top right, close, which closes it
+  (the touch keyboard let go too).
   A profile touched
   opens its editor, an added one's with its name taking the keyboard; a profile left (back, close or Escape) with its name
   blank is deleted, and any other with no name (left so by Raza's closing
@@ -345,9 +348,8 @@ throws**, each colour as its own element, as damage or commander damage.
   this Raza hasn't (a newer one) is left out, and once it's imported the
   page's foot says how many were, a few seconds. The profile page's QR
   button (left of the list and close; greyed, and nothing, till the
-  profile has initials, a name and a deck), and the list's (left of close;
-  a gold badge on its lower right, an arrow into a tray, as it only
-  imports), open a panel in the middle of the
+  profile has initials, a name and a deck), and the list's Import
+  Profile, open a panel in the middle of the
   page, over it dimmed: the control slate piped in bronze, three squares
   in a row on it, as big as fit (7 cells at most), with no title or close
   button (a touch off it, or Escape, closes it); the list's has the two
