@@ -13,8 +13,8 @@
 // The clipboard's square is greyed unless the clipboard holds a picture of
 // a Raza profile's code (on a profile's page, not one of its own decks and
 // their options; on the list, not one already listed); then it shows the
-// code's decks' commanders, small circles, under "Clipboard:" (on the list,
-// "Import Joe Smith from clipboard:"). The clipboard's
+// code's decks' commanders, small circles, under "Clipboard:" (the camera's,
+// "Camera:"). The clipboard's
 // read again only as it changes (Window's count of its changes), and only
 // while the page is open.
 //
@@ -37,7 +37,59 @@ Share_Panel :: enum u8 { NONE; CODE }
 Share_Note :: enum u8 { NONE; STEADIER; NOT_RAZA; NEWER; DAMAGED; NO_CAMERA; IN_USE; DENIED; GONE; CAMERA_FAILED; FULL }
 
 MAX_OUTLINES :: 4
-QR_MOST_WIDTH :: 64              // squares across the biggest profile's code (version 9's 53)
+QR_MOST_WIDTH :: 73              // squares across the biggest profile's code (version 13's 69, at H)
+
+// A profile's code is made at the most error correction (H: 30% of it can be
+// lost), so its middle can be left clear for its initials and the copy icon:
+// a square of squares CODE_HOLE across it.
+CODE_LEVEL :: QR.Level.H
+CODE_HOLE  :: 0.28
+
+// The squares the code's middle leaves clear: from `from` to `from + count`
+// each way (odd, in an odd width, so it's centred).
+code_hole :: (width: i64 -> from: i64, count: i64) #pure {
+    count = i64'(f32'width * CODE_HOLE) | 1
+    from = (width - count) / 2
+}
+
+in_code_hole :: (x: i64, y: i64, width: i64 -> bool) #pure {
+    from, count := code_hole(width)
+    return x >= from and x < from + count and y >= from and y < from + count
+}
+
+// A code with its middle cleared, and dark in it (as the initials are),
+// still reads: the smallest and the biggest a profile's can be, and between.
+holed_codes_read_back :: () #test {
+    with scratch.rewind()
+    `scratch {
+        for count: [6] i64⟨1, 14, 34, 60, 100, CODE_BYTES⟩ {
+            *bytes: [CODE_BYTES] u8
+            for i: 0 < count { bytes[i] = u8'((i * 37 + 11) % 256) }
+            if code := QR.encode_bytes(bytes[:count], CODE_LEVEL) {
+                assert(code.width <= QR_MOST_WIDTH, "fits the code's squares")
+                scale :: 4
+                across := (code.width + 8) * scale
+                from, hole := code_hole(code.width)
+                *pixels: [across * across] u32 in scratch
+                for y: 0 < across {
+                    for x: 0 < across {
+                        qx := x / scale - 4
+                        qy := y / scale - 4
+                        // (the initials: dark across the hole's middle third)
+                        ink := qx >= from + hole / 3 and qx < from + hole - hole / 3 and qy >= from + hole / 3 and qy < from + hole - hole / 3
+                        dark := if in_code_hole(qx, qy, code.width) then ink else code.is_dark(qx, qy)
+                        pixels[y * across + x] = if dark then 0xFF00_0000 else 0xFFFF_FFFF
+                    }
+                }
+                found, _ := QR.decode_all(⟨i32'across, i32'across⟩, pixels)
+                assert(found.count == 1 and found[0].bytes == [] u8'bytes[:count], "read back with its middle cleared, «count» bytes")
+            }
+            else if too_long {
+                assert(false, "too long")
+            }
+        }
+    }
+}
 
 Share :: struct {
     panel:     Share_Panel
@@ -98,6 +150,8 @@ COPIED_TIME :: 1.5       // ...and the copy's
 QR_ICON        :: icon(Mdi.QRCODE)
 CAMERA_ICON    :: icon(Mdi.CAMERA_OUTLINE)
 CLIPBOARD_ICON :: icon(Mdi.CLIPBOARD_ARROW_DOWN_OUTLINE)
+COPY_ICON      :: icon(Mdi.CONTENT_COPY)
+RESCAN_ICON    :: icon(Mdi.REFRESH)
 
 // The clipboard read again if it's changed since it was last: the first
 // profile's code pictured on it, if there's one.
@@ -399,7 +453,7 @@ make_code_squares :: (p: ^Profile) {
     sharing.code_count = bytes.count
     sharing.width = 0
     `scratch {
-        if code := QR.encode_bytes(bytes) {
+        if code := QR.encode_bytes(bytes, CODE_LEVEL) {
             if code.width <= QR_MOST_WIDTH {
                 for y: 0 < code.width {
                     for x: 0 < code.width { sharing.squares[y * code.width + x] = code.is_dark(x, y) }
@@ -418,7 +472,7 @@ copy_code_picture :: (p: ^Profile, now: f64) {
     import_notice = ⟨.NOT_COPIED, 0, now⟩
     `scratch {
         bytes := code_of_profile(p)
-        if code := QR.encode_bytes(bytes) {
+        if code := QR.encode_bytes(bytes, CODE_LEVEL) {
             size, pixels := code.to_pixels(scale: 8)
             if Window.set_clipboard_image(size, pixels) is os_error { } else { import_notice.kind = .COPIED }
         }
@@ -434,27 +488,58 @@ Share_Parts :: struct {
     squares: [3] V4       // the code, the camera, the clipboard
     replace: [2] V4       // Add and Replace (on the list, Import as New Profile alone, the first), in the camera's square once it's read a code (0 wide: none)
     pasted:  [2] V4       // ...and in the clipboard's, while it holds one
+    rescan:  V4           // Rescan button at the top-right of the camera's square once it's read a code (0 wide: none)
 }
 
 ADD_BUTTON     :: 0
 REPLACE_BUTTON :: 1
-IMPORT_TALL    :: 1.7     // each of those buttons, in cells
+IMPORT_TALL    :: 2.15   // Import as New Profile's region, in cells (its words over the plaque)
+DECKS_TALL     :: 1.05    // ...Add's and Replace's (a line)
 
-// Along a square's foot: Add and Replace side by side, or (on the list,
-// new) Import as New Profile across it.
+// Along a square's foot, the square divided into regions (no boxes inside
+// it): Add and Replace its foot's halves, or (on the list, new) Import as
+// New Profile its whole foot.
 import_buttons :: (square: V4, new: bool, cell: f32 -> buttons: [2] V4) {
     buttons = ⟨⟩
-    inset := 0.18 * cell
-    tall := IMPORT_TALL * cell
-    gap := 0.15 * cell
-    top := square.y + square.w - inset - tall
+    rows: f32 = if new then IMPORT_TALL else DECKS_TALL
+    tall := rows * cell
+    top := square.y + square.w - tall
     if new {
-        buttons[ADD_BUTTON] = ⟨square.x + inset, top, square.z - 2 * inset, tall⟩
+        buttons[ADD_BUTTON] = ⟨square.x, top, square.z, tall⟩
         return
     }
-    wide := (square.z - 2 * inset - gap) / 2
-    buttons[ADD_BUTTON] = ⟨square.x + inset, top, wide, tall⟩
-    buttons[REPLACE_BUTTON] = ⟨square.x + inset + wide + gap, top, wide, tall⟩
+    wide := square.z / 2
+    buttons[ADD_BUTTON] = ⟨square.x, top, wide, tall⟩
+    buttons[REPLACE_BUTTON] = ⟨square.x + wide, top, square.z - wide, tall⟩
+}
+
+// A region of a square (its foot's: Add, Replace, Import as New Profile)
+// filled: its corners square but where they're the square's own, rounded
+// as its are.
+fill_square_region :: (canvas: *Draw.Canvas, layout: Layout, square: V4, box: V4, face: Draw.RGBA, cell: f32) {
+    r := OFFER_RADIUS * cell
+    fill_editor_box(canvas, layout, box, r, face)
+    // (its top's corners, and an inner side's foot, squared)
+    fill_editor_box(canvas, layout, ⟨box.x, box.y, box.z, r⟩, 0, face)
+    if box.x > square.x + 0.5 then fill_editor_box(canvas, layout, ⟨box.x, box.y + box.w - r, r, r⟩, 0, face)
+    if box.x + box.z < square.x + square.z - 0.5 then fill_editor_box(canvas, layout, ⟨box.x + box.z - r, box.y + box.w - r, r, r⟩, 0, face)
+}
+
+// The lines between a square's regions: across it above its foot, and down
+// between the foot's halves; then the square's gold edge again, over them.
+divide_square :: (canvas: *Draw.Canvas, layout: Layout, square: V4, buttons: [2] V4, cell: f32) {
+    width := Math.max(2, 0.035 * cell)
+    ink := faded(EDITOR_LIT, 0.85)
+    top := buttons[ADD_BUTTON].y
+    // (its ends inside the square's edge, not past it)
+    a, b := screen_box(layout, ⟨square.x + width / 2, top, square.z - width, 0⟩)
+    canvas.draw_line(a, b, width, ink)
+    if buttons[REPLACE_BUTTON].z > 0 {
+        x := buttons[REPLACE_BUTTON].x
+        c, d := screen_box(layout, ⟨x, top, 0, square.y + square.w - top - width / 2⟩)
+        canvas.draw_line(c, d, width, ink)
+    }
+    stroke_editor_box(canvas, layout, square, OFFER_RADIUS * cell, width, ink)
 }
 
 CODE_SQUARE      :: 0
@@ -464,7 +549,7 @@ SQUARE_GAP :: 0.35        // between the squares, in cells
 NOTE_STRIP :: 0.7         // the camera's note along its square's foot, in cells
 
 OFFER_INSET :: 0.3        // inside an offer's square, in cells
-SHARE_RADIUS :: 0.42      // a button's box's corners, in cells
+OFFER_RADIUS :: 0.15      // ...its corners
 
 offer_line_pitch :: (font: Draw.Font, cell: f32 -> f32) {
     return Math.max(0.55 * cell, 1.7 * f32'font.cap_height)
@@ -496,7 +581,13 @@ share_parts :: (layout: Layout -> parts: Share_Parts) {
     // (a code the camera read, or the clipboard holds, in its square: the
     // import buttons along its foot)
     if panel_offers() then parts.pasted = import_buttons(parts.squares[CLIPBOARD_SQUARE], new, cell)
-    if sharing.live and sharing.offering then parts.replace = import_buttons(camera, new, cell)
+    if sharing.live and sharing.offering {
+        parts.replace = import_buttons(camera, new, cell)
+        inset := OFFER_INSET * cell
+        rescan_w := Math.min(1.85 * cell, camera.z * 0.42)
+        rescan_h := 0.62 * cell
+        parts.rescan = ⟨camera.x + camera.z - inset - rescan_w, camera.y + inset - 0.05 * cell, rescan_w, rescan_h⟩
+    }
 }
 
 // Text wrapped at its spaces to lines `width` wide (a word too long for
@@ -564,35 +655,47 @@ draw_share :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
     p := panel_profile()
     shared := code_profile()
     // The code: on white filling its square, dark squares a whole number of
-    // pixels each, a light border five squares round them (touched, copied);
-    // on the list, none.
+    // pixels each, a light border four squares round them, and its middle
+    // clear (code_hole's) for the profile's initials over the copy icon,
+    // what a touch does; on an incomplete profile, a dimmed placeholder
+    // explaining what's needed; on the list, none.
     code_box := parts.squares[CODE_SQUARE]
-    if shared != null and code_box.z > 0 {
-        make_code_squares(shared)
-        code_low, code_high := screen_box(layout, code_box)
-        canvas.fill_rounded_rect(code_low, code_high - code_low, 0.15 * cell, Draw.rgb(0xFFFFFF))
-        if sharing.width > 0 {
-            across := sharing.width + 10
-            side := Math.min(code_high.x - code_low.x, code_high.y - code_low.y)
-            square := Math.max(1, Math.floor(side / f32'across))
-            drawn := square * f32'sharing.width
-            at := Math.floor((code_low + code_high) / 2 - V2⟨drawn, drawn⟩ / 2)
-            for y: 0 < sharing.width {
-                for x: 0 < sharing.width {
-                    if sharing.squares[y * sharing.width + x] {
-                        canvas.fill_rect(at + V2⟨f32'x * square, f32'y * square⟩, V2⟨square, square⟩, Draw.rgb(0x000000))
+    if code_box.z > 0 {
+        if shared != null {
+            make_code_squares(shared)
+            code_low, code_high := screen_box(layout, code_box)
+            canvas.fill_rounded_rect(code_low, code_high - code_low, 0.15 * cell, Draw.rgb(0xFFFFFF))
+            if sharing.width > 0 {
+                across := sharing.width + 8
+                side := Math.min(code_high.x - code_low.x, code_high.y - code_low.y)
+                square := Math.max(1, Math.floor(side / f32'across))
+                drawn := square * f32'sharing.width
+                at := Math.floor((code_low + code_high) / 2 - V2⟨drawn, drawn⟩ / 2)
+                for y: 0 < sharing.width {
+                    for x: 0 < sharing.width {
+                        if sharing.squares[y * sharing.width + x] and !in_code_hole(x, y, sharing.width) {
+                            canvas.fill_rect(at + V2⟨f32'x * square, f32'y * square⟩, V2⟨square, square⟩, Draw.rgb(0x000000))
+                        }
                     }
                 }
+                hole_from, hole_count := code_hole(sharing.width)
+                hole := square * f32'hole_count
+                corner := f32'hole_from * square
+                draw_code_middle(canvas, fonts, at + V2⟨corner + hole / 2, corner + hole / 2⟩, hole, initials_of(shared), angle)
             }
+            page_tip(.CODE, layout, code_box)
         }
-        page_tip(.CODE, layout, code_box)
+        else if p != null {
+            why := if p.deck_count == 0 then "Add a deck to share" else "Name this profile to share"
+            draw_tile(canvas, layout, fonts.label, code_box, QR_ICON, why, false, cell)
+        }
     }
     // The camera: a big camera and its words; touched, what it sees; once
     // it's read a profile's code, that profile over its decks, the import
-    // buttons below them.
+    // buttons below them, and Rescan at its top right.
     camera_box := parts.squares[CAMERA_SQUARE]
     if sharing.live and sharing.offering {
-        draw_importing(canvas, layout, fonts, camera_box, parts.replace, ^sharing.offer, "Camera", p, cell)
+        draw_importing(canvas, layout, fonts, camera_box, parts.replace, ^sharing.offer, "Camera", p, cell, parts.rescan)
     }
     else if sharing.live {
         draw_camera_view(canvas, layout, fonts, camera_box, cell)
@@ -613,6 +716,25 @@ draw_share :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
         draw_tile(canvas, layout, fonts.label, clipboard_box, CLIPBOARD_ICON, "Import from Clipboard", false, cell)
         page_tip(.CLIPBOARD, layout, clipboard_box)
     }
+}
+
+// The code's middle, a clear square `hole` pixels across: the profile's
+// initials over the copy icon, reading the page's way up (the largest of
+// the fonts they fit in).
+draw_code_middle :: (canvas: *Draw.Canvas, fonts: Fonts, middle: V2, hole: f32, initials: string, angle: f32) {
+    *font := fonts.small
+    for f: [3] Draw.Font⟨fonts.label, fonts.card, fonts.small⟩ {
+        if f32'f.text_width(initials) <= 0.8 * hole and f32'f.cap_height <= 0.3 * hole {
+            font = f
+            break
+        }
+    }
+    cap := f32'font.cap_height
+    icon_size := 0.32 * hole
+    gap := 0.1 * hole
+    tall := cap + gap + icon_size
+    draw_centred(canvas, font, placed(middle, angle, V2⟨0, cap / 2 - tall / 2⟩), angle, initials, Draw.rgb(0x181C22))
+    draw_icon_at(canvas, COPY_ICON, placed(middle, angle, V2⟨0, tall / 2 - icon_size / 2⟩), icon_size, Draw.rgba(0x181C22, 0.6), angle)
 }
 
 NOTE_INK :: Draw.rgb(0xFFB070)
@@ -712,16 +834,17 @@ draw_tile :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, box: V4, dr
 // commanders' circles below (smaller where they'd not fit), outlined in
 // gold.
 draw_square_offer :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, box: V4, code: ^Profile_Code, title: string, cell: f32,
-                      room_below: f32 = 0) {
+                      room_below: f32 = 0, room_right: f32 = 0) {
     with scratch.rewind()
     radius := 0.15 * cell
     fill_editor_box(canvas, layout, box, radius, Draw.rgba(0x000000, 0.42))
     stroke_editor_box(canvas, layout, box, radius, Math.max(2, 0.035 * cell), faded(EDITOR_LIT, 0.85))
     inset := OFFER_INSET * cell
     pitch := offer_line_pitch(font, cell)
-    lines, count := wrap_words(font, title, box.z - 2 * inset)
+    title_room := Math.max(cell, box.z - 2 * inset - room_right)
+    lines, count := wrap_words(font, title, title_room)
     for line, i: lines[:count] {
-        fitted := `scratch fitted_text(font, line, box.z - 2 * inset)
+        fitted := `scratch fitted_text(font, line, title_room)
         baseline := V2⟨box.x + inset, box.y + inset + (f32'i + 0.5) * pitch + f32'font.cap_height / 2⟩
         canvas.draw_text(font, editor_place(layout, baseline), fitted, EDITOR_INK, editor.angle)
     }
@@ -737,94 +860,174 @@ draw_square_offer :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, box
     }
 }
 
-// A square offering a code, the camera's or the clipboard's (`source`). On a
-// profile's page (`p`): "Camera:" or "Clipboard:" over the code's decks'
-// circles, and along its foot (`buttons`) Add and Replace side by side,
-// each bringing the decks and their options into the profile, nothing else
-// of it changed, and saying how many decks it will have. On the list: the
-// profile named ("Import Joe Smith from clipboard:") over them, and Import
-// as New Profile, with its name (greyed while the list is full).
+// A square offering a code, the camera's or the clipboard's (`source`):
+// "Camera:" or "Clipboard:" over the code's decks' circles. On a profile's
+// page (`p`), along its foot (`buttons`) Add and Replace side by side, each
+// bringing the decks and their options into the profile, nothing else of
+// it changed, and saying how many decks it adds and removes. On the list,
+// Import as New Profile over the profile's plaque (greyed while the list is
+// full).
 draw_importing :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, square: V4, buttons: [2] V4, code: ^Profile_Code, source: string,
-                   p: ^Profile, cell: f32) {
+                   p: ^Profile, cell: f32, rescan: V4 = ⟨0, 0, 0, 0⟩) {
     with scratch.rewind()
     below := square.y + square.w - buttons[ADD_BUTTON].y + 0.2 * cell
-    new_name := string'code.name[:code.name_count]
+    right_reserve: f32 = if rescan.z > 0 then rescan.z + 0.18 * cell else 0
     if p == null {
-        tail := if source == "Clipboard" then " from clipboard:" else ":"
-        draw_square_offer(canvas, layout, fonts.label, square, code, `scratch String.copy("Import «new_name»«tail»"), cell, room_below: below)
-        room := name_room(fonts, buttons[ADD_BUTTON], cell)
-        font := if f32'fonts.label.text_width(new_name) <= room then fonts.label else fonts.card
-        draw_import_button(canvas, layout, fonts, font, buttons[ADD_BUTTON], "Import as New Profile", new_name, cell, profiles.count < MAX_PROFILES)
+        draw_square_offer(canvas, layout, fonts.label, square, code, `scratch String.copy("«source»:"), cell, room_below: below, room_right: right_reserve)
+        if rescan.z > 0 then draw_rescan_button(canvas, layout, fonts.card, rescan, cell)
+        draw_import_button(canvas, layout, fonts, square, buttons[ADD_BUTTON], "Import as New Profile", code, cell, profiles.count < MAX_PROFILES)
+        divide_square(canvas, layout, square, buttons, cell)
         page_tip(.IMPORT_NEW, layout, buttons[ADD_BUTTON])
         return
     }
-    draw_square_offer(canvas, layout, fonts.label, square, code, `scratch String.copy("«source»:"), cell, room_below: below)
-    // (how many decks each leaves: Add, those it has and the code's it
-    // hasn't; Replace, the code's)
-    *added := p.deck_count
-    for d: code.decks[:code.deck_count] { if deck_index(p, d) < 0 then added += 1 }
-    added = Math.min(added, MAX_DECKS)
-    draw_deck_button(canvas, layout, fonts, buttons[ADD_BUTTON], "Add", added, cell)
-    draw_deck_button(canvas, layout, fonts, buttons[REPLACE_BUTTON], "Replace", code.deck_count, cell)
+    draw_square_offer(canvas, layout, fonts.label, square, code, `scratch String.copy("«source»:"), cell, room_below: below, room_right: right_reserve)
+    if rescan.z > 0 then draw_rescan_button(canvas, layout, fonts.card, rescan, cell)
+    // (how many decks each adds and removes: Add, the code's it hasn't (as
+    // many as there's room for), none removed; Replace, those and its own
+    // the code hasn't)
+    incoming, removed := replacement_counts(p, code)
+    added := decks_added(p, code)
+    // (both in one font: the largest both lines fit in)
+    room := buttons[ADD_BUTTON].z - 0.16 * cell
+    *font := fonts.card
+    for f: [3] Draw.Font⟨fonts.label, fonts.credits, fonts.small⟩ {
+        if deck_line_width(f, "Add", added, -1, cell) <= room and deck_line_width(f, "Replace", incoming, removed, cell) <= room {
+            font = f
+            break
+        }
+    }
+    draw_deck_button(canvas, layout, font, square, buttons[ADD_BUTTON], "Add", added, -1, cell, enabled: added > 0)
+    draw_deck_button(canvas, layout, font, square, buttons[REPLACE_BUTTON], "Replace", incoming, removed, cell)
+    divide_square(canvas, layout, square, buttons, cell)
     page_tip(.ADD_CODE_DECKS, layout, buttons[ADD_BUTTON])
     page_tip(.REPLACE_CODE_DECKS, layout, buttons[REPLACE_BUTTON])
 }
 
-// Add's or Replace's button: its word, large, and under it, small, an arrow
-// to how many decks the profile will have.
-draw_deck_button :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, box: V4, text: string, decks: i64, cell: f32) {
+// Rescan pill at the top-right of the camera's offer square.
+draw_rescan_button :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, box: V4, cell: f32) {
     with scratch.rewind()
-    radius := SHARE_RADIUS * cell
-    fill_editor_box(canvas, layout, ⟨box.x + 0.03 * cell, box.y + 0.05 * cell, box.z, box.w⟩, radius, Draw.rgba(0x000000, 0.4))
+    radius := box.w / 2
     fill_editor_box(canvas, layout, box, radius, CAPSULE)
-    stroke_editor_box(canvas, layout, box, radius, Math.max(1.5, 0.03 * cell), faded(EDITOR_LIT, 0.7))
-    middle_x := box.x + box.z / 2
-    draw_centred(canvas, fonts.label, editor_place(layout, V2⟨middle_x, box.y + box.w * 0.38⟩), editor.angle, text, INK)
-    count := if decks == 1 then "1 deck" else `scratch String.copy("«decks» decks")
-    arrow := 1.2 * f32'fonts.card.cap_height
-    gap := 0.06 * cell
-    width := arrow + gap + f32'fonts.card.text_width(count)
-    left := middle_x - width / 2
-    middle_y := box.y + box.w * 0.72
-    draw_icon_at(canvas, ARROW_ICON, editor_place(layout, V2⟨left + arrow / 2, middle_y⟩), arrow, faded(EDITOR_LIT, 0.85), editor.angle)
-    baseline := V2⟨left + arrow + gap, middle_y + f32'fonts.card.cap_height / 2⟩
-    canvas.draw_text(fonts.card, editor_place(layout, baseline), count, faded(INK, 0.8), editor.angle)
+    stroke_editor_box(canvas, layout, box, radius, Math.max(1.2, 0.024 * cell), faded(EDITOR_LIT, 0.55))
+    icon_s := 1.25 * f32'font.cap_height
+    gap := 0.08 * cell
+    word := `scratch fitted_text(font, "Rescan", Math.max(0.4 * cell, box.z - icon_s - gap - 0.3 * cell))
+    total := icon_s + gap + f32'font.text_width(word)
+    left := box.x + (box.z - total) / 2
+    mid_y := box.y + box.w / 2
+    draw_icon_at(canvas, RESCAN_ICON, editor_place(layout, V2⟨left + icon_s / 2, mid_y⟩), icon_s, faded(EDITOR_LIT, 0.92), editor.angle)
+    canvas.draw_text(font, editor_place(layout, V2⟨left + icon_s + gap, mid_y + f32'font.cap_height / 2⟩), word, faded(INK, 0.92), editor.angle)
+    page_tip(.RESCAN, layout, box)
 }
 
-// The room a button has for its name, past its arrow.
-name_room :: (fonts: Fonts, box: V4, cell: f32 -> f32) {
-    return box.z - 0.2 * cell - 1.3 * f32'fonts.label.cap_height - 0.08 * cell
+replacement_counts :: (p: ^Profile, code: ^Profile_Code -> incoming: i64, removed: i64) #pure {
+    *shared: i64 = 0
+    for deck: p.decks[:p.deck_count] { if code_has_deck(code, deck) then shared += 1 }
+    incoming = code.deck_count - shared
+    removed = p.deck_count - shared
 }
 
-ARROW_ICON :: icon(Mdi.ARROW_RIGHT)
+replacement_explains_equal_size_lists :: () #test {
+    *p: Profile
+    *code: Profile_Code
+    p.deck_count = 8
+    code.deck_count = 8
+    for j: 0 < 8 { p.decks[j] = i32'j; code.decks[j] = i32'j + 7 }
+    incoming, removed := replacement_counts(^p, ^code)
+    assert(incoming == 7 and removed == 7)
+}
 
-// One of those buttons: its words, small, and under them, centred, an arrow
-// to the name the profile will have, in `font`; greyed if it can't be
-// pressed.
-draw_import_button :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, font: Draw.Font, box: V4, text: string, name: string, cell: f32,
+DECK_LINE_SPACE :: 0.1     // between Add's or Replace's word and counts (cells)
+
+// How wide Add's or Replace's line is in a font: its word, its counts
+// (`removed` -1: none, Add's).
+deck_line_width :: (font: Draw.Font, text: string, incoming: i64, removed: i64, cell: f32 -> f32) {
+    with scratch.rewind()
+    space := DECK_LINE_SPACE * cell
+    *width := f32'font.text_width(text) + space + f32'font.text_width(`scratch String.copy("+«incoming»"))
+    if removed >= 0 then width += space * 0.6 + f32'font.text_width(`scratch String.copy("-«removed»"))
+    return width
+}
+
+// The decks Add brings in: the code's this profile hasn't, as many as
+// there's room for (0: Add does nothing, greyed).
+decks_added :: (p: ^Profile, code: ^Profile_Code -> i64) {
+    incoming, _ := replacement_counts(p, code)
+    return Math.min(p.deck_count + incoming, MAX_DECKS) - p.deck_count
+}
+
+// A region greyed, that can't be pressed: a darker face (opaque, as its
+// corners are filled twice) and its words faded.
+DISABLED_FACE :: Draw.rgb(0x17181C)
+DISABLED_SHOWN :: 0.35
+
+// Add or Replace, a region of its square (`square`'s), on one line in
+// `font` (the one both fit): its word, then the decks it adds (green) and
+// removes (coral): "Add +2", "Replace +2 -1" (Add's, removed -1, none
+// removed); greyed where it'd do nothing.
+draw_deck_button :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, square: V4, box: V4, text: string,
+                     incoming: i64, removed: i64, cell: f32, enabled := true) {
+    with scratch.rewind()
+    shown: f32 = if enabled then 1 else DISABLED_SHOWN
+    face := if enabled then CAPSULE else DISABLED_FACE
+    fill_square_region(canvas, layout, square, box, face, cell)
+    added := `scratch String.copy("+«incoming»")
+    taken := if removed < 0 then "" else `scratch String.copy("-«removed»")
+    space := DECK_LINE_SPACE * cell
+    middle_y := box.y + box.w / 2
+    *x := box.x + (box.z - deck_line_width(font, text, incoming, removed, cell)) / 2
+    baseline := middle_y + f32'font.cap_height / 2
+    canvas.draw_text(font, editor_place(layout, V2⟨x, baseline⟩), text, faded(INK, shown), editor.angle)
+    x += f32'font.text_width(text) + space
+    canvas.draw_text(font, editor_place(layout, V2⟨x, baseline⟩), added, faded(PICK_CHOSEN, shown), editor.angle)
+    if taken != "" {
+        x += f32'font.text_width(added) + space * 0.6
+        canvas.draw_text(font, editor_place(layout, V2⟨x, baseline⟩), taken, faded(CONCEDE_CORAL, shown), editor.angle)
+    }
+}
+
+// The import region's plaque: its height (cells), and the gap above it.
+IMPORT_PLAQUE :: 0.84
+IMPORT_PLAQUE_GAP :: 0.32
+
+// Import as New Profile, a region of its square (`square`'s): its words, in
+// the largest font they fit, as Add's and Replace's are, over the profile
+// it makes as the profiles' list shows it (its plaque: its initials on the
+// dark, its name etched in the steel); greyed if it can't be pressed (the
+// list full).
+draw_import_button :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, square: V4, box: V4, text: string, code: ^Profile_Code, cell: f32,
                        enabled := true) {
     with scratch.rewind()
-    radius := SHARE_RADIUS * cell
-    shown: f32 = if enabled then 1 else 0.35
-    fill_editor_box(canvas, layout, ⟨box.x + 0.03 * cell, box.y + 0.05 * cell, box.z, box.w⟩, radius, Draw.rgba(0x000000, 0.4 * shown))
-    face := if enabled then CAPSULE else ADD_FACE
-    fill_editor_box(canvas, layout, box, radius, face)
-    stroke_editor_box(canvas, layout, box, radius, Math.max(1.5, 0.03 * cell), faded(EDITOR_LIT, 0.7 * shown))
+    shown: f32 = if enabled then 1 else DISABLED_SHOWN
+    face := if enabled then CAPSULE else DISABLED_FACE
+    fill_square_region(canvas, layout, square, box, face, cell)
     middle_x := box.x + box.z / 2
-    room := box.z - 0.2 * cell
-    // (its words, small, the same in both)
-    words := `scratch fitted_text(fonts.card, text, room)
-    draw_centred(canvas, fonts.card, editor_place(layout, V2⟨middle_x, box.y + box.w * 0.28⟩), editor.angle, words, faded(INK, 0.8 * shown))
-    // (an arrow, then the name, the pair centred)
-    arrow := 1.3 * f32'fonts.label.cap_height
-    gap := 0.08 * cell
-    named := `scratch fitted_text(font, name, name_room(fonts, box, cell))
-    width := arrow + gap + f32'font.text_width(named)
-    left := middle_x - width / 2
-    middle_y := box.y + box.w * 0.66
-    draw_icon_at(canvas, ARROW_ICON, editor_place(layout, V2⟨left + arrow / 2, middle_y⟩), arrow, faded(EDITOR_LIT, shown), editor.angle)
-    baseline := V2⟨left + arrow + gap, middle_y + f32'font.cap_height / 2⟩
-    canvas.draw_text(font, editor_place(layout, baseline), named, faded(INK, shown), editor.angle)
+    room := box.z - 0.3 * cell
+    *font := fonts.card
+    for f: [3] Draw.Font⟨fonts.label, fonts.credits, fonts.small⟩ {
+        if f32'f.text_width(text) <= room {
+            font = f
+            break
+        }
+    }
+    plaque_tall := IMPORT_PLAQUE * cell
+    gap := IMPORT_PLAQUE_GAP * cell
+    // (the words and the plaque together, centred down the region)
+    top := box.y + (box.w - f32'font.cap_height - gap - plaque_tall) / 2
+    words := `scratch fitted_text(font, text, room)
+    draw_centred(canvas, font, editor_place(layout, V2⟨middle_x, top + f32'font.cap_height / 2⟩), editor.angle, words, faded(INK, shown))
+    radius := plaque_tall / 2
+    plaque_wide := Math.min(box.z - 0.5 * cell, 6 * cell)
+    plaque := V4⟨middle_x - plaque_wide / 2, top + f32'font.cap_height + gap, plaque_wide, plaque_tall⟩
+    groove := draw_name_plaque(canvas, layout, plaque, cell)
+    middle_y := plaque.y + radius
+    draw_centred(canvas, fonts.label, editor_place(layout, V2⟨plaque.x + radius, middle_y⟩), editor.angle, string'code.initials[:code.initials_count],
+                 Draw.rgb(0xFFFFFF))
+    text_left := groove + 0.3 * cell
+    name := `scratch fitted_text(fonts.label, string'code.name[:code.name_count], Math.max(cell, plaque.x + plaque.z - 0.3 * cell - text_left))
+    draw_etched_at(canvas, layout, fonts.label, V2⟨text_left, middle_y + f32'fonts.label.cap_height / 2⟩, name, cell)
+    // (greyed: the plaque dimmed under the region's dark)
+    if !enabled then fill_editor_box(canvas, layout, plaque, radius, Draw.rgba(0x17181C, 0.6))
 }
 
 // After an import, how many of its commanders were left out, along the
@@ -883,6 +1086,12 @@ step_share :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer ->
             close_share()
             return true
         }
+        else if parts.rescan.z > 0 and inside_box(parts.rescan, local) {
+            sharing.offering = false
+            sharing.note = .NONE
+            if sharing.devices.count == 0 then start_camera() else start_capture()
+            return true
+        }
         else if parts.replace[ADD_BUTTON].z > 0 and inside_box(parts.replace[ADD_BUTTON], local) {
             take_offer(^sharing.offer, now, replacing: false)
             return true
@@ -921,7 +1130,10 @@ step_share :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer ->
 // An offered code taken: on a profile's page, its decks brought in (Add,
 // or Replace); on the list, a new profile (none while the list is full).
 take_offer :: (code: ^Profile_Code, now: f64, replacing: bool) {
-    if panel_profile() != null {
+    p := panel_profile()
+    if p != null {
+        // (Add with nothing to add: greyed, it does nothing)
+        if !replacing and decks_added(p, code) == 0 then return
         bring_decks(code, now, replacing)
     }
     else if profiles.count < MAX_PROFILES {

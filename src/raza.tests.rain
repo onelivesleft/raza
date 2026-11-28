@@ -130,7 +130,7 @@ grids_centred_where_asked :: () #test {
             seat := layout.seats[k]
             origin, angle, pitch := picker_frame(layout, Picker⟨open: true, from: k, to: k, kind: .LIFE_UP, at: layout.centre⟩)
             below := (GLASS_PAD + PICK_BUTTON_GAP + PICK_BUTTON_TALL) * cell
-            middle := placed(origin, angle, V2⟨0, (below - f32'PICK_ROWS * pitch) / 2⟩)
+            middle := placed(origin, angle, V2⟨0, (below - PICK_KEYS_TALL * pitch) / 2⟩)
             assert(Math.length(middle - layout.centre) < 0.01, "«size», «k»: the grid centred where it was asked for: «middle»")
             assert(angle == seat.angle, "facing its player")
         }
@@ -736,10 +736,20 @@ covers_the_screen_once :: (layout: Layout) {
 // over the next player's life total, faces the quarter turn nearest its
 // player (an eighth of a turn from them at most), is on the screen, and
 // each of its keys is the key it's drawn as (the units 0 to 9 in the bottom
-// two rows, the tens 00 to 90 above), the tick and the cross below them.
+// two rows, the tens 00 to 90 above on their pages, with their < and >),
+// the tick and the cross below them.
 the_number_grid_is_by_its_player :: () #test {
     part_code :: (part: Picker_Part -> i64) {
-        return if part is { case tens: 100 + i64'tens; case units: i64'units; case accept: -2; case cancel: -3; case outside: -1 }
+        return if part is {
+            case tens: 100 + i64'tens
+            case units: i64'units
+            case accept: -2
+            case cancel: -3
+            case outside: -1
+            case previous: -4
+            case next: -5
+            case blank: -6
+        }
     }
     for size: [2] V2⟨LANDSCAPE, PORTRAIT⟩ {
         for players: 2 <= MAX_PLAYERS {
@@ -748,23 +758,26 @@ the_number_grid_is_by_its_player :: () #test {
             for seat, k: layout.seats[:players] {
                 // (let go over the next player's life total)
                 to := (k + 1) % players
-                picker := Picker⟨open: true, from: k, to: to, at: layout.seats[to].middle⟩
+                *picker := Picker⟨open: true, from: k, to: to, at: layout.seats[to].middle⟩
                 origin, angle, pitch := picker_frame(layout, picker)
                 off := seat.angle - angle
                 assert(Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) <= f32'Math.PI / 4 + 0.001, "«players» on «size», «k»: faces within an eighth of a turn")
                 half := f32'PICK_COLUMNS / 2
-                for corner: [4] V2⟨⟨0 - half, 0⟩, ⟨half, 0⟩, ⟨0 - half, 0 - f32'PICK_ROWS⟩, ⟨half, 0 - f32'PICK_ROWS⟩⟩ {
+                for corner: [4] V2⟨⟨0 - half, 0⟩, ⟨half, 0⟩, ⟨0 - half, 0 - PICK_KEYS_TALL⟩, ⟨half, 0 - PICK_KEYS_TALL⟩⟩ {
                     at := placed(origin, angle, corner * pitch)
                     assert(at.x >= 0 and at.y >= 0 and at.x <= size.x and at.y <= size.y, "«players» on «size», «k»: the grid's corner «at» on the screen")
                 }
                 *seen: [200] bool
-                for row: 0 < PICK_ROWS {
-                    for column: 0 < PICK_COLUMNS {
-                        middle := placed(origin, angle, pick_key_middle(row, column, pitch))
-                        hit := part_code(picker_part_at(layout, picker, middle))
-                        assert(hit == part_code(pick_key(row, column)), "«players» on «size», «k»: key «row», «column» hits «hit»")
-                        assert(hit >= 0, "«players» on «size», «k»: key «row», «column» is a number")
-                        seen[hit] = true
+                for page: 0 < TENS_PAGES {
+                    picker.tens_page = page
+                    for row: 0 < PICK_ROWS {
+                        for column: 0 < PICK_COLUMNS {
+                            middle := placed(origin, angle, pick_key_middle(row, column, pitch))
+                            hit := part_code(picker_part_at(layout, picker, middle))
+                            assert(hit == part_code(pick_key(row, column, page)), "«players» on «size», «k»: page «page», key «row», «column» hits «hit»")
+                            assert(hit >= 0 or row == 2, "«players» on «size», «k»: key «row», «column» is a number")
+                            if hit >= 0 then seen[hit] = true
+                        }
                     }
                 }
                 for units: 0 < 10 { assert(seen[units] and seen[100 + units * 10], "«players» on «size», «k»: every unit and ten has its key") }
@@ -804,6 +817,16 @@ picking_chooses_a_tens_and_a_units :: () #test {
     picker.pick(Picker_Part.accept)
     picker.pick(Picker_Part.outside)
     assert(picker.tens + picker.units == 2, "2 then 00: 2")
+    // (> and < turn the tens' page, no further than its ends, choosing
+    // nothing)
+    assert(picker.tens_page == 0, "opens on the first page")
+    picker.pick(Picker_Part.previous)
+    assert(picker.tens_page == 0, "none before the first")
+    for _: 0 < 4 { picker.pick(Picker_Part.next) }
+    assert(picker.tens_page == TENS_PAGES - 1, "none after the last")
+    picker.pick(Picker_Part.previous)
+    picker.pick(Picker_Part.blank)
+    assert(picker.tens_page == 1 and picker.tens + picker.units == 2, "back one, nothing chosen")
 }
 
 lays_out_every_count :: () #test {
@@ -2670,10 +2693,32 @@ restart_spins_anticlockwise_and_fades_slowly :: () #test {
 
             landed_seat, landed_strength := spin_light(spin, players)
             assert(landed_seat == spin.winner and landed_strength > 0.99)
+            // (its channels rising from the moment the light entered its part)
+            if spin.step == spin.steps and spin.elapsed >= CHANNEL_RAISE {
+                rising_seat, _ := raised_channels(spin)
+                assert(rising_seat == spin.winner, "raised as the light entered its part")
+            }
+            // (landed: its light fades as ever, its channels rise into piping
+            // and stay, however long, till a game action; then they sink, and
+            // it's over)
+            follow_start_spin(spin, 5)
             step_start_spin(spin, SPIN_SETTLE + 2.5)
             mid_seat, mid_strength := spin_light(spin, players)
             assert(spin.active and mid_seat == spin.winner and mid_strength > 0.6 and mid_strength < landed_strength, "fades slowly: «mid_strength»")
-            step_start_spin(spin, SPIN_FADE)
+            up_seat, up_by := raised_channels(spin)
+            assert(up_seat == spin.winner and up_by == 1, "its channels raised")
+            step_start_spin(spin, SPIN_FADE + 60)
+            _, light_left := spin_light(spin, players)
+            raised_still, _ := raised_channels(spin)
+            assert(spin.active and light_left == 0 and raised_still == spin.winner and !spin_moving(spin), "faded, the channels still raised, nothing moving")
+            follow_start_spin(spin, 5)
+            assert(!spin.released, "no action yet")
+            follow_start_spin(spin, 6)
+            assert(spin.released and spin_moving(spin), "a game action: lowering")
+            step_start_spin(spin, CHANNEL_RAISE * 0.5)
+            _, half_down := raised_channels(spin)
+            assert(spin.active and half_down > 0 and half_down < 1, "sinking: «half_down»")
+            step_start_spin(spin, CHANNEL_RAISE)
             done_seat, done_strength := spin_light(spin, players)
             assert(!spin.active and done_seat == -1 and done_strength == 0, "back to normal")
         }
