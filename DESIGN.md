@@ -65,7 +65,11 @@ stays behind what's on it.
   still keeps it in its part.
 - **Readable.** The colour toggles sit on soft shadows; commander damage
   chips sit in a row below the life total, or where they fit clear of the
-  toggles and inside the part.
+  toggles and inside the part. Text a player reads across the table (a
+  card's name, a deck's count, a note, the search's match count) is never
+  smaller than `CARD_EM` (0.26 cells) nor fainter than three quarters
+  white; the commander tax's lozenge alone keeps a smaller font of its
+  own, so it stays small.
 - **The colour toggles** are a pentagon at each player's near left, as a
   card's back has Magic's five colours: white at its top as they see it,
   then blue, black, red and green clockwise. Folded, they're the five-colour
