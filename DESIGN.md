@@ -357,9 +357,9 @@ throws**, each colour as its own element, as damage or commander damage.
   system's clipboard (PNG and bitmap), the panel closes, and the page's
   middle says "Copied to Clipboard" a moment. The middle is a big camera
   over "Import from Camera": touched, it becomes what the camera sees,
-  filling the square, its note on a dark strip along its foot, a round
-  button on its top right corner cycling the cameras where there are
-  several; once it reads a profile's code, the camera's let go and the
+  filling the square, its note on a dark strip along its foot; where
+  there are several cameras, which this is at the strip's right ("1/2"),
+  and a touch on the square the next; once it reads a profile's code, the camera's let go and the
   square shows "Camera:" over the code's commanders' circles, and two big
   buttons side by side below them, Add and Replace, each its word large
   and under it, small, an arrow to how many decks the profile will have:
