@@ -11,9 +11,10 @@
 // Clipboard", a big clipboard.
 //
 // The clipboard's square is greyed unless the clipboard holds a picture of
-// a Raza profile's code (not the page's own profile's, nor on the list one
-// already listed); then it names the profile ("Replace with Joe Smith from
-// clipboard:") over its decks' commanders, small circles. The clipboard's
+// a Raza profile's code (on a profile's page, not one of its own decks and
+// their options; on the list, not one already listed); then it shows the
+// code's decks' commanders, small circles, under "Clipboard:" (on the list,
+// "Import Joe Smith from clipboard:"). The clipboard's
 // read again only as it changes (Window's count of its changes), and only
 // while the page is open.
 //
@@ -22,10 +23,11 @@
 // it's a profile's, red if not, with a line saying what's wrong (another
 // program's code, a newer Raza's, a damaged one, or one seen but
 // unreadable). A profile's code read is offered in the camera's square, in
-// place of what it sees, as the clipboard's is in its own: on a profile's
-// page, with Import Decks (this profile's name and initials kept) and
-// Import All, each replacing this profile; on the list, with Import as New
-// Profile, whose page then opens. Escape or a touch off the panel closes
+// place of what it sees ("Camera:"), as the clipboard's is in its own: on a
+// profile's page, with Add and Replace, each bringing the code's decks and
+// their options into this profile (added to its own, or in place of them),
+// nothing else of it changed; on the list, with Import as New Profile,
+// whose page then opens. Escape or a touch off the panel closes
 // it.
 
 Share_Panel :: enum u8 { NONE; CODE }
@@ -128,11 +130,11 @@ can_share :: (p: ^Profile -> bool) {
     return p.initials_count > 0 and String.trim(name_of(p)) != "" and p.deck_count > 0
 }
 
-// Whether the clipboard offers a profile to the one on the page: it holds
-// a profile's code, and not this profile's own (the same name, initials and
-// decks: nothing it would change but options).
+// Whether the clipboard offers decks to the profile on the page: it holds a
+// profile's code whose decks (with their options) aren't this profile's
+// already.
 clipboard_offers :: (p: ^Profile -> bool) {
-    return clipboard_offer.valid and !same_profile(^clipboard_offer.code, p)
+    return clipboard_offer.valid and !same_decks(^clipboard_offer.code, p)
 }
 
 same_profile :: (code: ^Profile_Code, p: ^Profile -> bool) {
@@ -168,7 +170,8 @@ panel_offers :: (-> bool) {
     return true
 }
 
-// A profile's own code on the clipboard offers it nothing; another's does.
+// A profile's own code on the clipboard offers it nothing, nor one of the
+// same decks under another name; one of other decks does.
 own_code_is_no_offer :: () #test {
     with scratch.rewind()
     ensure_catalog()
@@ -187,7 +190,7 @@ own_code_is_no_offer :: () #test {
             assert(clipboard_offers(^other), "a deck different: offered")
             *renamed := p
             set_name(renamed, "Ann Jones")
-            assert(clipboard_offers(^renamed), "a name different: offered")
+            assert(!clipboard_offers(^renamed), "a name different, the decks the same: none")
         }
         else if fault {
             assert(false, fault_message(fault))
@@ -314,11 +317,11 @@ import_code :: (code: ^Profile_Code, now: f64) {
     }
 }
 
-// The profile open replaced by a code: all of it, or (named false, Import
-// Decks) all but its name and initials.
-replace_with_code :: (code: ^Profile_Code, now: f64, named := true) {
+// A code's decks brought into the profile open: added to its own, or
+// replacing them; nothing else of it changed.
+bring_decks :: (code: ^Profile_Code, now: f64, replacing: bool) {
     if editor.profile < 0 or editor.profile >= profiles.count then return
-    take_code(editor.profile, code, named)
+    take_decks(editor.profile, code, replacing)
     close_share()
     editor.mode = .DECKS
     editor.scroll = 0
@@ -433,16 +436,16 @@ Share_Parts :: struct {
     panel:   V4
     squares: [3] V4       // the code, the camera, the clipboard
     next:    V4           // the next camera: a round button on the camera's square (0 wide: none)
-    replace: [2] V4       // Import Decks and Import All (on the list, Import as New Profile alone, the first), in the camera's square once it's read a code (0 wide: none)
+    replace: [2] V4       // Add and Replace (on the list, Import as New Profile alone, the first), in the camera's square once it's read a code (0 wide: none)
     pasted:  [2] V4       // ...and in the clipboard's, while it holds one
 }
 
-IMPORT_DECKS :: 0
-IMPORT_ALL   :: 1
-IMPORT_TALL  :: 1.7       // each of those buttons, in cells
+ADD_BUTTON     :: 0
+REPLACE_BUTTON :: 1
+IMPORT_TALL    :: 1.7     // each of those buttons, in cells
 
-// Along a square's foot: Import Decks and Import All side by side, or (on
-// the list, new) Import as New Profile across it.
+// Along a square's foot: Add and Replace side by side, or (on the list,
+// new) Import as New Profile across it.
 import_buttons :: (square: V4, new: bool, cell: f32 -> buttons: [2] V4) {
     buttons = ⟨⟩
     inset := 0.18 * cell
@@ -450,12 +453,12 @@ import_buttons :: (square: V4, new: bool, cell: f32 -> buttons: [2] V4) {
     gap := 0.15 * cell
     top := square.y + square.w - inset - tall
     if new {
-        buttons[IMPORT_DECKS] = ⟨square.x + inset, top, square.z - 2 * inset, tall⟩
+        buttons[ADD_BUTTON] = ⟨square.x + inset, top, square.z - 2 * inset, tall⟩
         return
     }
     wide := (square.z - 2 * inset - gap) / 2
-    buttons[IMPORT_DECKS] = ⟨square.x + inset, top, wide, tall⟩
-    buttons[IMPORT_ALL] = ⟨square.x + inset + wide + gap, top, wide, tall⟩
+    buttons[ADD_BUTTON] = ⟨square.x + inset, top, wide, tall⟩
+    buttons[REPLACE_BUTTON] = ⟨square.x + inset + wide + gap, top, wide, tall⟩
 }
 
 CODE_SQUARE      :: 0
@@ -597,7 +600,7 @@ draw_share :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
     // buttons below them.
     camera_box := parts.squares[CAMERA_SQUARE]
     if sharing.live and sharing.offering {
-        draw_importing(canvas, layout, fonts, camera_box, parts.replace, ^sharing.offer, ":", p, cell)
+        draw_importing(canvas, layout, fonts, camera_box, parts.replace, ^sharing.offer, "Camera", p, cell)
     }
     else if sharing.live {
         draw_camera_view(canvas, layout, fonts, camera_box, cell)
@@ -616,8 +619,8 @@ draw_share :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
     // The clipboard: a big clipboard and its words, greyed; or the profile
     // its code is, over its commanders, and the same buttons.
     clipboard_box := parts.squares[CLIPBOARD_SQUARE]
-    if parts.pasted[IMPORT_DECKS].z > 0 {
-        draw_importing(canvas, layout, fonts, clipboard_box, parts.pasted, ^clipboard_offer.code, " from clipboard:", p, cell)
+    if parts.pasted[ADD_BUTTON].z > 0 {
+        draw_importing(canvas, layout, fonts, clipboard_box, parts.pasted, ^clipboard_offer.code, "Clipboard", p, cell)
     }
     else {
         draw_tile(canvas, layout, fonts.label, clipboard_box, CLIPBOARD_ICON, "Import from Clipboard", false, cell)
@@ -707,10 +710,10 @@ draw_tile :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, box: V4, dr
     }
 }
 
-// A square offering a code's profile: "verb name tail" wrapped at its top,
-// its commanders' circles below (smaller where they'd not fit), outlined in
+// A square offering a code's profile: its title wrapped at its top, its
+// commanders' circles below (smaller where they'd not fit), outlined in
 // gold.
-draw_square_offer :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, box: V4, code: ^Profile_Code, verb: string, tail: string, cell: f32,
+draw_square_offer :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, box: V4, code: ^Profile_Code, title: string, cell: f32,
                       room_below: f32 = 0) {
     with scratch.rewind()
     radius := 0.15 * cell
@@ -718,9 +721,7 @@ draw_square_offer :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, box
     stroke_editor_box(canvas, layout, box, radius, Math.max(2, 0.035 * cell), faded(EDITOR_LIT, 0.85))
     inset := OFFER_INSET * cell
     pitch := offer_line_pitch(font, cell)
-    name := string'code.name[:code.name_count]
-    text := `scratch String.copy("«verb» «name»«tail»")
-    lines, count := wrap_words(font, text, box.z - 2 * inset)
+    lines, count := wrap_words(font, title, box.z - 2 * inset)
     for line, i: lines[:count] {
         fitted := `scratch fitted_text(font, line, box.z - 2 * inset)
         baseline := V2⟨box.x + inset, box.y + inset + (f32'i + 0.5) * pitch + f32'font.cap_height / 2⟩
@@ -738,32 +739,58 @@ draw_square_offer :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, box
     }
 }
 
-// A square offering a code's profile, the camera's or the clipboard's: it
-// named over its commanders, and along its foot (`buttons`) each with the
-// name the profile would have: on a profile's page (`p`), Import Decks and
-// Import All side by side, replacing it; on the list, Import as New Profile
-// (greyed while the list is full).
-draw_importing :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, square: V4, buttons: [2] V4, code: ^Profile_Code, tail: string,
+// A square offering a code, the camera's or the clipboard's (`source`). On a
+// profile's page (`p`): "Camera:" or "Clipboard:" over the code's decks'
+// circles, and along its foot (`buttons`) Add and Replace side by side,
+// each bringing the decks and their options into the profile, nothing else
+// of it changed, and saying how many decks it will have. On the list: the
+// profile named ("Import Joe Smith from clipboard:") over them, and Import
+// as New Profile, with its name (greyed while the list is full).
+draw_importing :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, square: V4, buttons: [2] V4, code: ^Profile_Code, source: string,
                    p: ^Profile, cell: f32) {
     with scratch.rewind()
-    below := square.y + square.w - buttons[IMPORT_DECKS].y + 0.2 * cell
-    verb := if p != null then "Replace with" else "Import"
-    draw_square_offer(canvas, layout, fonts.label, square, code, verb, tail, cell, room_below: below)
+    below := square.y + square.w - buttons[ADD_BUTTON].y + 0.2 * cell
     new_name := string'code.name[:code.name_count]
-    room := name_room(fonts, buttons[IMPORT_DECKS], cell)
     if p == null {
+        tail := if source == "Clipboard" then " from clipboard:" else ":"
+        draw_square_offer(canvas, layout, fonts.label, square, code, `scratch String.copy("Import «new_name»«tail»"), cell, room_below: below)
+        room := name_room(fonts, buttons[ADD_BUTTON], cell)
         font := if f32'fonts.label.text_width(new_name) <= room then fonts.label else fonts.card
-        draw_import_button(canvas, layout, fonts, font, buttons[IMPORT_DECKS], "Import as New Profile", new_name, cell, profiles.count < MAX_PROFILES)
-        page_tip(.IMPORT_NEW, layout, buttons[IMPORT_DECKS])
+        draw_import_button(canvas, layout, fonts, font, buttons[ADD_BUTTON], "Import as New Profile", new_name, cell, profiles.count < MAX_PROFILES)
+        page_tip(.IMPORT_NEW, layout, buttons[ADD_BUTTON])
         return
     }
-    // (the names one size: the label's where both fit, else the card's)
-    own_name := name_of(p)
-    font := if f32'fonts.label.text_width(own_name) <= room and f32'fonts.label.text_width(new_name) <= room then fonts.label else fonts.card
-    draw_import_button(canvas, layout, fonts, font, buttons[IMPORT_DECKS], "Import Decks", own_name, cell)
-    draw_import_button(canvas, layout, fonts, font, buttons[IMPORT_ALL], "Import All", new_name, cell)
-    page_tip(.IMPORT_DECKS, layout, buttons[IMPORT_DECKS])
-    page_tip(.IMPORT_ALL, layout, buttons[IMPORT_ALL])
+    draw_square_offer(canvas, layout, fonts.label, square, code, `scratch String.copy("«source»:"), cell, room_below: below)
+    // (how many decks each leaves: Add, those it has and the code's it
+    // hasn't; Replace, the code's)
+    *added := p.deck_count
+    for d: code.decks[:code.deck_count] { if deck_index(p, d) < 0 then added += 1 }
+    added = Math.min(added, MAX_DECKS)
+    draw_deck_button(canvas, layout, fonts, buttons[ADD_BUTTON], "Add", added, cell)
+    draw_deck_button(canvas, layout, fonts, buttons[REPLACE_BUTTON], "Replace", code.deck_count, cell)
+    page_tip(.ADD_CODE_DECKS, layout, buttons[ADD_BUTTON])
+    page_tip(.REPLACE_CODE_DECKS, layout, buttons[REPLACE_BUTTON])
+}
+
+// Add's or Replace's button: its word, large, and under it, small, an arrow
+// to how many decks the profile will have.
+draw_deck_button :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, box: V4, text: string, decks: i64, cell: f32) {
+    with scratch.rewind()
+    radius := SHARE_RADIUS * cell
+    fill_editor_box(canvas, layout, ⟨box.x + 0.03 * cell, box.y + 0.05 * cell, box.z, box.w⟩, radius, Draw.rgba(0x000000, 0.4))
+    fill_editor_box(canvas, layout, box, radius, CAPSULE)
+    stroke_editor_box(canvas, layout, box, radius, Math.max(1.5, 0.03 * cell), faded(EDITOR_LIT, 0.7))
+    middle_x := box.x + box.z / 2
+    draw_centred(canvas, fonts.label, editor_place(layout, V2⟨middle_x, box.y + box.w * 0.38⟩), editor.angle, text, INK)
+    count := if decks == 1 then "1 deck" else `scratch String.copy("«decks» decks")
+    arrow := 1.2 * f32'fonts.card.cap_height
+    gap := 0.06 * cell
+    width := arrow + gap + f32'fonts.card.text_width(count)
+    left := middle_x - width / 2
+    middle_y := box.y + box.w * 0.72
+    draw_icon_at(canvas, ARROW_ICON, editor_place(layout, V2⟨left + arrow / 2, middle_y⟩), arrow, faded(EDITOR_LIT, 0.85), editor.angle)
+    baseline := V2⟨left + arrow + gap, middle_y + f32'fonts.card.cap_height / 2⟩
+    canvas.draw_text(fonts.card, editor_place(layout, baseline), count, faded(INK, 0.8), editor.angle)
 }
 
 // The room a button has for its name, past its arrow.
@@ -858,12 +885,12 @@ step_share :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer ->
             close_share()
             return true
         }
-        else if parts.replace[IMPORT_DECKS].z > 0 and inside_box(parts.replace[IMPORT_DECKS], local) {
-            take_offer(^sharing.offer, now, named: false)
+        else if parts.replace[ADD_BUTTON].z > 0 and inside_box(parts.replace[ADD_BUTTON], local) {
+            take_offer(^sharing.offer, now, replacing: false)
             return true
         }
-        else if parts.replace[IMPORT_ALL].z > 0 and inside_box(parts.replace[IMPORT_ALL], local) {
-            take_offer(^sharing.offer, now)
+        else if parts.replace[REPLACE_BUTTON].z > 0 and inside_box(parts.replace[REPLACE_BUTTON], local) {
+            take_offer(^sharing.offer, now, replacing: true)
             return true
         }
         else if parts.next.z > 0 and Math.length(local - (parts.next.xy + parts.next.zw / 2)) <= parts.next.z * 0.6 {
@@ -875,12 +902,12 @@ step_share :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer ->
                 start_camera()
             }
         }
-        else if parts.pasted[IMPORT_DECKS].z > 0 and inside_box(parts.pasted[IMPORT_DECKS], local) {
-            take_offer(^clipboard_offer.code, now, named: false)
+        else if parts.pasted[ADD_BUTTON].z > 0 and inside_box(parts.pasted[ADD_BUTTON], local) {
+            take_offer(^clipboard_offer.code, now, replacing: false)
             return true
         }
-        else if parts.pasted[IMPORT_ALL].z > 0 and inside_box(parts.pasted[IMPORT_ALL], local) {
-            take_offer(^clipboard_offer.code, now)
+        else if parts.pasted[REPLACE_BUTTON].z > 0 and inside_box(parts.pasted[REPLACE_BUTTON], local) {
+            take_offer(^clipboard_offer.code, now, replacing: true)
             return true
         }
         else {
@@ -891,12 +918,11 @@ step_share :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer ->
     return true
 }
 
-// An offered code taken: on a profile's page, replacing it (named false,
-// Import Decks: its name and initials kept); on the list, a new profile
-// (none while the list is full).
-take_offer :: (code: ^Profile_Code, now: f64, named := true) {
+// An offered code taken: on a profile's page, its decks brought in (Add,
+// or Replace); on the list, a new profile (none while the list is full).
+take_offer :: (code: ^Profile_Code, now: f64, replacing: bool) {
     if panel_profile() != null {
-        replace_with_code(code, now, named)
+        bring_decks(code, now, replacing)
     }
     else if profiles.count < MAX_PROFILES {
         import_code(code, now)
