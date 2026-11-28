@@ -345,14 +345,13 @@ throws**, each colour as its own element, as damage or commander damage.
   this Raza hasn't (a newer one) is left out, and once it's imported the
   page's foot says how many were, a few seconds. The profile page's QR
   button (left of the list and close; greyed, and nothing, till the
-  profile has initials, a name and a deck), and the list's (left of close),
-  open a panel in the middle of the
+  profile has initials, a name and a deck), and the list's (left of close;
+  a gold badge on its lower right, an arrow into a tray, as it only
+  imports), open a panel in the middle of the
   page, over it dimmed: the control slate piped in bronze, three squares
   in a row on it, as big as fit (7 cells at most), with no title or close
-  button (a touch off it, or Escape, closes it). The left is the profile's
-  code (on the list, the opening seat's profile's; where that isn't one
-  with initials, a name and a deck, a QR code's icon greyed over "No
-  profile to share") (on
+  button (a touch off it, or Escape, closes it); the list's has the two
+  import squares alone. The left is the profile's code (on
   white filling the square, dark squares each a whole number of pixels, a
   light border five squares round them): touched, its picture's put on the
   system's clipboard (PNG and bitmap), the panel closes, and the page's
