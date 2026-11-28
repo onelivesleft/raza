@@ -169,13 +169,17 @@ throws**, each colour as its own element, as damage or commander damage.
   lifelink and commander damage along the top; +2, -2, poison and
   commander damage alone (counted toward the 21, no life taken: the
   commander with first strike's symbol, Duels', as its badge) below them;
-  then life+ and life-, concede (a coral flag: marks the player out while
-  keeping their life total, and tapped again brings them back; undone as a
-  step of its own, cleared on a new game or reset, and never stored in a
-  profile's options), and commander damage with lifelink
+  then life+ and life-, a gap, and commander damage with lifelink
   under the other commanders (each gain on its loss's left; the
   commander's column in the order their attack icons take, left to right,
-  when they're on).
+  when they're on). Below the panel, as wide as it on the same glass,
+  Surrender: a coral flag and the word, which marks the player out while
+  keeping their life total (lit coral while they are), and tapped again
+  brings them back; undone as a step of its own, cleared on a new game or
+  reset, and never stored in a profile's options. The panel and the
+  button are placed together, as near the options button as they fit
+  clear of it: on the screen, the gap from its edges, but not held to
+  the player's part (they may lie over another's).
   Each is its symbol in a dark circle: tinted toward its colour and ringed in
   warm white when it's on, dim when it's off. The life shortcuts stand by the
   life total as hearts in columns (jade green for gains, coral red for losses,

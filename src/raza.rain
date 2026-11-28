@@ -340,8 +340,8 @@ toggle_places :: (layout: Layout, seat: Seat, options := false -> places: [12] V
     }
     if best_distance == 1e30 {
         if options {
-            // Search the viewport when the player's wedge cannot contain the pane.
-            half := option_panel_half(cell)
+            // Search the whole screen when none's near the button.
+            half := option_block_half(cell)
             c := Math.abs(Math.cos(seat.angle))
             s := Math.abs(Math.sin(seat.angle))
             inset := V2⟨c * half.x + s * half.y + gap, s * half.x + c * half.y + gap⟩
@@ -364,8 +364,9 @@ toggle_places :: (layout: Layout, seat: Seat, options := false -> places: [12] V
                 }
                 wy += step
             }
-            middle = placed(seat.middle, seat.angle, best)
-            places = option_grid(seat, best.x, best.y, cell)
+            panel := best - V2⟨0, option_block_shift(cell)⟩
+            middle = placed(seat.middle, seat.angle, panel)
+            places = option_grid(seat, panel.x, panel.y, cell)
             return
         }
         // (a part with no room: the pentagon at its player's edge, for what shows)
@@ -380,8 +381,11 @@ toggle_places :: (layout: Layout, seat: Seat, options := false -> places: [12] V
         halfway := (near + far) / 2
         if toggle_set_fits(layout, seat, points, halfway.x, halfway.y, options, corner) then far = halfway else near = halfway
     }
-    places = if options then option_grid(seat, far.x, far.y, cell) else pentagon(seat, far.x, far.y, cell)
-    middle = placed(seat.middle, seat.angle, far)
+    // (the options' search was for the panel and the surrender button below
+    // it together: the panel's middle above theirs)
+    panel := if options then far - V2⟨0, option_block_shift(cell)⟩ else far
+    places = if options then option_grid(seat, panel.x, panel.y, cell) else pentagon(seat, far.x, far.y, cell)
+    middle = placed(seat.middle, seat.angle, panel)
 }
 
 // Whether the folded icon, its middle at x, y in a part's player's frame,
@@ -417,24 +421,24 @@ pentagon_fits :: (layout: Layout, seat: Seat, points: [] V2, x: f32, y: f32, hub
     return toggles_fit(points, places[:], r + gap)
 }
 
-// Whether a part's options panel, its middle at x, y in its player's frame,
-// fits: its corners in the part, the gap from its sides, and the panel clear
+// Whether a part's options panel and the surrender button below it (their
+// middle together at x, y in its player's frame) fit: on the screen, the gap
+// from its edges (not held to the part: it may lie over another), and clear
 // of the options' button at hub.
 option_panel_fits :: (layout: Layout, seat: Seat, points: [] V2, x: f32, y: f32, hub: V2 -> bool) #pure {
     cell := widget_cell(layout)
     gap := TOGGLE_GAP * cell
-    half := option_panel_half(cell)
-    // (the button first, the cheapest; then the middle and the corners,
-    // turned by the part's angle worked out once)
+    half := option_block_half(cell)
+    // (the button first, the cheapest; then the corners, turned by the
+    // part's angle worked out once)
     if !option_button_clear(V2⟨x, y⟩ - hub, half, (FIVE_COLOURS_SIDE / 2 + TOGGLE_BUTTON_GAP) * cell_of(layout)) then return false
     c := Math.cos(seat.angle)
     s := Math.sin(seat.angle)
     middle := seat.middle + V2⟨x * c - y * s, x * s + y * c⟩
-    if !inside(middle, points) then return false
     for sx: [2] f32⟨-1, 1⟩ { for sy: [2] f32⟨-1, 1⟩ {
         off := V2⟨sx * half.x, sy * half.y⟩
         at := middle + V2⟨off.x * c - off.y * s, off.x * s + off.y * c⟩
-        if !inside(at, points) or clearance(at, points) < gap then return false
+        if at.x < gap or at.y < gap or at.x > layout.size.x - gap or at.y > layout.size.y - gap then return false
     } }
     return true
 }
@@ -456,6 +460,31 @@ OPTION_COLUMNS :: 4
 OPTION_ROWS    :: 3
 option_panel_half :: (cell: f32 -> V2) #pure {
     return V2⟨f32'OPTION_COLUMNS / 2 * OPTION_PITCH + 0.08, f32'OPTION_ROWS / 2 * OPTION_PITCH + 0.08⟩ * cell
+}
+
+// The surrender button below the options panel, as wide as it: its height
+// and the gap above it (cells).
+SURRENDER_TALL :: 0.62
+SURRENDER_GAP  :: 0.15
+
+// The panel and the button together: half their size, and how far below the
+// panel's middle theirs is.
+option_block_shift :: (cell: f32 -> f32) #pure {
+    return (SURRENDER_GAP + SURRENDER_TALL) / 2 * cell
+}
+
+option_block_half :: (cell: f32 -> V2) #pure {
+    return option_panel_half(cell) + V2⟨0, option_block_shift(cell)⟩
+}
+
+// The surrender button's middle (a point of the screen), below the options
+// panel's middle `centre` in its player's frame, and its half size.
+surrender_middle :: (centre: V2, angle: f32, cell: f32 -> V2) #pure {
+    return placed(centre, angle, V2⟨0, option_panel_half(cell).y + (SURRENDER_GAP + SURRENDER_TALL / 2) * cell⟩)
+}
+
+surrender_half :: (cell: f32 -> V2) #pure {
+    return V2⟨option_panel_half(cell).x, SURRENDER_TALL / 2 * cell⟩
 }
 
 // The colour toggles' places about a middle at x, y in a part's player's
@@ -1121,15 +1150,14 @@ fill_toggle_cache :: (layout: Layout) {
 
 OPTION_KINDS :: [11] Attack⟨.GAIN_ONE, .GAIN_TWO, .LIFE_UP, .COMMANDER, .LOSE_ONE, .LOSE_TWO, .LIFE_DOWN, .COMMANDER_ONLY, .LIFELINK, .POISON,
                               .COMMANDER_LIFELINK⟩
-CONCEDE_OPTION_INDEX :: OPTION_KINDS.count
 CONCEDE_CORAL        :: Draw.rgb(0xE86A5E)
 // Each option's place in the panel's grid (OPTION_COLUMNS across, row by
 // row): each gain beside its loss (+1 -1, +2 -2, life+ life-, a row each),
 // lifelink and poison at the ends of the first two rows, the commander's
 // three down the right (damage, damage alone, lifelink: as attacks_of
-// orders them when they're on), and concede between life- and commander
-// lifelink on the bottom row.
-OPTION_SLOTS :: [12] i64⟨0, 4, 8, 3, 1, 5, 9, 7, 2, 6, 11, 10⟩
+// orders them when they're on). (Conceding is the surrender button below
+// the panel.)
+OPTION_SLOTS :: [11] i64⟨0, 4, 8, 3, 1, 5, 9, 7, 2, 6, 11⟩
 OPTIONS_GLYPH :: "\u{E9DE}" // Mana ms-ability-improvise
 
 // Every player's options folded, as they start.
@@ -1173,15 +1201,18 @@ option_at :: (layout: Layout, screen: Screen_State, p: V2 -> seat: i64, kind: At
     fail: absent
 }
 
-// The concede toggle in an open options panel at a point: its part; or absent.
+// The surrender button below an open options panel at a point: its part; or
+// absent.
 concede_option_at :: (layout: Layout, screen: Screen_State, p: V2 -> seat: i64) [absent] {
     seat = 0
-    r := TOGGLE_RADIUS * widget_cell(layout)
+    cell := widget_cell(layout)
+    half := surrender_half(cell)
     for i: 0 < layout.count {
         k := layout.count - 1 - i
         if controls_hidden(layout, screen, k) or !screen.options.open[k] then continue
-        places := options_of(layout, k)
-        if Math.length(p - places[CONCEDE_OPTION_INDEX]) <= r * 1.15 {
+        angle := layout.seats[k].angle
+        local := local_of(surrender_middle(options_middle(layout, k), angle, cell), angle, p)
+        if Math.abs(local.x) <= half.x and Math.abs(local.y) <= half.y {
             seat = k
             return
         }
@@ -1308,17 +1339,27 @@ draw_options :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts,
             draw_option_symbol(canvas, as_widget(fonts), at, seat.angle, cell, kind, symbol_alpha)
             if alpha >= 0.5 then button_tip(.OPTION, at, r, seat.angle, u8'kind)
         }
-        concede_at := Math.mix(centre, spots[CONCEDE_OPTION_INDEX], s)
+        // The surrender button below the panel, as wide as it, on the same
+        // glass: a flag and "Surrender", coral; lit coral once they have.
+        surrender_at := Math.mix(centre, surrender_middle(centre, seat.angle, cell), s)
+        half := surrender_half(cell) * s
+        corner := Math.min(half.y, 0.17 * cell)
+        draw_pane(canvas, surrender_at, seat.angle, ⟨0, 0⟩, half, corner, ⟨0, 0, 0, 0⟩, kept_surfaces.kept.canvas, surfaces_kept_now, cell, alpha)
         conceded := has_conceded(game, k)
-        canvas.fill_glow(concede_at, r * 1.8, Draw.rgba(0x000000, 0.3 * alpha))
-        concede_face := if conceded then faded(Math.mix(Draw.rgb(0x0C0E12), CONCEDE_CORAL, 0.32), 0.72 * alpha) else Draw.rgba(0x000000, 0.38 * alpha)
-        canvas.fill_circle(concede_at, r, concede_face)
         if conceded {
-            draw_ring(canvas, concede_at, r, Math.max(1.5, cell * 0.03), faded(CONCEDE_CORAL, alpha))
+            fill_turned_box(canvas, surrender_at, seat.angle, V2⟨0, 0⟩ - half, 2 * half, corner, faded(Math.mix(Draw.rgb(0x0C0E12), CONCEDE_CORAL, 0.32), 0.72 * alpha))
         }
-        flag_alpha := if conceded then alpha else 0.72 * alpha
-        draw_icon_at(canvas, CONCEDE_ICON, concede_at, cell * MANA_EM * 1.05, faded(CONCEDE_CORAL, flag_alpha), seat.angle)
-        if alpha >= 0.5 then button_tip(.CONCEDE, concede_at, r, seat.angle)
+        ink_alpha := if conceded then alpha else 0.85 * alpha
+        ink := faded(CONCEDE_CORAL, ink_alpha)
+        font := as_widget(fonts).small
+        text := "Surrender"
+        flag := cell * MANA_EM * 0.95
+        gap := 0.12 * cell
+        width := flag + gap + f32'font.text_width(text)
+        left := 0 - width / 2
+        draw_icon_at(canvas, CONCEDE_ICON, placed(surrender_at, seat.angle, V2⟨left + flag / 2, 0⟩), flag, ink, seat.angle)
+        canvas.draw_text(font, placed(surrender_at, seat.angle, V2⟨left + flag + gap, f32'font.cap_height / 2⟩), text, ink, seat.angle)
+        if alpha >= 0.5 then page_box_tip(.CONCEDE, surrender_at, seat.angle, half)
     }
 }
 
