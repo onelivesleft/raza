@@ -1,10 +1,15 @@
-// A single elevated targeting arrow, drawn after the table and controls.
+// Glowing energy strands arcing from the attacker's icon to the target,
+// coloured by the attacker's colour identity.
 Target_Arrow_Params :: struct {
-    curve_start: V4       // start, first control
-    curve_end: V4         // second control, shaft end
-    tip: V4               // arrow tip, backward unit vector
-    sizes: V4             // shaft half width, outline, head length, head half width
-    shadow: V4            // down-right offset, blur, opacity
+    curve_start: V4       // start.xy, first control.zw
+    curve_end:   V4       // second control.xy, end (tip).zw
+    tip:         V4       // arrow tip.xy, backward unit vector.zw
+    sizes:       V4       // ribbon half width, cell size, wing length, animation time
+    c0:          V4       // five strand colours (RGB, w unused)
+    c1:          V4
+    c2:          V4
+    c3:          V4
+    c4:          V4
 }
 
 target_arrow_point :: (t: f32, a: V2, b: V2, c: V2, d: V2 -> V2) #pure {
@@ -12,41 +17,145 @@ target_arrow_point :: (t: f32, a: V2, b: V2, c: V2, d: V2 -> V2) #pure {
     return a * (u * u * u) + b * (3 * u * u * t) + c * (3 * u * t * t) + d * (t * t * t)
 }
 
-target_arrow_distance :: (p: V2, arrow: Shader.Uniforms(Target_Arrow_Params) -> f32) {
-    *distance: f32 = 1e30
+// Segment distance from p to [a, b], returning distance and [0..1] along.
+wing_segment :: (p: V2, a: V2, b: V2 -> dist: f32, along: f32) #pure {
+    edge := b - a
+    len2 := Math.max(Math.dot(edge, edge), 0.0001)
+    along = Math.clamp(Math.dot(p - a, edge) / len2, 0, 1)
+    dist = Math.length(p - a - edge * along)
+}
+
+target_arrow_shade :: (from: Draw.Quad_Between, arrow: Shader.Uniforms(Target_Arrow_Params) -> colour: V4) {
+    p := from.pixel
+    ribbon_half := Math.max(arrow.sizes.x, 1)
+    cell := Math.max(arrow.sizes.y, 1)
+    head_len := arrow.sizes.z
+    t := arrow.sizes.w
+
+    // Closest point along the cubic Bezier arc: parameter u in [0..1] and
+    // signed perpendicular distance across the ribbon.
+    *best_d2: f32 = 1e30
+    *best_u: f32 = 0
+    *best_signed: f32 = 0
     *previous := arrow.curve_start.xy
     for step: 1 <= 32 {
         current := target_arrow_point(f32'step / 32, arrow.curve_start.xy, arrow.curve_start.zw, arrow.curve_end.xy, arrow.curve_end.zw)
         edge := current - previous
-        along := Math.clamp(Math.dot(p - previous, edge) / Math.max(Math.dot(edge, edge), 0.0001), 0, 1)
-        distance = Math.min(distance, Math.length(p - previous - edge * along) - arrow.sizes.x)
+        edge2 := Math.max(Math.dot(edge, edge), 0.0001)
+        along := Math.clamp(Math.dot(p - previous, edge) / edge2, 0, 1)
+        diff := p - previous - edge * along
+        d2 := Math.dot(diff, diff)
+        if d2 < best_d2 {
+            best_d2 = d2
+            best_u = (f32'(step - 1) + along) / 32
+            best_signed = (diff.x * (0 - edge.y) + diff.y * edge.x) / Math.sqrt(edge2)
+        }
         previous = current
     }
+
+    // Smoothly extinguish past either endpoint (overshoot beyond u=0 or u=1).
+    overshoot := Math.sqrt(Math.max(best_d2 - best_signed * best_signed, 0))
+    cap_scale := 0.16 * cell
+    cap_mask := Math.exp(0 - (overshoot * overshoot) / (cap_scale * cap_scale))
+    radial_scale := 0.88 * cell
+    radial_fade := Math.exp(0 - (best_signed * best_signed) / (radial_scale * radial_scale)) * cap_mask
+
+    // Pinch the five strands together as they emerge from the attack icon and
+    // converge tightly into the target tip.
+    pinch := Math.smoothstep(0, 0.14, best_u) * Math.smoothstep(0, 0.22, 1 - best_u)
+    ux := (best_u * 2 - 1) * 3.2
+    *vy := best_signed / ribbon_half
+    *glow := V3⟨0, 0, 0⟩
+
+    for i: 0 < 5 {
+        fi := f32'i
+        vy += 0.25 * pinch * Math.sin(ux + fi * 0.95 - t * 2.2)
+        ripple := (0.17 * Math.sin(best_u * 9.0 + fi * 2.1 - t * 3.1)
+                 + 0.08 * Math.sin(best_u * 17.0 - fi * 2.7 - t * 4.5)) * pinch
+        y := vy + ripple
+        // Traveling bright surge racing from attacker (u=0) toward target (u=1).
+        mod_x := Math.fract((best_u - t * 0.65 + fi / 1.3) * 0.5) * 2
+        pulse := 1.6 * Math.abs(mod_x - 1)
+        line_intensity := 0.4 + pulse * pulse
+        glow_w := (line_intensity / (36.0 * Math.sqrt(y * y + 0.00028))) * radial_fade
+        col := if i == 0 then arrow.c0.xyz else if i == 1 then arrow.c1.xyz else if i == 2 then arrow.c2.xyz else if i == 3 then arrow.c3.xyz else arrow.c4.xyz
+        glow = glow + col * (glow_w * 0.44)
+    }
+
+    // Swept-back glowing chevron wings and focal spark at the target tip.
     back := arrow.tip.zw
     side := V2⟨0 - back.y, back.x⟩
-    delta := p - arrow.tip.xy
-    along := Math.dot(delta, back)
-    slope := arrow.sizes.w / arrow.sizes.z
-    flank := (Math.abs(Math.dot(delta, side)) - along * slope) / Math.sqrt(1 + slope * slope)
-    head := Math.max(Math.max(0 - along, along - arrow.sizes.z), flank)
-    return Math.min(distance, head)
-}
+    tip_at := arrow.tip.xy
+    wing_l_end := tip_at + (back * 0.72 + side * 0.69) * head_len
+    wing_r_end := tip_at + (back * 0.72 - side * 0.69) * head_len
+    dl, al := wing_segment(p, tip_at, wing_l_end)
+    dr, ar := wing_segment(p, tip_at, wing_r_end)
+    wing_fade_l := Math.exp(0 - (dl * dl) / (0.36 * cell * 0.36 * cell)) * (1 - 0.7 * al)
+    wing_fade_r := Math.exp(0 - (dr * dr) / (0.36 * cell * 0.36 * cell)) * (1 - 0.7 * ar)
+    gl := (1.25 / (28.0 * Math.sqrt((dl / ribbon_half) * (dl / ribbon_half) + 0.00032))) * wing_fade_l
+    gr := (1.25 / (28.0 * Math.sqrt((dr / ribbon_half) * (dr / ribbon_half) + 0.00032))) * wing_fade_r
+    glow = glow + arrow.c0.xyz * (gl * 0.68) + arrow.c1.xyz * (gr * 0.68)
 
-target_arrow_shade :: (from: Draw.Quad_Between, arrow: Shader.Uniforms(Target_Arrow_Params) -> colour: V4) {
-    // Both ends contact the table; only the arch lifts its shadow away.
-    end_distance := Math.min(Math.length(from.pixel - arrow.curve_start.xy), Math.length(from.pixel - arrow.tip.xy))
-    span := Math.max(Math.length(arrow.tip.xy - arrow.curve_start.xy), arrow.sizes.z * 2)
-    height := Math.smoothstep(0, span * 0.3, end_distance)
-    blur := Math.max(0.6, arrow.shadow.z * height)
-    shadow_distance := target_arrow_distance(from.pixel - arrow.shadow.xy * height, arrow) - arrow.sizes.y
-    shadow_alpha := (1 - Math.smoothstep(0 - blur, blur, shadow_distance)) * arrow.shadow.w
-    distance := target_arrow_distance(from.pixel, arrow)
-    outer := Math.clamp(0.5 - distance + arrow.sizes.y, 0, 1)
-    white := Math.clamp(0.5 - distance, 0, 1)
-    return ⟨white, white, white, outer + shadow_alpha * (1 - outer)⟩
+    // Radiant focal point where the strands converge at the tip.
+    tip_d := Math.length(p - tip_at) / Math.max(0.20 * cell, 1)
+    spark := Math.exp(0 - tip_d * tip_d * 1.4)
+    glow = glow + Math.mix(arrow.c0.xyz, arrow.c1.xyz, 0.5) * (spark * 0.9) + V3⟨1, 0.99, 0.96⟩ * (spark * spark * 0.6)
+
+    // Subtle smoky veil behind the ribbon keeps strands vivid even over bright
+    // Plains and Gold surfaces; hot overlap cores bloom smoothly toward white.
+    curve_veil := Math.exp(0 - (best_signed * best_signed) / (0.36 * cell * 0.36 * cell)) * cap_mask
+    min_wing := Math.min(dl, dr)
+    wing_veil := Math.exp(0 - (min_wing * min_wing) / (0.22 * cell * 0.22 * cell))
+    veil := Math.max(curve_veil, wing_veil) * 0.32
+
+    energy := Math.max(glow.x, Math.max(glow.y, glow.z))
+    hot := Math.smoothstep(1.05, 3.0, energy)
+    lit := glow / (V3⟨1, 1, 1⟩ + glow * 0.40)
+    rgb := Math.clamp(Math.mix(lit, V3⟨1, 0.99, 0.96⟩, hot * 0.72), V3⟨0, 0, 0⟩, V3⟨1, 1, 1⟩)
+    core_a := Math.clamp(energy * 0.52, 0, 1)
+    alpha := Math.clamp(veil + core_a * (1 - veil), 0, 1)
+    return V4⟨rgb.x, rgb.y, rgb.z, alpha⟩
 }
 Target_Arrow :: shader { vertex: Draw.quad_place; fragment: target_arrow_shade }
 TARGET_ARROW :: Target_Arrow(Draw.SHADER_TARGET)
+
+// Five glowing strand colours derived from the attacker's colour identity.
+strand_colours :: (identity: Identity -> out: [5] V4) #pure {
+    out = ⟨⟩
+    *list: [6] Element
+    n := elements_of(identity, list)
+    palette := [Element] V3⟨
+        SUN:    V3⟨1.00, 0.92, 0.66⟩,
+        WATER:  V3⟨0.22, 0.74, 1.00⟩,
+        OIL:    V3⟨0.72, 0.38, 1.00⟩,
+        FIRE:   V3⟨1.00, 0.35, 0.16⟩,
+        WIND:   V3⟨0.30, 0.94, 0.42⟩,
+        CHROME: V3⟨0.86, 0.80, 0.68⟩,
+    ⟩
+    if n == 1 {
+        base := palette[list[0]]
+        // Subtle warm/cool shimmer across the five strands so a mono-colour
+        // ribbon keeps rich braided separation.
+        warm := Math.clamp(base * V3⟨1.12, 1.05, 0.90⟩ + V3⟨0.08, 0.05, 0.0⟩, V3⟨0, 0, 0⟩, V3⟨1, 1, 1⟩)
+        cool := Math.clamp(base * V3⟨0.88, 1.04, 1.14⟩ + V3⟨0.0, 0.04, 0.08⟩, V3⟨0, 0, 0⟩, V3⟨1, 1, 1⟩)
+        bright := Math.mix(base, V3⟨1, 0.98, 0.92⟩, 0.32)
+        picks := [5] V3⟨base, bright, warm, cool, base⟩
+        for c, i: picks { out[i] = V4⟨c.x, c.y, c.z, 1⟩ }
+        return
+    }
+    if n == 2 {
+        a := palette[list[0]]
+        b := palette[list[1]]
+        mid := Math.mix(a, b, 0.5)
+        picks := [5] V3⟨a, b, a, b, mid⟩
+        for c, i: picks { out[i] = V4⟨c.x, c.y, c.z, 1⟩ }
+        return
+    }
+    for i: 0 < 5 {
+        c := palette[list[i % n]]
+        out[i] = V4⟨c.x, c.y, c.z, 1⟩
+    }
+}
 
 // The free tip points away from the pressed button, along the drag.
 free_arrow_back :: (button: V2, tip: V2, outward: V2 -> V2) #pure {
@@ -55,24 +164,37 @@ free_arrow_back :: (button: V2, tip: V2, outward: V2 -> V2) #pure {
     if length < 0.001 then return outward
     return delta / length
 }
-draw_target_arrow :: (canvas: *Draw.Canvas, layout: Layout, game: Game, drag: Drag, tip: V2, back: V2) {
+
+draw_target_arrow :: (canvas: *Draw.Canvas, layout: Layout, game: Game, drag: Drag, tip: V2, back: V2, time: f32 = 0) {
     cell := cell_of(layout)
     source := layout.seats[drag.from]
     up := source.toward * -1.0
-    start := attack_icon(layout, game, drag.from, drag.kind) + up * ((DAMAGE_ICON_RADIUS + 0.12) * cell)
+    start := attack_icon(layout, game, drag.from, drag.kind) + up * ((DAMAGE_ICON_RADIUS + 0.06) * cell)
     span := Math.length(tip - start)
-    head_length := Math.min(0.85 * cell, Math.max(0.05 * cell, span * 0.4))
-    end := tip + back * head_length
+    head_len := Math.min(0.62 * cell, Math.max(0.18 * cell, span * 0.32))
     lift := Math.min(Math.max(1.4 * cell, span * 0.45), span * 0.6)
     first := start + up * lift
-    second := end + back * lift
+    second := tip + back * lift
+    strands := strand_colours(game.identity[drag.from])
     params := Target_Arrow_Params⟨⟨start.x, start.y, first.x, first.y⟩,
-                                  ⟨second.x, second.y, end.x, end.y⟩,
+                                  ⟨second.x, second.y, tip.x, tip.y⟩,
                                   ⟨tip.x, tip.y, back.x, back.y⟩,
-                                  ⟨DAMAGE_ICON_RADIUS * cell * 0.8, 0.028 * cell, head_length, 0.68 * cell⟩,
-                                  ⟨0.25 * cell, 0.35 * cell, 0.10 * cell, 0.48⟩⟩
-    pad := V2⟨1.2, 1.2⟩ * cell
+                                  ⟨0.66 * cell, cell, head_len, time⟩,
+                                  strands[0], strands[1], strands[2], strands[3], strands[4]⟩
+    pad := V2⟨1.7, 1.7⟩ * cell
     low := Math.min(Math.min(start, first), Math.min(second, tip)) - pad
     high := Math.max(Math.max(start, first), Math.max(second, tip)) + pad
     canvas.draw_shader(low, high - low, TARGET_ARROW.code, TARGET_ARROW.bindings.arrow, params)
+}
+
+strand_colours_match_identity :: () #test {
+    // Mono-green stays green across all five strands; Izzet alternates blue/red; WUBRG uses all five.
+    green := strand_colours(u8'1 << u8'Mana.GREEN)
+    for c: green { assert(c.y > c.x and c.y > c.z, "mono-green strand stays green") }
+    izzet := strand_colours((u8'1 << u8'Mana.BLUE) | (u8'1 << u8'Mana.RED))
+    assert(izzet[0].z > izzet[0].x and izzet[1].x > izzet[1].z, "blue/red alternates")
+    wubrg := strand_colours(0x1F)
+    assert(wubrg[0] != wubrg[1] and wubrg[1] != wubrg[2] and wubrg[2] != wubrg[3] and wubrg[3] != wubrg[4], "five distinct strands")
+    colorless := strand_colours(0)
+    assert(colorless[0].x > 0.7 and colorless[0].y > 0.7, "colorless uses warm chrome")
 }
