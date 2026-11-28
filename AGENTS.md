@@ -39,8 +39,10 @@ build/Raza.exe -quit_after:8 -busy           a busy table, its frames' work prin
   and arithmetic, not looks.
 - The release exe is tracked so it's on GitHub for the tablet: rebuild it
   before committing a change meant for the tablet, and commit it with the
-  change, not apart from it. Its `notices/` (FreeType's and Material
-  Design Icons' licences, which a release carries) aren't tracked.
+  change, not apart from it. The release folder runs on its own, copied
+  anywhere: beside the exe are `atlas/` (the commanders' art, which it
+  reads as it runs) and `notices/` (the licences a release carries, which
+  the release build writes), all tracked.
 - After naming a new icon (`icon(Mdi.NAME)`), run `rain -run
   C:/rain/tools/icons/icons.rain update C:/repos/raza/src/raza.rain`,
   which writes `src/icons/` (generated: never edit it).
@@ -58,10 +60,10 @@ build/Raza.exe -quit_after:8 -busy           a busy table, its frames' work prin
 | `src/elements.rain`, `src/motes.rain` | A volley: how it's drawn (each colour's dots, the loss tokens), its path and timing |
 | `src/count-table.rain` | The table splitting open for the count runner and for the settings, and the canvases drawn apart for it |
 | `src/target-arrow.rain` | The drag's arrow (a shader) |
-| `src/commanders.rain` | The commanders' catalog (`commanders/atlas/index.bin`, carried in the program) and their art's pages, read on a thread as they're wanted; portraits (art or avatar circle) drawn |
+| `src/commanders.rain` | The commanders' catalog (`release/atlas/index.bin`, carried in the program) and their art's pages (`atlas/` beside the exe), read on a thread as they're wanted; portraits (art or avatar circle) drawn |
 | `src/profiles.rain` | Player profiles: their data, sessions and the shuffle, storing them, each seat's profile and commander buttons and panels |
 | `src/profile_editor.rain` | The profile editor: name, initials, decks (add, remove, star, enable), drawn turned to its player |
-| `commanders/` | The catalog and art: `build_atlas.rain` packs Scryfall's download into `atlas/` (see its README) |
+| `commanders/` | The catalog and art: `build_atlas.rain` packs Scryfall's download into `release/atlas/` (see its README) |
 | `src/raza.tests.rain` | The tests |
 
 ## What must stay true
