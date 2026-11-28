@@ -237,7 +237,7 @@ throws**, each colour as its own element, as damage or commander damage.
   its initials on the dark at its left end, a groove, then its name and
   right-aligned deck count on burnished steel, etched into it, or lit gold
   for the opening seat's profile; after them (while there are fewer than
-  24), a row split in two, "Create Profile" and "Import Profile", each
+  28), a row split in two, "Create Profile" and "Import Profile", each
   the plaque's shape flat and in shadow, a plus or a QR code where the
   initials are (their words the label's size where both fit, else the
   card's, else "Create..." and "Import..."); Import Profile opens the
@@ -371,7 +371,7 @@ throws**, each colour as its own element, as damage or commander damage.
   the code's options; none past 48), Replace in place of them (those it
   keeps keeping what's this session's of them). On the list it's "Import
   Joe Smith:" and one button across the square, Import as New Profile
-  (with an arrow to the name, large; greyed with 24 profiles), which makes
+  (with an arrow to the name, large; greyed with 28 profiles), which makes
   the code a new profile and opens its editor. The right is a big
   clipboard over "Import from Clipboard", greyed, unless the clipboard
   holds a picture of a profile's code (on a profile's page, not one whose
