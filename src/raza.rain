@@ -184,7 +184,7 @@ TOGGLE_RING   :: 0.56          // from the pentagon's middle to each toggle's
 // a margin past the toggle nearest them (the two either side), its corners
 // rounded.
 TOGGLE_PANE       :: TOGGLE_RING * 0.809016994 + TOGGLE_RADIUS + 0.12
-TOGGLE_PANE_ROUND :: 0.2
+TOGGLE_PANE_ROUND :: 0.34
 
 // Whether toggles of radius r at the places (the first count) are inside
 // the part and clear of its sides.
@@ -1432,14 +1432,29 @@ draw_option_symbol :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, c
 MANA_EM :: TOGGLE_RADIUS * 1.25
 
 // A circle's outline: its middle, its radius (to the line's middle), the
-// line's width, its colour (short lines round it, each overlapping the next).
+// line's width, its colour. Drawn by a shader, each pixel by its distance
+// from the circle, so its edges are smooth and it's the same strength all
+// round (it was short lines round it, each overlapping the next: beaded
+// where the colour's see-through, and faceted).
+Ring_Params :: struct {
+    ring:   V4      // its middle, its radius (to the line's middle), the line's half width
+    colour: V4      // its colour, and how much it shows
+}
+
+ring_shade :: (from: Draw.Quad_Between, ring: Shader.Uniforms(Ring_Params) -> colour: V4) {
+    d := Math.abs(Math.length(from.pixel - ring.ring.xy) - ring.ring.z)
+    coverage := Math.clamp(ring.ring.w + 0.5 - d, 0, 1)
+    colour = V4⟨ring.colour.x, ring.colour.y, ring.colour.z, 1⟩ * (ring.colour.w * coverage)
+}
+
+Ring :: shader { vertex: Draw.quad_place; fragment: ring_shade }
+RING :: Ring(Draw.SHADER_TARGET)
+
 draw_ring :: (canvas: *Draw.Canvas, at: V2, radius: f32, width: f32, colour: Draw.RGBA) {
-    steps :: 48
-    for i: 0 < steps {
-        a := f32'i * f32'Math.TAU / f32'steps
-        b := f32'(i + 1) * f32'Math.TAU / f32'steps
-        canvas.draw_line(at + V2⟨Math.cos(a), Math.sin(a)⟩ * radius, at + V2⟨Math.cos(b), Math.sin(b)⟩ * radius, width, colour)
-    }
+    if colour.a <= 0 or radius <= 0 then return
+    reach := radius + width / 2 + 2
+    params := Ring_Params⟨V4⟨at.x, at.y, radius, width / 2⟩, V4⟨colour.r, colour.g, colour.b, colour.a⟩⟩
+    canvas.draw_shader(at - V2⟨reach, reach⟩, V2⟨2 * reach, 2 * reach⟩, RING.code, RING.bindings.ring, params)
 }
 
 // The colour toggle at a point, of a part whose toggles are open: its part,
@@ -3846,11 +3861,23 @@ draw_tax_button :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, cell
                              shadow: Draw.rgba(0x000000, 0.45 * alpha), shadow_offset: V2⟨0.03, 0.04⟩ * cell, shadow_soft: cell * 0.025⟩
     canvas.draw_text(fonts.attack, placed(at, angle, ⟨-width / 2, f32'fonts.attack.cap_height / 2⟩),
                      COMMANDER_GLYPH, faded(COMMANDER_PARCHMENT, alpha), style, angle)
+    // (its count on a small lozenge of its own at the shield's lower right:
+    // dark, rimmed in bronze, white, a little dimmed at +0; always wider
+    // than it's tall, widening for two digits)
     text := "+«tax»"
-    badge_width := f32'fonts.small.text_width(text)
-    badge := placed(at, angle, ⟨cell * 0.22, cell * 0.23⟩)
-    canvas.draw_text(fonts.small, placed(badge, angle, ⟨-badge_width / 2, f32'fonts.small.cap_height / 2⟩),
-                     text, Draw.rgba(0xFFFFFF, alpha), style, angle)
+    font := fonts.card
+    badge_width := f32'font.text_width(text)
+    badge := placed(at, angle, ⟨cell * 0.22, cell * 0.22⟩)
+    chip_alpha := if tax > 0 then shows else 0.85 * shows
+    radius := 0.12 * cell
+    reach := Math.max(badge_width / 2 + 0.06 * cell - radius, 0.06 * cell)
+    rim := Math.max(1, 0.022 * cell)
+    a := placed(badge, angle, ⟨0 - reach, 0⟩)
+    b := placed(badge, angle, ⟨reach, 0⟩)
+    canvas.draw_line(a, b, radius * 2 + 2 * rim, faded(CHIP_BRONZE, chip_alpha))
+    canvas.draw_line(a, b, radius * 2, faded(CHIP_FACE, chip_alpha))
+    canvas.draw_text(font, placed(badge, angle, ⟨-badge_width / 2, f32'font.cap_height / 2⟩),
+                     text, Draw.rgba(0xFFFFFF, chip_alpha), angle)
 }
 
 // A player's poison counter and commander tax sit either side of their
@@ -4117,11 +4144,15 @@ draw_drag :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, dr
     cell := cell_of(layout)
     seat := layout.seats[drag.from]
     if to, amount := aim(layout, game, drag.from, drag.finger, drag.kind) is not missed {
-        tip := layout.seats[to].middle
+        // (the arrow ending at the life total's near edge, not over it: the
+        // number the attacker's checking for lethal stays in sight; the
+        // label beyond the life total, not on it)
         back := layout.seats[to].toward * -1.0
+        life_reach := f32'fonts.life.cap_height * 0.62 + 0.1 * cell
+        tip := layout.seats[to].middle + back * life_reach
         draw_target_arrow(canvas, layout, game, drag, tip, back, foil_time)
         if !labelled then return
-        text := if amount is { case damage: "«damage»"; case asked: "?" }
+        text := if amount is { case damage: "«damage»"; case asked: "10+" }
         label := amount_label(fonts, cell, drag.kind)
         // (at the tip, facing the victim, who it's aimed at; over the
         // attack icon, facing the attacker)
@@ -4132,7 +4163,7 @@ draw_drag :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, dr
         // nearest edge a little past the tip, so it's not over the arrow)
         ahead := back * -1.0
         across := Math.abs(Math.dot(ahead, V2⟨c, sn⟩)) * label.half.x + Math.abs(Math.dot(ahead, V2⟨0 - sn, c⟩)) * label.half.y
-        draw_amount_label(canvas, layout, fonts, label, drag.kind, text, tip + ahead * (across + 0.15 * cell), victim_angle, foil_time)
+        draw_amount_label(canvas, layout, fonts, label, drag.kind, text, layout.seats[to].middle + ahead * (life_reach + across + 0.15 * cell), victim_angle, foil_time)
         draw_amount_label(canvas, layout, fonts, label, drag.kind, text, attack_icon(layout, game, drag.from, drag.kind), seat.angle, foil_time)
     }
     else {
@@ -4142,8 +4173,8 @@ draw_drag :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, dr
 }
 
 // A drag's amount on its foil glass: its attack's symbol, then the amount
-// in room for two digits (AMOUNT_ROOM's, so the glass is one width whatever
-// the amount), in its own frame (x across as the dragger reads it): where
+// in room for two digits or "10+" (AMOUNT_ROOM's, so the glass is one width
+// whatever the amount; "10+" past nine, the number grid's to ask), in its own frame (x across as the dragger reads it): where
 // each starts (left, the symbol's width, the gap between, the amount's
 // room) and the glass's half size.
 Amount_Label :: struct {
@@ -4154,7 +4185,7 @@ Amount_Label :: struct {
     room:        f32
 }
 
-AMOUNT_ROOM :: "88"
+AMOUNT_ROOM :: "10+"
 
 amount_label :: (fonts: Fonts, cell: f32, kind: Attack -> label: Amount_Label) {
     // (life+ and life-, and the shortcuts, draw a heart, not an attack's
@@ -4195,6 +4226,10 @@ draw_amount_label :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, label:
 // round it lit from the top left.
 GLASS_BLUR :: 0.05
 GLASS_PAD  :: 0.15
+// The glass where there's no kept table to blur (it can't be kept: no
+// canvas could be made; or a snapshot that doesn't keep it): a plain pane, a
+// slate grey about as light as the glass reads over a part, a little clear.
+GLASS_FALLBACK :: Draw.rgba(0x2B3038, 0.74)
 
 Glass_Params :: struct {
     box:   V4    // its middle and half size (pixels)
@@ -4349,7 +4384,7 @@ draw_drum_glass :: (canvas: *Draw.Canvas, seat: Seat, fonts: Fonts, drum: Life_D
                                   GLASS.bindings.scene, GLASS.bindings.filtering)
     }
     else {
-        canvas.fill_rounded_rect(low, high - low, radius, Draw.rgba(0x14161A, 0.7 * shows))
+        canvas.fill_rounded_rect(low, high - low, radius, faded(GLASS_FALLBACK, shows))
     }
 }
 
@@ -4433,8 +4468,8 @@ draw_pane :: (canvas: *Draw.Canvas, origin: V2, angle: f32, middle: V2, half: V2
                                   GLASS.bindings.filtering)
     }
     else {
-        plain := Math.mix(V3⟨0.078, 0.086, 0.102⟩, tint.xyz, tint.w)
-        canvas.fill_rounded_rect(low, high - low, radius, Draw.RGBA⟨plain.x, plain.y, plain.z, 0.86 * shows⟩)
+        plain := Math.mix(GLASS_FALLBACK.rgb, tint.xyz, tint.w)
+        canvas.fill_rounded_rect(low, high - low, radius, Draw.RGBA⟨plain.x, plain.y, plain.z, GLASS_FALLBACK.a * shows⟩)
     }
 }
 
@@ -4453,9 +4488,18 @@ draw_pentagon_pane :: (canvas: *Draw.Canvas, centre: V2, angle: f32, apothem: f3
                                   GLASS.bindings.scene, GLASS.bindings.filtering)
     }
     else {
-        *corners: [5] V2
-        for way, i: PENTAGON_WAYS { corners[i] = placed(centre, angle, way * corner) }
-        canvas.fill_polygon(corners, Draw.rgba(0x14161A, 0.86 * shows))
+        // (rounded as the glass is: a smaller pentagon, each corner an arc
+        // of `radius` about it, from one side's way out to the next's)
+        *outline: [25] V2
+        inner := (apothem - radius) / PENTAGON_COS
+        for i: 0 < 5 {
+            at := PENTAGON_WAYS[i] * inner
+            for t: 0 < 5 {
+                a := f32'i * f32'Math.TAU / 5 + (f32'(t - 2) * 18) * f32'Math.PI / 180
+                outline[i * 5 + t] = placed(centre, angle, at + V2⟨Math.sin(a), 0 - Math.cos(a)⟩ * radius)
+            }
+        }
+        canvas.fill_polygon(outline, faded(GLASS_FALLBACK, shows))
     }
 }
 
@@ -4639,6 +4683,9 @@ Screen_State :: struct {
     widget_scale:  f32 = 1       // the players' widgets' size (MIN_WIDGET_SCALE to MAX_WIDGET_SCALE): the layout's
     info_open:     bool          // the credits' bronze panel, over everything (the settings' info button opens it)
     scale_preview: f32           // the players' widgets shown over the opened table while the scale slider's held, 0 to 1
+    slider_held:   i64           // the settings' slider a finger's on: 0 none, 1 brightness, 2 the widgets' scale (its value shown above its knob)
+    hint_shown:    bool          // "Hold anywhere for help" below the pill: after a reset, till the next touch
+    hint_faded_at: f64 = -100    // ...when that touch came (it fades HINT_FADE seconds)
     profile_panels: Toggles = FOLDED_TOGGLES   // each part's profile panel: open or folded into its profile button
     deck_panels:    Toggles = FOLDED_TOGGLES   // each part's deck panel: open or folded into its commander button
     confirms:      [MAX_PLAYERS] Confirm   // each player's damage being confirmed (confirms[k].from is k)
@@ -4880,10 +4927,7 @@ scale_at :: (layout: Layout, x: f32 -> f32) #pure {
 draw_channel_slider :: (canvas: *Draw.Canvas, layout: Layout, from: f32, to: f32, share: f32, shown: f32 -> knob: V2) {
     cell := cell_of(layout)
     pitch := CAPSULE_PITCH * cell
-    c := layout.centre
-    y := settings_slider_y(layout) * pitch
-    low := c + V2⟨from * pitch, y⟩
-    high := c + V2⟨to * pitch, y⟩
+    low, high := slider_ends(layout, from, to)
     knob = Math.mix(low, high, Math.clamp(share, 0, 1))
     // (the groove, its ends where the bar's middle stops; the steel round
     // it drawn again with it, as the count bed's)
@@ -4893,10 +4937,55 @@ draw_channel_slider :: (canvas: *Draw.Canvas, layout: Layout, from: f32, to: f32
     reach := V2⟨along, COUNT_GROOVE_RADIUS * cell⟩ + V2⟨0.1, 0.1⟩ * cell
     canvas.draw_shader_image(middle - reach, reach * 2, COUNT_BED.code, COUNT_BED.bindings.bed, bed, under_table_image,
                              COUNT_BED.bindings.steel, COUNT_BED.bindings.filtering)
+    // (the groove filled in warm bronze from its low end to the knob: how
+    // far up it is, at a glance)
+    if knob.x > low.x + 0.5 {
+        canvas.draw_line(low, knob, COUNT_GROOVE_RADIUS * cell * 1.1, Draw.rgba(0xBA925A, 0.85 * shown))
+    }
     // (the bar: a close contact shadow under it, then it)
     half := V2⟨BRIGHTNESS_KNOB.x, BRIGHTNESS_KNOB.y⟩ * cell
     canvas.fill_rounded_rect(knob - half + V2⟨0.025, 0.045⟩ * cell, half * 2, half.x, Draw.rgba(0x000000, 0.38 * shown))
     draw_metal_bar(canvas, knob, half, shown)
+}
+
+// A settings slider's ends on the screen (from and to in the channel's
+// places).
+slider_ends :: (layout: Layout, from: f32, to: f32 -> low: V2, high: V2) #pure {
+    pitch := CAPSULE_PITCH * cell_of(layout)
+    y := settings_slider_y(layout) * pitch
+    low = layout.centre + V2⟨from * pitch, y⟩
+    high = layout.centre + V2⟨to * pitch, y⟩
+}
+
+// The held settings slider's value ("75%", "1.25×"), drawn over the table
+// once the channel's drawn (in it, it'd be cut to it): on a small dark pill
+// below its knob (above, the channel's buttons are), upright as the settings
+// are.
+draw_held_slider_value :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, screen: Screen_State) {
+    if screen.slider_held == 0 or screen.settings_shown < 1 then return
+    cell := cell_of(layout)
+    if screen.slider_held == 1 {
+        from, to, fits := brightness_track(layout)
+        if !fits then return
+        low, high := slider_ends(layout, from, to)
+        knob := Math.mix(low, high, Math.clamp((screen.brightness - MIN_BRIGHTNESS) / (1 - MIN_BRIGHTNESS), 0, 1))
+        draw_slider_value(canvas, fonts.small, knob, "«i64'Math.round(screen.brightness * 100)»%", cell, 1)
+    }
+    else {
+        low_x, high_x, room := scale_track(layout)
+        if !room then return
+        low, high := slider_ends(layout, low_x, high_x)
+        knob := Math.mix(low, high, Math.clamp((screen.widget_scale - MIN_WIDGET_SCALE) / (MAX_WIDGET_SCALE - MIN_WIDGET_SCALE), 0, 1))
+        draw_slider_value(canvas, fonts.small, knob, "«screen.widget_scale, ⟨precision: 2⟩»×", cell, 1)
+    }
+}
+
+draw_slider_value :: (canvas: *Draw.Canvas, font: Draw.Font, knob: V2, text: string, cell: f32, shown: f32) {
+    width := f32'font.text_width(text)
+    half := V2⟨width / 2 + 0.16 * cell, f32'font.cap_height / 2 + 0.12 * cell⟩
+    middle := knob + V2⟨0, 0.5 * cell + half.y⟩
+    canvas.fill_rounded_rect(middle - half, half * 2, half.y, Draw.rgba(0x0B0D11, 0.9 * shown))
+    canvas.draw_text(font, middle + V2⟨0 - width / 2, f32'font.cap_height / 2⟩, text, Draw.rgba(0xFFE7B3, shown), 0)
 }
 
 settings_part_at :: (layout: Layout, p: V2 -> Settings_Part) #pure {
@@ -5590,6 +5679,22 @@ save_snapshots :: (folder: string) [failed: string] {
                     led_path := `scratch "«folder»/raza_tips_«led_name»«portrait_name».png"
                     if canvas.save_png(led_path) is os_error then fail: failed = "can't write «led_path»: «os_error»"
                 }
+                // (a finger held 0.3 s, the tips not yet shown: the hold's
+                // ring growing round it, as raza_tips_hold.png)
+                tooltips.showing = false
+                tooltips.down = true
+                tooltips.pressed = Math.mix(layout.centre, seat.middle, 0.45)
+                tooltips.since = Time.since_launch().in_seconds() - 0.3
+                draw(canvas, layer, layout, game, fonts, ⟨can_undo: true⟩)
+                hold_path := `scratch "«folder»/raza_tips_hold«portrait_name».png"
+                if canvas.save_png(hold_path) is os_error then fail: failed = "can't write «hold_path»: «os_error»"
+            }
+            // (after a reset, the hint below the pill: as raza_hint.png)
+            {
+                draw(canvas, layer, layout, game, fonts, ⟨can_undo: true, hint_shown: true⟩)
+                hint_name := if size[0] > size[1] then "" else "_portrait"
+                hint_path := `scratch "«folder»/raza_hint«hint_name».png"
+                if canvas.save_png(hint_path) is os_error then fail: failed = "can't write «hint_path»: «os_error»"
             }
             // (that drag let go there, its damage asked for, as
             // raza_confirm.png and raza_confirm_portrait.png)
@@ -5617,7 +5722,9 @@ save_snapshots :: (folder: string) [failed: string] {
                 if canvas.save_png(raised_path) is os_error then fail: failed = "can't write «raised_path»: «os_error»"
             }
             if size[1] > size[0] {
-                draw(canvas, layer, layout, game, fonts, ⟨settings_open: true, settings_shown: 1, motion: .SLOW, can_undo: true, brightness: 0.75, widget_scale: DEFAULT_WIDGET_SCALE⟩)
+                // (the brightness slider held: its value above its knob)
+                draw(canvas, layer, layout, game, fonts, ⟨settings_open: true, settings_shown: 1, motion: .SLOW, can_undo: true, brightness: 0.75, widget_scale: DEFAULT_WIDGET_SCALE,
+                                                          slider_held: 1⟩)
                 portrait_settings_path := `scratch "«folder»/raza_settings_portrait.png"
                 if canvas.save_png(portrait_settings_path) is os_error then fail: failed = "can't write «portrait_settings_path»: «os_error»"
             }
@@ -6126,6 +6233,10 @@ show_history_changes :: (screen: *Screen_State, before: Game, after: Game, undon
 reset_table :: (timeline: *Timeline, game: *Game, splits: *Lines, screen: *Screen_State,
                 volleys: *Volleys, pending: *[MAX_PLAYERS] [MAX_PLAYERS] i32, layout: *Layout, size: V2) {
     timeline.remember(game, splits, ⟨title: "Table reset"⟩)
+    // (the table as new: a hint that long presses explain things, till the
+    // next touch)
+    screen.hint_shown = true
+    screen.hint_faded_at = -100
     with scratch.rewind() {
         for n: 2 <= MAX_PLAYERS {
             splits[n] = ⟨⟩
@@ -6466,6 +6577,7 @@ main :: (args: [] string) [failed: string] {
         screen.settings_shown = Math.clamp(screen.settings_shown + opening * seconds / SETTINGS_TIME, 0, 1)
         // (the players' widgets fading in while the scale slider's held, out once it's let go)
         previewing_scale: f32 = if input.scale_held then 1 else -1
+        screen.slider_held = if input.brightness_held then 1 else if input.scale_held then 2 else 0
         screen.scale_preview = Math.clamp(screen.scale_preview + previewing_scale * seconds / SCALE_PREVIEW_TIME, 0, 1)
         if input.reset_pending and screen.settings_shown <= 0 {
             input.reset_pending = false
