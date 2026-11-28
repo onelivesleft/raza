@@ -527,15 +527,57 @@ deck_named_at: [MAX_PLAYERS] f64 = ⟨-100, -100, -100, -100, -100, -100⟩
 DECK_NAME_SHOWN :: 1.6    // seconds a deck's name shows beside its button as it's picked
 DECK_NAME_FADE  :: 0.8    // ...then fading away
 
-// Where a deck's name starts (its baseline's start, in its player's frame
-// from the commander button's middle): under the button, from its left
-// edge, where the whole of it fits inside the part there; else on its
-// right, beside it.
-deck_name_start :: (layout: Layout, k: i64, button: V2, radius: f32, unit: f32, font: Draw.Font, name: string -> V2) {
+// Where a deck's name starts (its baseline's start, on the screen) and which
+// way it runs: under the button, from its left edge, as its player reads,
+// where the whole of it fits inside the part there; else on its right,
+// beside it; and where that would run off the screen, turned to run along
+// the edge it would cross (the way round nearest its player's), beside the
+// button that way.
+deck_name_place :: (layout: Layout, k: i64, button: V2, radius: f32, unit: f32, font: Draw.Font, name: string -> start: V2, angle: f32) {
+    s, a := deck_name_place_of_width(layout, k, button, radius, unit, f32'font.text_width(name), f32'font.cap_height)
+    start = s
+    angle = a
+}
+
+// ...the name's width and its font's cap height given.
+deck_name_place_of_width :: (layout: Layout, k: i64, button: V2, radius: f32, unit: f32, width: f32, cap: f32 -> start: V2, angle: f32) {
+    seat := layout.seats[k]
+    angle = seat.angle
+    local := deck_name_start_of_width(layout, k, button, radius, unit, width, cap)
+    start = placed(button, seat.angle, local)
+    margin := 0.15 * unit
+    // (its box, a little beyond the text's ink, wholly on the screen)
+    on_screen :: (button: V2, angle: f32, at: V2, width: f32, cap: f32, margin: f32, size: V2 -> bool) {
+        for corner: [4] V2⟨⟨at.x - margin, at.y - cap - margin⟩, ⟨at.x + width + margin, at.y - cap - margin⟩,
+                           ⟨at.x - margin, at.y + 0.3 * cap + margin⟩, ⟨at.x + width + margin, at.y + 0.3 * cap + margin⟩⟩ {
+            p := placed(button, angle, corner)
+            if p.x < 0 or p.y < 0 or p.x > size.x or p.y > size.y then return false
+        }
+        return true
+    }
+    if on_screen(button, seat.angle, local, width, cap, margin, layout.size) then return
+    // (turned square to the screen's edges: the nearest the player's way
+    // first, then the next, never more than a quarter turn from it)
+    quarter := f32'Math.PI / 2
+    nearest := Math.round(seat.angle / quarter) * quarter
+    other := if seat.angle >= nearest then nearest + quarter else nearest - quarter
+    beside := V2⟨radius + 0.25 * unit, cap / 2⟩
+    for turned: [2] f32⟨nearest, other⟩ {
+        if on_screen(button, turned, beside, width, cap, margin, layout.size) {
+            start = placed(button, turned, beside)
+            angle = turned
+            return
+        }
+    }
+}
+
+// Where a deck's name starts as its player reads (its baseline's start, in
+// their frame from the commander button's middle): under the button, from
+// its left edge, where the whole of it fits inside the part there; else on
+// its right, beside it, moved onto the screen.
+deck_name_start_of_width :: (layout: Layout, k: i64, button: V2, radius: f32, unit: f32, width: f32, cap: f32 -> V2) {
     seat := layout.seats[k]
     points := seat.outline[:seat.count]
-    width := f32'font.text_width(name)
-    cap := f32'font.cap_height
     top := radius + 0.12 * unit
     under := V2⟨0 - radius, top + cap⟩
     // (its box's corners, a little beyond the text's ink, inside the part
@@ -548,7 +590,41 @@ deck_name_start :: (layout: Layout, k: i64, button: V2, radius: f32, unit: f32, 
         if !inside(at, points) or clearance(at, points) < BEVEL_CELLS * cell_of(layout) then fits = false
     }
     if fits then return under
-    return ⟨radius + 0.25 * unit, cap / 2⟩
+    // (beside it: moved along, onto the screen, where it would run off)
+    beside := V2⟨radius + 0.25 * unit, cap / 2⟩
+    *low := V2⟨1e30, 1e30⟩
+    *high := V2⟨-1e30, -1e30⟩
+    for corner: [4] V2⟨⟨beside.x - margin, beside.y - cap - margin⟩, ⟨beside.x + width + margin, beside.y - cap - margin⟩,
+                       ⟨beside.x - margin, beside.y + 0.3 * cap + margin⟩, ⟨beside.x + width + margin, beside.y + 0.3 * cap + margin⟩⟩ {
+        at := placed(button, seat.angle, corner)
+        low = V2⟨Math.min(low.x, at.x), Math.min(low.y, at.y)⟩
+        high = V2⟨Math.max(high.x, at.x), Math.max(high.y, at.y)⟩
+    }
+    shift := V2⟨shift_into(low.x, high.x, layout.size.x, 0), shift_into(low.y, high.y, layout.size.y, 0)⟩
+    return local_of(button, seat.angle, placed(button, seat.angle, beside) + shift)
+}
+
+// A deck's name beside its button, the button by the screen's edge, stays
+// on the screen whole (turned along the edge where it must be).
+deck_names_stay_on_the_screen :: () #test {
+    for size: [2] V2⟨LANDSCAPE, PORTRAIT⟩ {
+        for players: 2 <= MAX_PLAYERS {
+            layout := laid_out(players, size)
+            for k: 0 < players {
+                seat := layout.seats[k]
+                unit := cell_of(layout)
+                radius := commander_button_radius(layout)
+                button := commander_button_place(layout, k)
+                // (a long name, at about the widgets' small font's size)
+                width: f32 = 9 * unit
+                start, angle := deck_name_place_of_width(layout, k, button, radius, unit, width, 0.3 * unit)
+                for x: [2] f32⟨0, 1⟩ {
+                    at := placed(start, angle, V2⟨x * width, 0⟩)
+                    assert(at.x >= -1 and at.y >= -1 and at.x <= size.x + 1 and at.y <= size.y + 1, "«players» on «size», «k»: its name off the screen at «at»")
+                }
+            }
+        }
+    }
 }
 
 // A part's deck's name shown from now.
@@ -1651,8 +1727,8 @@ draw_profile_controls :: (canvas: *Draw.Canvas, layout: Layout, game: Game, font
             style := Draw.Text_Style⟨outline: Draw.rgba(0x000000, named), outline_width: Math.max(1.5, unit * 0.025),
                                      shadow: Draw.rgba(0x000000, 0.45 * named), shadow_offset: V2⟨0.04, 0.055⟩ * unit, shadow_soft: 0.04 * unit⟩
             name := commander_name(deck_named[k])
-            start := deck_name_start(layout, k, at, button_radius, unit, font, name)
-            canvas.draw_text(font, placed(at, seat.angle, start), name, Draw.rgba(0xFFFFFF, named), style, seat.angle)
+            start, angle := deck_name_place(layout, k, at, button_radius, unit, font, name)
+            canvas.draw_text(font, start, name, Draw.rgba(0xFFFFFF, named), style, angle)
         }
     }
     r := TOGGLE_RADIUS * widget
