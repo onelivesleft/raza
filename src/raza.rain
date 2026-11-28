@@ -436,9 +436,39 @@ CONCEDE_INSET :: 0.14
 CONCEDE_FLAG  :: 0.42      // the flag's size
 CONCEDE_SPACE :: 0.08      // ...and the space after it
 
+// The concede button's a white flag in a circle (CONCEDE_TALL across); touched,
+// it opens to the flag and "Concede" (CONCEDE_OPEN seconds), and touched
+// again within CONCEDE_ARMED seconds concedes; else it closes again.
+CONCEDE_ARMED :: 2.5
+CONCEDE_OPEN  :: 0.15
+
+// How open a player's concede button is: 0 a circle, 1 the flag and word
+// (conceded, always: Rejoin).
+concede_opened :: (screen: Screen_State, game: Game, k: i64, now: f64 -> f32) {
+    if has_conceded(game, k) then return 1
+    since := now - screen.concede_armed[k]
+    if since < 0 then return 0
+    if since < CONCEDE_ARMED then return f32'Math.clamp(since / CONCEDE_OPEN, 0, 1)
+    return f32'Math.clamp(1 - (since - CONCEDE_ARMED) / CONCEDE_OPEN, 0, 1)
+}
+
+// Whether a touch on it now concedes: it's open, and not closing.
+concede_armed :: (screen: Screen_State, k: i64, now: f64 -> bool) {
+    since := now - screen.concede_armed[k]
+    return since >= 0 and since < CONCEDE_ARMED
+}
+
+// The concede button's size, opened `open` of the way (conceded, Rejoin's).
+concede_size_at :: (cell: f32, open: f32, conceded: bool -> V2) {
+    words: f32 = if conceded then rejoin_text_cells else concede_text_cells
+    whole := V2⟨(2 * CONCEDE_INSET + CONCEDE_FLAG + CONCEDE_SPACE + words) * cell, CONCEDE_TALL * cell⟩
+    return V2⟨Math.mix(CONCEDE_TALL * cell, whole.x, open), whole.y⟩
+}
+
 // "Concede"'s width in the widgets' small font, in widget cells: measured
 // as it's drawn (the touch on it reads it; till then, about right).
 concede_text_cells: f32 = 1.4
+rejoin_text_cells: f32 = 1.1      // ...and "Rejoin"'s
 CONCEDE_TEXT_MOST :: 1.6    // ...at most, for keeping the button on the screen
 
 // The concede button's middle-left (a point of the screen: its left edge the
@@ -1171,12 +1201,12 @@ option_at :: (layout: Layout, screen: Screen_State, p: V2 -> seat: i64, kind: At
 
 // The concede button by an open options panel at a point: its part; or
 // absent.
-concede_option_at :: (layout: Layout, screen: Screen_State, p: V2 -> seat: i64) [absent] {
+concede_option_at :: (layout: Layout, screen: Screen_State, game: Game, p: V2, now: f64 -> seat: i64) [absent] {
     seat = 0
-    size := concede_size(widget_cell(layout))
     for i: 0 < layout.count {
         k := layout.count - 1 - i
         if controls_hidden(layout, screen, k) or !screen.options.open[k] then continue
+        size := concede_size_at(widget_cell(layout), concede_opened(screen, game, k, now), has_conceded(game, k))
         angle := layout.seats[k].angle
         local := local_of(concede_left(layout, options_middle(layout, k), angle), angle, p)
         if local.x >= 0 and local.x <= size.x and Math.abs(local.y) <= size.y / 2 {
@@ -1307,30 +1337,42 @@ draw_options :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts,
             if alpha >= 0.5 then button_tip(.OPTION, at, r, seat.angle, u8'kind)
         }
         // The concede button, left of the options button, its left edge the
-        // panel's, on the same glass: a white flag and "Concede", as wide
-        // as they need; lit coral once they have.
+        // panel's, on the same glass: a white flag in a circle; touched, it
+        // opens to the flag and "Concede" (as wide as they need) a moment,
+        // and touched again concedes; lit coral once they have.
         font := as_widget(fonts).small
         concede_text_cells = f32'font.text_width("Concede") / cell
-        size := concede_size(cell)
+        rejoin_text_cells = f32'font.text_width("Rejoin") / cell
+        conceded := has_conceded(game, k)
+        word := if conceded then "Rejoin" else "Concede"
+        open := concede_opened(screen, game, k, Time.since_launch().in_seconds())
+        size := concede_size_at(cell, open, conceded)
         left_at := concede_left(layout, centre, seat.angle)
         concede_at := Math.mix(options_folded(layout, k), placed(left_at, seat.angle, V2⟨size.x / 2, 0⟩), s)
         half := size / 2 * s
-        corner := Math.min(half.y, 0.17 * cell)
-        draw_pane(canvas, concede_at, seat.angle, ⟨0, 0⟩, half, corner, ⟨0, 0, 0, 0⟩, kept_surfaces.kept.canvas, surfaces_kept_now, cell, alpha)
-        conceded := has_conceded(game, k)
+        draw_pane(canvas, concede_at, seat.angle, ⟨0, 0⟩, half, half.y, ⟨0, 0, 0, 0⟩, kept_surfaces.kept.canvas, surfaces_kept_now, cell, alpha)
         if conceded {
-            fill_turned_box(canvas, concede_at, seat.angle, V2⟨0, 0⟩ - half, 2 * half, corner, faded(Math.mix(Draw.rgb(0x0C0E12), CONCEDE_CORAL, 0.45), 0.8 * alpha))
+            fill_turned_box(canvas, concede_at, seat.angle, V2⟨0, 0⟩ - half, 2 * half, half.y, faded(Math.mix(Draw.rgb(0x0C0E12), CONCEDE_CORAL, 0.45), 0.8 * alpha))
+        }
+        else if open > 0 {
+            // (open, waiting for the second touch: tinted coral)
+            fill_turned_box(canvas, concede_at, seat.angle, V2⟨0, 0⟩ - half, 2 * half, half.y, faded(CONCEDE_CORAL, 0.28 * open * alpha))
         }
         ink_alpha := if conceded then alpha else 0.9 * alpha
         ink := faded(INK, ink_alpha)
-        left := 0 - half.x + CONCEDE_INSET * cell * s
+        // (the flag in the circle's middle, closed; at its place before the
+        // word, open)
         flag := CONCEDE_FLAG * cell * s
-        draw_icon_at(canvas, CONCEDE_ICON, placed(concede_at, seat.angle, V2⟨left + flag / 2, 0⟩), flag, ink, seat.angle)
-        if s > 0.9 {
-            text_at := placed(concede_at, seat.angle, V2⟨left + flag + CONCEDE_SPACE * cell, f32'font.cap_height / 2⟩)
-            canvas.draw_text(font, text_at, "Concede", ink, seat.angle)
+        closed_x := 0 - half.x + half.y
+        open_x := 0 - half.x + CONCEDE_INSET * cell * s + flag / 2
+        flag_x := Math.mix(closed_x, open_x, open)
+        draw_icon_at(canvas, CONCEDE_ICON, placed(concede_at, seat.angle, V2⟨flag_x, 0⟩), flag, ink, seat.angle)
+        if open > 0.6 and s > 0.9 {
+            text_at := placed(concede_at, seat.angle, V2⟨open_x + flag / 2 + CONCEDE_SPACE * cell, f32'font.cap_height / 2⟩)
+            canvas.draw_text(font, text_at, word, faded(ink, (open - 0.6) / 0.4), seat.angle)
         }
-        if alpha >= 0.5 then page_box_tip(.CONCEDE, concede_at, seat.angle, half)
+        tip: Tip_Kind = if conceded then .REJOIN else .CONCEDE
+        if alpha >= 0.5 then page_box_tip(tip, concede_at, seat.angle, half)
     }
 }
 
@@ -4332,6 +4374,7 @@ Screen_State :: struct {
     count_ui_visible: f32 = 1    // returns only after the table reconnects
     toggles:       Toggles       // each player's colour toggles: open or folded into the five-colour icon
     options:       Toggles = FOLDED_TOGGLES   // each player's options: open or folded into the options button
+    concede_armed: [MAX_PLAYERS] f64 = ⟨-100, -100, -100, -100, -100, -100⟩   // when each's concede button was touched and opened (CONCEDE_ARMED seconds to touch it again)
     history_changes: [MAX_PLAYERS] Life_Drum
     drums:         [MAX_PLAYERS] Life_Drum   // each player's life total, turned as a drum once touched
     keep_surfaces: bool          // the parts' surfaces kept between frames (keep_surfaces'); snapshots draw each
@@ -5286,6 +5329,17 @@ save_snapshots :: (folder: string) [failed: string] {
                 draw(canvas, layer, layout, shown_game(dealt, pending, volleys), fonts, ⟨options: opened, can_undo: true, keep_surfaces: true⟩, volleys)
                 options_path := `scratch "«folder»/raza_options.png"
                 if canvas.save_png(options_path) is os_error then fail: failed = "can't write «options_path»: «os_error»"
+                // (the concede button touched, open; then conceded: Rejoin)
+                *armed: Screen_State = ⟨options: opened, can_undo: true, keep_surfaces: true⟩
+                armed.concede_armed[0] = Time.since_launch().in_seconds() - 1
+                draw(canvas, layer, layout, shown_game(dealt, pending, volleys), fonts, armed, volleys)
+                armed_path := `scratch "«folder»/raza_options_concede.png"
+                if canvas.save_png(armed_path) is os_error then fail: failed = "can't write «armed_path»: «os_error»"
+                *out := dealt
+                set_conceded(out, 0, true)
+                draw(canvas, layer, layout, shown_game(out, pending, volleys), fonts, ⟨options: opened, can_undo: true, keep_surfaces: true⟩, volleys)
+                rejoin_path := `scratch "«folder»/raza_options_rejoin.png"
+                if canvas.save_png(rejoin_path) is os_error then fail: failed = "can't write «rejoin_path»: «os_error»"
             }
             // The widgets at their largest (the settings' scale slider at its
             // right): the first player's options open, the second's colours
