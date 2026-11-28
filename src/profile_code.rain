@@ -202,40 +202,70 @@ profile_of_code :: (bytes: [] u8 -> code: Profile_Code) [fault: Code_Fault] {
     if String.trim(string'code.name[:code.name_count]) == "" then fail: fault = .DAMAGED
 }
 
-// A profile made what a code says, keeping its place and id: its name and
-// initials the code's (unless `named` is false, Replace Decks': its own
-// kept), its options and decks the code's, what's this session's (enabled,
+// A profile made what a code says, keeping its place and id: its name,
+// initials, options and decks the code's, what's this session's (enabled,
 // played, the last deck) begun again, and a part it's at that picked a deck
 // the code hasn't back to its first.
-take_code :: (index: i64, code: ^Profile_Code, named := true) {
+take_code :: (index: i64, code: ^Profile_Code) {
     if index < 0 or index >= profiles.count then return
-    fill_from_code(profiles.list[index], code, named)
+    fill_from_code(profiles.list[index], code)
     for *d, k: profiles.deck {
         if profiles.seat[k] == index and d >= 0 and d != OWN_COLOURS and deck_index(^profiles.list[index], d) < 0 then d = -1
     }
     profiles.changed = true
 }
 
-fill_from_code :: (p: *Profile, code: ^Profile_Code, named: bool) {
-    was := p
+fill_from_code :: (p: *Profile, code: ^Profile_Code) {
     p = ⟨id: p.id⟩
-    if !named {
-        p.name = was.name
-        p.name_count = was.name_count
-        p.initials = was.initials
-        p.initials_count = was.initials_count
-        p.own_initials = was.own_initials
-    }
-    else {
-        for c, i: code.name[:code.name_count] { p.name[i] = c }
-        p.name_count = code.name_count
-        for c, i: code.initials[:code.initials_count] { p.initials[i] = c }
-        p.initials_count = code.initials_count
-        p.own_initials = code.own_initials
-    }
+    for c, i: code.name[:code.name_count] { p.name[i] = c }
+    p.name_count = code.name_count
+    for c, i: code.initials[:code.initials_count] { p.initials[i] = c }
+    p.initials_count = code.initials_count
+    p.own_initials = code.own_initials
     p.attacks = code.attacks | (STARTING_ATTACKS & ~PROFILE_ATTACKS)
     p.auto_shuffle = code.auto_shuffle
     for d, i: code.decks[:code.deck_count] { place_deck(p, d, false, false, code.deck_attacks[i]) }
+}
+
+// A code's decks, each with its own options, brought into a profile, the
+// rest of it (its name, initials, own options) as it was: added to its decks
+// (replacing false: one it has already taking the code's options; none past
+// MAX_DECKS), or in place of them (those it keeps keeping what's this
+// session's of them; a part that picked one taken out back to its first).
+take_decks :: (index: i64, code: ^Profile_Code, replacing: bool) {
+    if index < 0 or index >= profiles.count then return
+    fill_decks(profiles.list[index], code, replacing)
+    profiles.changed = true
+}
+
+fill_decks :: (p: *Profile, code: ^Profile_Code, replacing: bool) {
+    if replacing {
+        *at := p.deck_count - 1
+        while at >= 0 {
+            if !code_has_deck(code, p.decks[at]) then remove_deck(p, at)
+            at -= 1
+        }
+    }
+    for d, i: code.decks[:code.deck_count] {
+        at := deck_index(^p, d)
+        if at >= 0 { p.deck_attacks[at] = code.deck_attacks[i] & ~PROFILE_ATTACKS } else { place_deck(p, d, false, false, code.deck_attacks[i]) }
+    }
+}
+
+code_has_deck :: (code: ^Profile_Code, commander: i32 -> bool) {
+    for d: code.decks[:code.deck_count] { if d == commander then return true }
+    return false
+}
+
+// Whether a code's decks are a profile's, each with the same options:
+// bringing them in would change nothing.
+same_decks :: (code: ^Profile_Code, p: ^Profile -> bool) {
+    if code.deck_count != p.deck_count then return false
+    for d, i: code.decks[:code.deck_count] {
+        at := deck_index(p, d)
+        if at < 0 or p.deck_attacks[at] != code.deck_attacks[i] & ~PROFILE_ATTACKS then return false
+    }
+    return true
 }
 
 // A new profile, at the list's end, made what a code says: its place, or
@@ -317,28 +347,41 @@ code_pictures_read_back :: () #test {
     }
 }
 
-// Replace Decks: a code's decks and options taken, the profile's own name
-// and initials kept.
-replacing_decks_keeps_the_name :: () #test {
+// Add and Replace: a code's decks and their options brought in, the
+// profile's own name, initials and options kept; Add keeping its decks too,
+// Replace taking out those the code hasn't.
+taking_decks_keeps_the_rest :: () #test {
     with scratch.rewind()
     ensure_catalog()
     `scratch {
         saved := profiles
         defer profiles = saved
         profiles = ⟨⟩
+        *krenko: i32 = -1
+        *aang: i32 = -1
+        if found := commander_named("Krenko, Mob Boss") { krenko = i32'found } else if absent { assert(false, "no Krenko") }
+        if found_aang := commander_named("Aang and Katara") { aang = i32'found_aang } else if absent { assert(false, "no Aang") }
         *joe: Profile
         set_name(joe, "Joe Smith")
-        if found := commander_named("Krenko, Mob Boss") { toggle_deck(joe, i32'found) } else if absent { assert(false, "no Krenko") }
+        joe.auto_shuffle = true
+        toggle_deck(joe, krenko)
+        joe.deck_attacks[0] = attack_bit(.POISON)
         if code := profile_of_code(code_of_profile(^joe)) {
             ann := new_profile()
             set_name(profiles.list[ann], "Ann Smith")
             set_initials(profiles.list[ann], "AN")
-            take_code(ann, ^code, named: false)
+            toggle_deck(profiles.list[ann], aang)
+            toggle_deck(profiles.list[ann], krenko)
+            take_decks(ann, ^code, replacing: false)
             p := profiles.list[ann]
-            assert(name_of(^p) == "Ann Smith" and initials_of(^p) == "AN" and p.own_initials, "Ann's name and initials kept")
-            assert(p.deck_count == 1, "Joe's deck")
-            take_code(ann, ^code)
-            assert(name_of(^profiles.list[ann]) == "Joe Smith", "Replace All: Joe's name")
+            assert(name_of(^p) == "Ann Smith" and initials_of(^p) == "AN" and p.own_initials and !p.auto_shuffle, "Ann's name, initials and options kept")
+            assert(p.deck_count == 2 and deck_index(^p, aang) >= 0, "Add: Ann's decks kept")
+            assert(p.deck_attacks[deck_index(^p, krenko)] == attack_bit(.POISON), "Add: Krenko takes Joe's options")
+            assert(same_decks(^code, ^p) == false, "Ann has Aang too")
+            take_decks(ann, ^code, replacing: true)
+            q := profiles.list[ann]
+            assert(name_of(^q) == "Ann Smith" and q.deck_count == 1 and deck_index(^q, krenko) >= 0, "Replace: Joe's decks alone")
+            assert(same_decks(^code, ^q), "Replace: nothing more to bring")
         }
         else if fault {
             assert(false, fault_message(fault))

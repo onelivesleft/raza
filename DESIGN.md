@@ -361,21 +361,24 @@ throws**, each colour as its own element, as damage or commander damage.
   filling the square, its note on a dark strip along its foot, a round
   button on its top right corner cycling the cameras where there are
   several; once it reads a profile's code, the camera's let go and the
-  square shows that profile, "Replace with Joe Smith:" over its
-  commanders' circles, and two big buttons side by side below them:
-  Import Decks, which takes the code's decks and options but keeps this
-  profile's name and initials, and Import All, which takes all of it,
-  each with its words small and under them an arrow to the name the
-  profile will have, large (both names the label's size where both fit,
-  else the card's). On the list it's "Import Joe Smith:" and one button
-  across the square, Import as New Profile (greyed with 24 profiles),
-  which makes the code a new profile and opens its editor. The right is
-  a big clipboard over "Import from Clipboard", greyed, unless the
-  clipboard holds a picture of a profile's code (not this profile's own,
-  nor on the list one listed: the same name, initials and decks are no
-  offer): then "Replace with Joe Smith from clipboard:" ("Import ..." on
-  the list) wrapped at its top, its commanders' circles below (smaller
-  where they'd not fit), outlined in gold, and the same buttons. The
+  square shows "Camera:" over the code's commanders' circles, and two big
+  buttons side by side below them, Add and Replace, each its word large
+  and under it, small, an arrow to how many decks the profile will have:
+  both bring the code's decks, each with its own options, into this
+  profile and change nothing else of it (its name, initials and own
+  options kept); Add puts them with its own (one it has already taking
+  the code's options; none past 48), Replace in place of them (those it
+  keeps keeping what's this session's of them). On the list it's "Import
+  Joe Smith:" and one button across the square, Import as New Profile
+  (with an arrow to the name, large; greyed with 24 profiles), which makes
+  the code a new profile and opens its editor. The right is a big
+  clipboard over "Import from Clipboard", greyed, unless the clipboard
+  holds a picture of a profile's code (on a profile's page, not one whose
+  decks and their options are this profile's already; on the list, not
+  one listed: the same name, initials and decks): then "Clipboard:"
+  ("Import Joe Smith from clipboard:" on the list) at its top, its
+  commanders' circles below (smaller where they'd not fit), outlined in
+  gold, and the same buttons. The
   clipboard's read again only as it changes (Window's count of its
   changes), and only while the page is open. A code replacing a profile
   keeps its id and place; a part at it that picked a deck the code hasn't
