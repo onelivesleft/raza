@@ -329,7 +329,8 @@ throws**, each colour as its own element, as damage or commander damage.
   too long for its card scrolls through it as hud's statuses do (its start
   two seconds, along to its end, its end a second and a half, quickly
   back). While it's open, only it is drawn (the table under it left out).
-  The art comes from commanders/atlas (its catalog carried in Raza, its
+  The art comes from atlas/ beside Raza.exe, release/atlas in the
+  repository, so a copy of the release folder runs on its own (its catalog carried in Raza, its
   pages read on four threads of their own as they're first drawn, one made
   an image a frame, 24 kept at most, the open profile's decks' always),
   with every commander's thumbnail (128 pixels at most, on pages of their
@@ -755,8 +756,10 @@ as a tap anywhere else, or Escape, does.
 
 The repository: `src/` the code (and `src/icons/`, what the icons tool
 writes), `fonts/` and `textures/` the art it carries; `rain src/raza.rain`
-builds a dev build into `build/`, and `rain -release src/raza.rain` the
-tablet's into `release/` (both ignored by git).
+builds a dev build into `build/` (ignored by git), and `rain -release
+src/raza.rain` the tablet's into `release/`, which is tracked: `Raza.exe`,
+`atlas/` (the commanders' art) and `notices/`, so the folder copied
+anywhere runs.
 
 `Raza.exe -snapshot:folder` draws each count of players (`raza_2.png` to
 `raza_6.png`, a drag's arrow in each), `raza_confirm.png` and
