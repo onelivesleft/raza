@@ -8,6 +8,10 @@ curve_at :: (a: V2, b: V2, c: V2, t: f32 -> V2) #pure {
     return Math.mix(Math.mix(a, b, t), Math.mix(b, c, t), t)
 }
 
+Elimination :: enum u8 { NONE; LIFE; COMMANDER; POISON }
+
+ELIMINATION_TIME :: 3.0
+
 // A volley retains its landed points briefly for recoil and loss labels.
 Volley :: struct {
     id:     u32
@@ -17,6 +21,9 @@ Volley :: struct {
     bend:   V2
     end:    V2
     amount: i32
+    elimination: Elimination
+    final_count: i32
+    commander_id: i32 = -1
     returned: i32   // lifelink points that reached the attacker
     landed: i32
     kind:   Attack     // what it does as it lands (deal_attack's)
@@ -26,6 +33,7 @@ Volley :: struct {
 Volleys :: struct {
     list:    [..] Volley
     next_id: u32 = 1
+    last_lethal: [MAX_PLAYERS] Volley   // landed captions, independent of the particles
 }
 
 // A volley's times (seconds): gathering at its player's spot, each dot's
@@ -49,7 +57,11 @@ bolt_delay :: (j: i64, count: i64 -> f32) #pure {
 }
 volley_landing :: (v: Volley -> f32) #pure { return VOLLEY_GATHER + VOLLEY_TRAVEL }
 volley_land :: (v: Volley -> f32) #pure { return bolt_delay(i64'Math.max(v.amount - 1, 0), i64'v.amount) }
-volley_after :: (v: Volley -> f32) #pure { return volley_land(v) + LOSS_DURATION }
+elimination_alpha :: (v: Volley -> f32) #pure {
+    if v.elimination == .NONE or v.landed < v.amount then return 0
+    since := v.age - bolt_impact(v, i64'v.amount - 1)
+    return 1 - Math.smoothstep(ELIMINATION_TIME - 0.55, ELIMINATION_TIME, since)
+}
 bolt_impact :: (v: Volley, j: i64 -> f32) #pure {
     return volley_landing(v) + bolt_delay(j, i64'v.amount)
 }
@@ -88,7 +100,25 @@ life_recoil :: (volleys: Volleys, player: i64, cell: f32 -> offset: V2, turn: f3
 strike :: (game: *Game, volleys: *Volleys, layout: Layout, pending: *[MAX_PLAYERS] [MAX_PLAYERS] i32,
            from: i64, to: i64, amount: i32, kind := Attack.COMMANDER) {
     if amount <= 0 then return
+    was_out := is_out(game, to)
+    life_before := game.life[to]
+    commander_needed := LETHAL_COMMANDER_DAMAGE - game.commander[to][from]
     game.deal_attack(kind, from, to, amount)
+    *reason := Elimination.NONE
+    *count: i32 = 0
+    *commander: i32 = -1
+    if !was_out and is_out(game, to) {
+        if kind == .POISON {
+            reason = .POISON
+            count = game.poison[to]
+        }
+        else if is_commander(kind) and amount >= commander_needed and (game.life[to] > 0 or commander_needed <= life_before) {
+            reason = .COMMANDER
+            count = game.commander[to][from]
+            commander = seat_deck(from)
+        }
+        else { reason = .LIFE }
+    }
     if takes_life(kind) then pending[to][from] += amount
     // (the path ends at their life total whatever the finger's over now)
     start := attack_icon(layout, game, from, kind)
@@ -97,7 +127,7 @@ strike :: (game: *Game, volleys: *Volleys, layout: Layout, pending: *[MAX_PLAYER
     bend := middle + V2⟨0, -Math.min(Math.length(end - start) * 0.45, cell_of(layout) * 3.5)⟩
     id := volleys.next_id
     volleys.next_id = if volleys.next_id >= 0xFFFF then 1 else volleys.next_id + 1
-    `global volleys.list.add(⟨id: id, from: from, to: to, start: start, bend: bend, end: end, amount: amount, kind: kind⟩)
+    `global volleys.list.add(⟨id: id, from: from, to: to, start: start, bend: bend, end: end, amount: amount, kind: kind, elimination: reason, final_count: count, commander_id: commander⟩)
 }
 
 // The volleys moved on a frame: each as it lands has its points come off
@@ -105,6 +135,11 @@ strike :: (game: *Game, volleys: *Volleys, layout: Layout, pending: *[MAX_PLAYER
 // landed LOSS_DURATION seconds ago (its recoil and "-1"s over, a lifelink's
 // points back with their attacker) is done.
 steer_volleys :: (volleys: *Volleys, pending: *[MAX_PLAYERS] [MAX_PLAYERS] i32, seconds: f32) {
+    for *notice: volleys.last_lethal {
+        if notice.elimination == .NONE then continue
+        notice.age += Math.max(seconds, 0)
+        if elimination_alpha(notice) <= 0 then notice = ⟨⟩
+    }
     for *volley: volleys.list {
         landing := volley_landing(volley)
         volley.age += Math.max(seconds, 0)
@@ -115,6 +150,7 @@ steer_volleys :: (volleys: *Volleys, pending: *[MAX_PLAYERS] [MAX_PLAYERS] i32, 
             if newly > 0 {
                 if takes_life(volley.kind) then pending[volley.to][volley.from] = Math.max(pending[volley.to][volley.from] - newly, 0)
                 volley.landed = should
+                if should == volley.amount and volley.elimination != .NONE then volleys.last_lethal[volley.to] = volley
             }
         }
         if has_lifelink(volley.kind) {
@@ -122,7 +158,7 @@ steer_volleys :: (volleys: *Volleys, pending: *[MAX_PLAYERS] [MAX_PLAYERS] i32, 
                 volley.returned += 1
             }
         }
-        if volley.age >= landing + volley_after(volley) then remove volley
+        if volley.age >= landing + volley_land(volley) + LOSS_DURATION then remove volley
     }
 }
 
@@ -146,7 +182,36 @@ shown_game :: (game: Game, pending: [MAX_PLAYERS] [MAX_PLAYERS] i32, volleys: Vo
 // Every volley forgotten, and nothing pending (an undo, a new game).
 call_off_volleys :: (volleys: *Volleys, pending: *[MAX_PLAYERS] [MAX_PLAYERS] i32) {
     volleys.list.clear()
+    volleys.last_lethal = ⟨⟩
     for *row: pending { for *p: row { p = 0 } }
+}
+
+elimination_starts_on_the_final_bolt :: () #test {
+    with scratch.rewind()
+    layout := laid_out(4, LANDSCAPE)
+    *hits: Volleys
+    // (its volleys in scratch: they grow round the loop)
+    `scratch { for kind: [3] Attack⟨.DAMAGE, .COMMANDER_ONLY, .POISON⟩ {
+        *game := new_game(4)
+        game.life[0] = 2
+        game.commander[0][1] = 19
+        game.poison[0] = 8
+        *pending: [MAX_PLAYERS] [MAX_PLAYERS] i32
+        strike(game, hits, layout, pending, 1, 0, 4, kind)
+        last := bolt_impact(hits.list[0], 3)
+        steer_volleys(hits, pending, last - 0.01)
+        assert(is_out(shown_game(game, pending, hits), 0) and elimination_alpha(hits.list[0]) == 0, "overkill still in flight")
+        steer_volleys(hits, pending, 0.02)
+        v := hits.last_lethal[0]
+        assert(elimination_alpha(v) == 1)
+        if kind == .POISON { assert(v.elimination == .POISON and v.final_count == 12) }
+        else if kind == .COMMANDER_ONLY { assert(v.elimination == .COMMANDER and v.final_count == 23) }
+        else { assert(v.elimination == .LIFE) }
+        strike(game, hits, layout, pending, 1, 0, 1, kind)
+        assert(hits.list[1].elimination == .NONE, "already out")
+        steer_volleys(hits, pending, ELIMINATION_TIME + 1)
+        assert(hits.list.count == 0 and hits.last_lethal[0].elimination == .NONE, "caption expires")
+    } }
 }
 
 // A volley of volley from from to to (an attack of a kind) as it is
