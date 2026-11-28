@@ -75,7 +75,9 @@ stays behind what's on it.
   pentagon is as near it as fits, clear of it, so it moves out as little as
   it can. Open, they sit on a pentagon of the number grid's glass (its
   shader's rounded pentagon), a corner behind each toggle, its sides a
-  toggle's radius and 0.12 cells past the toggles beside them, growing out
+  toggle's radius and 0.12 cells past the toggles beside them, its corners
+  rounded 0.34 cells (as round as the other panes read; without the table
+  kept to blur, a plain slate pentagon rounded the same), growing out
   of the icon with them. After a reset (every seat its starting colours) they're open, and
   stay so until the player sets one; then they fold 2 s after the last one
   set (each set starts it again), drawing in to the icon, 0.2 s. The icon
@@ -433,7 +435,10 @@ throws**, each colour as its own element, as damage or commander damage.
   all four corners so the whole tip stays on screen. The settings, touched off
   their buttons, close as that finger's let go (not as it touches), unless
   it was held for the tips. Undo, commander tax, a profile's deck and a
-  field keep their own long presses.
+  field keep their own long presses. After a reset, below the pill,
+  upright, a finger and "Hold anywhere for help" on a dark pill rimmed in
+  bronze say the tips are there, until the next touch anywhere (which does
+  what it would anyway), then fade (0.4 s).
 - **Decks.** A seat whose profile has decks has a commander button in the
   five-colour button's place, standing in for it: the deck it plays (the
   one picked, else its first; a profile has no favourite) as its
@@ -479,7 +484,9 @@ throws**, each colour as its own element, as damage or commander damage.
   crimson at 10+, as lethal 21+ commander damage chips are, with 18 to 20
   commander damage ringed in warm amber). It and their
   commander tax (a parchment commander shield with `+tax` in white at its
-  lower right, subtly dimmed at `+0`, tapped to add 2 and held 0.45 s to
+  lower right on a small lozenge of its own: dark, rimmed in bronze,
+  white, a little dimmed at `+0`, always wider than it's tall, widening for
+  two digits), tapped to add 2 and held 0.45 s to
   step back by 2; or a coral surrender flag when the player has conceded)
   sit either side of their centre line (the line through
   their life total, straight toward them), the poison on their left and
@@ -504,11 +511,12 @@ Empty commander-damage positions are faint (4.5% black). Recorded damage is a ch
 
 A white arrow with a black outline starts just above the pressed attack
 button in its player's frame. It curves up from the button, over the table,
-and down onto the chosen victim's life total, or, with the finger over the
+and down to the near edge of the chosen victim's life total (not over it:
+the number the attacker's checking for lethal stays in sight), or, with the finger over the
 dragger's own life total (only there), onto it: their own life paid, the
 amount asked for by the number grid as it's let go. A soft down-right shadow falls
 over everything beneath it, including the table, controls and life counts.
-The arrow is drawn after those layers. Its shaft is 80% of an attack button's diameter. Before a victim is selected, its head points along the drag direction, away from the pressed button. It appears immediately on dragging, pointing at the finger until an eligible victim is selected. Its shadow lifts only through the arch, with both ends touching the table. The pending amount, on foil glass, sits just beyond the arrow's tip (its nearest edge a little past it, along the way the arrow points), facing the victim (in their frame, so the player about to take it reads it), and kept on the screen (near an edge it may overlap the arrowhead). The same label lies over the attack icon the drag began at, facing the attacker, so it's read where the drag started too.
+The arrow is drawn after those layers. Its shaft is 80% of an attack button's diameter. Before a victim is selected, its head points along the drag direction, away from the pressed button. It appears immediately on dragging, pointing at the finger until an eligible victim is selected. Its shadow lifts only through the arch, with both ends touching the table. The pending amount, on foil glass, sits just beyond the victim's life total (its nearest edge a little past it, along the way the arrow points: the arrow ends short of the life total, the label past it, neither over it), "10+" past nine (the number grid's to ask), facing the victim (in their frame, so the player about to take it reads it), and kept on the screen (near an edge it may overlap the arrowhead). The same label lies over the attack icon the drag began at, facing the attacker, so it's read where the drag started too.
 Nothing else is drawn while selecting.
 
 ## Confirming: the buttons on release
@@ -606,7 +614,10 @@ button and Quit in landscape (and along the lower right row in portrait), as the
 the steel, and a round domed bronze knob riding in it with a sun engraved
 on it (dimmest at its left, full at its right). Touched, or dragged, it dims everything drawn toward black,
 from full down to 30%; it's kept between runs, as the motion is, and isn't
-undone.
+undone. Each slider's groove is filled in warm bronze from its low end to
+its knob, and while a finger's on it its value shows on a small dark pill
+below its knob ("75%", "1.25×"), drawn over the table once the channel is
+(drawn in the channel it'd be cut to it).
 
 Its left side mirrors it with the widgets' scale slider, between the
 screen's left edge and the motion's buttons in landscape (and along the
@@ -869,7 +880,7 @@ Drag damage projects the pointer onto the line from the attacker's source
 icon to the target's life counter. Twelve equal slots run from its entry into
 that region to the counter, the amounts 1 to 9 taking 3, 2, 1, 1, 1, 1, 1, 1
 and 1 of them (the small amounts, the commonest, are wider to hit); beyond
-it is ?. Sideways movement does
+it is 10+. Sideways movement does
 not change the amount. Releasing on ? opens the number grid, five keys
 across and three up (a cell apart, the tens' row 0.2 cells further up,
 apart from the units), facing the dragger to the nearest quarter turn and
