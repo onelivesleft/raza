@@ -574,36 +574,39 @@ the attack lands (life, and a commander damage attack's chip). Undo,
 or a new game, calls attacks off. Damage's attack looks the same as commander
 damage's, and every colour's the same but for its orbs' colours.
 
+An attack is drawn as mana is drawn into a spell in MTG Arena (the user's
+reference: its lands' orbs swinging up and streaking into the card cast,
+all at once).
+
 - **Orbs of ones, fives and tens.** An attack's points are grouped: its
   ones as small orbs, then a five as a larger orb, then its tens as larger
   still (27: two small, a five, two tens), so a big attack is a few heavy
-  orbs, not a stream (a five's orb 1.45 times a one's, a ten's 1.9, its
-  tail, its landing's flash and the life's recoil with it). Each is a
-  bright core with a coloured aura and a soft shadow, drawn out a little
-  along its flight, its colour each of the attacker's colours in turn
-  (WUBRG; colourless's own for none). Poison's are a token a point (the
-  counters it gives, counted).
-- **Along an arc.** The orbs fly from the attacker's damage icon (damage's
-  or commander damage's) to the victim's life total, along an arc raised above the
-  table, each orb's arc swung a little to one side or the other so they
-  don't fly in single file.
-- **Its times**: it gathers at the player's spot (0.14 s), then the orbs
-  leave one after another (0.065 s apart, closer for a big volley, so all
-  of them have left within 2 s), each flying 0.42 s.
-- **Landing.** As each orb lands the life shown goes down by its points (and a
-  combat attack's commander damage chip up by them), a coin saying so flies
-  off the life total in a fan from the edge of the digits, following the
-  impact toward open space on the display: a one's "-1", black and white
-  with a brushed silver edge; a five's "-5", larger (1.3 times), dark
-  bronze with pale bronze lettering and a bronze edge; a ten's "-10",
-  larger still (1.6 times), deep gold with bright gold lettering and a gold
-  edge (a lifelink coin flips to its "+1", "+5" or "+10" on its way back
-  to its attacker, showing its edge as it turns), and the life total
-  recoils from the hit, harder for a bigger orb (a damped spring, moved but
-  not turned; hits at once add). A second after the last lands, the
-  volley's gone.
-- **Bounded.** A volley's orbs all leave within 2 s, so a huge hit takes
-  no longer to land than a big one.
+  orbs, not a stream (a five's orb 1.45 times a one's, a ten's 1.9). Each
+  is a bright core with a coloured aura and a soft shadow, its colour each
+  of the attacker's colours in turn (WUBRG; colourless's own for none).
+  Poison's are a token a point (the counters it gives, counted).
+- **Gathering and the wind-up.** The orbs swell at the attacker's damage
+  icon (damage's or commander damage's) for 0.22 s, then leave one a
+  little after another (all within 0.18 s), each swinging back past the
+  icon and out to its own side (fanned across them), then sweeping in on a
+  wide curve bowed out on that side, onto the victim's life total from its
+  own angle (bolt_path's cubic). Each eases out slowly and streaks in.
+- **Ribbons and sparkles.** Each orb trails a long ribbon of its light,
+  most of its path at full speed, narrowing and fading behind it (drawn
+  into the light layer too, for the bloom), and sheds ten sparkles where it
+  passes, which drift out and fade over half a second.
+- **Landing at once.** Every orb arrives together, 0.77 s after the
+  attack's made: a white-gold flare with the attacker's colour round it,
+  and short rays bursting out and gone in a quarter of a second, the
+  bigger for more points. The life shown drops by the whole attack in one
+  step (and a combat attack's commander damage chip grows by it), the life
+  total recoils once, the harder for more points (a damped spring, moved
+  but not turned), and one coin flies off it in a fan from the edge of the
+  digits, following the impact toward open space on the display: "-27",
+  white on black with a brushed silver edge, as wide as its number needs.
+  A lifelink coin turns back to its attacker, flipping to its white "+27"
+  (showing its edge as it turns). A second after it lands, the volley's
+  gone.
 
 The life spinner has two bronze pointers level with its reading row and a fine bronze line
 at that height across the gap between the digits and the change drum. Digits
@@ -814,8 +817,8 @@ the scale slider held at 1.5 and the widgets shown over it), the credits over
 them (`raza_info_4.png`), and the widgets at their largest scale
 (`raza_scaled.png`). The tests check
 what can be checked without looking: volleys arcing from the damage icon
-to the life total, landing an orb's points at a time (grouped into ones,
-a five and tens), their bolts in sequence,
+to the life total, each on its own curve, all landing at once (grouped
+into ones, a five and tens),
 the life's recoil settling, chips off the toggles, the toggles' pentagon and its folding, the pill's
 buttons, the count runner, the settings' buttons, players kept across
 counts, the life drum's opening, turning, closing and its wheels' carrying.
@@ -974,7 +977,7 @@ show all ten pairs alongside gold.
 
 ## Restrained attack effects
 
-At rest there are no element handles: each player's damage spot is its two damage icons (damage, and commander damage). Selecting draws only the arrow, and an attack only its volley's orbs, their coins and the life's recoil: no element fields, streams, splashes or particles. Bloom is weak and tight (0.25 cells, 0.65 strength).
+At rest there are no element handles: each player's damage spot is its two damage icons (damage, and commander damage). Selecting draws only the arrow, and an attack only its volley's orbs, their ribbons and sparkles, the flare, its coin and the life's recoil: no element fields, streams or splashes. Bloom is weak and tight (0.25 cells, 0.65 strength).
 
 The central controls and player-count selector use textures/control-metal-v1.png, a dark brushed gunmetal material. Their existing rounded geometry and recessed lighting remain. The metal prompt is in textures/DARK-METAL-PROMPT.md; the separate transparent five-colour dot icon is documented in textures/CARD-BACK-ASSETS.md.
 
