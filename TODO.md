@@ -21,32 +21,27 @@ starting it.
 
 ## Known follow-ups
 
-- [ ] **One slow start after the surface shader changes.** A release
-  build shows its first frame 0.6 s from the start. But the first start
-  after the parts' surface shader changes (every colour's material, the
-  halves of two and the lit gold of three or more, in one shader) compiles
-  it cold: measured 2026-11-25 on this machine's
-  Intel GPU (the shader changed by one constant, so neither Raza's cache,
-  `%LOCALAPPDATA%\Raza\vulkan_pipelines.bin`, nor the driver's own,
-  `%USERPROFILE%\AppData\LocalLow\Intel\ShaderCache`, had it), the window
-  opened at 0.5 s and stayed empty until 3.6 s, one frame of 3.1 s; the
-  next start, 0.63 s. So on the tablet it's the first start after a
-  release that changes that shader. Make the shader smaller, or draw
-  something (the parts in plain colours) while it compiles.
-- [ ] **Draw_Vulkan's pipeline cache only grows.** Raza's
-  `vulkan_pipelines.bin` had reached 70 MB; made again from nothing it's
-  260 KB. It seems to keep every pipeline compiled since it was first
-  written, through every shader change, none ever dropped. That's rain's
-  Draw_Vulkan (C:\rain): keep only what's used now, or start the file
-  again when the shaders change.
-- [ ] **Placing toggles while a divider's dragged.** Still about a third
-  of a debug build's frame (the two parts beside the line are placed again
-  each frame); a release build's isn't measured. Profile a release build
-  while dragging, and cut it if it shows.
 - [ ] **Linux and Android.** Raza is Windows' alone for now (Vulkan, the
   tablet's display and touch). Android is rain's TODO 94.
 
 ## Done
+
+- [x] **One slow start after the surface shader changes** (2026-11-29).
+  It had grown: cold (the shader changed by one constant, so neither
+  cache had it), a release build's first frame came 19 s from the start,
+  the shader 16.4 s of it. Now the parts are drawn in their colours alone
+  (`draw_plain_part`) until rain's `Draw.shader_ready` says the shader's
+  compiled, on a thread of its own: the first frame at 1.9 s cold, the
+  surfaces about 7 s later (the kept surfaces drawn again as it's ready).
+  Snapshots and attack frames wait for it (`plain_until_ready`).
+- [x] **Draw_Vulkan's pipeline cache only grows** (2026-11-29, rain's
+  05a58b75): a file a shader now, by its code's hash, in
+  `%LOCALAPPDATA%\Raza\vulkan_pipelines\`, the newest 32 kept; the 2.9 MB
+  `vulkan_pipelines.bin` went, and Raza's are 18 files, 592 KB.
+- [x] **Placing toggles while a divider's dragged** (2026-11-29): a
+  release build's frame while a line's dragged (`-scene:lines`, its end
+  swung back and forth) is 3.05 ms of work on average against 5.69 at
+  rest, so there's nothing to cut.
 
 - [x] Input in `src/input.rain`: what each key and touch does (the
   settings, a confirm, options, a number grid, an open drum, the pill, a
