@@ -23,13 +23,13 @@ Run from the repository's folder (through buckram's `run` with the
 compiler's path: Bash and PowerShell aren't used here).
 
 ```
-rain src/raza.rain                 a dev build: build/Raza.exe (not tracked)
+rain src/raza.rain                 a dev build: build/raza_debug.exe (not tracked)
 rain -release src/raza.rain        the tablet's: release/Raza.exe (tracked), optimized through LLVM
 rain -test:src/raza.rain           the tests (raza.tests.rain, and the #tests beside the code)
 rain -check:all src/raza.rain      every configuration checked (Windows only: see the declaration)
-build/Raza.exe -snapshot:folder    about 30 PNGs of known states (DESIGN.md's "Checking it" lists them)
+build/raza_debug.exe -snapshot:folder    about 30 PNGs of known states (DESIGN.md's "Checking it" lists them)
 rain -profile src/raza.rain -quit_after:25    a profile, the window open 25 s (drag or play meanwhile)
-build/Raza.exe -quit_after:8 -busy           a busy table, its frames' work printed
+build/raza_debug.exe -quit_after:8 -busy           a busy table, its frames' work printed
 ```
 
 - Close a running Raza before building: the build can't overwrite an
