@@ -827,13 +827,17 @@ changed for a quarter of a second; and all of them when the size or the
 count changes.
 The light layer and its bloom are drawn only while something's lit (a
 volley). Draw_Vulkan keeps the driver's compiled pipelines in
-%LOCALAPPDATA%\Raza\vulkan_pipelines.bin, saved only when one was compiled
-(it used to be kept only when it grew, so once the shaders changed every
-start compiled them again: 7 to 12 s). The part shader asks Patterns for
-marble by name, the only kind that reaches it, so the driver leaves the
-other kinds out: its cold compile went from 5.3 s to 1.8 s on Intel (a cold
-start, 2.7 s to the first frame, happens after the shaders change, or
-when Intel's own shader cache has dropped them).
+%LOCALAPPDATA%\Raza\vulkan_pipelines\, a file a shader (by its code's hash,
+the newest 32 kept), each saved only when the driver compiled it. The part
+shader asks Patterns for marble by name, the only kind that reaches it, so
+the driver leaves the other kinds out. It's still big: cold (after it
+changes, or when Intel's own shader cache has dropped it) Intel's driver
+took 16.4 s to compile it (2026-11-29), nothing shown till then. So the
+window's frames draw each part in its colours alone (`draw_plain_part`, a
+gradient across it as its player sees it) until `Draw.shader_ready` says
+it's compiled, on a thread of its own: the first frame at 1.9 s cold, the
+surfaces about 7 s later, the kept surfaces drawn again then. Snapshots
+and attack frames wait for it (`plain_until_ready` is the window's alone).
 
 The four textures' PNGs are decoded on threads of their own while the
 window and the device are made (materials.rain's start_textures and
@@ -855,9 +859,10 @@ players dragging, nothing stored. `-scene:name` (scenes.rain) plays one
 screen or animation to measure the same way, nothing stored, the display
 never turned: table, colours, options, profiles, decks, panels (the
 options opening and folding), shuffle, names, settings, counts, spin,
-drums, volleys, grids, large, info, turned, resize, editor, editor_decks,
-adding, typing and scrolling (those with decks given profiles of their
-own, in memory). Measured at 2160×1440 on Intel's GPU (60 Hz), with the
+drums, volleys, grids, large, info, turned, resize, lines (the first
+line's end swung back and forth along the edge, as a finger holding it
+would), editor, editor_decks, adding, typing and scrolling (those with
+decks given profiles of their own, in memory). Measured at 2160×1440 on Intel's GPU (60 Hz), with the
 pipelines cached, release: the first frame 0.6 s from the start; every
 scene at the display's rate, each frame's work 0.7 to 2 ms, the settled
 slowest within two frames, but resize (about 50 a second, as each new size

@@ -446,7 +446,7 @@ open_water_at :: (at: V2, base: V3, scale: f32, seed: f32, time: f32 -> V3) {
     q := at / Math.max(scale * 2.8, 1)
     coarse := Patterns.layered(q * 0.13 + V2⟨seed, 0⟩, 4)
     cloud := Patterns.layered(q * 0.24 + V2⟨time * 0.08, seed - time * 0.045⟩, 4)
-    warp, ripple, crossing := blue_waves(q, time)
+    _, ripple, crossing := blue_waves(q, time)
     broken := Math.smoothstep(0.4, 0.7, crossing)
     crest := (1 - Math.smoothstep(0.008, 0.032, Math.abs(ripple - 0.54))) * broken
     glint := Math.smoothstep(0.63, 0.8, ripple) * Math.smoothstep(0.62, 0.85, crossing)
@@ -471,12 +471,22 @@ PART_SURFACE :: Part_Surface(Draw.SHADER_TARGET)
 // How wide a part's bevel is, in cells.
 BEVEL_CELLS :: 0.075
 
+// Whether a part's drawn in its colours alone while its shader's compiled
+// (the window's frames: a release that changes it took the driver 16 s to
+// compile, cold, on the Intel GPU, with nothing shown; offline renders,
+// snapshots and attack frames, wait for it).
+plain_until_ready: bool
+
 // A part drawn by its shader: its colours across it and its surface
 // (part_fill's), out or aimed at.
 draw_part :: (canvas: *Draw.Canvas, layout: Layout, k: i64, colours: [] Draw.RGBA, pattern: Draw.Pattern, surface: Surface, identity: Identity, out: bool, targeted: i64) {
     seat := layout.seats[k]
     cell := cell_of(layout)
     points := seat.outline[:seat.count]
+    if plain_until_ready and !Draw.shader_ready(PART_SURFACE.code) {
+        draw_plain_part(canvas, seat, colours, out)
+        return
+    }
     *params: Part_Params
     params.gold = GOLD
     *low := points[0]
@@ -531,6 +541,25 @@ draw_part :: (canvas: *Draw.Canvas, layout: Layout, k: i64, colours: [] Draw.RGB
     first_raise, last_raise := channel_raises(k, layout.count)
     params.raise = V4⟨first_raise, last_raise, 0, 0⟩
     canvas.draw_shader_image(low, high - low, PART_SURFACE.code, PART_SURFACE.bindings.part, params, material_image, PART_SURFACE.bindings.atlas, PART_SURFACE.bindings.filtering)
+}
+
+// A part in its colours alone, across it as its player sees it (left to
+// right), dimmed as the shader dims one that's out.
+draw_plain_part :: (canvas: *Draw.Canvas, seat: Seat, colours: [] Draw.RGBA, out: bool) {
+    points := seat.outline[:seat.count]
+    *left: f32 = 1e30
+    *right: f32 = -1e30
+    for q: points {
+        l := local_of(seat.middle, seat.angle, q)
+        left = Math.min(left, l.x)
+        right = Math.max(right, l.x)
+    }
+    *shown: [Draw.MAX_GRADIENT_COLOURS] Draw.RGBA
+    count := Math.min(colours.count, Draw.MAX_GRADIENT_COLOURS)
+    for c, i: colours[:count] { shown[i] = if out then Math.mix(c, BACKGROUND, 0.7) else c }
+    from := placed(seat.middle, seat.angle, V2⟨left, 0⟩)
+    to := placed(seat.middle, seat.angle, V2⟨right, 0⟩)
+    canvas.fill_polygon(points, Draw.Gradient⟨from: from, to: to, colours: shown[:count]⟩)
 }
 
 // Gold's shallow surface undulations and mineral-grain slope in the player's frame.
@@ -1110,6 +1139,7 @@ Kept_Surfaces :: struct {
     still:    i64                      // ...the frames since one last was (all again only after SETTLED_FRAMES)
     drawn_at: [MAX_PLAYERS] f32        // the surfaces' time each part was drawn at
     next:     i64                      // the part to look at first next
+    ready:    bool                     // the parts' shader was compiled as they were drawn (plain_until_ready's)
 }
 
 kept_surfaces: Kept_Surfaces
@@ -1121,6 +1151,12 @@ keep_surfaces :: (layout: Layout, game: Game, targeted: i64, time: f32 -> bool) 
     size := Wide.i32x2⟨i32'Math.round(layout.size.x), i32'Math.round(layout.size.y)⟩
     // (a new size is a new key, so a canvas made or resized is drawn whole)
     if !kept_surfaces.kept.prepare(size) then return false
+    // (drawn plainly while their shader compiled: all again once it has)
+    ready := !plain_until_ready or Draw.shader_ready(PART_SURFACE.code)
+    if ready != kept_surfaces.ready {
+        kept_surfaces.ready = ready
+        kept_surfaces.key = ⟨⟩
+    }
     key := Surface_Key⟨size: layout.size, count: layout.count⟩
     *parts: [MAX_PLAYERS] Part_Key
     n := layout.count
