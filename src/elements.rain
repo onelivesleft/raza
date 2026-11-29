@@ -1,9 +1,11 @@
 // The elements: each colour's damage drawn in its own element's colour
 // (white's sun, blue's water, black's oil, red's fire, green's wind, an
 // artifact's metal), as the volleys that carry it: a glowing dot a point,
-// flying along its arc, what of it gives light drawn again into the light
-// layer, which add_light adds with its bloom; and a "-1" flying off the
-// life total as each lands.
+// flying along its arc (an orb a one, a five or a ten of its points, the
+// bigger the more), what of it gives light drawn again into the light
+// layer, which add_light adds with its bloom; and a coin flying off the
+// life total as each lands, saying what it took: a silver "-1", a bronze
+// "-5", a gold "-10".
 
 V3 :: #alias Math.Vector3(f32)
 V4 :: #alias Math.Vector4(f32)
@@ -64,22 +66,26 @@ across_path :: (start: V2, end: V2 -> V2) #pure {
     return V2⟨0 - along.y, along.x⟩ / Math.length(along)
 }
 
-// Small bright cores with coloured auras, following staggered raised arcs,
-// each dot one of its player's elements' colours in turn.
+// Bright cores with coloured auras, following staggered raised arcs, each
+// orb one of its player's elements' colours in turn, sized by its points
+// (bolt_scale's: a five's and a ten's larger, their tails longer, their
+// landing's flash wider).
 draw_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: Game, v: Volley) {
     cell := cell_of(layout)
     *list: [6] Element
     n := elements_of(game.identity[v.from], list)
     colours := [Element] Draw.RGBA⟨SUN: Draw.rgb(0xFFE8A3), WATER: Draw.rgb(0x39AFFF),
         OIL: Draw.rgb(0x9E6FD9), FIRE: Draw.rgb(0xFF5426), WIND: Draw.rgb(0x62DE62), CHROME: Draw.rgb(0xD6B575)⟩
-    for j: 0 < i64'v.amount {
-        p := bolt_along(v.age, j, i64'v.amount)
+    bolts := bolt_count(v)
+    for j: 0 < bolts {
+        p := bolt_along(v.age, j, bolts)
         colour := colours[list[j % n]]
+        size := bolt_scale(bolt_value(v, j))
         hit_age := v.age - bolt_impact(v, j)
         if hit_age >= 0 and hit_age < 0.10 {
             flash := 1 - hit_age / 0.10
-            canvas.fill_glow(v.end, cell * (0.12 + hit_age * 1.4), faded(colour, flash * flash), 0.8)
-            layer.fill_glow(v.end, cell * 0.08, Draw.rgba(0xFFFFF4, flash * flash), 1)
+            canvas.fill_glow(v.end, cell * (0.12 + hit_age * 1.4) * size, faded(colour, flash * flash), 0.8)
+            layer.fill_glow(v.end, cell * 0.08 * size, Draw.rgba(0xFFFFF4, flash * flash), 1)
         }
         if p < 0 or p >= 1 then continue
         bend := bolt_bend(v, j, cell)
@@ -88,18 +94,18 @@ draw_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game:
         axis := if Math.length(tangent) > 0.001 then Math.normalize(tangent) * 1.45 else V2⟨0, 0⟩
         // A short taper follows the curve, measured in cells rather than
         // a fraction of the entire journey, so long attacks stay compact.
-        tail_span := Math.min(0.09, cell * 0.32 / Math.max(Math.length(tangent) * 2, 1))
+        tail_span := Math.min(0.09 * size, cell * 0.32 * size / Math.max(Math.length(tangent) * 2, 1))
         for t: 1 <= 5 {
             behind := f32't / 5
             tail := curve_at(v.start, bend, v.end, Math.max(p - tail_span * behind, 0))
-            radius := cell * (0.055 - behind * 0.040)
+            radius := cell * (0.055 - behind * 0.040) * size
             canvas.fill_glow(tail, radius * 1.6, faded(colour, (1 - behind * 0.8) * 0.75), 0.8)
             layer.fill_glow(tail, radius, faded(colour, 1 - behind * 0.8), 1)
         }
-        canvas.fill_glow(at + V2⟨0.08, 0.12⟩ * cell, cell * 0.16, Draw.rgba(0x000000, 0.3))
-        canvas.fill_glow(at, cell * 0.19, colour, 0.65, axis)
-        layer.fill_glow(at, cell * 0.10, colour, 1, axis)
-        canvas.fill_glow(at, cell * 0.055, Draw.rgb(0xFFFFF4), 1, axis)
+        canvas.fill_glow(at + V2⟨0.08, 0.12⟩ * cell * size, cell * 0.16 * size, Draw.rgba(0x000000, 0.3))
+        canvas.fill_glow(at, cell * 0.19 * size, colour, 0.65, axis)
+        layer.fill_glow(at, cell * 0.10 * size, colour, 1, axis)
+        canvas.fill_glow(at, cell * 0.055 * size, Draw.rgb(0xFFFFF4), 1, axis)
     }
 }
 
@@ -114,8 +120,9 @@ draw_poison_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout
     cell := cell_of(layout)
     r := 0.2 * cell
     angle := layout.seats[v.from].angle
-    for j: 0 < i64'v.amount {
-        p := bolt_along(v.age, j, i64'v.amount)
+    bolts := bolt_count(v)
+    for j: 0 < bolts {
+        p := bolt_along(v.age, j, bolts)
         hit_age := v.age - bolt_impact(v, j)
         if hit_age >= 0 and hit_age < 0.12 {
             flash := 1 - hit_age / 0.12
@@ -131,23 +138,48 @@ draw_poison_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout
     }
 }
 
-// The two labels share a small texture. Projecting the lettering with the disc
-// keeps it attached to the face all the way through the lifelink flip.
+// The labels share a small texture, a cell each, a loss's then its gain's for
+// a one, a five and a ten. Projecting the lettering with the disc keeps it
+// attached to the face all the way through the lifelink flip.
 loss_faces: Kept_Canvas
+LOSS_LABELS :: [6] string⟨"-1", "+1", "-5", "+5", "-10", "+10"⟩
 
 prepare_loss_faces :: (font: Draw.Font, side: i32 -> bool) {
-    size := Wide.i32x2⟨side * 2, side⟩
+    size := Wide.i32x2⟨side * i32'LOSS_LABELS.count, side⟩
     if loss_faces.made and loss_faces.canvas.size == size then return true
     if !loss_faces.prepare(size) then return false
     loss_faces.canvas.clear(Draw.rgb(0x000000))
-    for label, i: [2] string⟨"-1", "+1"⟩ {
+    for label, i: LOSS_LABELS {
         at := V2⟨(f32'i + 0.5) * f32'side, 0.5 * f32'side⟩
         draw_centred(loss_faces.canvas, font, at, 0, label, Draw.rgb(0xFFFFFF))
     }
     return true
 }
 
-Loss_Disc_Params :: struct { disc: V4; turn: V4 }
+// A coin's look by its points: its face's ground and its lettering (a
+// gain's face the two swapped), and its edge's metal: a one's black and
+// white with silver, a five's dark bronze with pale bronze, a ten's deep
+// gold with bright gold; its size, of a one's.
+Coin_Look :: struct {
+    ground: V3
+    ink:    V3
+    edge:   [2] V4
+    size:   f32
+    column: f32       // its labels' place in loss_faces (0 a one's, 1 a five's, 2 a ten's)
+}
+
+GOLD_EDGE :: [2] V4⟨⟨0.85, 0.64, 0.22, 1⟩, ⟨1.0, 0.95, 0.66, 0⟩⟩
+
+coin_look :: (value: i32 -> Coin_Look) #pure {
+    if value >= 10 then return ⟨⟨0.22, 0.15, 0.03⟩, ⟨1.0, 0.87, 0.45⟩, GOLD_EDGE, 1.6, 2⟩
+    if value >= 5 then return ⟨⟨0.20, 0.11, 0.05⟩, ⟨1.0, 0.84, 0.64⟩, BRONZE_EDGE, 1.3, 1⟩
+    return ⟨⟨0, 0, 0⟩, ⟨1, 1, 1⟩, SILVER_EDGE, 1, 0⟩
+}
+
+// disc: its middle, radius and fade; turn: its frame's cosine and sine, its
+// facing, and which face shows (1 a gain's); ground: its face's colour and
+// its labels' column; ink: its lettering's colour and a label's cell (pixels).
+Loss_Disc_Params :: struct { disc: V4; turn: V4; ground: V4; ink: V4 }
 loss_disc_shade :: (from: Draw.Quad_Between, token: Shader.Uniforms(Loss_Disc_Params), labels: Shader.Texture_2D, filtering: Shader.Sampler -> colour: V4) {
     d := from.pixel - token.disc.xy
     facing := token.turn.z
@@ -157,11 +189,18 @@ loss_disc_shade :: (from: Draw.Quad_Between, token: Shader.Uniforms(Loss_Disc_Pa
     // Convert the ellipse's boundary distance back to screen pixels for antialiasing.
     gradient := Math.length(V2⟨p.x / scale, p.y⟩) / Math.max(length, 0.001)
     cover := Math.clamp(0.5 + (token.disc.z - length) / Math.max(gradient, 1), 0, 1)
-    uv := p / (2 * token.disc.z) + V2⟨0.5, 0.5⟩
+    // (its lettering a pixel a texel, whatever the coin's size, its cell's
+    // alone: past it, none)
+    uv := p / Math.max(token.ink.w, 1) + V2⟨0.5, 0.5⟩
     face := token.turn.w
-    glyph := Shader.sample_level(labels, filtering, V2⟨(uv.x + face) * 0.5, uv.y⟩, 0).x
-    tone := Math.mix(glyph, 1 - glyph, face)
-    return V4⟨tone, tone, tone, 1⟩ * (cover * token.disc.w)
+    *glyph: f32 = 0
+    if uv.x >= 0 and uv.x <= 1 and uv.y >= 0 and uv.y <= 1 {
+        glyph = Shader.sample_level(labels, filtering, V2⟨(uv.x + token.ground.w * 2 + face) / 6, uv.y⟩, 0).x
+    }
+    ground := Math.mix(token.ground.xyz, token.ink.xyz, face)
+    ink := Math.mix(token.ink.xyz, token.ground.xyz, face)
+    rgb := Math.mix(ground, ink, glyph)
+    return V4⟨rgb.x, rgb.y, rgb.z, 1⟩ * (cover * token.disc.w)
 }
 Loss_Disc :: shader { vertex: Draw.quad_place; fragment: loss_disc_shade }
 LOSS_DISC :: Loss_Disc(Draw.SHADER_TARGET)
@@ -203,14 +242,16 @@ loss_direction :: (impact: V2, spread: f32, origin: V2, size: V2, radius: f32, t
     return best
 }
 
-// Each landed point of life flies out along the impact, facing the victim:
-// a "-1" of their life (poison's tokens are their own count: none).
+// Each landed bolt's coin flies out along the impact, facing the victim:
+// what it took of their life, "-1", "-5" or "-10", on a coin of its size
+// and metal (coin_look's; poison's tokens are their own count: none).
 draw_bolt_losses :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, volleys: Volleys) {
     cell := cell_of(layout)
     if volleys.list.count == 0 then return
-    side_pixels := i32'Math.ceil(Math.max(f32'fonts.loss.text_width("+1") * 1.45, f32'fonts.loss.cap_height * 2.1))
+    // (a one's coin as it was, and each label's cell wide enough for "+10")
+    one_radius := Math.max(f32'fonts.loss.text_width("+1") * 1.45, f32'fonts.loss.cap_height * 2.1) / 2
+    side_pixels := i32'Math.ceil(Math.max(f32'fonts.loss.text_width("+10") * 1.2, one_radius * 2))
     if !prepare_loss_faces(fonts.loss, side_pixels) then return
-    radius := f32'side_pixels / 2
     for v: volleys.list {
         if !takes_life(v.kind) then continue
         link := has_lifelink(v.kind)
@@ -220,6 +261,8 @@ draw_bolt_losses :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, volleys
             age := v.age - bolt_impact(v, j)
             duration: f32 = if link then LIFELINK_ARRIVAL else LOSS_DURATION
             if age < 0 or age >= duration then continue
+            look := coin_look(bolt_value(v, j))
+            radius := one_radius * look.size
             impact := bolt_direction(v, j, cell)
             spread := 2 * Math.fract(f32'j * 0.618034 + f32'v.id * 0.381966) - 1
             brake: f32 = if link then LIFELINK_TURN else LOSS_OUTWARD
@@ -249,8 +292,9 @@ draw_bolt_losses :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, volleys
             // flip shows, behind it, the two about where it is)
             back := COIN_DEPTH * radius * Math.sqrt(Math.max(1 - facing * facing, 0))
             at -= V2⟨Math.cos(turn), Math.sin(turn)⟩ * (back / 2)
-            draw_coin_edge(canvas, at, V2⟨radius * Math.abs(facing), radius⟩, turn, back, fade, SILVER_EDGE)
-            params := Loss_Disc_Params⟨⟨at.x, at.y, radius, fade⟩, ⟨Math.cos(turn), Math.sin(turn), facing, face⟩⟩
+            draw_coin_edge(canvas, at, V2⟨radius * Math.abs(facing), radius⟩, turn, back, fade, look.edge)
+            params := Loss_Disc_Params⟨⟨at.x, at.y, radius, fade⟩, ⟨Math.cos(turn), Math.sin(turn), facing, face⟩,
+                                        ⟨look.ground.x, look.ground.y, look.ground.z, look.column⟩, ⟨look.ink.x, look.ink.y, look.ink.z, f32'side_pixels⟩⟩
             half := V2⟨radius + 1, radius + 1⟩
             canvas.draw_shader_canvas(at - half, half * 2, LOSS_DISC.code, LOSS_DISC.bindings.token, params,
                                       loss_faces.canvas, LOSS_DISC.bindings.labels, LOSS_DISC.bindings.filtering)

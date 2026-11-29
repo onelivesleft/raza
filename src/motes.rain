@@ -1,7 +1,10 @@
-// The volleys that carry damage: a dot a point, each flying from the
-// attacker's damage icon along a raised arc to the life total of whoever it
-// hit, one after another, the life shown counting down a point as each
-// lands and recoiling from it. (elements.rain draws them.)
+// The volleys that carry damage: an orb a one, a five or a ten of its
+// points (27: two small orbs, a larger one for the five, then two larger
+// still for the tens), each flying from the attacker's damage icon along a
+// raised arc to the life total of whoever it hit, one after another, the
+// life shown counting down by each orb's points as it lands and recoiling
+// from it. A poison volley is a token a point (its counters, counted).
+// (elements.rain draws them.)
 
 // The point t of the way along a curve from a to c, pulled toward b.
 curve_at :: (a: V2, b: V2, c: V2, t: f32 -> V2) #pure {
@@ -25,8 +28,8 @@ Volley :: struct {
     life_before: i32  // digit span at impact, for the loss coins
     final_count: i32
     commander_id: i32 = -1
-    returned: i32   // lifelink points that reached the attacker
-    landed: i32
+    returned: i32   // lifelink bolts that reached the attacker
+    landed: i32     // bolts landed (bolt_points' its points)
     kind:   Action     // what it does as it lands (deal_attack's)
     age:    f32
 }
@@ -49,7 +52,36 @@ LIFELINK_TURN :: 0.45
 LIFELINK_FLIGHT :: 0.58
 LIFELINK_ARRIVAL :: LIFELINK_TURN + LIFELINK_FLIGHT
 
-// One bolt per point; large volleys finish launching within two seconds.
+// A volley's bolts: its ones first, then its five, then its tens (a
+// poison volley's are each a point).
+bolt_count :: (v: Volley -> i64) #pure {
+    if v.kind == .POISON then return i64'v.amount
+    return i64'(v.amount % 5 + (v.amount % 10) / 5 + v.amount / 10)
+}
+
+// The points bolt j carries: 1, 5 or 10.
+bolt_value :: (v: Volley, j: i64 -> i32) #pure {
+    if v.kind == .POISON then return 1
+    ones := i64'(v.amount % 5)
+    fives := i64'((v.amount % 10) / 5)
+    if j < ones then return 1
+    if j < ones + fives then return 5
+    return 10
+}
+
+// The points the first `bolts` of a volley carry.
+bolt_points :: (v: Volley, bolts: i64 -> i32) #pure {
+    *points: i32 = 0
+    for j: 0 < bolts { points += bolt_value(v, j) }
+    return points
+}
+
+// How big a bolt's orb, its kick and its coin are, by its points.
+bolt_scale :: (value: i32 -> f32) #pure {
+    return if value >= 10 then 1.9 else if value >= 5 then 1.45 else 1
+}
+
+// Large volleys finish launching within two seconds.
 bolt_spacing :: (count: i64 -> f32) #pure {
     return Math.min(0.065, 2.0 / f32'Math.max(count - 1, 1))
 }
@@ -58,14 +90,14 @@ bolt_delay :: (j: i64, count: i64 -> f32) #pure {
     return (f32'j + Math.sin(f32'j * 2.39996) * 0.22) * bolt_spacing(count)
 }
 volley_landing :: (v: Volley -> f32) #pure { return VOLLEY_GATHER + VOLLEY_TRAVEL }
-volley_land :: (v: Volley -> f32) #pure { return bolt_delay(i64'Math.max(v.amount - 1, 0), i64'v.amount) }
+volley_land :: (v: Volley -> f32) #pure { return bolt_delay(Math.max(bolt_count(v) - 1, 0), bolt_count(v)) }
 elimination_alpha :: (v: Volley -> f32) #pure {
-    if v.elimination == .NONE or v.landed < v.amount then return 0
-    since := v.age - bolt_impact(v, i64'v.amount - 1)
+    if v.elimination == .NONE or i64'v.landed < bolt_count(v) then return 0
+    since := v.age - bolt_impact(v, bolt_count(v) - 1)
     return 1 - Math.smoothstep(ELIMINATION_TIME - 0.55, ELIMINATION_TIME, since)
 }
 bolt_impact :: (v: Volley, j: i64 -> f32) #pure {
-    return volley_landing(v) + bolt_delay(j, i64'v.amount)
+    return volley_landing(v) + bolt_delay(j, bolt_count(v))
 }
 bolt_bend :: (v: Volley, j: i64, cell: f32 -> V2) #pure {
     phase := f32'j * 2.39996 + f32'v.id * 1.73
@@ -76,7 +108,8 @@ bolt_direction :: (v: Volley, j: i64, cell: f32 -> V2) #pure {
     delta := v.end - bolt_bend(v, j, cell)
     return if Math.length(delta) > 0.001 then Math.normalize(delta) else V2⟨0, 1⟩
 }
-// Damped spring impulses add for simultaneous hits, returning to rest.
+// Damped spring impulses add for simultaneous hits, returning to rest; a
+// bigger orb kicks harder.
 life_recoil :: (volleys: Volleys, player: i64, cell: f32 -> offset: V2, turn: f32) #pure {
     offset = ⟨0, 0⟩
     turn = 0
@@ -86,8 +119,9 @@ life_recoil :: (volleys: Volleys, player: i64, cell: f32 -> offset: V2, turn: f3
             age := v.age - bolt_impact(v, j)
             if age < 0 or age >= 1 then continue
             spring := Math.exp(0 - age * 8) * Math.sin(age * 32)
-            offset += bolt_direction(v, j, cell) * (spring * cell * 0.24)
-            turn += Math.sin(f32'j * 2.39996 + f32'v.id) * spring * 0.045
+            kick := bolt_scale(bolt_value(v, j))
+            offset += bolt_direction(v, j, cell) * (spring * cell * 0.24 * kick)
+            turn += Math.sin(f32'j * 2.39996 + f32'v.id) * spring * 0.045 * kick
         }
     }
 }
@@ -132,9 +166,9 @@ strike :: (game: *Game, volleys: *Volleys, layout: Layout, from: i64, to: i64, a
 }
 
 // The volleys moved on a frame: each as it lands has its points come off
-// what's pending over its landing, a point at a time; one whose last point
-// landed LOSS_DURATION seconds ago (its recoil and "-1"s over, a lifelink's
-// points back with their attacker) is done.
+// what's pending over its landing, a bolt's at a time; one whose last bolt
+// landed LOSS_DURATION seconds ago (its recoil and coins over, a lifelink's
+// back with their attacker) is done.
 steer_volleys :: (volleys: *Volleys, seconds: f32) {
     for *notice: volleys.last_lethal {
         if notice.elimination == .NONE then continue
@@ -145,13 +179,14 @@ steer_volleys :: (volleys: *Volleys, seconds: f32) {
         landing := volley_landing(volley)
         volley.age += Math.max(seconds, 0)
         if volley.age >= landing {
-            *should := volley.landed
-            while should < volley.amount and volley.age >= bolt_impact(volley, i64'should) { should += 1 }
-            newly := should - volley.landed
-            if newly > 0 {
+            bolts := bolt_count(volley)
+            *should := i64'volley.landed
+            while should < bolts and volley.age >= bolt_impact(volley, should) { should += 1 }
+            if should > i64'volley.landed {
+                newly := bolt_points(volley, should) - bolt_points(volley, i64'volley.landed)
                 if takes_life(volley.kind) then volleys.pending[volley.to][volley.from] = Math.max(volleys.pending[volley.to][volley.from] - newly, 0)
-                volley.landed = should
-                if should == volley.amount and volley.elimination != .NONE then volleys.last_lethal[volley.to] = volley
+                volley.landed = i32'should
+                if should == bolts and volley.elimination != .NONE then volleys.last_lethal[volley.to] = volley
             }
         }
         if has_lifelink(volley.kind) {
@@ -173,9 +208,9 @@ shown_game :: (game: Game, volleys: Volleys -> shown: Game) #pure {
         for from: 0 < MAX_PLAYERS { shown.life[to] += volleys.pending[to][from] }
     }
     for v: volleys.list {
-        unlanded := v.amount - v.landed
+        unlanded := v.amount - bolt_points(v, i64'v.landed)
         if is_commander(v.kind) then shown.commander[v.to][v.from] -= unlanded
-        if has_lifelink(v.kind) then shown.life[v.from] -= v.amount - v.returned
+        if has_lifelink(v.kind) then shown.life[v.from] -= v.amount - bolt_points(v, i64'v.returned)
         if v.kind == .POISON then shown.poison[v.to] -= unlanded
     }
 }
@@ -199,7 +234,7 @@ elimination_starts_on_the_final_bolt :: () #test {
         game.poison[0] = 8
         hits.pending = ⟨⟩
         strike(game, hits, layout, 1, 0, 4, kind)
-        last := bolt_impact(hits.list[0], 3)
+        last := bolt_impact(hits.list[0], bolt_count(hits.list[0]) - 1)
         steer_volleys(hits, last - 0.01)
         assert(is_out(shown_game(game, hits), 0) and elimination_alpha(hits.list[0]) == 0, "overkill still in flight")
         steer_volleys(hits, 0.02)
