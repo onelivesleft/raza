@@ -35,9 +35,10 @@ elements_of :: (identity: Identity, into: [] *Element -> count: i64) #pure {
     }
 }
 
-// How the bloom spreads (cells) and how strongly it's added.
-BLOOM_CELLS :: 0.25
-BLOOM_STRENGTH :: 0.65
+// How the volleys' bloom spreads (cells) and how strongly it's added: wide
+// and strong, as mana's light is in Arena.
+BLOOM_CELLS :: 0.6
+BLOOM_STRENGTH :: 1.0
 
 // The volleys in flight and landing, then the light they give added with
 // its bloom. (At rest, a player's damage spot is its two icons,
@@ -70,12 +71,14 @@ bolt_eased :: (t: f32 -> f32) #pure {
 }
 
 // A volley's tail, in its flight's time: how far behind its head a ribbon
-// reaches (most of the way, at full speed), in how many pieces; its
-// sparkles shed along each path, and how long each lasts.
-RIBBON_TIME :: 0.32
-RIBBON_PIECES :: 22
-SPARKS :: 10
-SPARK_LIFE :: 0.55
+// reaches (most of the way, at full speed), in how many pieces of its
+// bright core and how many soft glows round it; its sparkles shed along
+// each path, and how long each lasts.
+RIBBON_TIME :: 0.4
+RIBBON_PIECES :: 24
+RIBBON_GLOWS :: 48
+SPARKS :: 22
+SPARK_LIFE :: 0.6
 
 // A number from 0 up to 1 for these (the same each time: replays and
 // snapshots draw alike).
@@ -107,33 +110,47 @@ draw_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game:
         colour := colours[list[j % n]]
         size := bolt_scale(bolt_value(v, j))
         delay := bolt_delay(j, bolts)
-        // (its sparkles, shed where it passed, drifting out and fading)
+        hot := Math.mix(colour, Draw.rgb(0xFFFFF4), 0.55)
+        // (its sparkles, shed where it passed, drifting out, twinkling and
+        // fading)
         for s: 0 < SPARKS {
-            along := (f32's + 0.5) / f32'SPARKS * 0.92
+            along := (f32's + 0.5) / f32'SPARKS * 0.95
             since := v.age - (VOLLEY_GATHER + delay + along * (VOLLEY_TRAVEL - delay))
             if since < 0 or since >= SPARK_LIFE then continue
             angle := scatter(f32'j + f32'v.id * 0.37, f32's) * f32'Math.TAU
-            speed := cell * (0.5 + scatter(f32's, f32'j + 3) * 1.1)
+            speed := cell * (0.6 + scatter(f32's, f32'j + 3) * 1.6)
             drift := V2⟨Math.cos(angle), Math.sin(angle)⟩ * (speed * since * (1 - since / (2 * SPARK_LIFE)))
             at := bolt_at(v, j, cell, bolt_eased(along)) + drift
             left := 1 - since / SPARK_LIFE
-            spark := Math.mix(colour, Draw.rgb(0xFFFFF4), 0.45)
-            canvas.fill_glow(at, cell * 0.06 * size * left, faded(spark, left * 0.8), 1)
-            layer.fill_glow(at, cell * 0.03 * size * left, faded(spark, left), 1)
+            twinkle := 0.65 + 0.35 * Math.sin(since * 38 + f32's * 2.1)
+            canvas.fill_glow(at, cell * 0.11 * size * left, faded(hot, left * twinkle), 1)
+            layer.fill_glow(at, cell * 0.06 * size * left, faded(hot, left * twinkle), 1)
         }
         if p >= 1 then continue
         if p < 0 {
-            // (gathering: swelling at the icon, a little apart from the others)
-            swell := Math.smoothstep(0, VOLLEY_GATHER, v.age)
-            at := bolt_at(v, j, cell, 0.02)
-            canvas.fill_glow(at, cell * 0.2 * size * swell, faded(colour, swell * 0.7), 0.7)
-            layer.fill_glow(at, cell * 0.1 * size * swell, colour, 1)
-            canvas.fill_glow(at, cell * 0.05 * size * swell, Draw.rgb(0xFFFFF4), 1)
+            // (gathering: swelling at the icon, a little apart from the others,
+            // each the fainter the more there are, so they don't add up to white)
+            swell := Math.smoothstep(0, VOLLEY_GATHER, v.age) / Math.sqrt(f32'bolts)
+            at := bolt_at(v, j, cell, 0.04)
+            canvas.fill_glow(at, cell * 0.5 * size, faded(colour, swell * 0.6), 1)
+            canvas.fill_glow(at, cell * 0.22 * size, faded(hot, swell), 1)
+            layer.fill_glow(at, cell * 0.3 * size, faded(colour, swell), 1)
+            canvas.fill_glow(at, cell * 0.08 * size, faded(Draw.rgb(0xFFFFF4), swell), 1)
             continue
         }
-        // (its ribbon: where it was, a piece at a time back along its path,
-        // narrowing and fading to nothing)
-        width := cell * 0.075 * size
+        // (its ribbon: a broad soft glow of its colour, then a bright core
+        // down its middle, back along where it was, narrowing and fading to
+        // nothing; the light layer's own, for the bloom)
+        for k: 0 < RIBBON_GLOWS {
+            behind := f32'k / f32'RIBBON_GLOWS
+            back := p - RIBBON_TIME * behind
+            if back <= -0.01 then break
+            left := 1 - behind
+            at := bolt_at(v, j, cell, bolt_eased(back))
+            canvas.fill_glow(at, cell * 0.24 * size * (0.25 + 0.75 * left), faded(colour, left * 0.45), 1)
+            layer.fill_glow(at, cell * 0.14 * size * (0.25 + 0.75 * left), faded(colour, left * 0.7), 1)
+        }
+        width := cell * 0.09 * size
         *ahead := bolt_at(v, j, cell, bolt_eased(p))
         for k: 1 <= RIBBON_PIECES {
             behind := f32'k / f32'RIBBON_PIECES
@@ -141,17 +158,21 @@ draw_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game:
             if back <= -0.01 then break
             *point := bolt_at(v, j, cell, bolt_eased(back))
             left := 1 - behind
-            canvas.draw_line(ahead, point, width * left, faded(colour, left * left * 0.85))
-            layer.draw_line(ahead, point, width * 0.6 * left, faded(colour, left * left))
+            canvas.draw_line(ahead, point, width * left, faded(hot, left))
+            layer.draw_line(ahead, point, width * 1.4 * left, faded(colour, left))
             ahead = point
         }
+        // (its head: a wide halo of its colour, then hot, then white at its
+        // heart, drawn out along its way; small as it leaves, among the
+        // others, full once their paths have parted)
+        head := size * (0.35 + 0.65 * Math.smoothstep(0, 0.3, p))
         at := bolt_at(v, j, cell, bolt_eased(p))
         heading := bolt_at(v, j, cell, bolt_eased(Math.min(p + 0.02, 1))) - at
         axis := if Math.length(heading) > 0.001 then Math.normalize(heading) * 1.45 else V2⟨0, 0⟩
-        canvas.fill_glow(at + V2⟨0.08, 0.12⟩ * cell * size, cell * 0.16 * size, Draw.rgba(0x000000, 0.3))
-        canvas.fill_glow(at, cell * 0.2 * size, colour, 0.7, axis)
-        layer.fill_glow(at, cell * 0.11 * size, colour, 1, axis)
-        canvas.fill_glow(at, cell * 0.06 * size, Draw.rgb(0xFFFFF4), 1, axis)
+        canvas.fill_glow(at, cell * 0.7 * head, faded(colour, 0.55), 1, axis)
+        canvas.fill_glow(at, cell * 0.32 * head, hot, 1, axis)
+        layer.fill_glow(at, cell * 0.45 * head, colour, 1, axis)
+        canvas.fill_glow(at, cell * 0.15 * head, Draw.rgb(0xFFFFF4), 1, axis)
     }
     draw_flare(canvas, layer, layout, v, colours[list[0]])
 }
@@ -168,9 +189,9 @@ draw_flare :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, v: Vol
     cell := cell_of(layout)
     big := hit_scale(v.amount)
     left := 1 - since / FLARE_TIME
-    canvas.fill_glow(v.end, cell * (0.6 + since * 3.5) * big, faded(colour, left * 0.55), 1)
-    canvas.fill_glow(v.end, cell * (0.35 + since * 1.6) * big, Draw.rgba(0xFFF1C8, left * left), 0.9)
-    layer.fill_glow(v.end, cell * (0.3 + since * 1.2) * big, Draw.rgba(0xFFFFF4, left * left), 1)
+    canvas.fill_glow(v.end, cell * (0.9 + since * 4) * big, faded(colour, left * 0.7), 1)
+    canvas.fill_glow(v.end, cell * (0.45 + since * 1.8) * big, Draw.rgba(0xFFF1C8, left * left), 1)
+    layer.fill_glow(v.end, cell * (0.5 + since * 1.6) * big, Draw.rgba(0xFFFFF4, left * left), 1)
     gold := Draw.rgb(0xFFD77A)
     // (its rays short and quick: out a little, thinning and gone in the first
     // half of the flare)
