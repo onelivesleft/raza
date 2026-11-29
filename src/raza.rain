@@ -795,8 +795,8 @@ attack_fits :: (layout: Layout, seat: Seat, at: V2 -> bool) #pure {
 attack_rows :: (layout: Layout, k: i64, count: i64, together: i64 -> across: i64, squeeze: f32, down: f32) #pure {
     seat := layout.seats[k]
     cell := widget_cell(layout)
-    all_fit :: (layout: Layout, seat: Seat, count: i64, together: i64, across: i64, squeeze: f32, down: f32, cell: f32 -> bool) #pure {
-        for i: 0 < count { if !attack_fits(layout, seat, placed(seat.icon, seat.angle, row_place(i, count, together, across, squeeze, down, cell))) then return false }
+    all_fit :: (tried_squeeze: f32, tried_down: f32 -> bool) #pure {
+        for i: 0 < count { if !attack_fits(layout, seat, placed(seat.icon, seat.angle, row_place(i, count, together, across, tried_squeeze, tried_down, cell))) then return false }
         return true
     }
     down = 0
@@ -804,12 +804,12 @@ attack_rows :: (layout: Layout, k: i64, count: i64, together: i64 -> across: i64
         squeeze = close
         across = count
         while across >= 1 {
-            if all_fit(layout, seat, count, together, across, squeeze, down, cell) {
+            if all_fit(squeeze, down) {
                 if level > 0 {
                     *upper := ATTACK_SQUEEZES[level - 1]
                     for _: 0 < 8 {
                         trial := (upper + squeeze) / 2
-                        if all_fit(layout, seat, count, together, across, trial, down, cell) then squeeze = trial else upper = trial
+                        if all_fit(trial, down) then squeeze = trial else upper = trial
                     }
                 }
                 return
@@ -823,11 +823,11 @@ attack_rows :: (layout: Layout, k: i64, count: i64, together: i64 -> across: i64
         down = f32'steps * ATTACK_DOWN_STEP
         across = count
         while across >= 1 {
-            if all_fit(layout, seat, count, together, across, squeeze, down, cell) {
+            if all_fit(squeeze, down) {
                 *lower := down - ATTACK_DOWN_STEP
                 for _: 0 < 8 {
                     trial := (down + lower) / 2
-                    if all_fit(layout, seat, count, together, across, squeeze, trial, cell) then down = trial else lower = trial
+                    if all_fit(squeeze, trial) then down = trial else lower = trial
                 }
                 return
             }
@@ -946,18 +946,18 @@ draw_damage_symbol :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, c
     }
     *badge_style := style
     badge_style.outline_width = Math.max(1, cell * 0.018)
-    badge :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, glyph: string, colour: Draw.RGBA, style: Draw.Text_Style) {
+    badge :: (badge_at: V2, glyph: string, colour: Draw.RGBA) {
         width := f32'fonts.mana.text_width(glyph)
-        canvas.draw_text(fonts.mana, placed(at, angle, ⟨-width / 2, f32'fonts.mana.cap_height / 2⟩),
-                         glyph, colour, style, angle)
+        canvas.draw_text(fonts.mana, placed(badge_at, angle, ⟨-width / 2, f32'fonts.mana.cap_height / 2⟩),
+                         glyph, colour, badge_style, angle)
     }
     if is_commander(kind) or kind == .LIFELINK {
         lower_right := if kind == .COMMANDER_ONLY then FIRST_STRIKE_GLYPH else DAMAGE_GLYPH
         right_colour := if kind == .COMMANDER_ONLY then FIRST_STRIKE_SKY else DAMAGE_STEEL
-        badge(canvas, fonts, placed(at, angle, ⟨cell * 0.216, cell * 0.19⟩), angle, lower_right, faded(right_colour, shows), badge_style)
+        badge(placed(at, angle, ⟨cell * 0.216, cell * 0.19⟩), lower_right, faded(right_colour, shows))
     }
     if kind == .COMMANDER_LIFELINK {
-        badge(canvas, fonts, placed(at, angle, ⟨0 - cell * 0.216, cell * 0.19⟩), angle, LIFELINK_GLYPH, faded(LIFELINK_ROSE, shows), badge_style)
+        badge(placed(at, angle, ⟨0 - cell * 0.216, cell * 0.19⟩), LIFELINK_GLYPH, faded(LIFELINK_ROSE, shows))
     }
 }
 
@@ -3633,7 +3633,7 @@ draw_drum :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, seat: Seat, fonts: Font
     change_cap := f32'fonts.change.cap_height
     // (each part in the channels: fill red, border green, shadow blue; a
     // row at the middle shows whole, the rest as round as the drum is)
-    parted :: (style: Draw.Text_Style, shows: f32 -> Draw.Text_Style) {
+    parted :: (shows: f32 -> Draw.Text_Style) {
         return ⟨outline: Draw.rgba(0x00FF00, shows), outline_width: style.outline_width,
                 shadow: Draw.rgba(0x0000FF, style.shadow.a * shows), shadow_offset: style.shadow_offset, shadow_soft: style.shadow_soft⟩
     }
@@ -3670,7 +3670,7 @@ draw_drum :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, seat: Seat, fonts: Font
             text := "«digit»"
             width := f32'fonts.life.text_width(text)
             drum_source.canvas.draw_text(fonts.life, source_middle + V2⟨middle_x - width / 2, y + cap / 2⟩, text, Draw.rgba(0xFF0000, shows),
-                            parted(style, shows), 0)
+                            parted(shows), 0)
         }
     }
     // Consecutive signed values, moving proportionally faster for higher
@@ -3864,8 +3864,8 @@ placed_chips :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_
     // or commander's, and its options')
     buttons := [4] V2⟨profile_button_place(layout, k), colour_button_place(layout, k), commander_button_place(layout, k), options_folded(layout, k)⟩
     button_clear := r + Math.max(commander_button_radius(layout), FIVE_COLOURS_SIDE / 2 * cell_of(layout)) + CHIP_GAP * cell
-    off_buttons :: (at: V2, buttons: [4] V2, clear: f32 -> bool) #pure {
-        for b: buttons { if Math.length(at - b) < clear then return false }
+    off_buttons :: (at: V2 -> bool) #pure {
+        for b: buttons { if Math.length(at - b) < button_clear then return false }
         return true
     }
     *fits: [MAX_PLAYERS] bool
@@ -3880,7 +3880,7 @@ placed_chips :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_
         edge_y := (life_height / 2 + r + gap) / Math.max(Math.abs(local.y), 0.001)
         radius := Math.min(edge_x, edge_y)
         places[j] = seat.middle + direction * radius
-        fits[j] = chip_fits(places[j], points, r) and off_buttons(places[j], buttons, button_clear)
+        fits[j] = chip_fits(places[j], points, r) and off_buttons(places[j])
         if Math.length(places[j] - poison) < clear or Math.length(places[j] - tax) < clear then fits[j] = false
         for m: 0 < j { if m != k and Math.length(places[j] - places[m]) < apart then fits[j] = false }
     }
@@ -3888,7 +3888,7 @@ placed_chips :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_
     // total from its own place, each way, the way stopping at another chip
     // (or the poison and tax): it isn't carried past them; and the same a
     // ring further out, then two. Of those it fits, the nearest its own.)
-    ring_place :: (seat: Seat, way: V2, life_width: f32, life_height: f32, reach: f32 -> V2) #pure {
+    ring_place :: (way: V2, reach: f32 -> V2) #pure {
         local := local_of(V2⟨0, 0⟩, seat.angle, way)
         edge_x := (life_width / 2 + reach) / Math.max(Math.abs(local.x), 0.001)
         edge_y := (life_height / 2 + reach) / Math.max(Math.abs(local.y), 0.001)
@@ -3914,12 +3914,12 @@ placed_chips :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_
             if d > 0 and d < high then high = d
             if d < 0 and d > low then low = d
         }
-        in_arc :: (at: V2, middle: V2, ideal_angle: f32, low: f32, high: f32 -> bool) #pure {
+        in_arc :: (at: V2, middle: V2 -> bool) #pure {
             way := at - middle
             d := turn_between(ideal_angle, Math.atan2(way.y, way.x))
             return d > low and d < high
         }
-        clear_of_others :: (at: V2, places: [MAX_PLAYERS] V2, done: [MAX_PLAYERS] bool, j: i64, k: i64, n: i64, apart: f32 -> bool) #pure {
+        clear_of_others :: (at: V2 -> bool) #pure {
             for m: 0 < n { if m != j and m != k and done[m] and Math.length(at - places[m]) < apart then return false }
             return true
         }
@@ -3932,12 +3932,12 @@ placed_chips :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_
                     if a <= low or a >= high then break
                     c := Math.cos(a)
                     s := Math.sin(a)
-                    at := ring_place(seat, V2⟨ideal.x * c - ideal.y * s, ideal.x * s + ideal.y * c⟩, life_width, life_height, reach)
+                    at := ring_place(V2⟨ideal.x * c - ideal.y * s, ideal.x * s + ideal.y * c⟩, reach)
                     if Math.length(at - own) >= best_distance then break
                     // (the poison and tax, or a chip, in the way: no further)
                     if Math.length(at - poison) < clear or Math.length(at - tax) < clear then break
-                    if !clear_of_others(at, places, done, j, k, n, apart) then break
-                    if !chip_fits(at, points, r) or !off_buttons(at, buttons, button_clear) then continue
+                    if !clear_of_others(at) then break
+                    if !chip_fits(at, points, r) or !off_buttons(at) then continue
                     best_distance = Math.length(at - own)
                     places[j] = at
                     break
@@ -3954,8 +3954,8 @@ placed_chips :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_
                 at := placed(seat.middle, seat.angle, local)
                 score := Math.length(at - own) + Math.length(local)
                 if score >= best or Math.abs(local.x) < life_width / 2 + r and Math.abs(local.y) < life_height / 2 + r then continue
-                if !in_arc(at, seat.middle, ideal_angle, low, high) or !chip_fits(at, points, r) or !off_buttons(at, buttons, button_clear) then continue
-                if Math.length(at - poison) < clear or Math.length(at - tax) < clear or !clear_of_others(at, places, done, j, k, n, apart) then continue
+                if !in_arc(at, seat.middle) or !chip_fits(at, points, r) or !off_buttons(at) then continue
+                if Math.length(at - poison) < clear or Math.length(at - tax) < clear or !clear_of_others(at) then continue
                 best = score
                 places[j] = at
             } }
@@ -3964,8 +3964,8 @@ placed_chips :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_
                 at := placed(seat.middle, seat.angle, local)
                 score := Math.length(at - own) + Math.length(local)
                 if score >= best then continue
-                if !in_arc(at, seat.middle, ideal_angle, low, high) or !chip_fits(at, points, r) or !off_buttons(at, buttons, button_clear) then continue
-                if Math.length(at - poison) < clear or Math.length(at - tax) < clear or !clear_of_others(at, places, done, j, k, n, apart) then continue
+                if !in_arc(at, seat.middle) or !chip_fits(at, points, r) or !off_buttons(at) then continue
+                if Math.length(at - poison) < clear or Math.length(at - tax) < clear or !clear_of_others(at) then continue
                 best = score
                 places[j] = at
             } }
@@ -4065,21 +4065,21 @@ PAIR_SEARCH_CELLS :: 5.0
 ATTACK_BAND_HALF :: 2.0 + DAMAGE_ICON_RADIUS   // a row of five attack icons' half width, in cells
 own_pair_place :: (seat: Seat, points: [] V2, toggles: [5] V2, life_width: f32, life_height: f32, cell: f32, widget: f32, has_poison: bool -> V2) #pure {
     away := life_height / 2 + (PAIR_REACH + 0.2) * cell
-    pair_fits :: (seat: Seat, points: [] V2, toggles: [5] V2, pair: V2, cell: f32, widget: f32, has_poison: bool -> bool) #pure {
+    pair_fits :: (pair: V2 -> bool) #pure {
         poison, tax := poison_tax_places(seat, pair, cell, has_poison)
         // (and clear of the attack icons: their rows, across the attack
         // spot and up from it, ATTACK_BAND_HALF widget cells each way)
-        off_attacks :: (seat: Seat, at: V2, cell: f32, widget: f32 -> bool) #pure {
+        off_attacks :: (at: V2 -> bool) #pure {
             local := local_of(seat.icon, seat.angle, at)
             return Math.abs(local.x) >= ATTACK_BAND_HALF * widget + PAIR_REACH * cell or local.y >= DAMAGE_ICON_RADIUS * widget + (PAIR_REACH + 0.05) * cell
         }
-        return (!has_poison or (chip_fits(poison, points, PAIR_REACH * cell) and off_attacks(seat, poison, cell, widget))) and
-               chip_fits(tax, points, PAIR_REACH * cell) and off_attacks(seat, tax, cell, widget)
+        return (!has_poison or (chip_fits(poison, points, PAIR_REACH * cell) and off_attacks(poison))) and
+               chip_fits(tax, points, PAIR_REACH * cell) and off_attacks(tax)
     }
     for i: 0 < PAIR_LINE_STEPS {
         for side: [2] f32⟨1, -1⟩ {
             pair := placed(seat.middle, seat.angle, ⟨0, side * (away + f32'i * 0.1 * cell)⟩)
-            if pair_fits(seat, points, toggles, pair, cell, widget, has_poison) then return pair
+            if pair_fits(pair) then return pair
         }
     }
     // (off the line: the pair spans from its poison's far edge to its tax's,
@@ -4099,7 +4099,7 @@ own_pair_place :: (seat: Seat, points: [] V2, toggles: [5] V2, life_width: f32, 
                local.y + reach > 0 - life_height / 2 and local.y - reach < life_height / 2 then continue
             distance := Math.length(local - wanted)
             if distance >= best_distance then continue
-            if !pair_fits(seat, points, toggles, placed(seat.middle, seat.angle, local), cell, widget, has_poison) then continue
+            if !pair_fits(placed(seat.middle, seat.angle, local)) then continue
             best = local
             best_distance = distance
         }
