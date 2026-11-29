@@ -977,7 +977,7 @@ show all ten pairs alongside gold.
 
 ## Restrained attack effects
 
-At rest there are no element handles: each player's damage spot is its two damage icons (damage, and commander damage). Selecting draws only the arrow, and an attack only its volley's orbs, their ribbons and sparkles, the flare, its coin and the life's recoil: no element fields, streams or splashes. Bloom is weak and tight (0.25 cells, 0.65 strength).
+At rest there are no element handles: each player's damage spot is its two damage icons (damage, and commander damage). Selecting draws only the arrow, and an attack only its volley's orbs, their ribbons and sparkles, the flare, its coin and the life's recoil: no element fields, streams or splashes. The volleys and their coins are drawn over everything but the tips (the pill, the panels, the captions), and their bloom is wide and strong (0.6 cells, full strength), as mana's light is in Arena: each ribbon a bright core inside a broad soft glow of its colour, each head a wide halo, hot, white at its heart, small as it leaves and full once the paths part.
 
 The central controls and player-count selector use textures/control-metal-v1.png, a dark brushed gunmetal material. Their existing rounded geometry and recessed lighting remain. The metal prompt is in textures/DARK-METAL-PROMPT.md; the separate transparent five-colour dot icon is documented in textures/CARD-BACK-ASSETS.md.
 
