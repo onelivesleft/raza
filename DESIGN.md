@@ -572,28 +572,37 @@ or a restart.
 The game changes as the damage is confirmed (so undo is simple); what's shown counts down as
 the attack lands (life, and a commander damage attack's chip). Undo,
 or a new game, calls attacks off. Damage's attack looks the same as commander
-damage's, and every colour's the same but for its dots' colours.
+damage's, and every colour's the same but for its orbs' colours.
 
-- **A dot a point.** Each point of damage is a small bright dot with a
-  coloured aura and a soft shadow, drawn out a little along its flight, its
-  colour each of the attacker's colours in turn (WUBRG; colourless's own
-  for none).
-- **Along an arc.** The dots fly from the attacker's damage icon (damage's
+- **Orbs of ones, fives and tens.** An attack's points are grouped: its
+  ones as small orbs, then a five as a larger orb, then its tens as larger
+  still (27: two small, a five, two tens), so a big attack is a few heavy
+  orbs, not a stream (a five's orb 1.45 times a one's, a ten's 1.9, its
+  tail, its landing's flash and the life's recoil with it). Each is a
+  bright core with a coloured aura and a soft shadow, drawn out a little
+  along its flight, its colour each of the attacker's colours in turn
+  (WUBRG; colourless's own for none). Poison's are a token a point (the
+  counters it gives, counted).
+- **Along an arc.** The orbs fly from the attacker's damage icon (damage's
   or commander damage's) to the victim's life total, along an arc raised above the
-  table, each dot's arc swung a little to one side or the other so they
+  table, each orb's arc swung a little to one side or the other so they
   don't fly in single file.
-- **Its times**: it gathers at the player's spot (0.14 s), then the dots
+- **Its times**: it gathers at the player's spot (0.14 s), then the orbs
   leave one after another (0.065 s apart, closer for a big volley, so all
   of them have left within 2 s), each flying 0.42 s.
-- **Landing.** As each dot lands the life shown goes down a point (and a
-  combat attack's commander damage chip up one), a "-1" flies off the life
-  total in a fan from the edge of the digits, following the impact toward
-  open space on the display (a coin: a lifelink one, flipping to its "+1"
-  on its way back to its attacker, shows its brushed silver edge as it
-  turns), and the life total recoils from the hit (a
-  damped spring, moved but not turned; hits at once add). A second after
-  the last lands, the volley's gone.
-- **Bounded.** A volley's dots all leave within 2 s, so a huge hit takes
+- **Landing.** As each orb lands the life shown goes down by its points (and a
+  combat attack's commander damage chip up by them), a coin saying so flies
+  off the life total in a fan from the edge of the digits, following the
+  impact toward open space on the display: a one's "-1", black and white
+  with a brushed silver edge; a five's "-5", larger (1.3 times), dark
+  bronze with pale bronze lettering and a bronze edge; a ten's "-10",
+  larger still (1.6 times), deep gold with bright gold lettering and a gold
+  edge (a lifelink coin flips to its "+1", "+5" or "+10" on its way back
+  to its attacker, showing its edge as it turns), and the life total
+  recoils from the hit, harder for a bigger orb (a damped spring, moved but
+  not turned; hits at once add). A second after the last lands, the
+  volley's gone.
+- **Bounded.** A volley's orbs all leave within 2 s, so a huge hit takes
   no longer to land than a big one.
 
 The life spinner has two bronze pointers level with its reading row and a fine bronze line
@@ -805,7 +814,8 @@ the scale slider held at 1.5 and the widgets shown over it), the credits over
 them (`raza_info_4.png`), and the widgets at their largest scale
 (`raza_scaled.png`). The tests check
 what can be checked without looking: volleys arcing from the damage icon
-to the life total, landing a point at a time, their bolts in sequence,
+to the life total, landing an orb's points at a time (grouped into ones,
+a five and tens), their bolts in sequence,
 the life's recoil settling, chips off the toggles, the toggles' pentagon and its folding, the pill's
 buttons, the count runner, the settings' buttons, players kept across
 counts, the life drum's opening, turning, closing and its wheels' carrying.
@@ -964,7 +974,7 @@ show all ten pairs alongside gold.
 
 ## Restrained attack effects
 
-At rest there are no element handles: each player's damage spot is its two damage icons (damage, and commander damage). Selecting draws only the arrow, and an attack only its volley's dots, the "-1"s and the life's recoil: no element fields, streams, splashes or particles. Bloom is weak and tight (0.25 cells, 0.65 strength).
+At rest there are no element handles: each player's damage spot is its two damage icons (damage, and commander damage). Selecting draws only the arrow, and an attack only its volley's orbs, their coins and the life's recoil: no element fields, streams, splashes or particles. Bloom is weak and tight (0.25 cells, 0.65 strength).
 
 The central controls and player-count selector use textures/control-metal-v1.png, a dark brushed gunmetal material. Their existing rounded geometry and recessed lighting remain. The metal prompt is in textures/DARK-METAL-PROMPT.md; the separate transparent five-colour dot icon is documented in textures/CARD-BACK-ASSETS.md.
 
