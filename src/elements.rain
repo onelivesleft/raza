@@ -53,10 +53,34 @@ draw_elements :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, gam
     canvas.add_light(layer, BLOOM_CELLS * cell, BLOOM_STRENGTH)
 }
 
-// Each bolt travels for the same duration, leaving and landing in sequence.
+// How far along its flight bolt j is (below 0, still gathering): each
+// leaves a little after the one before and is the quicker for it, so all
+// land at the volley's landing.
 bolt_along :: (age: f32, j: i64, n: i64 -> f32) #pure {
-    t := (age - VOLLEY_GATHER - bolt_delay(j, n)) / VOLLEY_TRAVEL
+    delay := bolt_delay(j, n)
+    t := (age - VOLLEY_GATHER - delay) / (VOLLEY_TRAVEL - delay)
     return Math.min(t, 1)
+}
+
+// Where along its curve a bolt is, t of the way through its flight: easing
+// in, then quickening, so it swings out slowly and streaks in.
+bolt_eased :: (t: f32 -> f32) #pure {
+    s := Math.clamp(t, 0, 1)
+    return s * s * (1.7 - 0.7 * s)
+}
+
+// A volley's tail, in its flight's time: how far behind its head a ribbon
+// reaches (most of the way, at full speed), in how many pieces; its
+// sparkles shed along each path, and how long each lasts.
+RIBBON_TIME :: 0.32
+RIBBON_PIECES :: 22
+SPARKS :: 10
+SPARK_LIFE :: 0.55
+
+// A number from 0 up to 1 for these (the same each time: replays and
+// snapshots draw alike).
+scatter :: (a: f32, b: f32 -> f32) #pure {
+    return Math.fract(Math.sin(a * 12.9898 + b * 78.233) * 43758.547)
 }
 
 // The way across a path, a unit long (to one side of start to end).
@@ -66,10 +90,11 @@ across_path :: (start: V2, end: V2 -> V2) #pure {
     return V2⟨0 - along.y, along.x⟩ / Math.length(along)
 }
 
-// Bright cores with coloured auras, following staggered raised arcs, each
-// orb one of its player's elements' colours in turn, sized by its points
-// (bolt_scale's: a five's and a ten's larger, their tails longer, their
-// landing's flash wider).
+// A volley as mana drawn into a spell: each orb (one of its player's
+// elements' colours in turn, sized by its points: bolt_scale's) gathers at
+// the attacker's icon, swings back and out its own way, then sweeps in on
+// its wide curve trailing a long ribbon of its light and shedding sparkles,
+// every orb meeting the others on the life total at once in a flare.
 draw_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: Game, v: Volley) {
     cell := cell_of(layout)
     *list: [6] Element
@@ -81,31 +106,83 @@ draw_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game:
         p := bolt_along(v.age, j, bolts)
         colour := colours[list[j % n]]
         size := bolt_scale(bolt_value(v, j))
-        hit_age := v.age - bolt_impact(v, j)
-        if hit_age >= 0 and hit_age < 0.10 {
-            flash := 1 - hit_age / 0.10
-            canvas.fill_glow(v.end, cell * (0.12 + hit_age * 1.4) * size, faded(colour, flash * flash), 0.8)
-            layer.fill_glow(v.end, cell * 0.08 * size, Draw.rgba(0xFFFFF4, flash * flash), 1)
+        delay := bolt_delay(j, bolts)
+        // (its sparkles, shed where it passed, drifting out and fading)
+        for s: 0 < SPARKS {
+            along := (f32's + 0.5) / f32'SPARKS * 0.92
+            since := v.age - (VOLLEY_GATHER + delay + along * (VOLLEY_TRAVEL - delay))
+            if since < 0 or since >= SPARK_LIFE then continue
+            angle := scatter(f32'j + f32'v.id * 0.37, f32's) * f32'Math.TAU
+            speed := cell * (0.5 + scatter(f32's, f32'j + 3) * 1.1)
+            drift := V2⟨Math.cos(angle), Math.sin(angle)⟩ * (speed * since * (1 - since / (2 * SPARK_LIFE)))
+            at := bolt_at(v, j, cell, bolt_eased(along)) + drift
+            left := 1 - since / SPARK_LIFE
+            spark := Math.mix(colour, Draw.rgb(0xFFFFF4), 0.45)
+            canvas.fill_glow(at, cell * 0.06 * size * left, faded(spark, left * 0.8), 1)
+            layer.fill_glow(at, cell * 0.03 * size * left, faded(spark, left), 1)
         }
-        if p < 0 or p >= 1 then continue
-        bend := bolt_bend(v, j, cell)
-        at := curve_at(v.start, bend, v.end, p)
-        tangent := Math.mix(bend - v.start, v.end - bend, p)
-        axis := if Math.length(tangent) > 0.001 then Math.normalize(tangent) * 1.45 else V2⟨0, 0⟩
-        // A short taper follows the curve, measured in cells rather than
-        // a fraction of the entire journey, so long attacks stay compact.
-        tail_span := Math.min(0.09 * size, cell * 0.32 * size / Math.max(Math.length(tangent) * 2, 1))
-        for t: 1 <= 5 {
-            behind := f32't / 5
-            tail := curve_at(v.start, bend, v.end, Math.max(p - tail_span * behind, 0))
-            radius := cell * (0.055 - behind * 0.040) * size
-            canvas.fill_glow(tail, radius * 1.6, faded(colour, (1 - behind * 0.8) * 0.75), 0.8)
-            layer.fill_glow(tail, radius, faded(colour, 1 - behind * 0.8), 1)
+        if p >= 1 then continue
+        if p < 0 {
+            // (gathering: swelling at the icon, a little apart from the others)
+            swell := Math.smoothstep(0, VOLLEY_GATHER, v.age)
+            at := bolt_at(v, j, cell, 0.02)
+            canvas.fill_glow(at, cell * 0.2 * size * swell, faded(colour, swell * 0.7), 0.7)
+            layer.fill_glow(at, cell * 0.1 * size * swell, colour, 1)
+            canvas.fill_glow(at, cell * 0.05 * size * swell, Draw.rgb(0xFFFFF4), 1)
+            continue
         }
+        // (its ribbon: where it was, a piece at a time back along its path,
+        // narrowing and fading to nothing)
+        width := cell * 0.075 * size
+        *ahead := bolt_at(v, j, cell, bolt_eased(p))
+        for k: 1 <= RIBBON_PIECES {
+            behind := f32'k / f32'RIBBON_PIECES
+            back := p - RIBBON_TIME * behind
+            if back <= -0.01 then break
+            *point := bolt_at(v, j, cell, bolt_eased(back))
+            left := 1 - behind
+            canvas.draw_line(ahead, point, width * left, faded(colour, left * left * 0.85))
+            layer.draw_line(ahead, point, width * 0.6 * left, faded(colour, left * left))
+            ahead = point
+        }
+        at := bolt_at(v, j, cell, bolt_eased(p))
+        heading := bolt_at(v, j, cell, bolt_eased(Math.min(p + 0.02, 1))) - at
+        axis := if Math.length(heading) > 0.001 then Math.normalize(heading) * 1.45 else V2⟨0, 0⟩
         canvas.fill_glow(at + V2⟨0.08, 0.12⟩ * cell * size, cell * 0.16 * size, Draw.rgba(0x000000, 0.3))
-        canvas.fill_glow(at, cell * 0.19 * size, colour, 0.65, axis)
-        layer.fill_glow(at, cell * 0.10 * size, colour, 1, axis)
-        canvas.fill_glow(at, cell * 0.055 * size, Draw.rgb(0xFFFFF4), 1, axis)
+        canvas.fill_glow(at, cell * 0.2 * size, colour, 0.7, axis)
+        layer.fill_glow(at, cell * 0.11 * size, colour, 1, axis)
+        canvas.fill_glow(at, cell * 0.06 * size, Draw.rgb(0xFFFFF4), 1, axis)
+    }
+    draw_flare(canvas, layer, layout, v, colours[list[0]])
+}
+
+// Where a volley's orbs meet on the life total: a white-gold flash, the
+// attacker's colour round it, and rays bursting out, the bigger for more
+// points (hit_scale's), gone in under half a second.
+FLARE_TIME :: 0.45
+FLARE_RAYS :: 10
+
+draw_flare :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, v: Volley, colour: Draw.RGBA) {
+    since := v.age - volley_landing(v)
+    if since < 0 or since >= FLARE_TIME then return
+    cell := cell_of(layout)
+    big := hit_scale(v.amount)
+    left := 1 - since / FLARE_TIME
+    canvas.fill_glow(v.end, cell * (0.6 + since * 3.5) * big, faded(colour, left * 0.55), 1)
+    canvas.fill_glow(v.end, cell * (0.35 + since * 1.6) * big, Draw.rgba(0xFFF1C8, left * left), 0.9)
+    layer.fill_glow(v.end, cell * (0.3 + since * 1.2) * big, Draw.rgba(0xFFFFF4, left * left), 1)
+    gold := Draw.rgb(0xFFD77A)
+    // (its rays short and quick: out a little, thinning and gone in the first
+    // half of the flare)
+    rays := 1 - Math.clamp(since / (FLARE_TIME * 0.55), 0, 1)
+    if rays <= 0 then return
+    for r: 0 < FLARE_RAYS {
+        angle := (f32'r + scatter(f32'v.id, f32'r) * 0.6) / f32'FLARE_RAYS * f32'Math.TAU
+        way := V2⟨Math.cos(angle), Math.sin(angle)⟩
+        reach := cell * Math.sqrt(big) * (0.45 + since * 2.2) * (0.7 + scatter(f32'r, f32'v.id + 5) * 0.6)
+        width := cell * 0.04 * Math.sqrt(big) * rays
+        canvas.draw_line(v.end + way * (reach * 0.3), v.end + way * reach, width, faded(gold, rays * rays * 0.9))
+        layer.draw_line(v.end + way * (reach * 0.3), v.end + way * reach, width * 0.6, faded(gold, rays * rays))
     }
 }
 
@@ -114,8 +191,8 @@ POISON_GREEN :: Draw.rgb(0x84DC38)
 POISON_INK   :: Draw.rgb(0x10200A)
 
 // A poison volley: a poison token a point (a green counter with poison's
-// symbol, facing its attacker), each flying along its arc as a damage dot
-// does, one after another, landing with a green flash.
+// symbol, facing its attacker), each flying its curve as a damage orb
+// does, all landing at once with a green flash.
 draw_poison_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, fonts: Fonts, v: Volley) {
     cell := cell_of(layout)
     r := 0.2 * cell
@@ -129,7 +206,7 @@ draw_poison_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout
             canvas.fill_glow(v.end, cell * (0.15 + hit_age * 1.4), faded(POISON_GREEN, flash * flash), 0.7)
         }
         if p < 0 or p >= 1 then continue
-        at := curve_at(v.start, bolt_bend(v, j, cell), v.end, p)
+        at := bolt_at(v, j, cell, bolt_eased(Math.max(p, 0)))
         canvas.fill_glow(at + V2⟨0.06, 0.09⟩ * cell, r * 1.5, Draw.rgba(0x000000, 0.35))
         canvas.fill_circle(at, r + Math.max(1.5, cell * 0.025), POISON_INK)
         canvas.fill_circle(at, r, POISON_GREEN)
@@ -138,47 +215,58 @@ draw_poison_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout
     }
 }
 
-// The labels share a small texture, a cell each, a loss's then its gain's for
-// a one, a five and a ten. Projecting the lettering with the disc keeps it
-// attached to the face all the way through the lifelink flip.
+// The coins' labels share a small texture: LABEL_SLOTS slots, each a
+// number's two cells, its loss's ("-27") then its gain's ("+27"), drawn
+// into the slot used longest ago as a number's first wanted. Projecting
+// the lettering with the disc keeps it attached to the face all the way
+// through the lifelink flip.
 loss_faces: Kept_Canvas
-LOSS_LABELS :: [6] string⟨"-1", "+1", "-5", "+5", "-10", "+10"⟩
+LABEL_SLOTS :: 8
 
-prepare_loss_faces :: (font: Draw.Font, side: i32 -> bool) {
-    size := Wide.i32x2⟨side * i32'LOSS_LABELS.count, side⟩
+Loss_Labels :: struct {
+    numbers: [LABEL_SLOTS] i32      // each slot's number (0: none yet)
+    used:    [LABEL_SLOTS] u64      // when each was last wanted
+    clock:   u64
+    side:    i32                    // the cells' size they were drawn at
+}
+
+loss_labels: Loss_Labels
+
+prepare_loss_faces :: (side: i32 -> bool) {
+    size := Wide.i32x2⟨side * 2 * LABEL_SLOTS, side⟩
     if loss_faces.made and loss_faces.canvas.size == size then return true
     if !loss_faces.prepare(size) then return false
     loss_faces.canvas.clear(Draw.rgb(0x000000))
-    for label, i: LOSS_LABELS {
-        at := V2⟨(f32'i + 0.5) * f32'side, 0.5 * f32'side⟩
-        draw_centred(loss_faces.canvas, font, at, 0, label, Draw.rgb(0xFFFFFF))
-    }
+    loss_labels = ⟨side: side⟩
     return true
 }
 
-// A coin's look by its points: its face's ground and its lettering (a
-// gain's face the two swapped), and its edge's metal: a one's black and
-// white with silver, a five's dark bronze with pale bronze, a ten's deep
-// gold with bright gold; its size, of a one's.
-Coin_Look :: struct {
-    ground: V3
-    ink:    V3
-    edge:   [2] V4
-    size:   f32
-    column: f32       // its labels' place in loss_faces (0 a one's, 1 a five's, 2 a ten's)
-}
-
-GOLD_EDGE :: [2] V4⟨⟨0.85, 0.64, 0.22, 1⟩, ⟨1.0, 0.95, 0.66, 0⟩⟩
-
-coin_look :: (value: i32 -> Coin_Look) #pure {
-    if value >= 10 then return ⟨⟨0.22, 0.15, 0.03⟩, ⟨1.0, 0.87, 0.45⟩, GOLD_EDGE, 1.6, 2⟩
-    if value >= 5 then return ⟨⟨0.20, 0.11, 0.05⟩, ⟨1.0, 0.84, 0.64⟩, BRONZE_EDGE, 1.3, 1⟩
-    return ⟨⟨0, 0, 0⟩, ⟨1, 1, 1⟩, SILVER_EDGE, 1, 0⟩
+// The slot holding a number's labels, drawn into the one used longest ago
+// if no slot has them.
+label_slot :: (font: Draw.Font, number: i32 -> i64) {
+    loss_labels.clock += 1
+    *oldest: i64 = 0
+    for held, s: loss_labels.numbers {
+        if held == number {
+            loss_labels.used[s] = loss_labels.clock
+            return s
+        }
+        if loss_labels.used[s] < loss_labels.used[oldest] then oldest = s
+    }
+    side := f32'loss_labels.side
+    loss_faces.canvas.fill_rect(V2⟨f32'oldest * 2 * side, 0⟩, V2⟨2 * side, side⟩, Draw.rgb(0x000000))
+    for label, i: [2] string⟨"-«number»", "+«number»"⟩ {
+        at := V2⟨(f32'(oldest * 2 + i) + 0.5) * side, 0.5 * side⟩
+        draw_centred(loss_faces.canvas, font, at, 0, label, Draw.rgb(0xFFFFFF))
+    }
+    loss_labels.numbers[oldest] = number
+    loss_labels.used[oldest] = loss_labels.clock
+    return oldest
 }
 
 // disc: its middle, radius and fade; turn: its frame's cosine and sine, its
 // facing, and which face shows (1 a gain's); ground: its face's colour and
-// its labels' column; ink: its lettering's colour and a label's cell (pixels).
+// its labels' slot; ink: its lettering's colour and a label's cell (pixels).
 Loss_Disc_Params :: struct { disc: V4; turn: V4; ground: V4; ink: V4 }
 loss_disc_shade :: (from: Draw.Quad_Between, token: Shader.Uniforms(Loss_Disc_Params), labels: Shader.Texture_2D, filtering: Shader.Sampler -> colour: V4) {
     d := from.pixel - token.disc.xy
@@ -195,7 +283,7 @@ loss_disc_shade :: (from: Draw.Quad_Between, token: Shader.Uniforms(Loss_Disc_Pa
     face := token.turn.w
     *glyph: f32 = 0
     if uv.x >= 0 and uv.x <= 1 and uv.y >= 0 and uv.y <= 1 {
-        glyph = Shader.sample_level(labels, filtering, V2⟨(uv.x + token.ground.w * 2 + face) / 6, uv.y⟩, 0).x
+        glyph = Shader.sample_level(labels, filtering, V2⟨(uv.x + token.ground.w * 2 + face) / (2 * LABEL_SLOTS), uv.y⟩, 0).x
     }
     ground := Math.mix(token.ground.xyz, token.ink.xyz, face)
     ink := Math.mix(token.ink.xyz, token.ground.xyz, face)
@@ -242,62 +330,61 @@ loss_direction :: (impact: V2, spread: f32, origin: V2, size: V2, radius: f32, t
     return best
 }
 
-// Each landed bolt's coin flies out along the impact, facing the victim:
-// what it took of their life, "-1", "-5" or "-10", on a coin of its size
-// and metal (coin_look's; poison's tokens are their own count: none).
+// A landed volley's coin flies out along its impact, facing the victim: what
+// it took of their life, "-27", white on black, a silver edge, as wide as
+// its number needs (poison's tokens are their own count: none). A
+// lifelink's turns back to its attacker, flipping to its white "+27".
 draw_bolt_losses :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, volleys: Volleys) {
     cell := cell_of(layout)
     if volleys.list.count == 0 then return
-    // (a one's coin as it was, and each label's cell wide enough for "+10")
+    // (a one's coin as it was; each label's cell wide enough for "+888")
     one_radius := Math.max(f32'fonts.loss.text_width("+1") * 1.45, f32'fonts.loss.cap_height * 2.1) / 2
-    side_pixels := i32'Math.ceil(Math.max(f32'fonts.loss.text_width("+10") * 1.2, one_radius * 2))
-    if !prepare_loss_faces(fonts.loss, side_pixels) then return
+    side_pixels := i32'Math.ceil(Math.max(f32'fonts.loss.text_width("+888") * 1.2, one_radius * 2))
+    if !prepare_loss_faces(side_pixels) then return
     for v: volleys.list {
-        if !takes_life(v.kind) then continue
+        if !takes_life(v.kind) or v.landed == 0 then continue
         link := has_lifelink(v.kind)
         seat := layout.seats[v.to]
         digits := V2⟨life_area_width(fonts, v.life_before), f32'fonts.life.cap_height⟩ / 2
-        for j: 0 < i64'v.landed {
-            age := v.age - bolt_impact(v, j)
-            duration: f32 = if link then LIFELINK_ARRIVAL else LOSS_DURATION
-            if age < 0 or age >= duration then continue
-            look := coin_look(bolt_value(v, j))
-            radius := one_radius * look.size
-            impact := bolt_direction(v, j, cell)
-            spread := 2 * Math.fract(f32'j * 0.618034 + f32'v.id * 0.381966) - 1
-            brake: f32 = if link then LIFELINK_TURN else LOSS_OUTWARD
-            flight := cell * (10 * brake / 3)
-            way := loss_direction(impact, spread, v.end, layout.size, radius, flight + radius + Math.max(digits.x, digits.y))
-            local := Math.abs(local_of(v.end, seat.angle, v.end + way))
-            rim := Math.min(digits.x / Math.max(local.x, 0.0001), digits.y / Math.max(local.y, 0.0001))
-            room := loss_room(v.end, way, layout.size, radius)
-            origin := v.end + way * Math.min(rim + radius * 0.12, room)
-            pivot := v.end + way * Math.min(rim + radius + flight, room)
-            remaining := 1 - Math.clamp(age / brake, 0, 1)
-            outbound := Math.mix(origin, pivot, 1 - remaining * remaining * remaining)
-            *at := outbound
-            *turn := seat.angle + spread * (1 - remaining * remaining * remaining) * brake * 0.37
-            attacker := layout.seats[v.from]
-            if link and age >= LIFELINK_TURN {
-                progress := (age - LIFELINK_TURN) / LIFELINK_FLIGHT
-                bend := (pivot + attacker.middle) / 2 + across_path(pivot, attacker.middle) * (cell * spread * 0.9)
-                at = curve_at(pivot, bend, attacker.middle, progress * progress)
-                delta := attacker.angle - turn
-                turn += Math.atan2(Math.sin(delta), Math.cos(delta)) * Math.smoothstep(0, 1, progress)
-            }
-            facing: f32 = if link then lifelink_disc_facing(pivot, at - outbound, attacker.middle) else 1
-            fade: f32 = if link then 1 else 1 - Math.smoothstep(LOSS_OUTWARD, duration, age)
-            face: f32 = if facing < 0 then 1 else 0
-            // (its edge, brushed silver, as much of its thickness as its
-            // flip shows, behind it, the two about where it is)
-            back := COIN_DEPTH * radius * Math.sqrt(Math.max(1 - facing * facing, 0))
-            at -= V2⟨Math.cos(turn), Math.sin(turn)⟩ * (back / 2)
-            draw_coin_edge(canvas, at, V2⟨radius * Math.abs(facing), radius⟩, turn, back, fade, look.edge)
-            params := Loss_Disc_Params⟨⟨at.x, at.y, radius, fade⟩, ⟨Math.cos(turn), Math.sin(turn), facing, face⟩,
-                                        ⟨look.ground.x, look.ground.y, look.ground.z, look.column⟩, ⟨look.ink.x, look.ink.y, look.ink.z, f32'side_pixels⟩⟩
-            half := V2⟨radius + 1, radius + 1⟩
-            canvas.draw_shader_canvas(at - half, half * 2, LOSS_DISC.code, LOSS_DISC.bindings.token, params,
-                                      loss_faces.canvas, LOSS_DISC.bindings.labels, LOSS_DISC.bindings.filtering)
+        age := v.age - volley_landing(v)
+        duration: f32 = if link then LIFELINK_ARRIVAL else LOSS_DURATION
+        if age < 0 or age >= duration then continue
+        slot := label_slot(fonts.loss, v.amount)
+        radius := Math.max(one_radius, f32'fonts.loss.text_width("-«v.amount»") * 0.72)
+        impact := volley_direction(v, cell)
+        spread := 2 * Math.fract(f32'v.id * 0.381966) - 1
+        brake: f32 = if link then LIFELINK_TURN else LOSS_OUTWARD
+        flight := cell * (10 * brake / 3)
+        way := loss_direction(impact, spread, v.end, layout.size, radius, flight + radius + Math.max(digits.x, digits.y))
+        local := Math.abs(local_of(v.end, seat.angle, v.end + way))
+        rim := Math.min(digits.x / Math.max(local.x, 0.0001), digits.y / Math.max(local.y, 0.0001))
+        room := loss_room(v.end, way, layout.size, radius)
+        origin := v.end + way * Math.min(rim + radius * 0.12, room)
+        pivot := v.end + way * Math.min(rim + radius + flight, room)
+        remaining := 1 - Math.clamp(age / brake, 0, 1)
+        outbound := Math.mix(origin, pivot, 1 - remaining * remaining * remaining)
+        *at := outbound
+        *turn := seat.angle + spread * (1 - remaining * remaining * remaining) * brake * 0.37
+        attacker := layout.seats[v.from]
+        if link and age >= LIFELINK_TURN {
+            progress := (age - LIFELINK_TURN) / LIFELINK_FLIGHT
+            bend := (pivot + attacker.middle) / 2 + across_path(pivot, attacker.middle) * (cell * spread * 0.9)
+            at = curve_at(pivot, bend, attacker.middle, progress * progress)
+            delta := attacker.angle - turn
+            turn += Math.atan2(Math.sin(delta), Math.cos(delta)) * Math.smoothstep(0, 1, progress)
         }
+        facing: f32 = if link then lifelink_disc_facing(pivot, at - outbound, attacker.middle) else 1
+        fade: f32 = if link then 1 else 1 - Math.smoothstep(LOSS_OUTWARD, duration, age)
+        face: f32 = if facing < 0 then 1 else 0
+        // (its edge, brushed silver, as much of its thickness as its flip
+        // shows, behind it, the two about where it is)
+        back := COIN_DEPTH * radius * Math.sqrt(Math.max(1 - facing * facing, 0))
+        at -= V2⟨Math.cos(turn), Math.sin(turn)⟩ * (back / 2)
+        draw_coin_edge(canvas, at, V2⟨radius * Math.abs(facing), radius⟩, turn, back, fade, SILVER_EDGE)
+        params := Loss_Disc_Params⟨⟨at.x, at.y, radius, fade⟩, ⟨Math.cos(turn), Math.sin(turn), facing, face⟩,
+                                    ⟨0, 0, 0, f32'slot⟩, ⟨1, 1, 1, f32'side_pixels⟩⟩
+        half := V2⟨radius + 1, radius + 1⟩
+        canvas.draw_shader_canvas(at - half, half * 2, LOSS_DISC.code, LOSS_DISC.bindings.token, params,
+                                  loss_faces.canvas, LOSS_DISC.bindings.labels, LOSS_DISC.bindings.filtering)
     }
 }
