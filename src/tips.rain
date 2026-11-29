@@ -16,12 +16,12 @@ Tip_Kind :: enum u8 {
     // the settings
     RESET; ORIENTATION; QUIT; INFO; MOTION; BRIGHTNESS; SCALE
     // a player's part
-    LIFE; TAX; COLOUR; FIVE_COLOURS; ATTACK; OPTIONS; OPTION; CONCEDE; REJOIN; SHORTCUT
+    LIFE; TAX; COLOUR; FIVE_COLOURS; ATTACK; OPTIONS; OPTION; CONCEDE; REJOIN; IMMORTAL; SHORTCUT; POISON_CHIP; COMMANDER_CHIP
     DRUM_TICK; DRUM_CROSS; DRUM_PLUS; DRUM_MINUS; CONFIRM
     PROFILE; COMMANDER; PROFILE_CHOICE; EDIT_PROFILE; DECK_CHOICE; SHUFFLE; AUTO_SHUFFLE; OWN_COLOURS
     // the profile page
     LIST_PROFILE; CREATE_PROFILE; IMPORT_PROFILE; PAGE_CLOSE
-    SHARE; BACK; DELETE_PROFILE; CLEAR_SELECTION; INITIALS; NAME; FILTER; DECK; ADD_DECK; FOUND
+    SHARE; BACK; EDIT_NAMES; DELETE_PROFILE; CLEAR_SELECTION; INITIALS; NAME; FILTER; DECK; REMOVE_DECK; ADD_DECK; FOUND
     // the QR panel
     CODE; CAMERA; CLIPBOARD; NEXT_CAMERA; RESCAN; ADD_CODE_DECKS; REPLACE_CODE_DECKS; IMPORT_NEW
 }
@@ -53,7 +53,10 @@ tip_text :: (kind: Tip_Kind, detail: u8 -> string) {
         case .OPTION: option_tip(detail)
         case .CONCEDE: "Concede: tap, then tap again while it's open (out of the game, life kept)"
         case .REJOIN: "Rejoin the game, at the life kept"
+        case .IMMORTAL: "Immortal: stay in the game at 0 life, 21 commander damage or 10 poison"
         case .SHORTCUT: shortcut_tip(detail)
+        case .POISON_CHIP: "Poison counters: tap to set the total"
+        case .COMMANDER_CHIP: "Commander damage: tap to set the total"
         case .DRUM_TICK: "Keep this life"
         case .DRUM_CROSS: "Put the life back as it was"
         case .DRUM_PLUS: "Add a number to this life"
@@ -73,12 +76,14 @@ tip_text :: (kind: Tip_Kind, detail: u8 -> string) {
         case .PAGE_CLOSE: "Back to the game"
         case .SHARE: "Share: this profile's QR code, or import one"
         case .BACK: "Back"
+        case .EDIT_NAMES: "Turn editing on or off for profile and deck names"
         case .DELETE_PROFILE: "Delete profile: tap, then tap again while it's open"
         case .CLEAR_SELECTION: "Clear the selection: every deck in play"
         case .INITIALS: "Initials: two characters at most"
         case .NAME: "Name"
         case .FILTER: "Find a commander: words, or alternatives by commas"
-        case .DECK: "@tap Select it for this session\n@hold Remove it"
+        case .DECK: if detail == 0 then "@tap Select for this session\n@hold Remove deck" else "@tap Art: select for this session\n@tap Name: rename deck\n@hold Art: remove deck"
+        case .REMOVE_DECK: "Remove this deck (Undo, along the foot, brings it back)"
         case .ADD_DECK: "Add decks"
         case .FOUND: "Add this commander's deck"
         case .CODE: "Copy this QR code's picture to the clipboard"
@@ -93,7 +98,7 @@ tip_text :: (kind: Tip_Kind, detail: u8 -> string) {
 }
 
 attack_tip :: (detail: u8 -> string) {
-    return if Attack'detail is {
+    return if Action'detail is {
         case .DAMAGE: "Damage: drag to a player (life only)"
         case .COMMANDER: "Commander damage: drag to a player"
         case .COMMANDER_LIFELINK: "Commander damage with lifelink: drag to a player"
@@ -105,7 +110,7 @@ attack_tip :: (detail: u8 -> string) {
 }
 
 option_tip :: (detail: u8 -> string) {
-    return if Attack'detail is {
+    return if Action'detail is {
         case .DAMAGE: "Damage"
         case .COMMANDER: "Commander damage: on or off"
         case .COMMANDER_LIFELINK: "Commander damage with lifelink: on or off"
@@ -122,7 +127,7 @@ option_tip :: (detail: u8 -> string) {
 }
 
 shortcut_tip :: (detail: u8 -> string) {
-    return if Attack'detail is {
+    return if Action'detail is {
         case .GAIN_ONE: "Gain 1 life"
         case .LOSE_ONE: "Lose 1 life"
         case .GAIN_TWO: "Gain 2 life"
@@ -310,17 +315,10 @@ shift_into :: (low: f32, high: f32, size: f32, margin: f32 -> f32) #pure {
     return 0
 }
 
-// A tilted label needs the projections of both of its local axes.
-tip_extent :: (half: V2, angle: f32 -> V2) #pure {
-    c := Math.abs(Math.cos(angle))
-    s := Math.abs(Math.sin(angle))
-    return ⟨c * half.x + s * half.y, s * half.x + c * half.y⟩
-}
-
 tilted_tip_contains_all_four_corners :: () #test {
     half := V2⟨120, 18⟩
     for angle: [4] f32⟨0, 0.78, -1.12, 2.5⟩ {
-        extent := tip_extent(half, angle)
+        extent := box_extent(half, angle)
         *furthest := V2⟨0, 0⟩
         for corner: [4] V2⟨⟨-1, -1⟩, ⟨1, -1⟩, ⟨1, 1⟩, ⟨-1, 1⟩⟩ {
             p := placed(⟨0, 0⟩, angle, half * corner)
@@ -328,21 +326,6 @@ tilted_tip_contains_all_four_corners :: () #test {
         }
         assert(Math.length(furthest - extent) < 0.001)
     }
-}
-
-// Build the rounded outline in the same local frame as the words.
-fill_tip_panel :: (canvas: *Draw.Canvas, middle: V2, angle: f32, half: V2, radius: f32, ink: Draw.RGBA) {
-    STEPS :: 8
-    *points: [4 * (STEPS + 1)] V2
-    inset := half - V2⟨radius, radius⟩
-    for corner, i: [4] V2⟨⟨1, 1⟩, ⟨-1, 1⟩, ⟨-1, -1⟩, ⟨1, -1⟩⟩ {
-        centre := placed(middle, angle, inset * corner)
-        for j: 0 <= STEPS {
-            a := angle + (f32'i + f32'j / STEPS) * f32'Math.PI / 2
-            points[i * (STEPS + 1) + j] = centre + radius * V2⟨Math.cos(a), Math.sin(a)⟩
-        }
-    }
-    canvas.fill_polygon(points[:], ink)
 }
 
 tips_stay_on_screen :: () #test {
@@ -373,11 +356,11 @@ tip_lines :: (font: Draw.Font, text: string, max_width: f32 -> lines: [TIP_LINES
     leads = ⟨⟩
     count = 0
     if !String.contains(text, "\n") {
-        _, two_count, widest := split_tip_lines(font, text, max_width)
+        _, two_count, widest := split_label_lines(font, text, max_width)
         lines[0] = text
         count = 1
         if two_count == 2 {
-            // (where split_tip_lines split it: the space whose halves are
+            // (where split_label_lines split it: the space whose halves are
             // that widest)
             for c, i: text {
                 if c != " " or i == 0 or i + 1 >= text.count then continue
@@ -425,8 +408,8 @@ tip_lines_are_led :: () #test {
     }
 }
 
-// A tooltip's text split into 1 or 2 balanced lines if wider than `max_width`.
-split_tip_lines :: (font: Draw.Font, text: string, max_width: f32 -> lines: [2] string, count: i64, widest: f32) {
+// A label split into one or two balanced lines if wider than `max_width`.
+split_label_lines :: (font: Draw.Font, text: string, max_width: f32 -> lines: [2] string, count: i64, widest: f32) {
     lines = ⟨⟩
     whole := f32'font.text_width(text)
     if whole <= max_width {
@@ -530,7 +513,7 @@ draw_tips :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, now: f64) {
         half := V2⟨width / 2, tall / 2⟩
         rim_pad := Math.max(1.5, 0.022 * cell)
         outer_half := half + V2⟨rim_pad, rim_pad⟩
-        extent := tip_extent(outer_half, t.angle)
+        extent := box_extent(outer_half, t.angle)
         stem_gap := 0.22 * cell
         // (beside it, away from its player, so the finger, nearer them,
         // isn't over it; else toward them)
@@ -566,9 +549,8 @@ draw_tips :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, now: f64) {
         width_line := Math.max(2, 0.04 * cell)
         out := 0.06 * cell
         if t.half.x > 0 {
-            corners := [4] V2⟨placed(t.at, t.angle, V2⟨0 - t.half.x - out, 0 - t.half.y - out⟩), placed(t.at, t.angle, V2⟨t.half.x + out, 0 - t.half.y - out⟩),
-                               placed(t.at, t.angle, V2⟨t.half.x + out, t.half.y + out⟩), placed(t.at, t.angle, V2⟨0 - t.half.x - out, t.half.y + out⟩)⟩
-            for c, k: corners { canvas.draw_line(c, corners[(k + 1) % 4], width_line, ring_ink) }
+            outer := t.half + V2⟨out, out⟩ + V2⟨width_line, width_line⟩ / 2
+            canvas.stroke_rounded_rect(t.at - outer, 2 * outer, width_line / 2, width_line, ring_ink, t.angle)
         }
         else {
             draw_ring(canvas, t.at, t.radius + out, width_line, ring_ink)
@@ -582,8 +564,8 @@ draw_tips :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, now: f64) {
         ring_anchor := placed(t.at, t.angle, V2⟨0, picked_side * (reach + out)⟩)
         canvas.draw_line(ring_anchor, pill_edge, Math.max(1.5, 0.03 * cell), Draw.rgba(0xFFE7B3, 0.72 * alpha))
         canvas.fill_circle(pill_edge, Math.max(2, 0.045 * cell), Draw.rgba(0xFFE7B3, 0.85 * alpha))
-        fill_tip_panel(canvas, middle, t.angle, outer_half, pill_corner + rim_pad, Draw.rgba(0xFFE7B3, 0.32 * alpha))
-        fill_tip_panel(canvas, middle, t.angle, half, pill_corner, Draw.rgba(0x0B0D11, 0.92 * alpha))
+        fill_box(canvas, middle, t.angle, outer_half, pill_corner + rim_pad, Draw.rgba(0xFFE7B3, 0.32 * alpha))
+        fill_box(canvas, middle, t.angle, half, pill_corner, Draw.rgba(0x0B0D11, 0.92 * alpha))
         ink := faded(Draw.rgb(0xF4EFE6), alpha)
         for line, l: lines[:line_count] {
             y_off := (f32'l - f32'(line_count - 1) / 2) * line_pitch

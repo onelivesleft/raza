@@ -37,18 +37,21 @@ Share_Panel :: enum u8 { NONE; CODE }
 Share_Note :: enum u8 { NONE; STEADIER; NOT_RAZA; NEWER; DAMAGED; NO_CAMERA; IN_USE; DENIED; GONE; CAMERA_FAILED; FULL }
 
 MAX_OUTLINES :: 4
-QR_MOST_WIDTH :: 73              // squares across the biggest profile's code (version 13's 69, at H)
+QR_MOST_WIDTH :: 177             // squares across version 40
 
 // A profile's code is made at the most error correction (H: 30% of it can be
 // lost), so its middle can be left clear for its initials and the copy icon:
 // a square of squares CODE_HOLE across it.
-CODE_LEVEL :: QR.Level.H
+// Use H whenever the payload fits. M also fits all 48 full-length deck names.
+profile_code_level :: (bytes: i64 -> QR.Level) #pure {
+    return if bytes <= 1273 then .H else .M
+}
 CODE_HOLE  :: 0.28
 
 // The squares the code's middle leaves clear: from `from` to `from + count`
 // each way (odd, in an odd width, so it's centred).
 code_hole :: (width: i64 -> from: i64, count: i64) #pure {
-    count = i64'(f32'width * CODE_HOLE) | 1
+    count = Math.min(19, i64'(f32'width * CODE_HOLE) | 1)
     from = (width - count) / 2
 }
 
@@ -65,7 +68,7 @@ holed_codes_read_back :: () #test {
         for count: [6] i64⟨1, 14, 34, 60, 100, CODE_BYTES⟩ {
             *bytes: [CODE_BYTES] u8
             for i: 0 < count { bytes[i] = u8'((i * 37 + 11) % 256) }
-            if code := QR.encode_bytes(bytes[:count], CODE_LEVEL) {
+            if code := QR.encode_bytes(bytes[:count], profile_code_level(count)) {
                 assert(code.width <= QR_MOST_WIDTH, "fits the code's squares")
                 scale :: 4
                 across := (code.width + 8) * scale
@@ -194,7 +197,7 @@ clipboard_offers :: (p: ^Profile -> bool) {
 same_profile :: (code: ^Profile_Code, p: ^Profile -> bool) {
     if code.name != p.name or code.initials != p.initials then return false
     if code.deck_count != p.deck_count then return false
-    for d: code.decks[:code.deck_count] { if deck_index(p, d) < 0 then return false }
+    for deck: code.decks[:code.deck_count] { if deck_index(p, deck.commander) < 0 then return false }
     return true
 }
 
@@ -453,7 +456,7 @@ make_code_squares :: (p: ^Profile) {
     sharing.code_count = bytes.count
     sharing.width = 0
     `scratch {
-        if code := QR.encode_bytes(bytes, CODE_LEVEL) {
+        if code := QR.encode_bytes(bytes, profile_code_level(bytes.count)) {
             if code.width <= QR_MOST_WIDTH {
                 for y: 0 < code.width {
                     for x: 0 < code.width { sharing.squares[y * code.width + x] = code.is_dark(x, y) }
@@ -472,7 +475,7 @@ copy_code_picture :: (p: ^Profile, now: f64) {
     import_notice = ⟨.NOT_COPIED, 0, now⟩
     `scratch {
         bytes := code_of_profile(p)
-        if code := QR.encode_bytes(bytes, CODE_LEVEL) {
+        if code := QR.encode_bytes(bytes, profile_code_level(bytes.count)) {
             size, pixels := code.to_pixels(scale: 8)
             if Window.set_clipboard_image(size, pixels) is os_error { } else { import_notice.kind = .COPIED }
         }
@@ -646,11 +649,11 @@ draw_share :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
     angle := editor.angle
     now := Time.since_launch().in_seconds()
     parts := share_parts(layout)
-    canvas.fill_rect(⟨0, 0⟩, layout.size, Draw.rgba(0x000000, 0.5))
-    low, high := screen_box(layout, parts.panel)
+    fill_box(canvas, layout.centre, 0, layout.size / 2, 0, Draw.rgba(0x000000, 0.5))
+    middle := editor_place(layout, parts.panel.xy + parts.panel.zw / 2)
     radius := INFO_RADIUS * cell
-    canvas.fill_rounded_rect(low + V2⟨0.05, 0.08⟩ * cell, high - low, radius, Draw.rgba(0x000000, 0.5))
-    draw_control_panel(canvas, low, high - low, radius, cell)
+    fill_box(canvas, middle + V2⟨0.05, 0.08⟩ * cell, angle, parts.panel.zw / 2, radius, Draw.rgba(0x000000, 0.5))
+    draw_control_panel(canvas, middle, parts.panel.zw / 2, angle, radius, cell)
     draw_piped(canvas, layout, parts.panel, radius, INFO_PIPING * cell, false, cell)
     p := panel_profile()
     shared := code_profile()
@@ -663,25 +666,24 @@ draw_share :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
     if code_box.z > 0 {
         if shared != null {
             make_code_squares(shared)
-            code_low, code_high := screen_box(layout, code_box)
-            canvas.fill_rounded_rect(code_low, code_high - code_low, 0.15 * cell, Draw.rgb(0xFFFFFF))
+            fill_editor_box(canvas, layout, code_box, 0.15 * cell, Draw.rgb(0xFFFFFF))
             if sharing.width > 0 {
                 across := sharing.width + 8
-                side := Math.min(code_high.x - code_low.x, code_high.y - code_low.y)
+                side := Math.min(code_box.z, code_box.w)
                 square := Math.max(1, Math.floor(side / f32'across))
                 drawn := square * f32'sharing.width
-                at := Math.floor((code_low + code_high) / 2 - V2⟨drawn, drawn⟩ / 2)
+                at := Math.floor(editor_place(layout, code_box.xy + code_box.zw / 2 - V2⟨drawn, drawn⟩ / 2))
                 for y: 0 < sharing.width {
                     for x: 0 < sharing.width {
                         if sharing.squares[y * sharing.width + x] and !in_code_hole(x, y, sharing.width) {
-                            canvas.fill_rect(at + V2⟨f32'x * square, f32'y * square⟩, V2⟨square, square⟩, Draw.rgb(0x000000))
+                            fill_turned_box(canvas, at, angle, V2⟨f32'x * square, f32'y * square⟩, V2⟨square, square⟩, 0, Draw.rgb(0x000000))
                         }
                     }
                 }
                 hole_from, hole_count := code_hole(sharing.width)
                 hole := square * f32'hole_count
                 corner := f32'hole_from * square
-                draw_code_middle(canvas, fonts, at + V2⟨corner + hole / 2, corner + hole / 2⟩, hole, initials_of(shared), angle)
+                draw_code_middle(canvas, fonts, placed(at, angle, ⟨corner + hole / 2, corner + hole / 2⟩), hole, initials_of(shared), angle)
             }
             page_tip(.CODE, layout, code_box)
         }
@@ -746,7 +748,7 @@ draw_camera_view :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, box: V4
     with scratch.rewind()
     low, high := screen_box(layout, box)
     corner := 0.15 * cell
-    canvas.fill_rounded_rect(low, high - low, corner, Draw.rgba(0x000000, 0.6))
+    fill_editor_box(canvas, layout, box, corner, Draw.rgba(0x000000, 0.6))
     if sharing.previewing and sharing.capturing {
         frame := V2⟨f32'sharing.preview.size[0], f32'sharing.preview.size[1]⟩
         room := high - low
@@ -770,8 +772,7 @@ draw_camera_view :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, box: V4
     }
     // (the note, on a dark strip along the square's foot)
     strip := V4⟨box.x, box.y + box.w - NOTE_STRIP * cell, box.z, NOTE_STRIP * cell⟩
-    strip_low, strip_high := screen_box(layout, strip)
-    canvas.fill_rect(strip_low, strip_high - strip_low, Draw.rgba(0x000000, 0.6))
+    fill_editor_box(canvas, layout, strip, 0, Draw.rgba(0x000000, 0.6))
     note_ink := if sharing.note == .NONE then faded(EDITOR_INK, 0.8) else NOTE_INK
     // (with several cameras, which this is at the strip's right, "1/2", the
     // note centred in what's left)
@@ -853,10 +854,10 @@ draw_square_offer :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, box
     room := V2⟨box.z - 2 * inset, bottom - top⟩
     dot, across := fit_dots(code.deck_count, room, cell)
     dot_pitch := EDITOR_DECK_PITCH * dot
-    for d, i: code.decks[:code.deck_count] {
+    for deck, i: code.decks[:code.deck_count] {
         spot := V2⟨box.x + inset + dot + f32'(i % across) * dot_pitch, top + dot + f32'(i / across) * dot_pitch⟩
         if spot.y + dot > bottom then break
-        draw_card_circle(canvas, i64'd, editor_place(layout, spot), dot, editor.angle, 0.05 * cell, cell)
+        draw_card_circle(canvas, i64'deck.commander, editor_place(layout, spot), dot, editor.angle, 0.05 * cell, cell)
     }
 }
 
@@ -922,7 +923,7 @@ draw_rescan_button :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, bo
 
 replacement_counts :: (p: ^Profile, code: ^Profile_Code -> incoming: i64, removed: i64) #pure {
     *shared: i64 = 0
-    for deck: p.decks[:p.deck_count] { if code_has_deck(code, deck) then shared += 1 }
+    for deck: p.decks[:p.deck_count] { if code_has_deck(code, deck.commander) then shared += 1 }
     incoming = code.deck_count - shared
     removed = p.deck_count - shared
 }
@@ -932,7 +933,7 @@ replacement_explains_equal_size_lists :: () #test {
     *code: Profile_Code
     p.deck_count = 8
     code.deck_count = 8
-    for j: 0 < 8 { p.decks[j] = i32'j; code.decks[j] = i32'j + 7 }
+    for j: 0 < 8 { p.decks[j].commander = i32'j; code.decks[j].commander = i32'j + 7 }
     incoming, removed := replacement_counts(^p, ^code)
     assert(incoming == 7 and removed == 7)
 }
@@ -1157,7 +1158,8 @@ keep_offer_pages :: () {
 }
 
 keep_code_pages :: (code: ^Profile_Code) {
-    for d: code.decks[:code.deck_count] {
+    for deck: code.decks[:code.deck_count] {
+        d := deck.commander
         if d < 0 or i64'd >= catalog.commanders.count then continue
         c := catalog.commanders[d]
         for face: 0 < c.images { _ := page_ready(catalog.portraits[c.first_image + face].page) }

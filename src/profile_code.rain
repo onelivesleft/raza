@@ -4,7 +4,7 @@
 // The bytes: "RZ", then the format's version (CODE_VERSION), then the
 // profile packed a bit at a time, highest first: the name's length (6 bits)
 // and its bytes, the initials' length (4 bits) and theirs, whether the
-// initials were typed (1), the profile's own options (16: its Attacks, the
+// initials were typed (1), the profile's own options (16: its Actions, the
 // decks' own bits and conceding left out), auto-shuffle (1), how many decks
 // (6), and each deck's commander by its number (COMMANDER_NUMBER_BITS: the
 // catalog's numbering, each commander's for good, in the order Scryfall
@@ -13,7 +13,7 @@
 // the last deck played. The QR code's own error correction checks it, so it
 // has no checksum of its own.
 
-CODE_VERSION :: 1
+CODE_VERSION :: 2
 COMMANDER_NUMBER_BITS :: 14          // room for 16384 commanders
 
 // Each commander's number: its name's place in numbers.json (made by
@@ -73,10 +73,9 @@ Profile_Code :: struct {
     name:           String.Array_String(NAME_BYTES)
     initials:       String.Array_String(INITIALS_BYTES)
     own_initials:   bool
-    attacks:        Attacks
+    attacks:        Actions
     auto_shuffle:   bool
-    decks:          [MAX_DECKS] i32      // each a commander (its place in the catalog)
-    deck_attacks:   [MAX_DECKS] Attacks
+    decks:          [MAX_DECKS] Deck     // (none enabled or played: a code hasn't the session's)
     deck_count:     i64
     missing:        i64
 }
@@ -92,7 +91,7 @@ Code_Bits :: struct {
 
 // The most a code's bytes are: its mark, its version, the longest name and
 // initials, and every deck.
-CODE_BYTES :: 3 + (6 + 8 * NAME_BYTES + 4 + 8 * INITIALS_BYTES + 1 + 16 + 1 + 6 + MAX_DECKS * (COMMANDER_NUMBER_BITS + 3) + 7) / 8
+CODE_BYTES :: 3 + (6 + 8 * NAME_BYTES + 4 + 8 * INITIALS_BYTES + 1 + 16 + 1 + 6 + MAX_DECKS * (COMMANDER_NUMBER_BITS + 3 + 6 + 8 * NAME_BYTES) + 7) / 8
 
 put_bits :: (b: *Code_Bits, value: i64, n: i64) #pure {
     for k: n > 0 {
@@ -106,7 +105,9 @@ code_of_profile :: (p: ^Profile -> [] u8) {
     *b: Code_Bits
     put_bits(b, 0x52, 8)            // "R"
     put_bits(b, 0x5A, 8)            // "Z"
-    put_bits(b, CODE_VERSION, 8)
+    *version := 1
+    for deck: p.decks[:p.deck_count] { if deck.title.count > 0 then version = CODE_VERSION }
+    put_bits(b, version, 8)
     name := name_of(p)
     put_bits(b, name.count, 6)
     for c: name { put_bits(b, i64'c, 8) }
@@ -119,13 +120,17 @@ code_of_profile :: (p: ^Profile -> [] u8) {
     // (a commander the numbering hasn't, impossible for a deck the catalog
     // gave, is left out)
     *kept: i64 = 0
-    for d: p.decks[:p.deck_count] { if commander_number(d) >= 0 then kept += 1 }
+    for deck: p.decks[:p.deck_count] { if commander_number(deck.commander) >= 0 then kept += 1 }
     put_bits(b, kept, 6)
-    for d, i: p.decks[:p.deck_count] {
-        number := commander_number(d)
+    for deck: p.decks[:p.deck_count] {
+        number := commander_number(deck.commander)
         if number < 0 then continue
         put_bits(b, number, COMMANDER_NUMBER_BITS)
-        put_bits(b, i64'((p.deck_attacks[i] & DECK_ATTACKS) >> 2), 3)
+        put_bits(b, i64'((deck.attacks & DECK_ATTACKS) >> 2), 3)
+        if version >= 2 {
+            put_bits(b, deck.title.count, 6)
+            for c: deck.title.bytes[:deck.title.count] { put_bits(b, i64'c, 8) }
+        }
     }
     count := (b.count + 7) / 8
     *out: [count] u8 in #arena
@@ -174,20 +179,28 @@ profile_of_code :: (bytes: [] u8 -> code: Profile_Code) [fault: Code_Fault] {
     *initials: [INITIALS_BYTES] u8
     for k: 0 < initials_count { initials[k] = u8'r.take_bits(8) }
     code.own_initials = r.take_bits(1) != 0
-    code.attacks = Attacks'r.take_bits(16) & PROFILE_ATTACKS
+    code.attacks = Actions'r.take_bits(16) & PROFILE_ATTACKS
     code.auto_shuffle = r.take_bits(1) != 0
     decks := r.take_bits(6)
     if decks > MAX_DECKS then fail: fault = .DAMAGED
     for k: 0 < decks {
         number := r.take_bits(COMMANDER_NUMBER_BITS)
-        own := Attacks'(r.take_bits(3) << 2)
+        own := Actions'(r.take_bits(3) << 2)
+        *title: [NAME_BYTES] u8
+        *length: i64 = 0
+        if bytes[2] >= 2 {
+            length = r.take_bits(6)
+            if length > NAME_BYTES then fail: fault = .DAMAGED
+            for j: 0 < length { title[j] = u8'r.take_bits(8) }
+            if !valid_utf8(title[:length]) then fail: fault = .DAMAGED
+        }
         if commander := commander_numbered(number) {
             // (a commander given twice is one deck)
             *again := false
-            for d: code.decks[:code.deck_count] { if d == commander then again = true }
+            for deck: code.decks[:code.deck_count] { if deck.commander == commander then again = true }
             if again then continue
-            code.decks[code.deck_count] = commander
-            code.deck_attacks[code.deck_count] = own
+            code.decks[code.deck_count] = ⟨commander: commander, attacks: own⟩
+            code.decks[code.deck_count].title.set(string'title[:length])
             code.deck_count += 1
         }
         else if absent {
@@ -220,9 +233,9 @@ fill_from_code :: (p: *Profile, code: ^Profile_Code) {
     p.name = code.name
     p.initials = code.initials
     p.own_initials = code.own_initials
-    p.attacks = code.attacks | (STARTING_ATTACKS & ~PROFILE_ATTACKS)
+    p.attacks = code.attacks | (STARTING_ACTIONS & ~PROFILE_ATTACKS)
     p.auto_shuffle = code.auto_shuffle
-    for d, i: code.decks[:code.deck_count] { place_deck(p, d, false, false, code.deck_attacks[i]) }
+    for deck: code.decks[:code.deck_count] { place_deck(p, deck) }
 }
 
 // A code's decks, each with its own options, brought into a profile, the
@@ -240,18 +253,22 @@ fill_decks :: (p: *Profile, code: ^Profile_Code, replacing: bool) {
     if replacing {
         *at := p.deck_count - 1
         while at >= 0 {
-            if !code_has_deck(code, p.decks[at]) then remove_deck(p, at)
+            if !code_has_deck(code, p.decks[at].commander) then remove_deck(p, at)
             at -= 1
         }
     }
-    for d, i: code.decks[:code.deck_count] {
-        at := deck_index(^p, d)
-        if at >= 0 { p.deck_attacks[at] = code.deck_attacks[i] & ~PROFILE_ATTACKS } else { place_deck(p, d, false, false, code.deck_attacks[i]) }
+    for deck: code.decks[:code.deck_count] {
+        at := deck_index(^p, deck.commander)
+        if at >= 0 {
+            p.decks[at].attacks = deck.attacks & ~PROFILE_ATTACKS
+            if replacing or deck.title.count > 0 then p.decks[at].title = deck.title
+        }
+        else { place_deck(p, deck) }
     }
 }
 
 code_has_deck :: (code: ^Profile_Code, commander: i32 -> bool) {
-    for d: code.decks[:code.deck_count] { if d == commander then return true }
+    for deck: code.decks[:code.deck_count] { if deck.commander == commander then return true }
     return false
 }
 
@@ -259,9 +276,9 @@ code_has_deck :: (code: ^Profile_Code, commander: i32 -> bool) {
 // bringing them in would change nothing.
 same_decks :: (code: ^Profile_Code, p: ^Profile -> bool) {
     if code.deck_count != p.deck_count then return false
-    for d, i: code.decks[:code.deck_count] {
-        at := deck_index(p, d)
-        if at < 0 or p.deck_attacks[at] != code.deck_attacks[i] & ~PROFILE_ATTACKS then return false
+    for deck: code.decks[:code.deck_count] {
+        at := deck_index(p, deck.commander)
+        if at < 0 or p.decks[at].attacks != deck.attacks & ~PROFILE_ATTACKS or p.decks[at].title != deck.title then return false
     }
     return true
 }
@@ -294,7 +311,7 @@ codes_round_trip :: () #test {
         if krenko := commander_named("Krenko, Mob Boss") { b = i32'krenko } else if absent { assert(false, "no Krenko") }
         toggle_deck(p, a)
         toggle_deck(p, b)
-        p.deck_attacks[deck_index(^p, b)] = attack_bit(.POISON)
+        p.decks[deck_index(^p, b)].attacks = attack_bit(.POISON)
         bytes := code_of_profile(^p)
         // (3, then 6 + 80 + 4 + 16 + 1 + 16 + 1 + 6 + 2 * 17 bits)
         assert(bytes.count == 24, "two decks in a few bytes: «bytes.count»")
@@ -306,7 +323,7 @@ codes_round_trip :: () #test {
             take_code(other, ^code)
             q := profiles.list[other]
             assert(deck_index(^q, a) >= 0 and deck_index(^q, b) >= 0, "the same decks")
-            assert(q.deck_attacks[deck_index(^q, b)] == attack_bit(.POISON) and q.deck_attacks[deck_index(^q, a)] == 0, "each deck's own options")
+            assert(q.decks[deck_index(^q, b)].attacks == attack_bit(.POISON) and q.decks[deck_index(^q, a)].attacks == 0, "each deck's own options")
             again := code_of_profile(^q)
             assert(again == bytes, "made again, the same")
         }
@@ -363,7 +380,7 @@ taking_decks_keeps_the_rest :: () #test {
         set_name(joe, "Joe Smith")
         joe.auto_shuffle = true
         toggle_deck(joe, krenko)
-        joe.deck_attacks[0] = attack_bit(.POISON)
+        joe.decks[0].attacks = attack_bit(.POISON)
         if code := profile_of_code(code_of_profile(^joe)) {
             ann := new_profile()
             set_name(profiles.list[ann], "Ann Smith")
@@ -374,7 +391,7 @@ taking_decks_keeps_the_rest :: () #test {
             p := profiles.list[ann]
             assert(name_of(^p) == "Ann Smith" and initials_of(^p) == "AN" and p.own_initials and !p.auto_shuffle, "Ann's name, initials and options kept")
             assert(p.deck_count == 2 and deck_index(^p, aang) >= 0, "Add: Ann's decks kept")
-            assert(p.deck_attacks[deck_index(^p, krenko)] == attack_bit(.POISON), "Add: Krenko takes Joe's options")
+            assert(p.decks[deck_index(^p, krenko)].attacks == attack_bit(.POISON), "Add: Krenko takes Joe's options")
             assert(same_decks(^code, ^p) == false, "Ann has Aang too")
             take_decks(ann, ^code, replacing: true)
             q := profiles.list[ann]
@@ -409,7 +426,7 @@ codes_leave_out_unknown_commanders :: () #test {
         *b: Code_Bits
         put_bits(b, 0x52, 8)
         put_bits(b, 0x5A, 8)
-        put_bits(b, CODE_VERSION, 8)
+        put_bits(b, 1, 8)       // an older code with an unknown commander
         put_bits(b, 1, 6)
         put_bits(b, 0x41, 8)
         put_bits(b, 0, 4)

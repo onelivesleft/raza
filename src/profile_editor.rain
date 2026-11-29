@@ -29,7 +29,7 @@
 // decks; from the decks, to the profiles; from them, the page closed).
 
 Editor_Mode :: enum u8 { DECKS; ADD }
-Editor_Field :: enum u8 { NONE; NAME; INITIALS; FILTER }
+Editor_Field :: enum u8 { NONE; NAME; INITIALS; FILTER; DECK_NAME }
 
 FILTER_BYTES :: 40
 
@@ -39,9 +39,12 @@ Editor :: struct {
     profile:  i64
     angle:    f32               // the quarter turn it's drawn at
     mode:     Editor_Mode
+    edit_names: bool            // the header pencil unlocks name fields and profile deletion
+    naming_deck: i64 = -1       // slot whose title is being edited
+    naming_original: bool      // editing the displayed title until the first change
     field:    Editor_Field
     filter:   String.Array_String(FILTER_BYTES)
-    scroll:   f32               // how far the grid's scrolled down (pixels)
+    scroll:   f32              // how far the grid's scrolled down (pixels)
     // (a finger on it: where it went down, and the scroll then; moved, a scroll, not a tap)
     pointer:  u32
     held:     bool
@@ -107,14 +110,11 @@ Deck_Pop :: struct {
 }
 
 // A deck just popped from a profile, kept briefly so tapping Undo restores it
-// with its exact enabled/played state and per-deck attack options.
+// as it was (its name, flags and options).
 Deck_Undo :: struct {
-    profile:   i64 = -1
-    commander: i32
-    enabled:   bool
-    played:    bool
-    attacks:   Attacks
-    since:     f64 = -100
+    profile: i64 = -1
+    deck:    Deck
+    since:   f64 = -100
 }
 
 DECK_UNDO_TIME :: 5.0
@@ -154,6 +154,7 @@ open_editor :: (layout: Layout, k: i64, index: i64) {
 enter_profile :: (index: i64) {
     editor.profile = index
     editor.in_play_count = 0
+    editor.edit_names = false
     editor.deck_undo = ⟨⟩
     editor.delete_armed = -100
     if index < 0 or index >= profiles.count then return
@@ -192,6 +193,7 @@ leave_profile :: (w: ^Window) {
 // back to the profiles; from them, closed.
 escape_editor :: (w: ^Window) {
     if sharing.panel != .NONE { close_share() }
+    else if editor.field == .DECK_NAME { focus_field(w, .NONE) }
     else if editor.profile >= 0 and editor.mode == .ADD { leave_adding(w) }
     else if editor.profile >= 0 { leave_profile(w) }
     else { close_editor(w) }
@@ -241,7 +243,7 @@ making_halves :: (box: V4, cell: f32 -> halves: [2] V4) {
 
 // The page's slate, piped round in bronze.
 draw_editor_background :: (canvas: *Draw.Canvas, layout: Layout, cell: f32) {
-    draw_control_panel(canvas, ⟨0, 0⟩, layout.size, 0, cell)
+    draw_control_panel(canvas, layout.centre, layout.size / 2, 0, 0, cell)
     half := layout.size / 2
     piping := Info_Panel_Params⟨V4⟨half.x, half.y, half.x, half.y⟩, V4⟨INFO_RADIUS * cell, INFO_PIPING * cell, cell * 6, 1⟩⟩
     canvas.draw_shader_image(⟨0, 0⟩, layout.size, INFO_PANEL.code, INFO_PANEL.bindings.panel, piping, under_table_image,
@@ -252,12 +254,12 @@ draw_editor_background :: (canvas: *Draw.Canvas, layout: Layout, cell: f32) {
 // `piping` wide inside its edge), its corners `radius` round: burnished steel
 // inside it, or (steel false) what's under it, the tube's shadow over that.
 draw_piped :: (canvas: *Draw.Canvas, layout: Layout, box: V4, radius: f32, piping: f32, steel: bool, cell: f32) {
-    low, high := screen_box(layout, box)
-    middle := (low + high) / 2
-    half := (high - low) / 2
+    middle := editor_place(layout, box.xy + box.zw / 2)
+    half := box.zw / 2
+    extent := box_extent(half, editor.angle) + V2⟨2, 2⟩
     alone: f32 = if steel then 0 else 2
-    params := Info_Panel_Params⟨V4⟨middle.x, middle.y, half.x, half.y⟩, V4⟨radius, piping, cell * 6, alone⟩⟩
-    canvas.draw_shader_image(low - V2⟨2, 2⟩, high - low + V2⟨4, 4⟩, INFO_PANEL.code, INFO_PANEL.bindings.panel, params, under_table_image,
+    params := Info_Panel_Params⟨V4⟨middle.x, middle.y, half.x, half.y⟩, V4⟨radius, piping, cell * 6, alone⟩, turn: ⟨Math.cos(editor.angle), Math.sin(editor.angle), 0, 0⟩⟩
+    canvas.draw_shader_image(middle - extent, 2 * extent, INFO_PANEL.code, INFO_PANEL.bindings.panel, params, under_table_image,
                              INFO_PANEL.bindings.steel, INFO_PANEL.bindings.filtering)
 }
 
@@ -430,6 +432,7 @@ step_profile_list :: (w: ^Window, layout: Layout, pointers: [] Pointer) {
                 index := new_profile()
                 if index < 0 then return
                 enter_profile(index)
+                editor.edit_names = true
                 focus_field(w, .NAME)
             }
             editor.mode = .DECKS
@@ -467,13 +470,13 @@ Editor_Parts :: struct {
     keyboard: V4                // the page's keyboard, a field having the keys (none: 0 wide)
     under_keyboard: f32         // ...how much of the grid's foot it covers
     decks:    V4                // the profile's decks, small circles under the name (adding; else none tall)
-    buttons:  [3] V2            // back, close, the code's (top right, the code's leftmost): their middles
-    delete_button: V2           // trash button left of QR (expands leftward to "Delete" on first tap)
+    buttons:  [4] V2            // back, close, share and the edit toggle
+    delete_button: V2           // trash button left of Edit (expands leftward to "Delete" on first tap)
     button_radius: f32
     filter:   V4
     grid:     V4
     tile:     V2                // a tile's size
-    strip:    f32               // ...the strip below its art its name's on (adding; else 0, the name over the art)
+    strip:    f32               // ...the frame below the art carrying its name
     gap:      f32
     columns:  i64
 }
@@ -490,6 +493,7 @@ STATUS_ROOM :: 4.2           // the room the decks' status takes at most ("48 de
 BACK_BUTTON  :: 0
 CLOSE_BUTTON :: 1
 QR_BUTTON    :: 2
+EDIT_BUTTON  :: 3
 
 editor_parts :: (layout: Layout -> parts: Editor_Parts) {
     parts = ⟨⟩
@@ -502,21 +506,36 @@ editor_parts :: (layout: Layout -> parts: Editor_Parts) {
     r := parts.button_radius
     parts.buttons[CLOSE_BUTTON] = V2⟨size.x - margin - r, margin + bar / 2⟩
     parts.buttons[BACK_BUTTON] = parts.buttons[CLOSE_BUTTON] - V2⟨pitch, 0⟩
-    parts.buttons[QR_BUTTON] = parts.buttons[BACK_BUTTON] - V2⟨pitch, 0⟩
-    parts.delete_button = parts.buttons[QR_BUTTON] - V2⟨pitch, 0⟩
-    buttons_left := parts.delete_button.x - r - 0.3 * cell
+    gap_between_buttons := pitch - 2 * r
+    parts.buttons[QR_BUTTON] = parts.buttons[BACK_BUTTON] - V2⟨pitch + gap_between_buttons, 0⟩
+    parts.buttons[EDIT_BUTTON] = parts.buttons[QR_BUTTON] - V2⟨pitch, 0⟩
+    parts.delete_button = parts.buttons[EDIT_BUTTON] - V2⟨pitch, 0⟩
+    // Reserve the edit controls in either mode so toggling them leaves the cards in place.
+    first_button := parts.delete_button.x - 1.5 * cell
+    buttons_left := first_button - r - 0.3 * cell
     // (the profile's plaque, as the profiles' list has it: the initials on
     // its dark left end, the name on its steel past the groove; its left
     // edge the decks' first's, its right the third's; then the decks'
     // status, then the button that clears their selection)
     gap := 0.25 * cell
-    tile := EDITOR_TILE * cell
+    *tile := EDITOR_TILE * cell
+    if editor.mode == .DECKS and editor.profile >= 0 and editor.profile < profiles.count {
+        // Give small collections up to two rows, with space for their Add Deck tile.
+        slots_needed := tile_count(profiles.list[editor.profile].deck_count)
+        across := Math.max(1, (slots_needed + 1) / 2)
+        room := (size.x - 2 * margin + gap) / f32'across - gap
+        tile = Math.clamp(room, tile, 3.8 * cell)
+    }
     deck_columns := Math.max(1, i64'((size.x - 2 * margin + gap) / (tile + gap)))
     deck_left := margin + (size.x - 2 * margin - (f32'deck_columns * tile + f32'(deck_columns - 1) * gap)) / 2
     // (to the third slot's right edge; on a portrait page, the second's)
     slots: i64 = if size.x < size.y then 2 else 3
     reach := Math.min(slots, deck_columns)
-    plaque_width := Math.max(4 * cell, Math.min(f32'reach * tile + f32'(reach - 1) * gap, buttons_left - deck_left))
+    header_room := buttons_left - deck_left
+    status_room := (STATUS_ROOM + 0.7) * cell + 2 * r
+    status_beside := header_room >= 4 * cell + status_room
+    plaque_room := if status_beside then header_room - status_room else header_room
+    plaque_width := Math.max(4 * cell, Math.min(f32'reach * EDITOR_TILE * cell + f32'(reach - 1) * gap, plaque_room))
     parts.plaque = ⟨deck_left, margin, plaque_width, bar⟩
     parts.initials = ⟨deck_left, margin, bar, bar⟩
     parts.name = ⟨deck_left + bar, margin, plaque_width - bar, bar⟩
@@ -524,7 +543,7 @@ editor_parts :: (layout: Layout -> parts: Editor_Parts) {
     *top := margin + bar + 0.35 * cell
     // (no room for the status and its button before the top right's: a row
     // of their own under the plaque)
-    if parts.status.x + (STATUS_ROOM + 0.3) * cell + 2 * r > buttons_left {
+    if !status_beside {
         parts.status = V2⟨deck_left, top + bar / 2⟩
         top += bar + 0.2 * cell
     }
@@ -551,9 +570,9 @@ editor_parts :: (layout: Layout -> parts: Editor_Parts) {
     }
     parts.grid = ⟨margin, top, size.x - 2 * margin, Math.max(bottom - top, cell)⟩
     parts.gap = 0.25 * cell
-    width: f32 = if editor.mode == .ADD then EDITOR_THUMB else EDITOR_TILE
-    parts.strip = if editor.mode == .ADD then EDITOR_STRIP * cell else 0
-    parts.tile = V2⟨width * cell, width * cell * 457 / 626 + parts.strip⟩
+    grid_tile := if editor.mode == .ADD then EDITOR_THUMB * cell else tile
+    parts.strip = if editor.mode == .ADD then EDITOR_STRIP * cell else 0.72 * cell
+    parts.tile = V2⟨grid_tile, grid_tile * 457 / 626 + parts.strip⟩
     parts.columns = Math.max(1, i64'((parts.grid.z + parts.gap) / (parts.tile.x + parts.gap)))
 }
 
@@ -583,7 +602,7 @@ editor_items :: (-> items: [] i32) {
         out.append(adding_found[:])
     }
     else {
-        for d: p.decks[:p.deck_count] { out.add(d) }
+        for deck: p.decks[:p.deck_count] { out.add(deck.commander) }
     }
     items = out
 }
@@ -593,7 +612,7 @@ editor_items :: (-> items: [] i32) {
 Found_Key :: struct {
     profile:      i64
     filter:       String.Array_String(FILTER_BYTES)
-    decks:        [MAX_DECKS] i32
+    decks:        [MAX_DECKS] Deck
     deck_count:   i64
 }
 
@@ -680,35 +699,17 @@ fill_editor_box :: (canvas: *Draw.Canvas, layout: Layout, box: V4, radius: f32, 
 // A box of the editor's frame outlined inside its edge, its corners
 // `radius` round (a card's).
 stroke_editor_box :: (canvas: *Draw.Canvas, layout: Layout, box: V4, radius: f32, width: f32, colour: Draw.RGBA) {
-    outer_low, outer_high := screen_box(layout, box)
-    half := width / 2
-    low := outer_low + V2⟨half, half⟩
-    high := outer_high - V2⟨half, half⟩
-    r := Math.clamp(radius - half, 0, Math.min(high.x - low.x, high.y - low.y) / 2)
-    canvas.draw_line(V2⟨low.x + r, low.y⟩, V2⟨high.x - r, low.y⟩, width, colour)
-    canvas.draw_line(V2⟨low.x + r, high.y⟩, V2⟨high.x - r, high.y⟩, width, colour)
-    canvas.draw_line(V2⟨low.x, low.y + r⟩, V2⟨low.x, high.y - r⟩, width, colour)
-    canvas.draw_line(V2⟨high.x, low.y + r⟩, V2⟨high.x, high.y - r⟩, width, colour)
-    if r <= 0 then return
-    // (each corner a quarter circle, from its centre)
-    centres := [4] V2⟨⟨high.x - r, low.y + r⟩, ⟨high.x - r, high.y - r⟩, ⟨low.x + r, high.y - r⟩, ⟨low.x + r, low.y + r⟩⟩
-    steps :: 8
-    for centre, k: centres {
-        for i: 0 < steps {
-            a := f32'Math.PI / 2 * (f32'k - 1 + f32'i / steps)
-            b := f32'Math.PI / 2 * (f32'k - 1 + f32'(i + 1) / steps)
-            canvas.draw_line(centre + V2⟨Math.cos(a), Math.sin(a)⟩ * r, centre + V2⟨Math.cos(b), Math.sin(b)⟩ * r, width, colour)
-        }
-    }
+    middle := editor_place(layout, box.xy + box.zw / 2)
+    canvas.stroke_rounded_rect(middle - box.zw / 2, box.zw, radius, width, colour, editor.angle)
 }
 
 // A box of the editor's frame on the screen: its low and high corners (it's
-// turned by quarters, so it's upright there too).
+// the clipping bounds around all four corners).
 screen_box :: (layout: Layout, box: V4 -> low: V2, high: V2) {
-    a := editor_place(layout, box.xy)
-    b := editor_place(layout, box.xy + box.zw)
-    low = Math.min(a, b)
-    high = Math.max(a, b)
+    middle := editor_place(layout, box.xy + box.zw / 2)
+    extent := box_extent(box.zw / 2, editor.angle)
+    low = middle - extent
+    high = middle + extent
 }
 
 clip_screen :: (canvas: *Draw.Canvas, low: V2, high: V2) {
@@ -742,12 +743,13 @@ commander_identity :: (commander: i64 -> Identity) {
 // A commander's card frame drawn: a rounded box about a middle, half a size
 // each way (on the screen), its corners `radius` round (half its size: a
 // circle), in its colour identity's original surface, showing `shows`.
-draw_card_frame :: (canvas: *Draw.Canvas, commander: i64, middle: V2, half: V2, radius: f32, cell: f32, shows: f32) {
+draw_card_frame :: (canvas: *Draw.Canvas, commander: i64, middle: V2, half: V2, angle: f32, radius: f32, cell: f32, shows: f32) {
     identity := commander_identity(commander)
     tint := frame_colour(identity)
     frame := Card_Frame_Params⟨V4⟨middle.x, middle.y, half.x, half.y⟩, V4⟨radius, f32'material_tile(identity), 3 * cell, shows⟩,
-                                V4⟨tint.r, tint.g, tint.b, CARD_FRAME_TINT⟩, V4⟨1, 0, 0, frame_seed(commander)⟩⟩
-    canvas.draw_shader_image(middle - half - V2⟨2, 2⟩, half * 2 + V2⟨4, 4⟩, CARD_FRAME.code, CARD_FRAME.bindings.frame, frame, material_image,
+                                V4⟨tint.r, tint.g, tint.b, CARD_FRAME_TINT⟩, V4⟨Math.cos(angle), Math.sin(angle), 0, frame_seed(commander)⟩⟩
+    extent := box_extent(half, angle) + V2⟨2, 2⟩
+    canvas.draw_shader_image(middle - extent, extent * 2, CARD_FRAME.code, CARD_FRAME.bindings.frame, frame, material_image,
                              CARD_FRAME.bindings.atlas, CARD_FRAME.bindings.filtering)
 }
 
@@ -784,7 +786,7 @@ draw_card_circle :: (canvas: *Draw.Canvas, commander: i64, at: V2, radius: f32, 
     canvas.fill_glow(at + V2⟨0.08, 0.14⟩ * radius, radius * Math.mix(0.8, 1.3, across), Draw.rgba(0x000000, 0.7 * shows))
     outer := radius + edge
     if across >= 1 {
-        draw_card_frame(canvas, commander, at, V2⟨outer, outer⟩, outer, cell, shows)
+        draw_card_frame(canvas, commander, at, V2⟨outer, outer⟩, angle, outer, cell, shows)
         _ := draw_portrait(canvas, commander, at, V2⟨radius, radius⟩ * 2, angle, true, shows: shows)
         return
     }
@@ -857,8 +859,7 @@ draw_coin_edge :: (canvas: *Draw.Canvas, face: V2, half: V2, angle: f32, back: f
 draw_card_box :: (canvas: *Draw.Canvas, layout: Layout, commander: i64, box: V4, strip: f32, corner: f32, cell: f32, thumb_only: bool, b: f32 = EDITOR_BORDER) {
     fill_editor_box(canvas, layout, ⟨box.x + 0.03 * cell, box.y + 0.08 * cell, box.z + 0.04 * cell, box.w + 0.04 * cell⟩, corner + 0.08 * cell, Draw.rgba(0x000000, 0.2))
     fill_editor_box(canvas, layout, ⟨box.x + 0.02 * cell, box.y + 0.05 * cell, box.z, box.w⟩, corner + b, Draw.rgba(0x000000, 0.4))
-    low, high := screen_box(layout, ⟨box.x - b, box.y - b, box.z + 2 * b, box.w + 2 * b⟩)
-    draw_card_frame(canvas, commander, (low + high) / 2, (high - low) / 2, corner + b, cell, 1)
+    draw_card_frame(canvas, commander, editor_place(layout, box.xy + box.zw / 2), box.zw / 2 + V2⟨b, b⟩, editor.angle, corner + b, cell, 1)
     art := V2⟨box.z, box.w - strip⟩
     _ := draw_portrait(canvas, commander, editor_place(layout, box.xy + art / 2), art, editor.angle, false, corner, thumb_only: thumb_only)
 }
@@ -867,7 +868,7 @@ Card_Frame_Params :: struct {
     box:  V4      // its middle, and its half size (pixels)
     more: V4      // its corners' radius, its surface's tile in the materials (material_tile's), the pixels a repeat of it spans, how much it shows
     tint: V4      // its colour's own (rgb), and how far it's drawn toward it
-    turn: V4 = ⟨1, 0, 0, 0⟩   // an ellipse's angle's cosine and sine, and 1 for an ellipse (0: the rounded box, upright), then its commander's frame_seed
+    turn: V4 = ⟨1, 0, 0, 0⟩   // an ellipse's angle's cosine and sine, and 1 for an ellipse (0: the rounded box), then its commander's frame_seed
 }
 
 // A card's frame: its colour's original surface (the materials' tile the
@@ -877,9 +878,9 @@ Card_Frame_Params :: struct {
 // rather than lying still on the screen under it.
 card_frame_shade :: (from: Draw.Quad_Between, frame: Shader.Uniforms(Card_Frame_Params), atlas: Shader.Texture_2D, filtering: Shader.Sampler -> colour: V4) {
     p := from.pixel - frame.box.xy
-    *d := round_box_distance(p, frame.box.zw, frame.more.x)
+    local := V2⟨p.x * frame.turn.x + p.y * frame.turn.y, p.y * frame.turn.x - p.x * frame.turn.y⟩
+    *d := round_box_distance(local, frame.box.zw, frame.more.x)
     if frame.turn.z > 0.5 {
-        local := V2⟨p.x * frame.turn.x + p.y * frame.turn.y, p.y * frame.turn.x - p.x * frame.turn.y⟩
         d = (Math.length(local / frame.box.zw) - 1) * Math.min(frame.box.z, frame.box.w)
     }
     if d > 1 then return ⟨0, 0, 0, 0⟩
@@ -927,6 +928,58 @@ draw_card_title :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, middl
     start := V2⟨middle.x - width / 2 - offset, middle.y + f32'font.cap_height / 2⟩
     canvas.draw_text(font, editor_place(layout, start), text, colour, ⟨⟩, editor.angle)
     clip_screen(canvas, grid_low, grid_high)
+}
+
+// The title's visible lines, in the editor's coordinates. Drawing, tapping
+// and dragging use the same glyph positions, including wrapped titles.
+Deck_Title_Row :: struct {
+    start: i64
+    end: i64
+    first: i64       // byte offset of the first visible character
+    visible: string // source characters before an ellipsis
+    shown: string
+    left: f32
+    middle_y: f32
+    height: f32
+}
+
+deck_title_rows :: (font: Draw.Font, text: string, band: V4, cell: f32, editing: bool -> rows: [2] Deck_Title_Row, count: i64) {
+    width := band.z - 0.55 * cell
+    lines, n, _ := split_label_lines(font, text, width)
+    count = n
+    rows = ⟨⟩
+    pitch := f32'font.cap_height * 1.45
+    low, high := editor.line.line_selection()
+    *start: i64 = 0
+    for part, i: lines[:n] {
+        end := start + part.count
+        line := text[start:end]
+        *skip: i64 = 0
+        // Leave the label exactly as drawn on entry. While navigating an
+        // ellipsized line, reveal the characters around the insertion point.
+        if editing and (low > 0 or high < text.count) and editor.line.cursor >= start and editor.line.cursor <= end {
+            cursor := editor.line.cursor - start
+            reserve := if cursor < line.count then f32'font.text_width("…") else 0
+            if f32'font.text_width(line) > width {
+                while skip < cursor and f32'font.text_width(line[skip:cursor]) + reserve > width {
+                    skip += 1
+                    while skip < cursor and (line[skip] & 0xC0) == 0x80 { skip += 1 }
+                }
+            }
+        }
+        tail := line[skip:]
+        shown := fitted_text(font, tail, width)
+        visible := if shown == tail then tail else tail[:Math.max(0, shown.count - "…".count)]
+        left := band.x + band.z / 2 - 0.15 * cell - f32'font.text_width(shown) / 2
+        mid := band.y + band.w / 2 + (f32'i - f32'(n - 1) / 2) * pitch
+        rows[i] = ⟨start, end, start + skip, visible, shown, left, mid, pitch⟩
+        start = end + 1
+    }
+}
+
+row_x :: (row: Deck_Title_Row, font: Draw.Font, offset: i64 -> f32) {
+    if offset > row.first + row.visible.count then return row.left + f32'font.text_width(row.shown)
+    return row.left + f32'font.text_width(row.visible[:Math.max(0, offset - row.first)])
 }
 
 // How far a name too long by `overflow` pixels has scrolled, `t` seconds
@@ -980,8 +1033,10 @@ draw_editor :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
                    match_count: items_count, count_font: fonts.card)
         page_tip(.FILTER, layout, parts.filter)
     }
-    page_tip(.INITIALS, layout, parts.initials)
-    page_tip(.NAME, layout, parts.name)
+    if editor.edit_names {
+        page_tip(.INITIALS, layout, parts.initials)
+        page_tip(.NAME, layout, parts.name)
+    }
     // Past the plaque, the decks' status, then the button that clears their
     // selection (only while there's one).
     {
@@ -1008,22 +1063,25 @@ draw_editor :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
         at := editor_place(layout, b)
         canvas.fill_circle(at + V2⟨0.03, 0.05⟩ * cell, parts.button_radius, Draw.rgba(0x000000, 0.4))
         canvas.fill_circle(at, parts.button_radius, CAPSULE)
-        drawn := if i == BACK_BUTTON then BACK_ICON else if i == QR_BUTTON then QR_ICON else CROSS_ICON
-        draw_icon_at(canvas, drawn, at, parts.button_radius * 1.3, INK, angle)
-        kind: Tip_Kind = if i == BACK_BUTTON then .BACK else if i == QR_BUTTON then .SHARE else .PAGE_CLOSE
+        drawn := if i == BACK_BUTTON then BACK_ICON else if i == QR_BUTTON then QR_ICON else if i == EDIT_BUTTON then PENCIL_ICON else CROSS_ICON
+        active := i == EDIT_BUTTON and editor.edit_names
+        if active then draw_ring(canvas, at, parts.button_radius, Math.max(1.5, 0.035 * cell), EDITOR_LIT)
+        ink := if active then EDITOR_LIT else INK
+        draw_icon_at(canvas, drawn, at, parts.button_radius * 1.3, ink, angle)
+        kind: Tip_Kind = if i == BACK_BUTTON then .BACK else if i == QR_BUTTON then .SHARE else if i == EDIT_BUTTON then .EDIT_NAMES else .PAGE_CLOSE
         button_tip(kind, at, parts.button_radius, angle)
     }
-    draw_delete_profile_button(canvas, layout, fonts.small, parts, cell, now)
+    if editor.edit_names then draw_delete_profile_button(canvas, layout, fonts.small, parts, cell, now)
     // Adding, the profile's decks, small circles under the name, wrapping
     // onto as many rows as they take (the filter and grid below them).
     if editor.mode == .ADD {
         dot := EDITOR_DECK_DOT * cell
         pitch := EDITOR_DECK_PITCH * dot
         across := Math.max(1, i64'(parts.decks.z / pitch))
-        for d, i: p.decks[:p.deck_count] {
+        for deck, i: p.decks[:p.deck_count] {
             spot := V2⟨dot + f32'(i % across) * pitch, dot + f32'(i / across) * pitch⟩
             at := editor_place(layout, parts.decks.xy + spot)
-            draw_card_circle(canvas, i64'd, at, dot, angle, 0.05 * cell, cell)
+            draw_card_circle(canvas, i64'deck.commander, at, dot, angle, 0.05 * cell, cell)
         }
     }
     // The grid, cut to its box: the cards, then (the decks) the tile that
@@ -1046,8 +1104,6 @@ draw_editor :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
     grid_high := inside_high + pad
     clip_screen(canvas, grid_low, grid_high)
     defer canvas.unclip()
-    *any_enabled := false
-    for e: p.enabled[:p.deck_count] { if e then any_enabled = true }
     if count == 0 {
         draw_centred(canvas, fonts.label, editor_place(layout, parts.grid.xy + V2⟨parts.grid.z / 2, 1.0 * cell⟩), angle, "No commander's name has that in it", Draw.rgba(0xE9E4DA, 0.7))
     }
@@ -1063,7 +1119,7 @@ draw_editor :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
         }
         if whole {
             tile_kind: Tip_Kind = if editor.mode == .ADD then .FOUND else .DECK
-            page_tip(tile_kind, layout, V4⟨top_left.x, top_left.y, parts.tile.x, parts.tile.y⟩)
+            page_tip(tile_kind, layout, V4⟨top_left.x, top_left.y, parts.tile.x, parts.tile.y⟩, u8'editor.edit_names)
         }
         commander := items[i]
         at := deck_index(p, commander)
@@ -1081,9 +1137,9 @@ draw_editor :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
         `scratch {
             corner := CARD_CORNER * cell
             box := V4⟨spot.x, spot.y, parts.tile.x, parts.tile.y⟩
-            frame_b: f32 = if parts.strip > 0 then EDITOR_BORDER else Math.max(3, DECK_FRAME * cell)
+            frame_b: f32 = if editor.mode == .ADD then EDITOR_BORDER else Math.max(3, DECK_FRAME * cell)
             outer := V4⟨box.x - frame_b, box.y - frame_b, box.z + 2 * frame_b, box.w + 2 * frame_b⟩
-            if parts.strip > 0 {
+            if editor.mode == .ADD {
                 // (adding: the name on its frame, the edge carried down below the art;
                 // only the highlighted result scrolls so scanning stays calm)
                 draw_card_box(canvas, layout, i64'commander, box, parts.strip, corner, cell, true)
@@ -1093,34 +1149,50 @@ draw_editor :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
             }
             else {
                 // (the profile's decks: the art in its frame)
-                draw_card_box(canvas, layout, i64'commander, box, 0, corner, cell, false, frame_b)
+                draw_card_box(canvas, layout, i64'commander, box, parts.strip, corner, cell, false, frame_b)
             }
-            lit := if editor.mode == .DECKS then in_profile and p.enabled[at] else in_profile
+            lit := if editor.mode == .DECKS then in_profile and p.decks[at].enabled else in_profile
             if lit {
                 stroke_editor_box(canvas, layout, outer, corner + frame_b, Math.max(2.5, 0.055 * cell), Draw.rgb(0xFFF2C8))
                 if editor.mode == .DECKS {
                     stroke_editor_box(canvas, layout, box, corner, Math.max(1.5, 0.025 * cell), Draw.rgba(0x0B0D11, 0.75))
-                    badge_r := 0.24 * cell
-                    badge_at := editor_place(layout, V2⟨box.x + box.z - 0.22 * cell, box.y + 0.22 * cell⟩)
-                    canvas.fill_glow(badge_at, badge_r * 1.6, Draw.rgba(0x000000, 0.55))
-                    canvas.fill_circle(badge_at, badge_r, Draw.rgb(0x171B22))
-                    draw_ring(canvas, badge_at, badge_r, Math.max(1.5, 0.03 * cell), Draw.rgb(0xFFF2C8))
-                    draw_icon_at(canvas, TICK_ICON, badge_at, badge_r * 1.35, Draw.rgb(0xFFF2C8), angle)
+                    // (its tick at its top left, clear of the bin editing puts at its top right)
+                    tick := Draw.rgb(0xFFF2C8)
+                    draw_deck_badge(canvas, layout, deck_badge_at(box, cell, false), TICK_ICON, tick, tick, cell, angle)
                 }
             }
-            else if editor.mode == .DECKS and any_enabled {
-                fill_editor_box(canvas, layout, outer, corner + frame_b, Draw.rgba(0x090B0E, 0.62))
-            }
             if editor.mode == .DECKS {
-                // (quiet bottom scrim + commander name so dark-art or dimmed
-                // decks stay identifiable at a glance)
-                scrim_h := 0.38 * cell
-                scrim := V4⟨box.x, box.y + box.w - scrim_h, box.z, scrim_h⟩
-                fill_editor_box(canvas, layout, scrim, Math.min(corner, scrim_h * 0.4), Draw.rgba(0x080A0E, 0.72))
-                name_alpha: f32 = if !any_enabled or lit then 0.94 else 0.72
-                fitted_cmd := `scratch fitted_text(fonts.card, commander_name(commander), box.z - 0.24 * cell)
-                draw_centred(canvas, fonts.card, editor_place(layout, V2⟨box.x + box.z / 2, scrim.y + scrim.w * 0.52⟩), angle, fitted_cmd,
-                             faded(Draw.rgb(0xF4EFE6), name_alpha))
+                band := V4⟨box.x, box.y + box.w - parts.strip, box.z, parts.strip⟩
+                editing := editor.field == .DECK_NAME and editor.naming_deck == i
+                title := if editing then field_text(.DECK_NAME) else deck_title(p, commander)
+                if editing then draw_input_box(canvas, layout, band, cell)
+                ink := if editing then INK else ink_on(commander_frame(i64'commander))
+                rows, count_rows := deck_title_rows(fonts.card, title, band, cell, editing)
+                for row: rows[:count_rows] {
+                    if editing {
+                        low, high := editor.line.line_selection()
+                        x := row_x(row, fonts.card, low)
+                        right := row_x(row, fonts.card, high)
+                        if right > x {
+                            fill_editor_box(canvas, layout, ⟨x, row.middle_y - row.height / 2, right - x, row.height⟩, 0, Draw.rgba(0x4E91DD, 0.65))
+                        }
+                        if editor.line.cursor >= row.start and editor.line.cursor <= row.end {
+                            caret := row_x(row, fonts.card, editor.line.cursor)
+                            fill_editor_box(canvas, layout, ⟨caret, row.middle_y - row.height / 2, Math.max(1, 0.018 * cell), row.height⟩, 0, faded(ink, caret_pulse(now)))
+                        }
+                    }
+                    canvas.draw_text(fonts.card, editor_place(layout, V2⟨row.left, row.middle_y + f32'fonts.card.cap_height / 2⟩), row.shown, ink, ⟨⟩, angle)
+                }
+                if editor.edit_names and !editing then draw_icon_at(canvas, PENCIL_ICON, editor_place(layout, V2⟨box.x + box.z - 0.22 * cell, band.y + band.w / 2⟩), 0.24 * cell, ink, angle)
+                // (editing, the bin that removes it, at its top right, and its
+                // own options' toggles along its art's foot)
+                if editor.edit_names {
+                    bin := deck_badge_at(box, cell, true)
+                    draw_deck_badge(canvas, layout, bin, TRASH_ICON, CONCEDE_CORAL, INK, cell, angle)
+                    r := DECK_BADGE * cell
+                    if whole then page_tip(.REMOVE_DECK, layout, V4⟨bin.x - r, bin.y - r, 2 * r, 2 * r⟩)
+                    draw_deck_options(canvas, layout, fonts, box, parts.strip, p.decks[at].attacks, cell, angle, whole)
+                }
             }
             if editor.mode == .ADD and i == editor.chosen {
                 // (outlined as the caret is: its gold, its width, its pulse)
@@ -1198,7 +1270,8 @@ draw_delete_profile_button :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.
 // is popped by long press.
 deck_undo_label :: (layout: Layout, fonts: Fonts, cell: f32 -> string) {
     size := editor_size(layout)
-    cmd := commander_name(editor.deck_undo.commander)
+    title := String.trim(editor.deck_undo.deck.title.as_string())
+    cmd := if title == "" then commander_name(editor.deck_undo.deck.commander) else title
     max_label := Math.max(3 * cell, size.x - 4.2 * cell)
     return fitted_text(fonts.label, `scratch String.copy("Removed «cmd»"), max_label)
 }
@@ -1275,6 +1348,14 @@ draw_pop :: (canvas: *Draw.Canvas, layout: Layout, cell: f32, now: f64) {
     }
 }
 
+// A text field's dark face and bronze edge, below its selection and glyphs.
+draw_input_box :: (canvas: *Draw.Canvas, layout: Layout, box: V4, cell: f32) {
+    corner := box.w / 2
+    fill_editor_box(canvas, layout, ⟨box.x + 0.03 * cell, box.y + 0.05 * cell, box.z, box.w⟩, corner, Draw.rgba(0x000000, 0.35))
+    fill_editor_box(canvas, layout, box, corner, Draw.rgb(0x1B1F26))
+    draw_piped(canvas, layout, box, corner, PIPING * cell, false, cell)
+}
+
 // A field: the filter on its own dark, piped round in bronze; the initials
 // and the name on the profile's plaque (draw_name_plaque's), the initials
 // white on its dark end, the name etched in its steel. Its text, or its
@@ -1286,19 +1367,14 @@ field_clear_at :: (box: V4, cell: f32 -> V2) #pure {
 
 draw_field :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, which: Editor_Field, box: V4, text: string, hint: string, cell: f32, now: f64,
                match_count: i64 = -1, count_font: Draw.Font = ⟨⟩) {
-    corner := box.w / 2
     focused := editor.field == which
-    if which == .FILTER {
-        fill_editor_box(canvas, layout, ⟨box.x + 0.03 * cell, box.y + 0.05 * cell, box.z, box.w⟩, corner, Draw.rgba(0x000000, 0.35))
-        fill_editor_box(canvas, layout, box, corner, Draw.rgb(0x1B1F26))
-        draw_piped(canvas, layout, box, corner, PIPING * cell, false, cell)
-    }
+    if which == .FILTER or focused then draw_input_box(canvas, layout, box, cell)
     if focused and which != .INITIALS then keep_caret_in_sight(font, text, field_room(which, box, cell).z)
     left, room := field_text_start(font, which, box, text, cell)
     baseline := box.y + box.w / 2 + f32'font.cap_height / 2
     caret_colour := faded(EDITOR_LIT, caret_pulse(now))
     caret_box := V4⟨0, box.y + box.w * 0.24, Math.max(2, 0.035 * cell), box.w * 0.52⟩
-    steel := which == .NAME
+    steel := which == .NAME and !focused
     // (on the search field, show a quiet match count on the right, and a
     // crisp × clear button whenever there is text to clear)
     if which == .FILTER {
@@ -1326,7 +1402,7 @@ draw_field :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, which: Edi
         if focused {
             fill_editor_box(canvas, layout, ⟨left, caret_box.y, caret_box.z, caret_box.w⟩, 0, caret_colour)
         }
-        else if steel {
+        else if steel and editor.edit_names {
             pencil_at := field_clear_at(box, cell)
             draw_icon_at(canvas, PENCIL_ICON, editor_place(layout, pencil_at + V2⟨0, Math.max(1, 0.012 * cell)⟩), 0.38 * cell, Draw.rgba(0xFFFFFF, 0.42), editor.angle)
             draw_icon_at(canvas, PENCIL_ICON, editor_place(layout, pencil_at), 0.38 * cell, Draw.rgba(0x161B22, 0.62), editor.angle)
@@ -1336,17 +1412,16 @@ draw_field :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, which: Edi
     if !focused {
         shown := if which == .INITIALS then text else `scratch fitted_text(font, text, room.z)
         put(canvas, layout, font, V2⟨left, baseline⟩, shown, steel, cell)
-        if steel {
+        if steel and editor.edit_names {
             pencil_at := field_clear_at(box, cell)
             draw_icon_at(canvas, PENCIL_ICON, editor_place(layout, pencil_at + V2⟨0, Math.max(1, 0.012 * cell)⟩), 0.38 * cell, Draw.rgba(0xFFFFFF, 0.42), editor.angle)
             draw_icon_at(canvas, PENCIL_ICON, editor_place(layout, pencil_at), 0.38 * cell, Draw.rgba(0x161B22, 0.62), editor.angle)
         }
         return
     }
-    if steel {
+    if which == .NAME {
         clear_at := field_clear_at(box, cell)
-        draw_icon_at(canvas, CROSS_ICON, editor_place(layout, clear_at + V2⟨0, Math.max(1, 0.012 * cell)⟩), 0.36 * cell, Draw.rgba(0xFFFFFF, 0.42), editor.angle)
-        draw_icon_at(canvas, CROSS_ICON, editor_place(layout, clear_at), 0.36 * cell, Draw.rgba(0x161B22, 0.68), editor.angle)
+        draw_icon_at(canvas, CROSS_ICON, editor_place(layout, clear_at), 0.38 * cell, INK, editor.angle)
     }
     cursor := Math.clamp(editor.line.cursor, 0, text.count)
     from := Math.clamp(Math.min(editor.line.cursor, editor.line.anchor), 0, text.count)
@@ -1367,7 +1442,7 @@ draw_field :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, which: Edi
 // How many of a profile's decks are selected (enabled for the session).
 selected_decks :: (p: ^Profile -> count: i64) {
     count = 0
-    for e: p.enabled[:p.deck_count] { if e then count += 1 }
+    for deck: p.decks[:p.deck_count] { if deck.enabled then count += 1 }
 }
 
 // The decks' status, past the plaque: how many are selected, or (none) that
@@ -1521,8 +1596,7 @@ step_editor :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer) 
                 if Math.length(local - editor.last_touch_at) > 0.15 * cell then editor.field_dragged = true
                 if editor.field_dragged {
                     text := field_text(editor.field)
-                    left, _ := field_text_start(fonts.label, editor.field, field_box(parts, editor.field), text, cell)
-                    editor.line.cursor = field_place(fonts.label, text, left, local.x)
+                    editor.line.cursor = editor_text_at(fonts, parts, editor.field, text, local, cell)
                     editor.caret_since = now
                 }
                 else if now - editor.last_touch >= FIELD_MENU_AFTER {
@@ -1567,15 +1641,15 @@ step_editor :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer) 
             // (undo toast for a recently popped deck, along the foot)
             undo_active, undo_box := deck_undo_box(layout, fonts, cell, now)
             if undo_active and inside_box(undo_box, local) {
-                u := editor.deck_undo
-                place_deck(profiles.list[editor.profile], u.commander, u.enabled, u.played, u.attacks)
+                focus_field(w, .NONE)
+                place_deck(profiles.list[editor.profile], editor.deck_undo.deck)
                 editor.deck_undo = ⟨⟩
                 profiles.changed = true
                 return
             }
             // (two-tap Delete Profile button left of QR)
             del_box := delete_button_box(parts, cell, now)
-            if inside_box(del_box, local) {
+            if editor.edit_names and inside_box(del_box, local) {
                 if delete_armed_now(now) {
                     focus_field(w, .NONE)
                     remove_profile(editor.profile)
@@ -1599,7 +1673,11 @@ step_editor :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer) 
                 if Math.length(local - b) <= parts.button_radius * 1.15 then button = i
             }
             if button >= 0 {
-                if button == BACK_BUTTON {
+                if button == EDIT_BUTTON {
+                    editor.edit_names = !editor.edit_names
+                    if !editor.edit_names and editor.field != .FILTER then focus_field(w, .NONE)
+                }
+                else if button == BACK_BUTTON {
                     escape_editor(w)
                 }
                 else if button == QR_BUTTON {
@@ -1614,9 +1692,26 @@ step_editor :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer) 
             status := `scratch deck_status(p)
             if selected_decks(^profiles.list[editor.profile]) > 0 and Math.length(local - clear_button_place(parts, fonts.label, status)) <= parts.button_radius * 1.15 {
                 focus_field(w, .NONE)
-                for *e: profiles.list[editor.profile].enabled { e = false }
+                for *deck: profiles.list[editor.profile].decks { deck.enabled = false }
                 profiles.changed = true
                 continue
+            }
+            // (editing, a deck's bin: the deck taken out at once, as one held
+            // still is, Undo along the foot bringing it back)
+            if editor.edit_names and editor.mode == .DECKS {
+                bin := deck_bin_under(parts, p.deck_count, local, cell)
+                if bin >= 0 {
+                    focus_field(w, .NONE)
+                    pop_deck(parts, bin, now)
+                    continue
+                }
+                // (a deck's own option's toggle: turned on or off at once)
+                toggled, option := deck_option_under(parts, p.deck_count, local, cell)
+                if toggled >= 0 {
+                    focus_field(w, .NONE)
+                    toggle_deck_option(editor.profile, toggled, DECK_OPTIONS[option])
+                    continue
+                }
             }
             *left_adding := false
             if editor.mode == .ADD {
@@ -1643,9 +1738,10 @@ step_editor :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer) 
                 touch_field(w, fonts, parts, which, local, pointer.id, now, cell)
                 continue
             }
-            focus_field(w, .NONE)
-            // (on no button, field or card: held, the tips of those near it)
+            // Keep the name field in place until a tile tap lands so the
+            // grid under the finger stays at the same height through release.
             on_tile := inside_box(parts.grid, local) and tile_under(parts, tile_count(items.count), local) >= 0
+            if editor.field != .DECK_NAME or !on_tile then focus_field(w, .NONE)
             if !left_adding and !on_tile then empty_press(pointer, now)
             if left_adding or !inside_box(parts.grid, local) then continue
             // (held from here: let go in this same frame, it's a tap at once;
@@ -1659,6 +1755,9 @@ step_editor :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer) 
             editor.velocity = 0
             editor.settling = false
             editor.held_deck = if editor.mode == .DECKS then tile_under(parts, p.deck_count, local) else -1
+            if editor.edit_names and editor.held_deck >= 0 and local.y >= tile_at(parts, editor.held_deck).y + parts.tile.y - parts.strip {
+                editor.held_deck = -1
+            }
             editor.held_since = now
             editor.tipped = false
         }
@@ -1693,6 +1792,18 @@ step_editor :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer) 
                 // (adding begun, or a deck added: the search emptied and
                 // taking the keys, for the next)
                 decks := p.deck_count
+                tile := tile_under(parts, decks, editor.pressed)
+                if editor.edit_names and editor.mode == .DECKS and tile >= 0 and editor.pressed.y >= tile_at(parts, tile).y + parts.tile.y - parts.strip {
+                    editor.naming_deck = tile
+                    focus_field(w, .DECK_NAME)
+                    editor.caret_since = now
+                    focused := editor_parts(layout)
+                    // Only scroll when the keyboard would actually cover the name.
+                    bottom := tile_at(focused, tile).y + focused.tile.y
+                    if focused.keyboard.z > 0 then editor.scroll += Math.max(0, bottom - focused.keyboard.y + 0.12 * cell)
+                    continue
+                }
+                if editor.field == .DECK_NAME then focus_field(w, .NONE)
                 if tap_tile(parts, p, editor.pressed) {
                     begin_adding(w)
                 }
@@ -1710,7 +1821,8 @@ step_editor :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer) 
         if !still then editor.held = false
     }
     if editor.held and !editor.moved and editor.held_deck >= 0 and now - editor.held_since >= LONG_PRESS + SHAKE_TIME {
-        pop_deck(parts, now, cell)
+        if editor.field == .DECK_NAME then focus_field(w, .NONE)
+        pop_deck(parts, editor.held_deck, now)
     }
     // Let go, the grid glides on, slowing; past either end (or reaching it
     // fast) it springs back to that end, a little past it, and settles.
@@ -1829,6 +1941,17 @@ names_are_capitalised :: () #test {
 // The field that has the keys given its text.
 store_field :: (text: [] u8) {
     if editor.field is {
+    case .DECK_NAME:
+        p := ^profiles.list[editor.profile]
+        editor.naming_original = string'text == commander_name(p.decks[editor.naming_deck].commander)
+        if editor.naming_original then profiles.list[editor.profile].decks[editor.naming_deck].title.set("")
+        else {
+            profiles.list[editor.profile].decks[editor.naming_deck].title.set(string'text)
+            length := p.decks[editor.naming_deck].title.count
+            editor.line.cursor = Math.min(editor.line.cursor, length)
+            editor.line.anchor = Math.min(editor.line.anchor, length)
+        }
+        profiles.changed = true
     case .NAME: set_name(profiles.list[editor.profile], string'text)
     case .INITIALS: set_initials(profiles.list[editor.profile], string'text)
     case .FILTER:
@@ -1859,7 +1982,7 @@ tap_tile :: (parts: Editor_Parts, p: ^Profile, local: V2 -> adds: bool) {
     if editor.mode is {
     case .ADD: if at < 0 then toggle_deck(profiles.list[index], commander)
     case .DECKS:
-        if at >= 0 then profiles.list[index].enabled[at] = !profiles.list[index].enabled[at]
+        if at >= 0 then profiles.list[index].decks[at].enabled = !profiles.list[index].decks[at].enabled
         profiles.changed = true
     }
 }
@@ -1894,8 +2017,9 @@ keep_chosen_in_sight :: (parts: Editor_Parts) {
 
 // The field at a point of the editor's frame (none: none there).
 field_under :: (parts: Editor_Parts, local: V2 -> Editor_Field) {
-    if inside_box(parts.name, local) then return .NAME
-    if inside_box(parts.initials, local) then return .INITIALS
+    if editor.edit_names and inside_box(parts.name, local) then return .NAME
+    if editor.edit_names and inside_box(parts.initials, local) then return .INITIALS
+    if editor.field == .DECK_NAME and inside_box(parts.grid, local) and inside_box(field_box(parts, .DECK_NAME), local) then return .DECK_NAME
     if editor.mode == .ADD and inside_box(parts.filter, local) then return .FILTER
     return .NONE
 }
@@ -1905,6 +2029,10 @@ field_box :: (parts: Editor_Parts, which: Editor_Field -> V4) {
         case .NAME: parts.name
         case .INITIALS: parts.initials
         case .FILTER: parts.filter
+        case .DECK_NAME: {
+            pos := tile_at(parts, editor.naming_deck)
+            V4⟨pos.x, pos.y + parts.tile.y - parts.strip, parts.tile.x, parts.strip⟩
+        }
         case .NONE: V4⟨0, 0, 0, 0⟩
     }
 }
@@ -1914,10 +2042,24 @@ field_box :: (parts: Editor_Parts, which: Editor_Field -> V4) {
 // all of it selected.
 DOUBLE_TOUCH :: 0.4    // seconds between two touches that are one double touch
 
+editor_text_at :: (fonts: Fonts, parts: Editor_Parts, which: Editor_Field, text: string, local: V2, cell: f32 -> i64) {
+    box := field_box(parts, which)
+    if which == .DECK_NAME {
+        with scratch.rewind()
+        `scratch {
+            rows, n := deck_title_rows(fonts.card, text, box, cell, true)
+            row := if n == 2 and local.y >= box.y + box.w / 2 then rows[1] else rows[0]
+            return row.first + field_place(fonts.card, row.visible, row.left, local.x)
+        }
+    }
+    left, _ := field_text_start(fonts.label, which, box, text, cell)
+    return field_place(fonts.label, text, left, local.x)
+}
+
 touch_field :: (w: ^Window, fonts: Fonts, parts: Editor_Parts, which: Editor_Field, local: V2, pointer: u32, now: f64, cell: f32) {
     if which != editor.field then focus_field(w, which)
     text := field_text(which)
-    left, _ := field_text_start(fonts.label, which, field_box(parts, which), text, cell)
+    at := editor_text_at(fonts, parts, which, text, local, cell)
     double := now - editor.last_touch < DOUBLE_TOUCH and Math.length(local - editor.last_touch_at) < 0.4 * cell
     editor.last_touch = now
     editor.last_touch_at = local
@@ -1925,13 +2067,12 @@ touch_field :: (w: ^Window, fonts: Fonts, parts: Editor_Parts, which: Editor_Fie
     editor.menu_open = false
     editor.line.typing = false
     editor.caret_since = now
-    if double and local.x >= left + f32'fonts.label.text_width(text) {
+    if double and at == text.count {
         editor.line.anchor = 0
         editor.line.cursor = text.count
         editor.selecting = false
         return
     }
-    at := field_place(fonts.label, text, left, local.x)
     editor.line.cursor = at
     editor.line.anchor = at
     editor.selecting = true
@@ -1980,6 +2121,13 @@ draw_field_menu :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, parts: E
 // as many characters as leave them two, over the selection; the others
 // all of it.
 fit_field :: (text: [] u8, insert: [] u8 -> [] u8) {
+    if editor.field == .DECK_NAME {
+        selected := Math.abs(editor.line.cursor - editor.line.anchor)
+        room := Math.max(0, NAME_BYTES - text.count + selected)
+        *end := Math.min(insert.count, room)
+        while end > 0 and end < insert.count and (insert[end] & 0xC0) == 0x80 { end -= 1 }
+        return insert[:end]
+    }
     if editor.field != .INITIALS then return insert
     from := Math.clamp(Math.min(editor.line.cursor, editor.line.anchor), 0, text.count)
     to := Math.clamp(Math.max(editor.line.cursor, editor.line.anchor), 0, text.count)
@@ -1987,18 +2135,95 @@ fit_field :: (text: [] u8, insert: [] u8 -> [] u8) {
     return [] u8'first_characters(string'insert, room)
 }
 
-// The deck held still long enough, taken out: it pops, and is kept briefly
-// so tapping Undo restores it with its state and options intact.
-pop_deck :: (parts: Editor_Parts, now: f64, cell: f32) {
-    deck := editor.held_deck
+// A deck corner's badge's radius, in cells.
+DECK_BADGE :: 0.24
+
+// Where a deck's corner badge goes in its box: its top right, or its top left.
+deck_badge_at :: (box: V4, cell: f32, right: bool -> V2) #pure {
+    inset := 0.22 * cell
+    x := if right then box.x + box.z - inset else box.x + inset
+    return ⟨x, box.y + inset⟩
+}
+
+// A deck corner's badge: a dark disc, ringed, an icon on it (a deck
+// selected's tick, or, editing, the bin that removes it).
+draw_deck_badge :: (canvas: *Draw.Canvas, layout: Layout, place: V2, drawn: Icons.Icon, ring: Draw.RGBA, ink: Draw.RGBA, cell: f32, angle: f32) {
+    r := DECK_BADGE * cell
+    at := editor_place(layout, place)
+    canvas.fill_glow(at, r * 1.6, Draw.rgba(0x000000, 0.55))
+    canvas.fill_circle(at, r, Draw.rgb(0x171B22))
+    draw_ring(canvas, at, r, Math.max(1.5, 0.03 * cell), ring)
+    draw_icon_at(canvas, drawn, at, r * 1.35, ink, angle)
+}
+
+// The deck whose bin (editing) is under a touch in the grid, a little
+// past its edge too; -1 for none.
+deck_bin_under :: (parts: Editor_Parts, count: i64, local: V2, cell: f32 -> i64) {
+    if !inside_box(parts.grid, local) then return -1
+    for i: 0 < count {
+        top_left := tile_at(parts, i)
+        bin := deck_badge_at(V4⟨top_left.x, top_left.y, parts.tile.x, parts.tile.y⟩, cell, true)
+        if Math.length(local - bin) <= 1.4 * DECK_BADGE * cell then return i
+    }
+    return -1
+}
+
+// A deck's own options (DECK_ATTACKS'), editing: toggles in a row across
+// the foot of its art, as the options panel draws them.
+DECK_OPTIONS :: [3] Action⟨.COMMANDER_LIFELINK, .LIFELINK, .POISON⟩
+DECK_OPTION_PITCH :: 0.64    // from one toggle's middle to the next's, in cells
+
+// Where a deck's option's toggle (DECK_OPTIONS' i) goes in its box.
+deck_option_at :: (box: V4, strip: f32, cell: f32, i: i64 -> V2) #pure {
+    y := box.y + box.w - strip - (TOGGLE_RADIUS + 0.12) * cell
+    return ⟨box.x + box.z / 2 + f32'(i - 1) * DECK_OPTION_PITCH * cell, y⟩
+}
+
+draw_deck_options :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, box: V4, strip: f32, attacks: Actions, cell: f32, angle: f32, tipped: bool) {
+    r := TOGGLE_RADIUS * cell
+    for kind, i: DECK_OPTIONS {
+        toggle := editor_place(layout, deck_option_at(box, strip, cell, i))
+        on := has_attack(attacks, kind)
+        canvas.fill_glow(toggle, r * 1.8, Draw.rgba(0x000000, 0.45))
+        face := if !on then Draw.rgba(0x000000, 0.6) else if kind == .POISON then POISON_BADGE_FACE else faded(Math.mix(Draw.rgb(0x0C0E12), attack_accent(kind), 0.24), 0.85)
+        canvas.fill_circle(toggle, r, face)
+        if on then draw_ring(canvas, toggle, r, Math.max(1.5, 0.03 * cell), INK)
+        shows: f32 = if on then 1 else 0.72
+        draw_option_symbol(canvas, fonts, toggle, angle, cell, kind, shows)
+        if tipped then button_tip(.OPTION, toggle, r, angle, u8'kind)
+    }
+}
+
+// The deck, and its option (its place in DECK_OPTIONS), whose toggle
+// (editing) is under a touch in the grid; -1s for none.
+deck_option_under :: (parts: Editor_Parts, count: i64, local: V2, cell: f32 -> deck: i64, option: i64) {
+    deck = -1
+    option = -1
+    if !inside_box(parts.grid, local) then return
+    for i: 0 < count {
+        top_left := tile_at(parts, i)
+        box := V4⟨top_left.x, top_left.y, parts.tile.x, parts.tile.y⟩
+        for j: 0 < DECK_OPTIONS.count {
+            if Math.length(local - deck_option_at(box, parts.strip, cell, j)) <= 1.15 * TOGGLE_RADIUS * cell {
+                deck = i
+                option = j
+                return
+            }
+        }
+    }
+}
+
+// A deck taken out (held still long enough, or its bin touched): it pops,
+// and is kept briefly so tapping Undo restores it with its state and
+// options intact.
+pop_deck :: (parts: Editor_Parts, deck: i64, now: f64) {
     editor.held = false
     editor.held_deck = -1
     if editor.profile < 0 or editor.profile >= profiles.count then return
     index := editor.profile
     if deck < 0 or deck >= profiles.list[index].deck_count then return
-    commander := profiles.list[index].decks[deck]
-    editor.deck_undo = ⟨profile: index, commander: commander, enabled: profiles.list[index].enabled[deck],
-                        played: profiles.list[index].played[deck], attacks: profiles.list[index].deck_attacks[deck], since: now⟩
+    commander := profiles.list[index].decks[deck].commander
+    editor.deck_undo = ⟨profile: index, deck: profiles.list[index].decks[deck], since: now⟩
     top_left := tile_at(parts, deck)
     editor.pop = ⟨at: top_left + parts.tile / 2, radius: parts.tile.y / 2, colour: commander_frame(i64'commander), since: now⟩
     remove_deck(profiles.list[index], deck)
@@ -2012,6 +2237,7 @@ field_text :: (field: Editor_Field -> string) {
         case .NAME: name_of(p)
         case .INITIALS: initials_of(p)
         case .FILTER: editor.filter.as_string()
+        case .DECK_NAME: if editor.naming_original then deck_title(p, p.decks[editor.naming_deck].commander) else p.decks[editor.naming_deck].title.as_string()
         case .NONE: ""
     }
 }
@@ -2028,7 +2254,9 @@ clear_filter :: () {
 // end and its history begun again.
 focus_field :: (w: ^Window, field: Editor_Field) {
     editor.field = field
+    editor.naming_original = field == .DECK_NAME
     editor.line.line_reset([] u8'field_text(field))
+    if field == .DECK_NAME then editor.line.anchor = 0
     editor.field_offset = 0
     editor.selecting = false
     editor.board_key = -1
@@ -2056,17 +2284,17 @@ narrowing_restarts_the_shuffle :: () #test {
     index := new_profile()
     set_name(profiles.list[index], "Ann")
     for c: 0 < 3 { toggle_deck(profiles.list[index], i32'c) }
-    profiles.list[index].enabled[0] = true
-    profiles.list[index].played[0] = true
+    profiles.list[index].decks[0].enabled = true
+    profiles.list[index].decks[0].played = true
     editor = ⟨open: true⟩
     enter_profile(index)
-    profiles.list[index].enabled[1] = true
+    profiles.list[index].decks[1].enabled = true
     _ := leave_profile_editor()
-    assert(profiles.list[index].played[0], "one more in play: the shuffle as it was")
+    assert(profiles.list[index].decks[0].played, "one more in play: the shuffle as it was")
     enter_profile(index)
-    profiles.list[index].enabled[0] = false
+    profiles.list[index].decks[0].enabled = false
     _ := leave_profile_editor()
-    assert(!profiles.list[index].played[0], "one fewer: started again")
+    assert(!profiles.list[index].decks[0].played, "one fewer: started again")
 }
 
 // A profile left with a blank name is deleted; one with a name stays.
@@ -2114,7 +2342,7 @@ tapping_adds_decks :: () #test {
     cell := cell_of(layout)
     _ := tap_tile(parts, ^profiles.list[index], middle)
     p := profiles.list[index]
-    assert(p.deck_count == 1 and commander_name(p.decks[0]) == "Aang and Katara", "added: «p.deck_count» decks")
+    assert(p.deck_count == 1 and commander_name(p.decks[0].commander) == "Aang and Katara", "added: «p.deck_count» decks")
     _ := tap_tile(parts, ^profiles.list[index], middle)
     assert(profiles.list[index].deck_count == 1, "touched again, still one")
     // (adding: the name on a strip below the art; the gap between results
@@ -2129,13 +2357,76 @@ tapping_adds_decks :: () #test {
     // (held still long enough, it pops, and Undo restores it with its state)
     editor.held = true
     editor.held_deck = 0
-    profiles.list[index].enabled[0] = true
-    pop_deck(decks, 5.0, cell)
+    profiles.list[index].decks[0].enabled = true
+    profiles.list[index].decks[0].title.set("Water and Earth")
+    pop_deck(decks, editor.held_deck, 5.0)
     assert(profiles.list[index].deck_count == 0 and editor.pop.since == 5.0 and !editor.held, "popped")
-    assert(editor.deck_undo.profile == index and editor.deck_undo.enabled, "undo remembered")
+    assert(editor.deck_undo.profile == index and editor.deck_undo.deck.enabled, "undo remembered")
     u := editor.deck_undo
-    place_deck(profiles.list[index], u.commander, u.enabled, u.played, u.attacks)
-    assert(profiles.list[index].deck_count == 1 and profiles.list[index].enabled[0], "undo restored deck and selection")
+    place_deck(profiles.list[index], u.deck)
+    assert(profiles.list[index].deck_count == 1 and profiles.list[index].decks[0].enabled and deck_title(^profiles.list[index], u.deck.commander) == "Water and Earth", "undo restored the named deck and selection")
+}
+
+// Renaming from the title band leaves selection alone. Saving, sharing, and
+// clearing the name all keep the same underlying commander.
+deck_title_edit_round_trip :: () #test {
+    with scratch.rewind()
+    ensure_catalog()
+    saved := profiles
+    defer profiles = saved
+    saved_editor := editor
+    defer editor = saved_editor
+    profiles = ⟨⟩
+    index := new_profile()
+    set_name(profiles.list[index], "Ann")
+    if found := commander_named("Krenko, Mob Boss") is absent { assert(false, "missing Krenko"); return }
+    cmd := i32'found
+    toggle_deck(profiles.list[index], cmd)
+    layout := laid_out(4, LANDSCAPE)
+    editor = ⟨open: true, profile: index⟩
+    folded := editor_parts(layout)
+    assert(field_under(folded, folded.name.xy + folded.name.zw / 2) == .NONE, "names locked initially")
+    *window: Window
+    edit_at := editor_place(layout, folded.buttons[EDIT_BUTTON])
+    step_editor(^window, layout, ⟨⟩, [1] Pointer⟨⟨1, edit_at, true, true⟩⟩)
+    parts := editor_parts(layout)
+    assert(parts.grid == folded.grid, "toggling edit keeps cards in place")
+    assert(editor.edit_names and parts.delete_button.x < parts.buttons[EDIT_BUTTON].x, "edit unlocks names and reveals Delete to the left")
+    title_at := editor_place(layout, tile_at(parts, 0) + V2⟨parts.tile.x / 2, parts.tile.y - parts.strip / 2⟩)
+    step_editor(^window, layout, ⟨⟩, [1] Pointer⟨⟨1, title_at, true, true⟩⟩)
+    assert(editor.field == .DECK_NAME and !profiles.list[index].decks[0].enabled, "the band opens the name")
+    band := field_box(editor_parts(layout), .DECK_NAME)
+    assert(editor_parts(layout).grid == parts.grid and band.y == tile_at(parts, 0).y + parts.tile.y - parts.strip, "editing on the same strip")
+    assert(editor.line.anchor == 0 and editor.line.cursor == commander_name(cmd).count and field_text(.DECK_NAME) == commander_name(cmd), "commander name selected")
+    field_type([] u8'"Goblin Parade", 1)
+    focus_field(^window, .NONE)
+    focus_field(^window, .DECK_NAME)
+    assert(editor.line.anchor == 0 and editor.line.cursor == "Goblin Parade".count, "custom name selected")
+    p := ^profiles.list[index]
+    assert(deck_title(p, cmd) == "Goblin Parade", "custom title")
+    `scratch {
+        if stored := read_profiles(profiles_json()) {
+            assert(deck_title(^stored.list[index], cmd) == "Goblin Parade", "saved name")
+        } else if bad_profiles { assert(false, "profile JSON") }
+        if shared := profile_of_code(code_of_profile(p)) {
+            *copy: Profile
+            fill_from_code(copy, ^shared)
+            assert(deck_title(^copy, cmd) == "Goblin Parade", "shared name")
+        } else if fault { assert(false, fault_message(fault)) }
+    }
+    field_key(.A, .CONTROL, 2)
+    field_key(.BACKSPACE, ⟨⟩, 2)
+    press_enter(^window, ⟨⟩, p)
+    assert(editor.field == .NONE and deck_title(p, cmd) == commander_name(cmd), "empty uses commander")
+    focus_field(^window, .DECK_NAME)
+    step_editor(^window, layout, ⟨⟩, [1] Pointer⟨⟨2, edit_at, true, true⟩⟩)
+    assert(!editor.edit_names and editor.field == .NONE, "turning Edit off closes the name field")
+    trash_at := editor_place(layout, folded.delete_button)
+    step_editor(^window, layout, ⟨⟩, [1] Pointer⟨⟨3, trash_at, true, true⟩⟩)
+    assert(editor.delete_armed < 0 and profiles.count == 1, "hidden Delete cannot be armed")
+    locked_title := editor_place(layout, tile_at(folded, 0) + V2⟨folded.tile.x / 2, folded.tile.y - folded.strip / 2⟩)
+    step_editor(^window, layout, ⟨⟩, [1] Pointer⟨⟨4, locked_title, true, true⟩⟩)
+    assert(editor.field == .NONE and p.decks[0].enabled, "title selects the deck in normal use")
 }
 
 // A deck touched is enabled for the session, and touched again, isn't.
@@ -2151,9 +2442,86 @@ tapping_enables_decks :: () #test {
     editor = ⟨open: true, profile: index⟩
     parts := editor_parts(layout)
     _ := tap_tile(parts, ^profiles.list[index], tile_at(parts, 1) + parts.tile / 2)
-    assert(profiles.list[index].enabled[1] and !profiles.list[index].enabled[0], "the second enabled")
+    assert(profiles.list[index].decks[1].enabled and !profiles.list[index].decks[0].enabled, "the second enabled")
     _ := tap_tile(parts, ^profiles.list[index], tile_at(parts, 1) + parts.tile / 2)
-    assert(!profiles.list[index].enabled[1], "and not")
+    assert(!profiles.list[index].decks[1].enabled, "and not")
+}
+
+// Editing, each deck has a bin at its top right: touched, the deck's taken
+// out as the finger goes down (the deck after it, sliding under the finger,
+// left alone as it's let go), Undo along the foot to bring it back. Not
+// editing, a touch there is a touch on the deck.
+a_decks_bin_removes_it :: () #test {
+    saved := profiles
+    defer profiles = saved
+    saved_editor := editor
+    defer editor = saved_editor
+    profiles = ⟨⟩
+    index := new_profile()
+    for c: 0 < 3 { toggle_deck(profiles.list[index], i32'c) }
+    layout := laid_out(4, LANDSCAPE)
+    editor = ⟨open: true, profile: index⟩
+    parts := editor_parts(layout)
+    cell := cell_of(layout)
+    second := tile_at(parts, 1)
+    bin := deck_badge_at(V4⟨second.x, second.y, parts.tile.x, parts.tile.y⟩, cell, true)
+    assert(deck_bin_under(parts, 3, bin, cell) == 1 and deck_bin_under(parts, 3, second + parts.tile / 2, cell) < 0, "the second's bin, not its art")
+    *window: Window
+    at := editor_place(layout, bin)
+    step_editor(^window, layout, ⟨⟩, [1] Pointer⟨⟨1, at, true, true⟩⟩)
+    assert(profiles.list[index].deck_count == 3 and profiles.list[index].decks[1].enabled, "not editing: the deck selected")
+    profiles.list[index].decks[1].enabled = false
+    editor.edit_names = true
+    gone := profiles.list[index].decks[1].commander
+    step_editor(^window, layout, ⟨⟩, [1] Pointer⟨⟨2, at, true, false⟩⟩)
+    assert(profiles.list[index].deck_count == 2 and deck_index(^profiles.list[index], gone) < 0, "editing: taken out as it's touched")
+    assert(editor.deck_undo.profile == index and editor.deck_undo.deck.commander == gone, "Undo can bring it back")
+    step_editor(^window, layout, ⟨⟩, [1] Pointer⟨⟨2, at, false, true⟩⟩)
+    assert(profiles.list[index].deck_count == 2 and !profiles.list[index].decks[1].enabled, "the next deck left alone as it's let go")
+}
+
+// Editing, a deck's own options are toggles on it: touched, one turns on
+// or off (the deck not selected by it), and a part playing that deck takes
+// it, rather than keeping its own into the deck.
+deck_options_toggle_on_the_deck :: () #test {
+    with scratch.rewind()
+    assert(attack_bit(DECK_OPTIONS[0]) | attack_bit(DECK_OPTIONS[1]) | attack_bit(DECK_OPTIONS[2]) == DECK_ATTACKS, "a deck's own options, each")
+    ensure_catalog()
+    `scratch {
+        saved := profiles
+        defer profiles = saved
+        saved_editor := editor
+        defer editor = saved_editor
+        saved_taken := parts_taken
+        defer parts_taken = saved_taken
+        profiles = ⟨⟩
+        parts_taken = ⟨⟩
+        index := new_profile()
+        for c: 0 < 2 { toggle_deck(profiles.list[index], i32'c) }
+        *game := new_game(4)
+        *timeline: Timeline
+        lines: Lines = ⟨⟩
+        choose_profile(game, timeline, lines, 0, index)
+        pick_deck(game, timeline, lines, 0, profiles.list[index].decks[0].commander)
+        follow_profile_options(game)
+        assert(!has_attack(game.attacks[0], .POISON), "no poison to start")
+        layout := laid_out(4, LANDSCAPE)
+        editor = ⟨open: true, profile: index, edit_names: true⟩
+        parts := editor_parts(layout)
+        cell := cell_of(layout)
+        first := tile_at(parts, 0)
+        poison := deck_option_at(V4⟨first.x, first.y, parts.tile.x, parts.tile.y⟩, parts.strip, cell, 2)
+        deck, option := deck_option_under(parts, 2, poison, cell)
+        assert(deck == 0 and DECK_OPTIONS[option] == .POISON, "the first's poison toggle")
+        *window: Window
+        step_editor(^window, layout, ⟨⟩, [1] Pointer⟨⟨1, editor_place(layout, poison), true, true⟩⟩)
+        assert(has_attack(profiles.list[index].decks[0].attacks, .POISON) and !profiles.list[index].decks[0].enabled, "on, the deck not selected")
+        follow_profile_options(game)
+        assert(has_attack(game.attacks[0], .POISON), "the part playing it takes it")
+        step_editor(^window, layout, ⟨⟩, [1] Pointer⟨⟨2, editor_place(layout, poison), true, true⟩⟩)
+        follow_profile_options(game)
+        assert(!has_attack(profiles.list[index].decks[0].attacks, .POISON) and !has_attack(game.attacks[0], .POISON), "and off")
+    }
 }
 
 // A name too long for its card shows its start, scrolls to its end, waits,

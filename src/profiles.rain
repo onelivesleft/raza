@@ -29,17 +29,23 @@ NAME_BYTES     :: 40
 INITIALS_BYTES :: 8
 SESSION_GAP    :: 2 * 60 * 60        // seconds
 
+// One of a profile's decks.
+Deck :: struct {
+    commander: i32                               // its place in the catalog
+    title:     String.Array_String(NAME_BYTES)   // its own name ("": its commander's)
+    attacks:   Actions                           // its own options (those not PROFILE_ATTACKS')
+    enabled:   bool                              // for this session (none enabled: every deck)
+    played:    bool                              // this session
+}
+
 Profile :: struct {
     id:             i64
     name:           String.Array_String(NAME_BYTES)
     initials:       String.Array_String(INITIALS_BYTES)
     own_initials:   bool                 // typed, not made from the name
-    attacks:        Attacks = STARTING_ATTACKS   // its own options (PROFILE_ATTACKS'), and the rest where its part plays no deck
-    decks:          [MAX_DECKS] i32      // each a commander (its place in the catalog)
-    deck_attacks:   [MAX_DECKS] Attacks  // each deck's own options (those not PROFILE_ATTACKS')
+    attacks:        Actions = STARTING_ACTIONS   // its own options (PROFILE_ATTACKS'), and the rest where its part plays no deck
+    decks:          [MAX_DECKS] Deck     // in their commanders' names' order
     deck_count:     i64
-    enabled:        [MAX_DECKS] bool     // enabled for this session (none: every deck)
-    played:         [MAX_DECKS] bool     // played this session
     last_deck:      i32 = -1             // the deck it last played (OWN_COLOURS: its own colours; -1: none), taken again as it's seated
     auto_shuffle:   bool                 // its deck shuffled as Restart's pressed, before its spin (its deck panel's toggle)
 }
@@ -192,8 +198,20 @@ remove_profile :: (index: i64) {
 
 // Where a commander is in a profile's decks; -1 if it's not one of them.
 deck_index :: (p: ^Profile, commander: i32 -> i64) {
-    for d, i: p.decks[:p.deck_count] { if d == commander then return i }
+    for deck, i: p.decks[:p.deck_count] { if deck.commander == commander then return i }
     return -1
+}
+
+// A deck keeps its commander's catalog identity when the player names it.
+deck_title :: (p: ^Profile, commander: i32 -> string) {
+    if p != null {
+        at := deck_index(p, commander)
+        if at >= 0 {
+            name := String.trim(p.decks[at].title.as_string())
+            if name != "" then return name
+        }
+    }
+    return commander_name(commander)
 }
 
 // A commander added to a profile's decks, or taken out if it's there.
@@ -204,37 +222,32 @@ toggle_deck :: (p: *Profile, commander: i32) {
         return
     }
     // (its options to start with the profile's own, as it plays no deck)
-    place_deck(p, commander, false, false, p.attacks & ~PROFILE_ATTACKS)
+    place_deck(p, ⟨commander: commander, attacks: p.attacks⟩)
     profiles.changed = true
 }
 
-// A commander put among a profile's decks where its name falls in their
-// alphabetical order (case aside), with its flags and options: the profile
-// page and the commander panel show them so.
-place_deck :: (p: *Profile, commander: i32, enabled: bool, played: bool, attacks: Attacks) {
+// A deck put among a profile's decks where its commander's name falls in
+// their alphabetical order (case aside), with its flags and options (those
+// not the profile's): the profile page and the commander panel show them so.
+place_deck :: (p: *Profile, deck: Deck) {
     if p.deck_count >= MAX_DECKS then return
     *at := p.deck_count
-    while at > 0 and deck_sorts_before(commander, p.decks[at - 1]) {
+    while at > 0 and deck_sorts_before(deck.commander, p.decks[at - 1].commander) {
         p.decks[at] = p.decks[at - 1]
-        p.enabled[at] = p.enabled[at - 1]
-        p.played[at] = p.played[at - 1]
-        p.deck_attacks[at] = p.deck_attacks[at - 1]
         at -= 1
     }
-    p.decks[at] = commander
-    p.enabled[at] = enabled
-    p.played[at] = played
-    p.deck_attacks[at] = attacks & ~PROFILE_ATTACKS
+    p.decks[at] = deck
+    p.decks[at].attacks = deck.attacks & ~PROFILE_ATTACKS
     p.deck_count += 1
 }
 
 // The options each deck keeps for itself: commander lifelink, lifelink and
-// poison (Attack's 2, 3 and 4). The rest are the profile's, whatever deck
+// poison (Action's 2, 3 and 4). The rest are the profile's, whatever deck
 // it plays: commander damage, commander damage alone, gaining or losing one
 // or two, and the life shortcuts (life+ and life-, the number grid); plain
 // damage's always on.
-DECK_ATTACKS :: Attacks'0x1C
-PROFILE_ATTACKS :: ~(DECK_ATTACKS | CONCEDED_BIT)
+DECK_ATTACKS :: Actions'0x1C
+PROFILE_ATTACKS :: ~(DECK_ATTACKS | GAME_STATE_BITS)
 
 deck_attacks_are_theirs :: () #test {
     assert(DECK_ATTACKS == attack_bit(.COMMANDER_LIFELINK) | attack_bit(.LIFELINK) | attack_bit(.POISON), "the deck's three")
@@ -291,20 +304,20 @@ options_follow_the_deck :: () #test {
 
 // A part's options with a profile playing a deck (-1: none): the profile's
 // own, and the deck's (none: the profile's for no deck).
-seat_attacks :: (p: ^Profile, deck: i32 -> Attacks) {
+seat_attacks :: (p: ^Profile, deck: i32 -> Actions) {
     at := deck_index(p, deck)
-    of_deck := if at >= 0 then p.deck_attacks[at] else p.attacks
+    of_deck := if at >= 0 then p.decks[at].attacks else p.attacks
     return (p.attacks & PROFILE_ATTACKS) | (of_deck & DECK_ATTACKS)
 }
 
 // A part's options, changed there, kept: the profile's own in it, the rest
 // in the deck it plays (none: in the profile, for no deck).
-keep_seat_attacks :: (p: *Profile, deck: i32, attacks: Attacks) {
-    clean := attacks & ~CONCEDED_BIT
+keep_seat_attacks :: (p: *Profile, deck: i32, attacks: Actions) {
+    clean := attacks & ~GAME_STATE_BITS
     at := deck_index(^p, deck)
     if at >= 0 {
         p.attacks = (p.attacks & ~PROFILE_ATTACKS) | (clean & PROFILE_ATTACKS)
-        p.deck_attacks[at] = clean & DECK_ATTACKS
+        p.decks[at].attacks = clean & DECK_ATTACKS
     }
     else {
         p.attacks = clean
@@ -323,13 +336,8 @@ deck_sorts_before :: (a: i32, b: i32 -> bool) {
 
 remove_deck :: (p: *Profile, at: i64) {
     if at < 0 or at >= p.deck_count then return
-    gone := p.decks[at]
-    for i: at < p.deck_count - 1 {
-        p.decks[i] = p.decks[i + 1]
-        p.enabled[i] = p.enabled[i + 1]
-        p.played[i] = p.played[i + 1]
-        p.deck_attacks[i] = p.deck_attacks[i + 1]
-    }
+    gone := p.decks[at].commander
+    for i: at < p.deck_count - 1 { p.decks[i] = p.decks[i + 1] }
     p.deck_count -= 1
     for *d, k: profiles.deck { if d == gone and profiles.seat[k] >= 0 and ^profiles.list[profiles.seat[k]] == ^p then d = -1 }
     profiles.changed = true
@@ -351,7 +359,7 @@ seat_deck :: (k: i64 -> i32) {
     picked := profiles.deck[k]
     if picked == OWN_COLOURS then return -1
     if picked >= 0 and deck_index(p, picked) >= 0 then return picked
-    return p.decks[0]
+    return p.decks[0].commander
 }
 
 // A part's colours made its commander's (remembered for undo, if they
@@ -421,7 +429,7 @@ last_decks_come_back :: () #test {
         toggle_deck(profiles.list[index], 5)
         toggle_deck(profiles.list[index], 9)
         choose_profile(game, timeline, lines, 0, index)
-        last := profiles.list[index].decks[1]
+        last := profiles.list[index].decks[1].commander
         pick_deck(game, timeline, lines, 0, last)
         choose_profile(game, timeline, lines, 0, index)
         assert(profiles.seat[0] == -1, "taken off its seat")
@@ -437,7 +445,7 @@ last_decks_come_back :: () #test {
         toggle_deck(profiles.list[index], last)
         choose_profile(game, timeline, lines, 2, index)
         choose_profile(game, timeline, lines, 2, index)
-        assert(seat_deck(2) == profiles.list[index].decks[0], "a deck it no longer has: its first")
+        assert(seat_deck(2) == profiles.list[index].decks[0].commander, "a deck it no longer has: its first")
     }
 }
 
@@ -574,24 +582,16 @@ deck_name_start_of_width :: (layout: Layout, k: i64, button: V2, radius: f32, un
     // and clear of its sides)
     margin := 0.15 * unit
     *fits := true
-    for corner: [4] V2⟨⟨under.x - margin, top - margin⟩, ⟨under.x + width + margin, top - margin⟩,
-                       ⟨under.x - margin, under.y + 0.3 * cap + margin⟩, ⟨under.x + width + margin, under.y + 0.3 * cap + margin⟩⟩ {
+    for corner: box_corners(V2⟨under.x - margin, top - margin⟩, V2⟨under.x + width + margin, under.y + 0.3 * cap + margin⟩) {
         at := placed(button, seat.angle, corner)
         if !inside(at, points) or clearance(at, points) < BEVEL_CELLS * cell_of(layout) then fits = false
     }
     if fits then return under
     // (beside it: moved along, onto the screen, where it would run off)
     beside := V2⟨radius + 0.25 * unit, cap / 2⟩
-    *low := V2⟨1e30, 1e30⟩
-    *high := V2⟨-1e30, -1e30⟩
-    for corner: [4] V2⟨⟨beside.x - margin, beside.y - cap - margin⟩, ⟨beside.x + width + margin, beside.y - cap - margin⟩,
-                       ⟨beside.x - margin, beside.y + 0.3 * cap + margin⟩, ⟨beside.x + width + margin, beside.y + 0.3 * cap + margin⟩⟩ {
-        at := placed(button, seat.angle, corner)
-        low = V2⟨Math.min(low.x, at.x), Math.min(low.y, at.y)⟩
-        high = V2⟨Math.max(high.x, at.x), Math.max(high.y, at.y)⟩
-    }
-    shift := V2⟨shift_into(low.x, high.x, layout.size.x, 0), shift_into(low.y, high.y, layout.size.y, 0)⟩
-    return local_of(button, seat.angle, placed(button, seat.angle, beside) + shift)
+    low, high := turned_bounds(button, seat.angle,
+                               box_corners(V2⟨beside.x - margin, beside.y - cap - margin⟩, V2⟨beside.x + width + margin, beside.y + 0.3 * cap + margin⟩)[:])
+    return local_of(button, seat.angle, placed(button, seat.angle, beside) + onto_screen(low, high, layout.size, 0))
 }
 
 // A deck's name beside its button, the button by the screen's edge, stays
@@ -659,16 +659,32 @@ forget_part :: (k: i64) {
     parts_taken[k] = ⟨⟩
 }
 
+// One of a deck's own options turned on or off (on the profile page): the
+// parts playing it take it again (their profile's own options as they have
+// them, the deck's as it now has them) as the next frame begins, rather
+// than keeping theirs into it.
+toggle_deck_option :: (index: i64, at: i64, kind: Action) {
+    if index < 0 or index >= profiles.count or at < 0 or at >= profiles.list[index].deck_count then return
+    bit := attack_bit(kind)
+    had := profiles.list[index].decks[at].attacks
+    profiles.list[index].decks[at].attacks = if had & bit != 0 then had & ~bit else had | bit
+    commander := profiles.list[index].decks[at].commander
+    for *taken, k: parts_taken {
+        if profiles.seat[k] == index and seat_deck(k) == commander then taken.deck = -1
+    }
+    profiles.changed = true
+}
+
 // The options a part takes as its profile or deck changes: all its
 // profile's, the profile new to it; else the deck's own for the deck, and
 // the profile's as the part has them (shared, the part's own, kept; alone,
 // the profile's).
-taken_attacks :: (k: i64, had: Attacks, deck: i32 -> Attacks) {
+taken_attacks :: (k: i64, had: Actions, deck: i32 -> Actions) {
     index := profiles.seat[k]
     wanted := seat_attacks(^profiles.list[index], deck)
-    kept_conceded := had & CONCEDED_BIT
-    if parts_taken[k].profile != index then return wanted | kept_conceded
-    return (had & PROFILE_ATTACKS) | (wanted & DECK_ATTACKS) | kept_conceded
+    kept_state := had & GAME_STATE_BITS
+    if parts_taken[k].profile != index then return wanted | kept_state
+    return (had & PROFILE_ATTACKS) | (wanted & DECK_ATTACKS) | kept_state
 }
 
 // A part's deck panel's five-colour button chosen: no deck, its colours its
@@ -700,7 +716,7 @@ follow_profile_options :: (game: *Game) {
             parts_taken[k].profile = index
             parts_taken[k].deck = deck
         }
-        else if seated_alone(index, game.players) and (game.attacks[k] & ~CONCEDED_BIT) != seat_attacks(^profiles.list[index], deck) {
+        else if seated_alone(index, game.players) and (game.attacks[k] & ~GAME_STATE_BITS) != seat_attacks(^profiles.list[index], deck) {
             keep_seat_attacks(profiles.list[index], deck, game.attacks[k])
             profiles.changed = true
         }
@@ -727,7 +743,7 @@ end_profile_game :: (players: i64, now: i64) {
         p := profile_at(k)
         if p == null then continue
         at := deck_index(p, seat_deck(k))
-        if at >= 0 then profiles.list[profiles.seat[k]].played[at] = true
+        if at >= 0 then profiles.list[profiles.seat[k]].decks[at].played = true
     }
     profiles.last_active = now
     profiles.changed = true
@@ -744,8 +760,10 @@ start_profile_game :: (now: i64) {
 
 new_session :: () {
     for *p: profiles.list[:profiles.count] {
-        p.played = ⟨⟩
-        p.enabled = ⟨⟩
+        for *deck: p.decks {
+            deck.played = false
+            deck.enabled = false
+        }
     }
 }
 
@@ -761,12 +779,12 @@ sessions_are_kept :: () #test {
     start_profile_game(1000)
     assert(seat_deck(0) == 3, "none picked: the first added")
     end_profile_game(4, 2000)
-    assert(p.played[0] and !p.played[1], "the deck played")
+    assert(p.decks[0].played and !p.decks[1].played, "the deck played")
     start_profile_game(2000 + SESSION_GAP - 1)
-    assert(p.played[0], "the same session")
+    assert(p.decks[0].played, "the same session")
     end_profile_game(4, 3000 + SESSION_GAP)
     start_profile_game(3000 + 2 * SESSION_GAP)
-    assert(!p.played[0], "a new session")
+    assert(!p.decks[0].played, "a new session")
 }
 
 // Now, in seconds since 1970.
@@ -810,7 +828,7 @@ lost_any :: (before: [] i32, p: ^Profile -> bool) #pure {
 
 // A profile's shuffle started again: no deck played this session.
 restart_shuffle :: (p: *Profile) {
-    p.played = ⟨⟩
+    for *deck: p.decks { deck.played = false }
     profiles.changed = true
 }
 
@@ -819,9 +837,9 @@ available_decks :: (p: ^Profile -> enabled: [MAX_DECKS] i32, enabled_count: i64)
     enabled_count = 0
     if p == null then return
     any := selected_decks(p) > 0
-    for d, i: p.decks[:p.deck_count] {
-        if any and !p.enabled[i] then continue
-        enabled[enabled_count] = d
+    for deck: p.decks[:p.deck_count] {
+        if any and !deck.enabled then continue
+        enabled[enabled_count] = deck.commander
         enabled_count += 1
     }
 }
@@ -834,34 +852,34 @@ shuffle_choices :: (p: ^Profile -> enabled: [MAX_DECKS] i32, enabled_count: i64,
     pool_count = 0
     some_selected := enabled_count < p.deck_count
     *unplayed: i64 = 0
-    for _, i: p.decks[:p.deck_count] {
-        if (!some_selected or p.enabled[i]) and !p.played[i] then unplayed += 1
+    for deck: p.decks[:p.deck_count] {
+        if (!some_selected or deck.enabled) and !deck.played then unplayed += 1
     }
-    for d, i: p.decks[:p.deck_count] {
-        if some_selected and !p.enabled[i] then continue
-        if unplayed >= 2 and p.played[i] then continue
-        pool[pool_count] = d
+    for deck: p.decks[:p.deck_count] {
+        if some_selected and !deck.enabled then continue
+        if unplayed >= 2 and deck.played then continue
+        pool[pool_count] = deck.commander
         pool_count += 1
     }
 }
 
 shuffle_avoids_played_decks :: () #test {
     *p: Profile
-    for i: 0 < 4 { p.decks[i] = i32'(10 + i) }
+    for i: 0 < 4 { p.decks[i].commander = i32'(10 + i) }
     p.deck_count = 4
-    p.played[0] = true
-    p.played[1] = true
+    p.decks[0].played = true
+    p.decks[1].played = true
     _, all, pool, n := shuffle_choices(^p)
     assert(all == 4 and n == 2 and pool[0] == 12 and pool[1] == 13, "the two not played")
-    p.played[2] = true
+    p.decks[2].played = true
     _, _, _, last := shuffle_choices(^p)
     assert(last == 4, "every deck but one played: any of them")
-    p.enabled[1] = true
-    p.enabled[3] = true
+    p.decks[1].enabled = true
+    p.decks[3].enabled = true
     enabled, count, only, m := shuffle_choices(^p)
     assert(count == 2 and enabled[0] == 11 and enabled[1] == 13 and m == 2, "the enabled: one of them played, so either")
-    p.enabled[2] = true
-    p.played[2] = false
+    p.decks[2].enabled = true
+    p.decks[2].played = false
     _, _, some, k := shuffle_choices(^p)
     assert(k == 2 and some[0] == 12 and some[1] == 13, "three enabled, two unplayed: those two")
 }
@@ -1187,6 +1205,7 @@ Stored_Profile :: struct {
     own_initials: bool
     attacks:      i64
     decks:        [..] string
+    deck_names:   [..] string       // optional custom titles, in the same order as decks
     deck_attacks: [..] i64          // each deck's options, as decks has them (none, from before decks had their own: the profile's)
     enabled:      [..] string
     played:       [..] string
@@ -1224,11 +1243,13 @@ profiles_json :: (-> text: string) {
             last := if p.last_deck == OWN_COLOURS then OWN_COLOURS_NAME else commander_name(p.last_deck)
             *s := Stored_Profile⟨id: p.id, name: name_of(^p), initials: initials_of(^p), own_initials: p.own_initials,
                                  attacks: i64'p.attacks, last_deck: last, auto_shuffle: p.auto_shuffle⟩
-            for d, i: p.decks[:p.deck_count] {
-                s.decks.add(commander_name(d))
-                s.deck_attacks.add(i64'p.deck_attacks[i])
-                if p.enabled[i] then s.enabled.add(commander_name(d))
-                if p.played[i] then s.played.add(commander_name(d))
+            for deck: p.decks[:p.deck_count] {
+                name := commander_name(deck.commander)
+                s.decks.add(name)
+                s.deck_names.add(String.copy(deck.title.as_string()))
+                s.deck_attacks.add(i64'deck.attacks)
+                if deck.enabled then s.enabled.add(name)
+                if deck.played then s.played.add(name)
             }
             stored.profiles.add(s)
         }
@@ -1259,15 +1280,17 @@ read_profiles :: (text: string -> read: Profiles) [bad_profiles] {
         return -1
     }
     for s: stored.profiles[:Math.min(stored.profiles.count, MAX_PROFILES)] {
-        *p := Profile⟨id: s.id, own_initials: s.own_initials, attacks: Attacks's.attacks & ~CONCEDED_BIT⟩
+        *p := Profile⟨id: s.id, own_initials: s.own_initials, attacks: Actions's.attacks & ~GAME_STATE_BITS⟩
         p.name.set(s.name)
         p.initials.set(s.initials)
         for name, i: s.decks {
             d := find(name)
             if d < 0 or p.deck_count >= MAX_DECKS or deck_index(^p, d) >= 0 then continue
-            raw_attacks := if i < s.deck_attacks.count then Attacks's.deck_attacks[i] else p.attacks
-            attacks := raw_attacks & ~CONCEDED_BIT
-            place_deck(p, d, has_name(s.enabled, name), has_name(s.played, name), attacks)
+            raw_attacks := if i < s.deck_attacks.count then Actions's.deck_attacks[i] else p.attacks
+            attacks := raw_attacks & ~GAME_STATE_BITS
+            *deck := Deck⟨commander: d, attacks: attacks, enabled: has_name(s.enabled, name), played: has_name(s.played, name)⟩
+            if i < s.deck_names.count then deck.title.set(s.deck_names[i])
+            place_deck(p, deck)
         }
         p.last_deck = if s.last_deck == OWN_COLOURS_NAME then OWN_COLOURS else if s.last_deck == "" then -1 else find(s.last_deck)
         p.auto_shuffle = s.auto_shuffle
@@ -1301,7 +1324,7 @@ profiles_are_stored_and_read_back :: () #test {
         set_name(profiles.list[index], "Ann Smith")
         toggle_deck(profiles.list[index], 5)
         toggle_deck(profiles.list[index], 9)
-        profiles.list[index].played[0] = true
+        profiles.list[index].decks[0].played = true
         profiles.seat[2] = index
         profiles.deck[2] = 5
         profiles.deck[3] = OWN_COLOURS
@@ -1309,7 +1332,7 @@ profiles_are_stored_and_read_back :: () #test {
         if back := read_profiles(text) {
             p := back.list[0]
             assert(back.count == 1 and name_of(^p) == "Ann Smith" and initials_of(^p) == "AS", "the name and initials")
-            assert(p.deck_count == 2 and p.decks[0] == 5 and p.played[0] and !p.played[1], "the decks")
+            assert(p.deck_count == 2 and p.decks[0].commander == 5 and p.decks[0].played and !p.decks[1].played, "the decks")
             assert(back.seat[2] == 0 and back.deck[2] == 5 and back.seat[0] == -1, "the parts")
             assert(back.deck[3] == OWN_COLOURS, "a part's own colours chosen, kept")
         }
@@ -1334,16 +1357,16 @@ decks_are_alphabetical :: () #test {
             if found := commander_named(name) { added[i] = i32'found } else if absent { assert(false, "no «name»") }
         }
         toggle_deck(profiles.list[index], added[0])
-        profiles.list[index].enabled[0] = true
+        profiles.list[index].decks[0].enabled = true
         toggle_deck(profiles.list[index], added[1])
         toggle_deck(profiles.list[index], added[2])
         p := profiles.list[index]
-        assert(p.deck_count == 3 and p.decks[0] == added[2] and p.decks[1] == added[0] and p.decks[2] == added[1], "Aang, Atraxa, Krenko")
-        assert(!p.enabled[0] and p.enabled[1] and !p.enabled[2], "Atraxa's flag with it")
+        assert(p.deck_count == 3 and p.decks[0].commander == added[2] and p.decks[1].commander == added[0] and p.decks[2].commander == added[1], "Aang, Atraxa, Krenko")
+        assert(!p.decks[0].enabled and p.decks[1].enabled and !p.decks[2].enabled, "Atraxa's flag with it")
         text := profiles_json()
         if back := read_profiles(text) {
             q := back.list[0]
-            assert(q.decks[0] == added[2] and q.decks[1] == added[0] and q.decks[2] == added[1] and q.enabled[1], "read back in order")
+            assert(q.decks[0].commander == added[2] and q.decks[1].commander == added[0] and q.decks[2].commander == added[1] and q.decks[1].enabled, "read back in order")
         }
         else if bad_profiles {
             assert(false, "not read back: «text»")
@@ -1409,7 +1432,8 @@ keep_profile_pages :: () {
     keep_offer_pages()
     if editor.profile < 0 or editor.profile >= profiles.count then return
     p := ^profiles.list[editor.profile]
-    for d: p.decks[:p.deck_count] {
+    for deck: p.decks[:p.deck_count] {
+        d := deck.commander
         if d < 0 or i64'd >= catalog.commanders.count then continue
         c := catalog.commanders[d]
         for face: 0 < c.images { _ := page_ready(catalog.portraits[c.first_image + face].page) }
@@ -1527,7 +1551,7 @@ profile_buttons_stay_inside :: () #test {
                     // (the commander button as the UI scale grows it)
                     grown := commander_button_radius(layout)
                     for seat, k: layout.seats[:layout.count] {
-                        if seat.room < 0.6 * base then continue
+                        if !has_room(layout, k) then continue
                         points := seat.outline[:seat.count]
                         profile := profile_button_place(layout, k)
                         commander := commander_button_place(layout, k)
@@ -1666,7 +1690,7 @@ draw_bronze_button :: (canvas: *Draw.Canvas, drawn: Icons.Icon, at: V2, radius: 
 // they're open (over everything else, with the options).
 draw_profile_controls :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, screen: Screen_State, k: i64) {
     seat := layout.seats[k]
-    if seat.room < 0.6 * cell_of(layout) then return
+    if !has_room(layout, k) then return
     shows := player_controls_visibility(screen.drums[k], k) * screen.count_ui_visible
     if shows <= 0 then return
     widget := widget_cell(layout)
@@ -1686,8 +1710,7 @@ draw_profile_controls :: (canvas: *Draw.Canvas, layout: Layout, game: Game, font
     if shows >= 0.5 then button_tip(.PROFILE, button, radius, seat.angle)
     // (the commander button gone while the colours are open out of its
     // place, its own being chosen, back as they fold)
-    colours_opened := Math.clamp(screen.toggles.shown[k], 0, 1)
-    button_shows := shows * (1 - colours_opened * colours_opened * (3 - 2 * colours_opened))
+    button_shows := shows * (1 - Math.smoothstep(0, 1, screen.toggles.shown[k]))
     if has_commander_button(k) and button_shows > 0 {
         // (the deck it plays, framed as a card; its own colours chosen, the
         // five-colour button, which opens the deck panel as the deck does)
@@ -1716,7 +1739,7 @@ draw_profile_controls :: (canvas: *Draw.Canvas, layout: Layout, game: Game, font
             font := fonts.widget.small
             style := Draw.Text_Style⟨outline: Draw.rgba(0x000000, named), outline_width: Math.max(1.5, unit * 0.025),
                                      shadow: Draw.rgba(0x000000, 0.45 * named), shadow_offset: V2⟨0.04, 0.055⟩ * unit, shadow_soft: 0.04 * unit⟩
-            name := commander_name(deck_named[k])
+            name := deck_title(p, deck_named[k])
             start, angle := deck_name_place(layout, k, at, button_radius, unit, font, name)
             canvas.draw_text(font, start, name, Draw.rgba(0xFFFFFF, named), style, angle)
         }
@@ -1724,7 +1747,7 @@ draw_profile_controls :: (canvas: *Draw.Canvas, layout: Layout, game: Game, font
     r := TOGGLE_RADIUS * widget
     opened := Math.clamp(screen.profile_panels.shown[k], 0, 1)
     if opened > 0 {
-        s := opened * opened * (3 - 2 * opened)
+        s := Math.smoothstep(0, 1, opened)
         alpha := s * shows
         places, middle, half := profile_panel(layout, k)
         draw_pane(canvas, middle, seat.angle, ⟨0, 0⟩, half * s, 0.17 * widget * s, ⟨0, 0, 0, 0⟩, kept_surfaces.kept.canvas, surfaces_kept_now, widget, alpha)
@@ -1738,7 +1761,7 @@ draw_profile_controls :: (canvas: *Draw.Canvas, layout: Layout, game: Game, font
     }
     deck_opened := Math.clamp(screen.deck_panels.shown[k], 0, 1)
     if deck_opened > 0 and p != null {
-        s := deck_opened * deck_opened * (3 - 2 * deck_opened)
+        s := Math.smoothstep(0, 1, deck_opened)
         alpha := s * shows
         decks, count := available_decks(p)
         places, middle, half := deck_panel(layout, k, count)

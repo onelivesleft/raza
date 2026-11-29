@@ -14,8 +14,7 @@ count_ring_cut :: (p: V2 -> f32) #pure {
 }
 
 count_split_offset :: (cell: f32, opened: f32 -> f32) #pure {
-    t := Math.clamp(opened, 0, 1)
-    return COUNT_SPLIT_HALF * cell * t * t * (3 - 2 * t)
+    return COUNT_SPLIT_HALF * cell * Math.smoothstep(0, 1, opened)
 }
 step_count_opening :: (opened: f32, held: bool, seconds: f32 -> f32) #pure {
     if held then return Math.min(1, opened + seconds / COUNT_OPEN_TIME)
@@ -113,9 +112,8 @@ SETTINGS_SPLIT_HALF          :: CAPSULE_HALF + 0.06
 PORTRAIT_SETTINGS_SPLIT_HALF :: 1.14
 
 settings_split_offset :: (cell: f32, opened: f32, portrait := false -> f32) #pure {
-    t := Math.clamp(opened, 0, 1)
     half: f32 = if portrait then PORTRAIT_SETTINGS_SPLIT_HALF else SETTINGS_SPLIT_HALF
-    return half * cell * t * t * (3 - 2 * t)
+    return half * cell * Math.smoothstep(0, 1, opened)
 }
 
 Settings_Split_Params :: struct {
@@ -230,7 +228,7 @@ draw :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: Game, 
         draw_editor(canvas, layout, fonts)
         draw_tips(canvas, layout, fonts, now)
         if screen.show_fps then draw_fps(canvas, layout, fonts, screen.fps)
-        if screen.brightness < 1 then canvas.fill_rect(⟨0, 0⟩, layout.size, Draw.rgba(0x000000, 1 - Math.max(screen.brightness, MIN_BRIGHTNESS)))
+        if screen.brightness < 1 then fill_box(canvas, layout.centre, 0, layout.size / 2, 0, Draw.rgba(0x000000, 1 - Math.max(screen.brightness, MIN_BRIGHTNESS)))
         return
     }
     cell := cell_of(layout)
@@ -275,11 +273,14 @@ draw :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: Game, 
         if screen.settings_shown > 0 then draw_settings(canvas, layout, screen.motion, screen.settings_shown, screen.brightness, screen.orientation, screen.widget_scale)
     }
     draw_count_ring(canvas, layout, screen)
-    for d: screen.drags { if d.active then draw_drag(canvas, layout, game, fonts, d, screen.foil_time) }
+    // Draw all targeting arrows first, then all pending damage badges on top so
+    // arrows never slice across any player's damage count.
+    for d: screen.drags { if d.active then draw_drag_arrow(canvas, layout, game, fonts, d, screen.foil_time) }
     // (a damage being confirmed: its arrow, as it was let go)
     for c: screen.confirms {
-        if c.open then draw_drag(canvas, layout, game, fonts, Drag⟨active: true, from: c.from, kind: c.kind, finger: c.at⟩, screen.foil_time, labelled: false)
+        if c.open then draw_drag_arrow(canvas, layout, game, fonts, Drag⟨active: true, from: c.from, kind: c.kind, finger: c.at⟩, screen.foil_time)
     }
+    for d: screen.drags { if d.active then draw_drag_labels(canvas, layout, game, fonts, d, screen.foil_time) }
     // (each player's colour toggles and options, over everything else but
     // number entry)
     if screen.settings_shown <= 0 {
@@ -301,7 +302,7 @@ draw :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: Game, 
         text := screen.undo_text.as_string()
         size := V2⟨f32'fonts.small.text_width(text) + 0.5 * cell, f32'fonts.small.cap_height + 0.35 * cell⟩
         middle := layout.centre - V2⟨0, CAPSULE_HALF * cell + 0.2 * cell + size.y / 2⟩
-        canvas.fill_rounded_rect(middle - size / 2, size, 0.15 * cell, CAPSULE)
+        fill_box(canvas, middle, 0, size / 2, 0.15 * cell, CAPSULE)
         draw_centred(canvas, fonts.small, middle, 0, text, INK)
     }
     draw_hold_hint(canvas, layout, fonts, screen, now)
@@ -312,7 +313,7 @@ draw :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: Game, 
     draw_tips(canvas, layout, fonts, now)
     if screen.show_fps then draw_fps(canvas, layout, fonts, screen.fps)
     // (everything dimmed to the brightness, last)
-    if screen.brightness < 1 then canvas.fill_rect(⟨0, 0⟩, layout.size, Draw.rgba(0x000000, 1 - Math.max(screen.brightness, MIN_BRIGHTNESS)))
+    if screen.brightness < 1 then fill_box(canvas, layout.centre, 0, layout.size / 2, 0, Draw.rgba(0x000000, 1 - Math.max(screen.brightness, MIN_BRIGHTNESS)))
 }
 
 UNDER_TABLE_BYTES :: #data "../textures/under-table-steel-v1.png"
@@ -335,16 +336,15 @@ draw_hold_hint :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, screen: S
     size := V2⟨width + 0.5 * cell, Math.max(icon_size, f32'font.cap_height) + 0.36 * cell⟩
     middle := layout.centre + V2⟨0, CAPSULE_HALF * cell + 0.3 * cell + size.y / 2⟩
     rim := Math.max(1.5, 0.03 * cell)
-    canvas.fill_rounded_rect(middle - size / 2 - V2⟨rim, rim⟩, size + V2⟨2 * rim, 2 * rim⟩, size.y / 2 + rim, faded(CHIP_BRONZE, alpha))
-    canvas.fill_rounded_rect(middle - size / 2, size, size.y / 2, Draw.rgba(0x0B0D11, 0.94 * alpha))
+    fill_box(canvas, middle, 0, size / 2 + V2⟨rim, rim⟩, size.y / 2 + rim, faded(CHIP_BRONZE, alpha))
+    fill_box(canvas, middle, 0, size / 2, size.y / 2, Draw.rgba(0x0B0D11, 0.94 * alpha))
     left := middle.x - width / 2
     draw_icon_at(canvas, TAP_ICON, V2⟨left + icon_size / 2, middle.y⟩, icon_size, faded(Draw.rgb(0xFFE7B3), alpha))
     canvas.draw_text(font, V2⟨left + icon_size + gap, middle.y + f32'font.cap_height / 2⟩, text, faded(Draw.rgb(0xF4EFE6), alpha), 0)
 }
 
 count_player_visibility :: (opened: f32 -> f32) #pure {
-    t := Math.clamp(opened, 0, 1)
-    return 1 - t * t * (3 - 2 * t)
+    return 1 - Math.smoothstep(0, 1, opened)
 }
 COUNT_UI_RETURN_TIME :: 0.18
 step_count_player_ui :: (visible: f32, opened: f32, held: bool, seconds: f32 -> f32) #pure {

@@ -22,11 +22,12 @@ Volley :: struct {
     end:    V2
     amount: i32
     elimination: Elimination
+    life_before: i32  // digit span at impact, for the loss coins
     final_count: i32
     commander_id: i32 = -1
     returned: i32   // lifelink points that reached the attacker
     landed: i32
-    kind:   Attack     // what it does as it lands (deal_attack's)
+    kind:   Action     // what it does as it lands (deal_attack's)
     age:    f32
 }
 
@@ -34,6 +35,7 @@ Volleys :: struct {
     list:    [..] Volley
     next_id: u32 = 1
     last_lethal: [MAX_PLAYERS] Volley   // landed captions, independent of the particles
+    pending: [MAX_PLAYERS] [MAX_PLAYERS] i32   // the life their points have still to take off, [to][from], till they land
 }
 
 // A volley's times (seconds): gathering at its player's spot, each dot's
@@ -94,11 +96,10 @@ life_recoil :: (volleys: Volleys, player: i64, cell: f32 -> offset: V2, turn: f3
 // lifelink, poison). The game changed at once (so undo is as before), the
 // volley thrown from the attacker's attack icon along an arc raised above
 // the table to their life total, what it does shown happening as it lands:
-// the life counting down (by pending, until it has), and a lifelink's
+// the life counting down (by volleys.pending, until it has), and a lifelink's
 // attacker's life up, a poison's counters up, a commander's damage chip
 // growing (shown_game's).
-strike :: (game: *Game, volleys: *Volleys, layout: Layout, pending: *[MAX_PLAYERS] [MAX_PLAYERS] i32,
-           from: i64, to: i64, amount: i32, kind := Attack.COMMANDER) {
+strike :: (game: *Game, volleys: *Volleys, layout: Layout, from: i64, to: i64, amount: i32, kind := Action.COMMANDER) {
     if amount <= 0 then return
     was_out := is_out(game, to)
     life_before := game.life[to]
@@ -119,7 +120,7 @@ strike :: (game: *Game, volleys: *Volleys, layout: Layout, pending: *[MAX_PLAYER
         }
         else { reason = .LIFE }
     }
-    if takes_life(kind) then pending[to][from] += amount
+    if takes_life(kind) then volleys.pending[to][from] += amount
     // (the path ends at their life total whatever the finger's over now)
     start := attack_icon(layout, game, from, kind)
     end := layout.seats[to].middle
@@ -127,14 +128,14 @@ strike :: (game: *Game, volleys: *Volleys, layout: Layout, pending: *[MAX_PLAYER
     bend := middle + V2⟨0, -Math.min(Math.length(end - start) * 0.45, cell_of(layout) * 3.5)⟩
     id := volleys.next_id
     volleys.next_id = if volleys.next_id >= 0xFFFF then 1 else volleys.next_id + 1
-    `global volleys.list.add(⟨id: id, from: from, to: to, start: start, bend: bend, end: end, amount: amount, kind: kind, elimination: reason, final_count: count, commander_id: commander⟩)
+    `global volleys.list.add(⟨id: id, from: from, to: to, start: start, bend: bend, end: end, amount: amount, kind: kind, elimination: reason, life_before: life_before, final_count: count, commander_id: commander⟩)
 }
 
 // The volleys moved on a frame: each as it lands has its points come off
 // what's pending over its landing, a point at a time; one whose last point
 // landed LOSS_DURATION seconds ago (its recoil and "-1"s over, a lifelink's
 // points back with their attacker) is done.
-steer_volleys :: (volleys: *Volleys, pending: *[MAX_PLAYERS] [MAX_PLAYERS] i32, seconds: f32) {
+steer_volleys :: (volleys: *Volleys, seconds: f32) {
     for *notice: volleys.last_lethal {
         if notice.elimination == .NONE then continue
         notice.age += Math.max(seconds, 0)
@@ -148,7 +149,7 @@ steer_volleys :: (volleys: *Volleys, pending: *[MAX_PLAYERS] [MAX_PLAYERS] i32, 
             while should < volley.amount and volley.age >= bolt_impact(volley, i64'should) { should += 1 }
             newly := should - volley.landed
             if newly > 0 {
-                if takes_life(volley.kind) then pending[volley.to][volley.from] = Math.max(pending[volley.to][volley.from] - newly, 0)
+                if takes_life(volley.kind) then volleys.pending[volley.to][volley.from] = Math.max(volleys.pending[volley.to][volley.from] - newly, 0)
                 volley.landed = should
                 if should == volley.amount and volley.elimination != .NONE then volleys.last_lethal[volley.to] = volley
             }
@@ -163,13 +164,13 @@ steer_volleys :: (volleys: *Volleys, pending: *[MAX_PLAYERS] [MAX_PLAYERS] i32, 
 }
 
 // The game as it's shown while volleys are in flight: what they'll do not
-// yet done (the life they'll take, by pending; and of what hasn't landed, a
-// commander's damage, a lifelink's life for its attacker, a poison's
-// counters).
-shown_game :: (game: Game, pending: [MAX_PLAYERS] [MAX_PLAYERS] i32, volleys: Volleys = ⟨⟩ -> shown: Game) #pure {
+// yet done (the life they'll take, by their pending; and of what hasn't
+// landed, a commander's damage, a lifelink's life for its attacker, a
+// poison's counters).
+shown_game :: (game: Game, volleys: Volleys -> shown: Game) #pure {
     shown = game
     for to: 0 < MAX_PLAYERS {
-        for from: 0 < MAX_PLAYERS { shown.life[to] += pending[to][from] }
+        for from: 0 < MAX_PLAYERS { shown.life[to] += volleys.pending[to][from] }
     }
     for v: volleys.list {
         unlanded := v.amount - v.landed
@@ -180,10 +181,10 @@ shown_game :: (game: Game, pending: [MAX_PLAYERS] [MAX_PLAYERS] i32, volleys: Vo
 }
 
 // Every volley forgotten, and nothing pending (an undo, a new game).
-call_off_volleys :: (volleys: *Volleys, pending: *[MAX_PLAYERS] [MAX_PLAYERS] i32) {
+call_off_volleys :: (volleys: *Volleys) {
     volleys.list.clear()
     volleys.last_lethal = ⟨⟩
-    for *row: pending { for *p: row { p = 0 } }
+    volleys.pending = ⟨⟩
 }
 
 elimination_starts_on_the_final_bolt :: () #test {
@@ -191,25 +192,25 @@ elimination_starts_on_the_final_bolt :: () #test {
     layout := laid_out(4, LANDSCAPE)
     *hits: Volleys
     // (its volleys in scratch: they grow round the loop)
-    `scratch { for kind: [3] Attack⟨.DAMAGE, .COMMANDER_ONLY, .POISON⟩ {
+    `scratch { for kind: [3] Action⟨.DAMAGE, .COMMANDER_ONLY, .POISON⟩ {
         *game := new_game(4)
         game.life[0] = 2
         game.commander[0][1] = 19
         game.poison[0] = 8
-        *pending: [MAX_PLAYERS] [MAX_PLAYERS] i32
-        strike(game, hits, layout, pending, 1, 0, 4, kind)
+        hits.pending = ⟨⟩
+        strike(game, hits, layout, 1, 0, 4, kind)
         last := bolt_impact(hits.list[0], 3)
-        steer_volleys(hits, pending, last - 0.01)
-        assert(is_out(shown_game(game, pending, hits), 0) and elimination_alpha(hits.list[0]) == 0, "overkill still in flight")
-        steer_volleys(hits, pending, 0.02)
+        steer_volleys(hits, last - 0.01)
+        assert(is_out(shown_game(game, hits), 0) and elimination_alpha(hits.list[0]) == 0, "overkill still in flight")
+        steer_volleys(hits, 0.02)
         v := hits.last_lethal[0]
         assert(elimination_alpha(v) == 1)
         if kind == .POISON { assert(v.elimination == .POISON and v.final_count == 12) }
         else if kind == .COMMANDER_ONLY { assert(v.elimination == .COMMANDER and v.final_count == 23) }
         else { assert(v.elimination == .LIFE) }
-        strike(game, hits, layout, pending, 1, 0, 1, kind)
+        strike(game, hits, layout, 1, 0, 1, kind)
         assert(hits.list[1].elimination == .NONE, "already out")
-        steer_volleys(hits, pending, ELIMINATION_TIME + 1)
+        steer_volleys(hits, ELIMINATION_TIME + 1)
         assert(hits.list.count == 0 and hits.last_lethal[0].elimination == .NONE, "caption expires")
     } }
 }
@@ -217,11 +218,10 @@ elimination_starts_on_the_final_bolt :: () #test {
 // A volley of volley from from to to (an attack of a kind) as it is
 // volley_age seconds after it was thrown, stepped a sixtieth of a second at
 // a time (for snapshots, the same each time).
-settled_volleys :: (layout: Layout, game: Game, from: i64, to: i64, volley: i32, volley_age: f32, kind := Attack.COMMANDER -> volleys: Volleys) {
+settled_volleys :: (layout: Layout, game: Game, from: i64, to: i64, volley: i32, volley_age: f32, kind := Action.COMMANDER -> volleys: Volleys) {
     *thrown: Volleys
-    *pending: [MAX_PLAYERS] [MAX_PLAYERS] i32
     *dealt := game
-    strike(dealt, thrown, layout, pending, from, to, volley, kind)
-    for _: 0 < i64'(volley_age * 60) { steer_volleys(thrown, pending, 1.0 / 60) }
+    strike(dealt, thrown, layout, from, to, volley, kind)
+    for _: 0 < i64'(volley_age * 60) { steer_volleys(thrown, 1.0 / 60) }
     volleys = thrown
 }

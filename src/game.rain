@@ -5,13 +5,14 @@ STARTING_LIFE :: 40
 LETHAL_COMMANDER_DAMAGE :: 21
 LETHAL_POISON :: 10
 
-// The attacks a player can make, in the order their icons stand: plain
-// damage (always theirs, leftmost), then those they turn on in their
-// options: commander damage (on to start with), commander damage with
-// lifelink, commander damage alone (counted toward the 21, its life not
-// taken; on to start with too), lifelink, and poison. (Each's value is its bit in Attacks, kept
-// between runs: a new one goes at the end.)
-Attack :: enum u8 {
+// What a player's icons do: the attacks they can make (Attack_Action's), in
+// the order their icons stand, plain damage (always theirs, leftmost), then
+// those they turn on in their options: commander damage (on to start with),
+// commander damage with lifelink, commander damage alone (counted toward the
+// 21, its life not taken; on to start with too), lifelink, and poison; and
+// the life shortcuts, which change their own life. (Each's value is its bit
+// in Actions, kept between runs: a new one goes at the end.)
+Action :: enum u8 {
     DAMAGE
     COMMANDER
     COMMANDER_LIFELINK
@@ -26,13 +27,19 @@ Attack :: enum u8 {
     LIFE_DOWN           // ...or taken from it
 }
 
-// A player's attacks turned on: a bit for each, by Attack's value (DAMAGE's
-// always set, and always on); and CONCEDED_BIT when the player has conceded
-// this game (kept with Undo and seating, cleared as a new game begins).
-Attacks :: #alias u16
-CONCEDED_BIT :: Attacks'(1 << 15)
-STARTING_ATTACKS :: Attacks'(1 | 1 << 1 | 1 << 9)   // damage, commander damage, and commander damage alone
-EVERY_STARTING_ATTACKS :: [MAX_PLAYERS] Attacks⟨STARTING_ATTACKS, STARTING_ATTACKS, STARTING_ATTACKS, STARTING_ATTACKS, STARTING_ATTACKS, STARTING_ATTACKS⟩
+// The actions that attack another player: each its Action's value.
+Attack_Action :: enum Action { DAMAGE; COMMANDER; COMMANDER_LIFELINK; LIFELINK; POISON; COMMANDER_ONLY }
+
+// A player's attacks turned on: a bit for each, by Action's value (DAMAGE's
+// always set, and always on); CONCEDED_BIT when the player has conceded this
+// game, and IMMORTAL_BIT when they can't lose to life, poison or commander
+// damage (both kept with Undo and seating, cleared as a new game begins).
+Actions :: #alias u16
+IMMORTAL_BIT    :: Actions'(1 << 14)
+CONCEDED_BIT    :: Actions'(1 << 15)
+GAME_STATE_BITS :: CONCEDED_BIT | IMMORTAL_BIT
+STARTING_ACTIONS :: Actions'(1 | 1 << 1 | 1 << 9)   // damage, commander damage, and commander damage alone
+EVERY_STARTING_ACTIONS :: [MAX_PLAYERS] Actions⟨STARTING_ACTIONS, STARTING_ACTIONS, STARTING_ACTIONS, STARTING_ACTIONS, STARTING_ACTIONS, STARTING_ACTIONS⟩
 
 has_conceded :: (game: Game, player: i64 -> bool) #pure {
     return game.attacks[player] & CONCEDED_BIT != 0
@@ -43,20 +50,37 @@ set_conceded :: (game: *Game, player: i64, conceded: bool) {
     else game.attacks[player] &= ~CONCEDED_BIT
 }
 
-has_attack :: (attacks: Attacks, kind: Attack -> bool) #pure {
+is_immortal :: (game: Game, player: i64 -> bool) #pure {
+    return game.attacks[player] & IMMORTAL_BIT != 0
+}
+
+set_immortal :: (game: *Game, player: i64, immortal: bool) {
+    if immortal then game.attacks[player] |= IMMORTAL_BIT
+    else game.attacks[player] &= ~IMMORTAL_BIT
+}
+
+has_lethal_totals :: (game: Game, player: i64 -> bool) #pure {
+    if game.life[player] <= 0 or game.poison[player] >= LETHAL_POISON then return true
+    for d: game.commander[player][:game.players] {
+        if d >= LETHAL_COMMANDER_DAMAGE then return true
+    }
+    return false
+}
+
+has_attack :: (attacks: Actions, kind: Action -> bool) #pure {
     if kind == .DAMAGE then return true
     return attacks & attack_bit(kind) != 0
 }
 
-// An attack's bit in Attacks.
-attack_bit :: (kind: Attack -> Attacks) #pure {
-    return Attacks'1 << Attacks'u8'kind
+// An attack's bit in Actions.
+attack_bit :: (kind: Action -> Actions) #pure {
+    return Actions'1 << Actions'u8'kind
 }
 
 // A life shortcut's change to its own player's life (0: an attack, not a
 // shortcut); life+'s and life-'s, its sign, the number grid's number times
 // it.
-self_life_delta :: (kind: Attack -> i32) #pure {
+self_life_delta :: (kind: Action -> i32) #pure {
     return if kind is {
     case .GAIN_ONE, .LIFE_UP: 1
     case .LOSE_ONE, .LIFE_DOWN: -1
@@ -70,25 +94,25 @@ self_life_delta :: (kind: Attack -> i32) #pure {
 // from that commander), whether it takes its victim's life (all but poison
 // and commander damage alone), and whether it gives its attacker life
 // (lifelink).
-is_commander :: (kind: Attack -> bool) #pure {
+is_commander :: (kind: Action -> bool) #pure {
     return kind == .COMMANDER or kind == .COMMANDER_LIFELINK or kind == .COMMANDER_ONLY
 }
 
-takes_life :: (kind: Attack -> bool) #pure {
+takes_life :: (kind: Action -> bool) #pure {
     return kind != .POISON and kind != .COMMANDER_ONLY
 }
 
-has_lifelink :: (kind: Attack -> bool) #pure {
+has_lifelink :: (kind: Action -> bool) #pure {
     return kind == .COMMANDER_LIFELINK or kind == .LIFELINK
 }
 
 // A player's attacks turned on, in their order (plain damage first; the
 // commander's as the options panel's column has them, damage, damage alone,
 // lifelink), and how many.
-attacks_of :: (attacks: Attacks -> kinds: [12] Attack, count: i64) #pure {
+attacks_of :: (attacks: Actions -> kinds: [12] Action, count: i64) #pure {
     kinds = ⟨⟩
     count = 0
-    for kind: [12] Attack⟨.GAIN_ONE, .LOSE_ONE, .GAIN_TWO, .LOSE_TWO, .LIFE_UP, .LIFE_DOWN, .DAMAGE, .COMMANDER, .COMMANDER_ONLY, .COMMANDER_LIFELINK, .LIFELINK, .POISON⟩ {
+    for kind: [12] Action⟨.GAIN_ONE, .LOSE_ONE, .GAIN_TWO, .LOSE_TWO, .LIFE_UP, .LIFE_DOWN, .DAMAGE, .COMMANDER, .COMMANDER_ONLY, .COMMANDER_LIFELINK, .LIFELINK, .POISON⟩ {
         if !has_attack(attacks, kind) then continue
         kinds[count] = kind
         count += 1
@@ -201,7 +225,7 @@ forget_the_absent :: (game: *Game, colours: [MAX_PLAYERS] Identity) {
         game.life[k] = STARTING_LIFE
         game.tax[k] = 0
         game.poison[k] = 0
-        game.attacks[k] = STARTING_ATTACKS
+        game.attacks[k] = STARTING_ACTIONS
         game.identity[k] = colours[k]
         for j: 0 < MAX_PLAYERS {
             game.commander[k][j] = 0
@@ -257,20 +281,20 @@ Game :: struct {
     identity:  [MAX_PLAYERS] Identity
     // Each player's poison counters, and the attacks they've turned on.
     poison:    [MAX_PLAYERS] i32
-    attacks:   [MAX_PLAYERS] Attacks = EVERY_STARTING_ATTACKS
+    attacks:   [MAX_PLAYERS] Actions = EVERY_STARTING_ACTIONS
 }
 
 // A game begun: everyone at the starting life, no damage done, each seat's
 // colours and attacks those it had before (the same decks, mostly, sit in
 // the same seats).
-new_game :: (players: i64, identity: [MAX_PLAYERS] Identity = ⟨⟩, attacks: [MAX_PLAYERS] Attacks = EVERY_STARTING_ATTACKS -> game: Game) #pure {
+new_game :: (players: i64, identity: [MAX_PLAYERS] Identity = ⟨⟩, attacks: [MAX_PLAYERS] Actions = EVERY_STARTING_ACTIONS -> game: Game) #pure {
     game = ⟨players: Math.clamp(players, 2, MAX_PLAYERS), identity: identity, attacks: attacks⟩
-    for *a: game.attacks { a &= ~CONCEDED_BIT }
+    for *a: game.attacks { a &= ~GAME_STATE_BITS }
     for *l: game.life { l = STARTING_LIFE }
 }
 
-// The Game as builds before Attacks had a bit for each kept it: the same,
-// but each player's attacks a byte, with the bit of LOSE_TWO (Attack 8,
+// The Game as builds before Actions had a bit for each kept it: the same,
+// but each player's attacks a byte, with the bit of LOSE_TWO (Action 8,
 // past a byte) kept in plain damage's (always on): set, LOSE_TWO off.
 Game_Of_Bytes :: struct {
     players:   i64 = 4
@@ -287,8 +311,8 @@ Game_Of_Bytes :: struct {
 from_bytes :: (old: Game_Of_Bytes -> game: Game) #pure {
     game = ⟨players: old.players, life: old.life, tax: old.tax, commander: old.commander, identity: old.identity, poison: old.poison⟩
     for byte, k: old.attacks {
-        lose_two := if byte & 1 == 0 then attack_bit(.LOSE_TWO) else Attacks'0
-        game.attacks[k] = Attacks'byte | 1 | lose_two
+        lose_two := if byte & 1 == 0 then attack_bit(.LOSE_TWO) else Actions'0
+        game.attacks[k] = Actions'byte | 1 | lose_two
     }
 }
 
@@ -301,15 +325,12 @@ kept_game :: (kept: Game -> game: Game, fresh: bool) #pure {
     game = if fresh then new_game(4) else kept
 }
 
-// Whether a player has lost: conceded, no life left, a commander's lethal
-// damage, or lethal poison.
+// Whether a player has lost: conceded, or (unless immortal) no life left, a
+// commander's lethal damage, or lethal poison.
 is_out :: (game: Game, player: i64 -> bool) #pure {
     if has_conceded(game, player) then return true
-    if game.life[player] <= 0 or game.poison[player] >= LETHAL_POISON then return true
-    for d: game.commander[player][:game.players] {
-        if d >= LETHAL_COMMANDER_DAMAGE then return true
-    }
-    return false
+    if is_immortal(game, player) then return false
+    return has_lethal_totals(game, player)
 }
 
 // An attack of an amount from one player at another: damage takes life (a
@@ -317,7 +338,7 @@ is_out :: (game: Game, player: i64 -> bool) #pure {
 // commander's alone counting only toward that), with lifelink giving the
 // attacker as much; poison gives poison counters. A player can be their own
 // target (their own life paid).
-deal_attack :: (game: *Game, kind: Attack, from: i64, to: i64, amount: i32) {
+deal_attack :: (game: *Game, kind: Action, from: i64, to: i64, amount: i32) {
     if amount <= 0 then return
     if kind == .POISON {
         game.poison[to] += amount
@@ -363,7 +384,7 @@ Drag_Amount :: union {
 // A poison attack's drag: 1, 2 and 3 in equal slots, then a number to pick.
 MOST_POISON_BY_DRAG :: 3
 
-amount_for :: (share: f32, kind: Attack = .DAMAGE -> Drag_Amount) #pure {
+amount_for :: (share: f32, kind: Action = .DAMAGE -> Drag_Amount) #pure {
     if share > QUESTION_FROM then return Drag_Amount.asked
     if kind == .POISON {
         third := i32'Math.floor(Math.max(share, 0) / QUESTION_FROM * f32'MOST_POISON_BY_DRAG)
