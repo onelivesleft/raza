@@ -744,9 +744,11 @@ info button and Quit; in portrait, a taller two-row channel with the info
 button and one grouped motion button (cycling pause, ▶ slow, ▶▶ medium, ▶▶▶
 fast) above the widgets' scale slider on the left, and Reset, Orientation
 and Quit above the brightness slider on the right. Quit's chip is tinted
-crimson, and Reset's amber, its icon amber too: it wipes more than the
-pill's Restart (its lines, colours and options as well), so the two are
-told apart at a glance. The menu button, touched again, closes the table,
+crimson; Reset's is as the others are, its icon in their ink, its circle
+and dot centred in the button (as every icon is centred: by its square,
+where its designer centred it, not by what's drawn; the arrow's tail
+reaches further out than the circle does).
+The menu button, touched again, closes the table,
 as a tap anywhere else, or Escape, does.
 
 ## Ideas kept for later
