@@ -68,8 +68,8 @@ stays behind what's on it.
   toggles and inside the part. Text a player reads across the table (a
   card's name, a deck's count, a note, the search's match count) is never
   smaller than `CARD_EM` (0.26 cells) nor fainter than three quarters
-  white; the commander tax's lozenge alone keeps a smaller font of its
-  own, so it stays small.
+  white. The commander tax uses the same 0.30-cell type as the other
+  small player controls and scales with them.
 - **The colour toggles** are a pentagon at each player's near left, as a
   card's back has Magic's five colours: white at its top as they see it,
   then blue, black, red and green clockwise. Folded, they're the five-colour
@@ -149,7 +149,7 @@ throws**, each colour as its own element, as damage or commander damage.
   creature's: life alone, never toward the 21), then each attack they've
   turned on in their options, in this order: commander damage (Mana
   ms-commander, parchment as the commander tax is, with the steel power
-  symbol's badge at its lower right: their commander's combat damage, taking
+  symbol projecting beyond its lower right edge, with the same silhouette on the options, drag and confirmation controls: their commander's combat damage, taking
   life and counting toward the 21 from that commander, as the rules count
   only that; on to start with), commander damage alone (parchment, with
   sky-cyan first strike's symbol as its badge at its lower right: counted
@@ -186,7 +186,8 @@ throws**, each colour as its own element, as damage or commander damage.
   it, Concede on the same glass, its left edge the panel's: a white flag
   in a circle, which touched opens (0.15 s) to the flag and "Concede",
   no wider than they need, tinted coral; touched again while it's open
-  (2.5 s), it concedes, else it closes again. Conceding marks the player
+  (2.5 s), it concedes, else it closes again. The glass, coral fill, flag and
+  lettering share the player's angle throughout the button's animation. Conceding marks the player
   out while keeping their life total, the button then open and lit coral
   as Rejoin, which one touch brings them back by; undone as a step of its
   own, cleared on a new game or reset, and never stored in a profile's
@@ -267,14 +268,17 @@ throws**, each colour as its own element, as damage or commander damage.
   as it was made, or stored by an older Raza) is erased as the profiles
   are read and while the list's open; a code whose profile has no name is
   damaged. Along the editor's top, the profile's plaque as the
-  list draws it, from the first deck's left edge to the third's right (on
-  a portrait page, the second's): the initials on
+  list draws it, aligned with the first deck and up to three compact tiles wide
+  (two in portrait): the initials on
   its dark end (two characters at most; typed over, kept; else made from
   the name's first two words as it's typed), and the name etched in its
-  steel with a subtle pencil at its right while unfocused; past it (or, without the room, below it) the decks' status ("2
+  steel. The header pencil toggles editing for the name, initials, and deck
+  titles. It reveals the field pencils and the two-tap Delete button to its
+  left. New profiles start with editing on. A focused name has the same dark
+  face and bronze edging as the search field, behind its text; past it (or, without the room, below it) the decks' status ("2
   decks selected", or "All decks active") and, while some are selected, a
   button that clears the selection; top right, the QR code (its panel:
-  see Sharing profiles), the list (back:
+  see Sharing profiles), a double gap, the list (back:
   adding, to the decks; else to the profiles, as Escape does) and close
   (back to the game). A field touched takes the keys, its caret (pulsing)
   where it's touched, a drag selecting, a second touch past its text's end
@@ -302,9 +306,20 @@ throws**, each colour as its own element, as damage or commander damage.
   finger goes, or gliding there) it springs back to that end, a little
   past it, and settles. Below, the decks as cards:
   each touched is enabled for the session (ringed in bright ivory-gold with
-  a top-right check badge, while unselected decks dim across their art and
-  outer frame alike; where none is, every deck is, and they're all shown plain). A deck held still shakes, harder and
-  harder, then pops, taken out. After the decks, "Add Deck", a tile shaped
+  a check badge at its top left; where none is selected, every deck is
+  active).
+  All art stays bright. Small collections use larger tiles, and names can
+  wrap onto two lines on the commander's frame below its art, as in search results.
+  With editing on, tap this strip to edit the name in place, with the whole title selected.
+  The text keeps its font, alignment and wrapping as editing starts. An empty name uses the commander's
+  name. The art still selects the deck for the session. With editing on,
+  each deck also has a bin at its top right (a dark badge ringed in the
+  concede coral), which takes it out as it's touched, and its own options
+  (commander lifelink, lifelink and poison) as toggles in a row across the
+  foot of its art, drawn as the options panel's are: one touched turns on
+  or off at once (not selecting the deck), and a part playing that deck
+  takes it. A deck held still shakes, harder and harder, then pops, taken
+  out. Either way it pops, and Undo along the foot brings it back. After the decks, "Add Deck", a tile shaped
   as they are, coloured as "Create Profile" is: adding, under the name the profile's decks as small circles
   (each framed as a card is; wrapping onto as many rows
   as they take), a filter field (emptied and taking the keys as adding
@@ -350,11 +365,13 @@ throws**, each colour as its own element, as damage or commander damage.
   and waited for.
 - **Sharing profiles** (profile_code.rain, profile_share.rain). A profile
   goes from one Raza to another as a QR code of its bytes (byte mode, no
-  text form): "RZ", the format's version (1), then the profile packed a bit
+  text form): "RZ", the format's version (1, or 2 for custom deck names), then the profile packed a bit
   at a time: its name and initials (their lengths, then their bytes),
   whether the initials were typed, its own options (16 bits: the decks'
   own three and conceding left out), auto-shuffle, how many decks, and
   each deck's commander by its number (14 bits) and its own three options.
+  Profiles with custom deck names also carry those names. Unnamed decks
+  retain the original compact format when there are no custom names.
   Not what's the session's (enabled, played, the last deck). Each
   commander's number is for good: commanders/numbers.json is every name in
   number order, made by commanders/number_commanders.rain (run after a
@@ -374,8 +391,9 @@ throws**, each colour as its own element, as damage or commander damage.
   button (a touch off it, or Escape, closes it); the list's has the two
   import squares alone. The left is the profile's code (on
   white filling the square, dark squares each a whole number of pixels, a
-  light border four squares round them; made at error correction H, the
-  most, so its middle, a square 28% across it, is left clear, the
+  light border four squares round them; made at error correction H (M for a collection whose names exceed H's
+  capacity). Its middle, up to 19 squares and about 28% across for small
+  codes, is left clear, the
   profile's initials there over a copy icon, saying what a touch does: a
   code from 1 byte to the biggest a profile makes still reads with it
   cleared and dark in it, a test says): touched, its picture (whole, with
@@ -489,9 +507,9 @@ throws**, each colour as its own element, as damage or commander damage.
   crimson at 10+, as lethal 21+ commander damage chips are, with 18 to 20
   commander damage ringed in warm amber). It and their
   commander tax (a parchment commander shield with `+tax` in white at its
-  lower right on a small lozenge of its own: dark, rimmed in bronze,
-  white, a little dimmed at `+0`, always wider than it's tall, widening for
-  two digits), tapped to add 2 and held 0.45 s to
+  lower right on a dark bronze-rimmed lozenge. Its upper-left curve starts
+  at the shield's centre and its right end extends to fit the count. The
+  number dims slightly at `+0`), tapped to add 2 and held 0.45 s to
   step back by 2; or a coral surrender flag when the player has conceded)
   sit either side of their centre line (the line through
   their life total, straight toward them), the poison on their left and
@@ -542,8 +560,10 @@ drag past the life total still opens the number grid instead.
 ## The attack: the volley on release
 
 A player out (no life, 10 poison, 21 commander damage from one, or
-conceded) has their part greyed and their life total dimmed (30%), and laid
-across it, facing them, a dark plate rimmed in crimson saying why: "No life
+conceded) has their part greyed and their life total in muted pewter, with a dark plate beside the digits.
+The plate starts with a flag, commander emblem, poison skull, or life heart.
+The crimson rim and text turn together to face the player. The plate uses
+the other side or space above or below when crowded, and gives the cause: "No life
 left", "12 poison counters", "21 commander damage" over "from Atraxa" (the
 attacker's commander, or their seat's name), or "Conceded". It's worked out
 from the game, so it stays for as long as they're out, and goes with Undo
@@ -567,13 +587,18 @@ damage's, and every colour's the same but for its dots' colours.
   of them have left within 2 s), each flying 0.42 s.
 - **Landing.** As each dot lands the life shown goes down a point (and a
   combat attack's commander damage chip up one), a "-1" flies off the life
-  total along the dot's way (a coin: a lifelink one, flipping to its "+1"
+  total in a fan from the edge of the digits, following the impact toward
+  open space on the display (a coin: a lifelink one, flipping to its "+1"
   on its way back to its attacker, shows its brushed silver edge as it
   turns), and the life total recoils from the hit (a
   damped spring, moved but not turned; hits at once add). A second after
   the last lands, the volley's gone.
 - **Bounded.** A volley's dots all leave within 2 s, so a huge hit takes
   no longer to land than a big one.
+
+The life spinner has two bronze pointers level with its reading row and a fine bronze line
+at that height across the gap between the digits and the change drum. Digits
+fade toward the ends of the cylinder while the player tint stays visible.
 
 ## The controls
 
@@ -686,7 +711,7 @@ colours, the players off the table and the lines it forgot). Each step keeps
 the game and every count's lines (the screen's way round's: a step's lines
 come back only on a screen the same way round as it was); the motion's a
 setting, and isn't undone. The game is kept between runs, each player's
-attacks a bit each of Attack's values, in a u16 (a game kept when they
+attacks a bit each of Action's values, in a u16 (a game kept when they
 were a byte is read as it was, from_bytes').
 The steps last while Raza runs.
 
@@ -947,4 +972,5 @@ The disk and extended count slider share a softly domed bronze finish, with warm
 The gold background's look (its surface's relief and ripples, the moving
 reflections, the ambient light and each colour's perimeter light) is
 `Gold_Look` in src/frames.rain, its values the defaults the live tuner left
-(the tuner, F8, is gone).
+(the tuner, F8, is gone). The strongest reflections and rotating hues follow
+the perimeter, with a quieter warm finish beneath the digits.

@@ -1,15 +1,25 @@
-// Glowing energy strands arcing from the attacker's icon to the target,
-// coloured by the attacker's colour identity.
+// Glowing braided energy strands arcing from the attacker's icon to a diamond
+// arrowhead at the target: yellow for normal damage, commander colours for
+// commander attacks, poison green for poison, plus a reverse-pulsing
+// black/white strand for lifelink attacks.
 Target_Arrow_Params :: struct {
     curve_start: V4       // start.xy, first control.zw
-    curve_end:   V4       // second control.xy, end (tip).zw
-    tip:         V4       // arrow tip.xy, backward unit vector.zw
-    sizes:       V4       // ribbon half width, cell size, wing length, animation time
-    c0:          V4       // five strand colours (RGB, w unused)
-    c1:          V4
-    c2:          V4
-    c3:          V4
-    c4:          V4
+    curve_end:   V4       // second control.xy, shaft end (into diamond).zw
+    tip:         V4       // diamond front tip.xy, backward unit vector.zw
+    sizes:       V4       // ribbon half width, cell size, diamond length, animation time
+    c0:          V4       // strand 0 RGB, w = 1 if lifelink (reverse black/white strand)
+    c1:          V4       // strand 1 RGB, w = distinct colour count (1..5) for arrowhead swirl
+    c2:          V4       // strand 2 RGB
+    c3:          V4       // strand 3 RGB
+    c4:          V4       // strand 4 RGB
+}
+
+swirl_colour :: (index: f32, c0: V3, c1: V3, c2: V3, c3: V3, c4: V3 -> V3) #pure {
+    if index < 0.5 then return c0
+    if index < 1.5 then return c1
+    if index < 2.5 then return c2
+    if index < 3.5 then return c3
+    return c4
 }
 
 target_arrow_point :: (t: f32, a: V2, b: V2, c: V2, d: V2 -> V2) #pure {
@@ -17,20 +27,25 @@ target_arrow_point :: (t: f32, a: V2, b: V2, c: V2, d: V2 -> V2) #pure {
     return a * (u * u * u) + b * (3 * u * u * t) + c * (3 * u * t * t) + d * (t * t * t)
 }
 
-// Segment distance from p to [a, b], returning distance and [0..1] along.
-wing_segment :: (p: V2, a: V2, b: V2 -> dist: f32, along: f32) #pure {
-    edge := b - a
-    len2 := Math.max(Math.dot(edge, edge), 0.0001)
-    along = Math.clamp(Math.dot(p - a, edge) / len2, 0, 1)
-    dist = Math.length(p - a - edge * along)
+// Signed distance to a kite/diamond arrowhead with its front tip at (0, 0),
+// widest waist at (waist, +/-half_w), and rear point at (length, 0).
+diamond_distance :: (along: f32, across: f32, length: f32, waist: f32, half_w: f32 -> f32) #pure {
+    front_len := Math.max(Math.sqrt(waist * waist + half_w * half_w), 0.0001)
+    front_d := (0 - along * half_w + across * waist) / front_len
+    rear := Math.max(length - waist, 0.0001)
+    rear_len := Math.max(Math.sqrt(rear * rear + half_w * half_w), 0.0001)
+    rear_d := ((along - length) * half_w + across * rear) / rear_len
+    return Math.max(front_d, rear_d)
 }
 
 target_arrow_shade :: (from: Draw.Quad_Between, arrow: Shader.Uniforms(Target_Arrow_Params) -> colour: V4) {
     p := from.pixel
     ribbon_half := Math.max(arrow.sizes.x, 1)
     cell := Math.max(arrow.sizes.y, 1)
-    head_len := arrow.sizes.z
+    head_len := Math.max(arrow.sizes.z, 1)
     t := arrow.sizes.w
+    lifelink := arrow.c0.w
+    colour_count := Math.max(arrow.c1.w, 1)
 
     // Closest point along the cubic Bezier arc: parameter u in [0..1] and
     // signed perpendicular distance across the ribbon.
@@ -55,71 +70,209 @@ target_arrow_shade :: (from: Draw.Quad_Between, arrow: Shader.Uniforms(Target_Ar
 
     // Smoothly extinguish past either endpoint (overshoot beyond u=0 or u=1).
     overshoot := Math.sqrt(Math.max(best_d2 - best_signed * best_signed, 0))
-    cap_scale := 0.16 * cell
+    cap_scale := 0.10 * cell
     cap_mask := Math.exp(0 - (overshoot * overshoot) / (cap_scale * cap_scale))
-    radial_scale := 0.88 * cell
+
+    // Graceful MTGA-style shaft taper: slender at the attacker's icon,
+    // swelling smoothly toward the spearpoint diamond, then pinching cleanly
+    // into its rear bevel.
+    grow := Math.mix(0.42, 1.0, Math.smoothstep(0, 0.85, best_u))
+    rear_taper := Math.mix(1.0, 0.48, Math.smoothstep(0.84, 1.0, best_u))
+    taper := grow * rear_taper
+    local_half := Math.max(ribbon_half * taper, 1.5)
+    radial_scale := local_half * 1.9
     radial_fade := Math.exp(0 - (best_signed * best_signed) / (radial_scale * radial_scale)) * cap_mask
 
-    // Pinch the five strands together as they emerge from the attack icon and
-    // converge tightly into the target tip.
-    pinch := Math.smoothstep(0, 0.14, best_u) * Math.smoothstep(0, 0.22, 1 - best_u)
-    ux := (best_u * 2 - 1) * 3.2
-    *vy := best_signed / ribbon_half
+    // Tight, sleek, gapless braided strands hugging closely around an
+    // incandescent centreline.
+    pinch := Math.smoothstep(0, 0.14, best_u) * Math.smoothstep(0, 0.16, 1 - best_u)
+    ux := (best_u * 2 - 1) * 4.0
+    vy := best_signed / local_half
     *glow := V3⟨0, 0, 0⟩
+    *dom_w: f32 = 0
+    *dom_col := arrow.c0.xyz
 
     for i: 0 < 5 {
         fi := f32'i
-        vy += 0.25 * pinch * Math.sin(ux + fi * 0.95 - t * 2.2)
-        ripple := (0.17 * Math.sin(best_u * 9.0 + fi * 2.1 - t * 3.1)
-                 + 0.08 * Math.sin(best_u * 17.0 - fi * 2.7 - t * 4.5)) * pinch
-        y := vy + ripple
+        braid := ((fi - 2.0) * 0.12 * Math.cos(ux * 0.75 + fi * 0.8 - t * 2.0) +
+                  0.09 * Math.sin(ux + fi * 1.35 - t * 2.4)) * pinch
+        ripple := (0.045 * Math.sin(best_u * 9.5 + fi * 2.1 - t * 3.2) +
+                   0.025 * Math.sin(best_u * 16.0 - fi * 2.6 - t * 4.4)) * pinch
+        y := vy + braid + ripple
         // Traveling bright surge racing from attacker (u=0) toward target (u=1).
-        mod_x := Math.fract((best_u - t * 0.65 + fi / 1.3) * 0.5) * 2
-        pulse := 1.6 * Math.abs(mod_x - 1)
-        line_intensity := 0.4 + pulse * pulse
-        glow_w := (line_intensity / (36.0 * Math.sqrt(y * y + 0.00028))) * radial_fade
+        mod_x := Math.fract((best_u - t * 0.78 + fi / 1.3) * 0.5) * 2
+        pulse := 1.45 * Math.abs(mod_x - 1)
+        line_intensity := 0.62 + pulse * pulse
+        w := (line_intensity / (9.0 * Math.sqrt(y * y + 0.014))) * radial_fade
         col := if i == 0 then arrow.c0.xyz else if i == 1 then arrow.c1.xyz else if i == 2 then arrow.c2.xyz else if i == 3 then arrow.c3.xyz else arrow.c4.xyz
-        glow = glow + col * (glow_w * 0.44)
+        if w > dom_w {
+            dom_w = w
+            dom_col = col
+        }
+        glow = glow + col * (w * w * 0.45 + w * 0.22)
     }
 
-    // Swept-back glowing chevron wings and focal spark at the target tip.
+    // Crisp incandescent white-hot spine + tight saturated core (zero hollow gaps).
+    core_w := Math.max(local_half * 0.55, 1.5)
+    spine_w := Math.max(local_half * 0.24, 1.0)
+    bundle_fill := Math.exp(0 - (best_signed * best_signed) / (core_w * core_w)) * cap_mask
+    hot_spine := Math.exp(0 - (best_signed * best_signed) / (spine_w * spine_w)) * cap_mask
+    glow = glow + dom_col * (bundle_fill * 0.95) + V3⟨1, 0.99, 0.96⟩ * (hot_spine * 0.55)
+
+    // Sculpted 3D faceted crystal diamond arrowhead: sleek spearpoint cut
+    // with four bevelled planes, incandescent inner spear-needle continuing
+    // seamlessly from the shaft's white-hot spine, crisp jewel rim, and a
+    // tight pure-colour aura.
     back := arrow.tip.zw
     side := V2⟨0 - back.y, back.x⟩
-    tip_at := arrow.tip.xy
-    wing_l_end := tip_at + (back * 0.72 + side * 0.69) * head_len
-    wing_r_end := tip_at + (back * 0.72 - side * 0.69) * head_len
-    dl, al := wing_segment(p, tip_at, wing_l_end)
-    dr, ar := wing_segment(p, tip_at, wing_r_end)
-    wing_fade_l := Math.exp(0 - (dl * dl) / (0.36 * cell * 0.36 * cell)) * (1 - 0.7 * al)
-    wing_fade_r := Math.exp(0 - (dr * dr) / (0.36 * cell * 0.36 * cell)) * (1 - 0.7 * ar)
-    gl := (1.25 / (28.0 * Math.sqrt((dl / ribbon_half) * (dl / ribbon_half) + 0.00032))) * wing_fade_l
-    gr := (1.25 / (28.0 * Math.sqrt((dr / ribbon_half) * (dr / ribbon_half) + 0.00032))) * wing_fade_r
-    glow = glow + arrow.c0.xyz * (gl * 0.68) + arrow.c1.xyz * (gr * 0.68)
+    delta := p - arrow.tip.xy
+    head_along := Math.dot(delta, back)
+    head_side := Math.dot(delta, side)
+    head_across := Math.abs(head_side)
+    waist := head_len * 0.60
+    half_w := head_len * 0.28
+    dd := diamond_distance(head_along, head_across, head_len, waist, half_w)
+    diamond_fill := Math.clamp(0.5 - dd, 0, 1)
 
-    // Radiant focal point where the strands converge at the tip.
-    tip_d := Math.length(p - tip_at) / Math.max(0.20 * cell, 1)
-    spark := Math.exp(0 - tip_d * tip_d * 1.4)
-    glow = glow + Math.mix(arrow.c0.xyz, arrow.c1.xyz, 0.5) * (spark * 0.9) + V3⟨1, 0.99, 0.96⟩ * (spark * spark * 0.6)
+    // Nested inner crystal needle (aligned with the shaft's incandescent spine).
+    core_dd := diamond_distance(head_along - head_len * 0.14, head_across, head_len * 0.66, head_len * 0.39, half_w * 0.44)
+    inner_core := Math.exp(0 - (Math.max(core_dd, 0) * Math.max(core_dd, 0)) / (0.026 * cell * 0.026 * cell)) * diamond_fill
 
-    // Subtle smoky veil behind the ribbon keeps strands vivid even over bright
-    // Plains and Gold surfaces; hot overlap cores bloom smoothly toward white.
-    curve_veil := Math.exp(0 - (best_signed * best_signed) / (0.36 * cell * 0.36 * cell)) * cap_mask
-    min_wing := Math.min(dl, dr)
-    wing_veil := Math.exp(0 - (min_wing * min_wing) / (0.22 * cell * 0.22 * cell))
-    veil := Math.max(curve_veil, wing_veil) * 0.32
+    // Crisp luminous bevel edge hugging the diamond silhouette + tight outer bloom.
+    edge_glow := Math.exp(0 - (dd * dd) / (0.018 * cell * 0.018 * cell))
+    outer_bloom := Math.exp(0 - (Math.max(dd, 0) * Math.max(dd, 0)) / (0.085 * cell * 0.085 * cell))
 
+    // Four-plane cut-diamond bevel lighting: distinct front/rear and left/right
+    // facets with razor-fine ridge glints along the central spine and waist.
+    front_side := Math.smoothstep(waist + 0.015 * cell, waist - 0.015 * cell, head_along)
+    left_side := Math.smoothstep(0.015 * cell, 0 - 0.015 * cell, head_side)
+    facet_shade := Math.mix(Math.mix(0.52, 0.74, left_side), Math.mix(0.86, 1.24, left_side), front_side)
+    spine_ridge := Math.exp(0 - (head_across * head_across) / (0.016 * cell * 0.016 * cell)) * diamond_fill
+    waist_ridge := Math.exp(0 - ((head_along - waist) * (head_along - waist)) / (0.016 * cell * 0.016 * cell)) * diamond_fill
+    facet_ridge := Math.max(spine_ridge * 0.85, waist_ridge * 0.42)
+
+    // Crystal colour: mono-colour uses rich jewel tone; multicolour refracts
+    // smoothly through all identity colours in slow, glassy internal currents.
+    tip_heat := 1 - Math.clamp(head_along / head_len, 0, 1)
+    *crystal_col := arrow.c0.xyz
+    if colour_count > 1.5 {
+        hu := head_along / head_len
+        hv := head_side / Math.max(half_w, 1)
+        // Slow liquid-prism refraction drifting forward across the crystal planes.
+        warp := 0.36 * Math.sin(hu * 3.0 + t * 1.6) + 0.20 * Math.cos(hv * 1.9 - hu * 2.2 + t * 1.1)
+        wave := (hu * 0.56 + t * 0.30) + (hv + warp) * 0.30
+        phase := Math.fract(wave) * colour_count
+        seg := Math.floor(phase)
+        next_seg := if seg + 1 >= colour_count then 0 else seg + 1
+        frac := Math.fract(phase)
+        blend := Math.smoothstep(0.20, 0.80, frac)
+        col_a := swirl_colour(seg, arrow.c0.xyz, arrow.c1.xyz, arrow.c2.xyz, arrow.c3.xyz, arrow.c4.xyz)
+        col_b := swirl_colour(next_seg, arrow.c0.xyz, arrow.c1.xyz, arrow.c2.xyz, arrow.c3.xyz, arrow.c4.xyz)
+        raw_mix := Math.mix(col_a, col_b, blend)
+        peak_a := Math.max(col_a.x, Math.max(col_a.y, col_a.z))
+        peak_b := Math.max(col_b.x, Math.max(col_b.y, col_b.z))
+        peak_m := Math.max(raw_mix.x, Math.max(raw_mix.y, raw_mix.z))
+        crystal_col = raw_mix * (Math.mix(peak_a, peak_b, blend) / Math.max(peak_m, 0.001))
+    }
+    else {
+        crystal_col = Math.mix(arrow.c0.xyz, arrow.c1.xyz, left_side * 0.65)
+    }
+
+    // Damp shaft spillover inside the diamond body so the 3D crystal facets
+    // stay crisp and jewel-rich rather than blown out flat white.
+    shaft_in_head := Math.mix(1.0, 0.25, diamond_fill)
+    glow = glow * shaft_in_head
+
+    // Subtle dark jewel depth underneath the outer bevels for crisp contrast on
+    // bright surfaces (Plains/gold), while the inner needle & rim shine bright.
+    depth_col := crystal_col * (0.28 + 0.92 * facet_shade + 0.28 * tip_heat)
+    diamond_glow := depth_col * diamond_fill +
+                    crystal_col * (edge_glow * 0.92 + outer_bloom * 0.34) +
+                    V3⟨1, 0.99, 0.96⟩ * (inner_core * (0.58 + 0.35 * tip_heat) + facet_ridge * 0.38 + edge_glow * 0.32 * diamond_fill)
+    glow = glow + diamond_glow
+
+    // Tight, subtle contrast backing underneath the beam core and a crisp thin
+    // dark jewel outline right around the diamond perimeter so it pops cleanly
+    // against every table surface.
+    veil_span := Math.max(local_half * 0.72, 1.5)
+    curve_veil := Math.exp(0 - (best_signed * best_signed) / (veil_span * veil_span)) * cap_mask * shaft_in_head
+    diamond_outline := Math.exp(0 - (Math.max(dd, 0) * Math.max(dd, 0)) / (0.022 * cell * 0.022 * cell)) * 0.58
+    veil := Math.max(curve_veil * 0.24, Math.max(diamond_fill * 0.92, diamond_outline))
+
+    // Hue-preserving tonemap: vivid saturated aura with a razor-bright hot core.
     energy := Math.max(glow.x, Math.max(glow.y, glow.z))
-    hot := Math.smoothstep(1.05, 3.0, energy)
-    lit := glow / (V3⟨1, 1, 1⟩ + glow * 0.40)
-    rgb := Math.clamp(Math.mix(lit, V3⟨1, 0.99, 0.96⟩, hot * 0.72), V3⟨0, 0, 0⟩, V3⟨1, 1, 1⟩)
-    core_a := Math.clamp(energy * 0.52, 0, 1)
-    alpha := Math.clamp(veil + core_a * (1 - veil), 0, 1)
+    hue := glow / Math.max(energy, 0.0001)
+    mag := energy / (1 + energy * 0.32)
+    lit := hue * mag
+    hot := Math.smoothstep(2.2, 5.0, energy)
+    hot_amount := if diamond_fill > 0.01 then Math.mix(0.48, 0.22, diamond_fill) else 0.48
+    *rgb := Math.clamp(Math.mix(lit, V3⟨1, 0.99, 0.96⟩, hot * hot_amount), V3⟨0, 0, 0⟩, V3⟨1, 1, 1⟩)
+    core_a := Math.clamp(energy * 0.62, 0, 1)
+    *alpha := Math.clamp(Math.max(diamond_fill * 0.99, veil + core_a * (1 - veil)), 0, 1)
+
+    // Lifelink: an intertwining black/white strand pulsing BACKWARDS from behind
+    // the arrowhead's base to the attacker (u=0), never drawn over the arrowhead itself.
+    if lifelink > 0.5 {
+        ll_y := vy -
+                0.28 * pinch * Math.sin(ux * 1.15 + t * 2.6) -
+                0.09 * pinch * Math.cos(best_u * 10.0 + t * 3.8)
+        ll_phase := Math.fract((best_u + t * 0.95) * 1.8)
+        ll_wave := 0.5 + 0.5 * Math.cos(ll_phase * 6.2831853)
+        ll_crest := ll_wave * ll_wave * ll_wave
+        ll_behind := Math.smoothstep(0, 0.06 * cell, dd) * Math.smoothstep(head_len * 0.94, head_len * 1.24, head_along)
+        ll_mask := cap_mask * ll_behind
+        ll_sheath := Math.exp(0 - (ll_y * ll_y) / 0.042) * ll_mask
+        ll_core := Math.exp(0 - (ll_y * ll_y) / 0.010) * ll_mask
+        dark_mix := Math.clamp(ll_sheath * 0.94, 0, 1)
+        rgb = Math.mix(rgb, V3⟨0.02, 0.02, 0.04⟩, dark_mix)
+        white_strength := Math.clamp(ll_core * (0.14 + 1.15 * ll_crest), 0, 1)
+        rgb = Math.mix(rgb, V3⟨1.0, 0.99, 1.0⟩, white_strength)
+        alpha = Math.max(alpha, Math.clamp(ll_sheath * 0.96, 0, 1))
+    }
+
     return V4⟨rgb.x, rgb.y, rgb.z, alpha⟩
 }
 Target_Arrow :: shader { vertex: Draw.quad_place; fragment: target_arrow_shade }
 TARGET_ARROW :: Target_Arrow(Draw.SHADER_TARGET)
 
-// Five glowing strand colours derived from the attacker's colour identity.
+// Five glowing strand colours for an attack:
+// - Commander attacks use the commander's / attacker's colour identity.
+// - Normal attacks (plain damage, lifelink) use rich luminous yellow.
+// - Poison uses toxic poison green.
+// - Attacks with lifelink set c0.w = 1 to enable the reverse black/white strand.
+attack_strand_colours :: (kind: Action, identity: Identity -> out: [5] V4) #pure {
+    out = ⟨⟩
+    if kind == .POISON {
+        picks := [5] V3⟨
+            V3⟨0.52, 0.92, 0.22⟩,
+            V3⟨0.68, 0.98, 0.36⟩,
+            V3⟨0.36, 0.84, 0.16⟩,
+            V3⟨0.76, 1.00, 0.44⟩,
+            V3⟨0.48, 0.90, 0.20⟩,
+        ⟩
+        for c, i: picks { out[i] = V4⟨c.x, c.y, c.z, 0⟩ }
+        out[1].w = 1
+        return
+    }
+    if is_commander(kind) {
+        out = strand_colours(identity)
+    }
+    else {
+        // Normal attacks: warm luminous yellow across all five strands.
+        picks := [5] V3⟨
+            V3⟨1.00, 0.88, 0.16⟩,
+            V3⟨1.00, 0.96, 0.46⟩,
+            V3⟨1.00, 0.76, 0.08⟩,
+            V3⟨0.98, 0.92, 0.28⟩,
+            V3⟨1.00, 0.84, 0.12⟩,
+        ⟩
+        for c, i: picks { out[i] = V4⟨c.x, c.y, c.z, 0⟩ }
+        out[1].w = 1
+    }
+    out[0].w = if has_lifelink(kind) then 1 else 0
+}
+
+// Five glowing strand colours derived from a Magic colour identity.
 strand_colours :: (identity: Identity -> out: [5] V4) #pure {
     out = ⟨⟩
     *list: [6] Element
@@ -134,13 +287,12 @@ strand_colours :: (identity: Identity -> out: [5] V4) #pure {
     ⟩
     if n == 1 {
         base := palette[list[0]]
-        // Subtle warm/cool shimmer across the five strands so a mono-colour
-        // ribbon keeps rich braided separation.
         warm := Math.clamp(base * V3⟨1.12, 1.05, 0.90⟩ + V3⟨0.08, 0.05, 0.0⟩, V3⟨0, 0, 0⟩, V3⟨1, 1, 1⟩)
         cool := Math.clamp(base * V3⟨0.88, 1.04, 1.14⟩ + V3⟨0.0, 0.04, 0.08⟩, V3⟨0, 0, 0⟩, V3⟨1, 1, 1⟩)
         bright := Math.mix(base, V3⟨1, 0.98, 0.92⟩, 0.32)
         picks := [5] V3⟨base, bright, warm, cool, base⟩
-        for c, i: picks { out[i] = V4⟨c.x, c.y, c.z, 1⟩ }
+        for c, i: picks { out[i] = V4⟨c.x, c.y, c.z, 0⟩ }
+        out[1].w = 1
         return
     }
     if n == 2 {
@@ -148,13 +300,15 @@ strand_colours :: (identity: Identity -> out: [5] V4) #pure {
         b := palette[list[1]]
         mid := Math.mix(a, b, 0.5)
         picks := [5] V3⟨a, b, a, b, mid⟩
-        for c, i: picks { out[i] = V4⟨c.x, c.y, c.z, 1⟩ }
+        for c, i: picks { out[i] = V4⟨c.x, c.y, c.z, 0⟩ }
+        out[1].w = 2
         return
     }
     for i: 0 < 5 {
         c := palette[list[i % n]]
-        out[i] = V4⟨c.x, c.y, c.z, 1⟩
+        out[i] = V4⟨c.x, c.y, c.z, 0⟩
     }
+    out[1].w = f32'Math.min(n, 5)
 }
 
 // The free tip points away from the pressed button, along the drag.
@@ -169,19 +323,23 @@ draw_target_arrow :: (canvas: *Draw.Canvas, layout: Layout, game: Game, drag: Dr
     cell := cell_of(layout)
     source := layout.seats[drag.from]
     up := source.toward * -1.0
-    start := attack_icon(layout, game, drag.from, drag.kind) + up * ((DAMAGE_ICON_RADIUS + 0.06) * cell)
+    start := attack_icon(layout, game, drag.from, drag.kind) + up * ((DAMAGE_ICON_RADIUS + 0.04) * cell)
     span := Math.length(tip - start)
-    head_len := Math.min(0.62 * cell, Math.max(0.18 * cell, span * 0.32))
+    head_len := Math.min(0.84 * cell, Math.max(0.32 * cell, span * 0.30))
+    // Tuck the tapered beam cleanly into the rear bevel of the crystal diamond.
+    shaft_end := tip + back * (head_len * 0.76)
     lift := Math.min(Math.max(1.4 * cell, span * 0.45), span * 0.6)
     first := start + up * lift
-    second := tip + back * lift
-    strands := strand_colours(game.identity[drag.from])
+    second := shaft_end + back * lift
+    deck := seat_deck(drag.from)
+    identity := if deck >= 0 then commander_identity(i64'deck) else game.identity[drag.from]
+    strands := attack_strand_colours(drag.kind, identity)
     params := Target_Arrow_Params⟨⟨start.x, start.y, first.x, first.y⟩,
-                                  ⟨second.x, second.y, tip.x, tip.y⟩,
+                                  ⟨second.x, second.y, shaft_end.x, shaft_end.y⟩,
                                   ⟨tip.x, tip.y, back.x, back.y⟩,
-                                  ⟨0.66 * cell, cell, head_len, time⟩,
+                                  ⟨0.22 * cell, cell, head_len, time⟩,
                                   strands[0], strands[1], strands[2], strands[3], strands[4]⟩
-    pad := V2⟨1.7, 1.7⟩ * cell
+    pad := V2⟨1.5, 1.5⟩ * cell
     low := Math.min(Math.min(start, first), Math.min(second, tip)) - pad
     high := Math.max(Math.max(start, first), Math.max(second, tip)) + pad
     canvas.draw_shader(low, high - low, TARGET_ARROW.code, TARGET_ARROW.bindings.arrow, params)
@@ -191,10 +349,20 @@ strand_colours_match_identity :: () #test {
     // Mono-green stays green across all five strands; Izzet alternates blue/red; WUBRG uses all five.
     green := strand_colours(u8'1 << u8'Mana.GREEN)
     for c: green { assert(c.y > c.x and c.y > c.z, "mono-green strand stays green") }
+    assert(green[1].w == 1, "mono-colour arrowhead count is 1")
     izzet := strand_colours((u8'1 << u8'Mana.BLUE) | (u8'1 << u8'Mana.RED))
-    assert(izzet[0].z > izzet[0].x and izzet[1].x > izzet[1].z, "blue/red alternates")
+    assert(izzet[0].z > izzet[0].x and izzet[1].x > izzet[1].z and izzet[1].w == 2, "blue/red alternates with count 2")
     wubrg := strand_colours(0x1F)
-    assert(wubrg[0] != wubrg[1] and wubrg[1] != wubrg[2] and wubrg[2] != wubrg[3] and wubrg[3] != wubrg[4], "five distinct strands")
+    assert(wubrg[0] != wubrg[1] and wubrg[1] != wubrg[2] and wubrg[2] != wubrg[3] and wubrg[3] != wubrg[4] and wubrg[1].w == 5, "five distinct strands")
     colorless := strand_colours(0)
     assert(colorless[0].x > 0.7 and colorless[0].y > 0.7, "colorless uses warm chrome")
+
+    // Normal damage is yellow (no lifelink); lifelink adds the reverse strand; commander uses commander colours.
+    normal := attack_strand_colours(.DAMAGE, u8'1 << u8'Mana.BLUE)
+    assert(normal[0].x > 0.9 and normal[0].y > 0.8 and normal[0].z < 0.3 and normal[0].w == 0, "normal damage is yellow")
+    ll := attack_strand_colours(.LIFELINK, u8'1 << u8'Mana.BLUE)
+    assert(ll[0].x > 0.9 and ll[0].y > 0.8 and ll[0].w == 1, "lifelink is yellow + reverse strand")
+    cmd_ll := attack_strand_colours(.COMMANDER_LIFELINK, u8'1 << u8'Mana.BLUE)
+    assert(cmd_ll[0].z > cmd_ll[0].x and cmd_ll[0].w == 1, "commander lifelink uses commander colours + reverse strand")
+    assert(diamond_distance(0, 0, 100, 44, 44) <= 0.001 and diamond_distance(44, 0, 100, 44, 44) < 0 and diamond_distance(44, 50, 100, 44, 44) > 0, "diamond SDF")
 }

@@ -123,6 +123,15 @@ cell_of :: (layout: Layout -> f32) #pure {
     return Math.min(layout.size.x, layout.size.y) * CELL_SHARE
 }
 
+// Whether a part has room for its displays and controls (its life total,
+// toggles, options, buttons): CONTROLS_ROOM cells across. One thinner, as a
+// divider's dragged nearly shut, is its colour alone, and takes no touch.
+CONTROLS_ROOM :: 0.6
+
+has_room :: (layout: Layout, k: i64 -> bool) #pure {
+    return layout.seats[k].room >= CONTROLS_ROOM * cell_of(layout)
+}
+
 // The players' widgets' cell: their attack icons, life shortcuts, colour
 // toggles and options, at the scale the settings' slider gives (not the life
 // totals, nor what's round them: commander damage, poison and tax).
@@ -323,23 +332,16 @@ toggle_places :: (layout: Layout, seat: Seat, options := false -> places: [12] V
         button_r := FIVE_COLOURS_SIDE / 2 * base
         row_half := Math.max(button_r, CONCEDE_TALL / 2 * cell)
         *panel := V2⟨corner.x + button_r - panel_half.x, corner.y - row_half - CONCEDE_GAP * cell - panel_half.y⟩
-        *low := V2⟨1e30, 1e30⟩
-        *high := V2⟨-1e30, -1e30⟩
         // (the panel's corners, and the concede button's, at its widest)
         concede_y := panel_half.y + CONCEDE_GAP * cell + row_half
         concede_wide := (2 * CONCEDE_INSET + CONCEDE_FLAG + CONCEDE_SPACE + CONCEDE_TEXT_MOST) * cell
         corners := [8] V2⟨V2⟨-1, -1⟩ * panel_half, V2⟨1, -1⟩ * panel_half, V2⟨-1, 1⟩ * panel_half, panel_half,
                            V2⟨0 - panel_half.x, concede_y - CONCEDE_TALL / 2 * cell⟩, V2⟨0 - panel_half.x, concede_y + CONCEDE_TALL / 2 * cell⟩,
                            V2⟨concede_wide - panel_half.x, concede_y - CONCEDE_TALL / 2 * cell⟩, V2⟨concede_wide - panel_half.x, concede_y + CONCEDE_TALL / 2 * cell⟩⟩
-        for off: corners {
-            at := placed(seat.middle, seat.angle, panel + off)
-            low = V2⟨Math.min(low.x, at.x), Math.min(low.y, at.y)⟩
-            high = V2⟨Math.max(high.x, at.x), Math.max(high.y, at.y)⟩
-        }
+        low, high := turned_bounds(placed(seat.middle, seat.angle, panel), seat.angle, corners[:])
         // (as near the screen's edge as the options button may be, so the
         // panel lines up with it there)
-        margin := 0.5 * TOGGLE_BUTTON_GAP * base
-        shift := V2⟨shift_into(low.x, high.x, layout.size.x, margin), shift_into(low.y, high.y, layout.size.y, margin)⟩
+        shift := onto_screen(low, high, layout.size, 0.5 * TOGGLE_BUTTON_GAP * base)
         if shift.x != 0 or shift.y != 0 then panel = local_of(seat.middle, seat.angle, placed(seat.middle, seat.angle, panel) + shift)
         middle = placed(seat.middle, seat.angle, panel)
         places = option_grid(seat, panel.x, panel.y, cell)
@@ -516,7 +518,8 @@ pentagon_ways :: (-> ways: [5] V2) #pure {
 
 // The options' places about a middle at x, y in a part's player's frame: in
 // OPTION_KINDS' order, each at its place (OPTION_SLOTS') in a grid of
-// OPTION_ROWS of OPTION_COLUMNS, OPTION_PITCH apart.
+// OPTION_ROWS of OPTION_COLUMNS, OPTION_PITCH apart, plus the Immortal toggle
+// in the remaining slot (IMMORTAL_OPTION_SLOT).
 option_grid :: (seat: Seat, x: f32, y: f32, cell: f32 -> places: [12] V2) #pure {
     places = ⟨⟩
     for slot, i: OPTION_SLOTS {
@@ -524,6 +527,9 @@ option_grid :: (seat: Seat, x: f32, y: f32, cell: f32 -> places: [12] V2) #pure 
         row := f32'(slot / OPTION_COLUMNS) - f32'(OPTION_ROWS - 1) / 2
         places[i] = placed(seat.middle, seat.angle, ⟨x + column * OPTION_PITCH * cell, y + row * OPTION_PITCH * cell⟩)
     }
+    imm_col := f32'(IMMORTAL_OPTION_SLOT % OPTION_COLUMNS) - f32'(OPTION_COLUMNS - 1) / 2
+    imm_row := f32'(IMMORTAL_OPTION_SLOT / OPTION_COLUMNS) - f32'(OPTION_ROWS - 1) / 2
+    places[IMMORTAL_OPTION_INDEX] = placed(seat.middle, seat.angle, ⟨x + imm_col * OPTION_PITCH * cell, y + imm_row * OPTION_PITCH * cell⟩)
 }
 
 // The gap from a colour toggle to the screen's edge and to its part's
@@ -683,7 +689,7 @@ FIRST_STRIKE_GLYPH :: "\u{EA6C}" // Mana ms-ability-duels-first-strike
 // on it), each further line ATTACK_ROW_PITCH cells above the last (further
 // from them, toward the table's centre), its icons twice DAMAGE_ICON_APART
 // apart, centred. Plain damage's leftmost as they see it, then each they've
-// turned on, in Attack's order; a line holds as many as fit across their
+// turned on, in Action's order; a line holds as many as fit across their
 // part (attacks_across), the rest wrapping into the lines above.
 ATTACK_ROW_PITCH :: 1.0
 
@@ -836,7 +842,7 @@ attack_rows :: (layout: Layout, k: i64, count: i64, together: i64 -> across: i64
 
 // Where a player's icon for an attack is (one they've turned on; plain
 // damage's for one they haven't).
-attack_icon :: (layout: Layout, game: Game, k: i64, kind: Attack -> V2) #pure {
+attack_icon :: (layout: Layout, game: Game, k: i64, kind: Action -> V2) #pure {
     seat := layout.seats[k]
     kinds, count := attacks_of(game.attacks[k])
     *n: i64 = 0
@@ -856,12 +862,11 @@ attack_icon :: (layout: Layout, game: Game, k: i64, kind: Attack -> V2) #pure {
 
 // An attack's symbol (Mana's): plain damage's, a commander's (with a
 // badge: the damage it does), lifelink's, poison's.
-attack_glyph :: (kind: Attack -> string) #pure {
+attack_glyph :: (kind: Attack_Action -> string) #pure {
     return if kind is {
     case .DAMAGE: DAMAGE_GLYPH
     case .COMMANDER, .COMMANDER_LIFELINK, .COMMANDER_ONLY: COMMANDER_GLYPH
     case .LIFELINK: LIFELINK_GLYPH
-    case .GAIN_ONE, .LOSE_ONE, .GAIN_TWO, .LOSE_TWO, .LIFE_UP, .LIFE_DOWN: unreachable "self-life controls draw a heart"
     case .POISON: POISON_GLYPH
     }
 }
@@ -925,7 +930,7 @@ move_split_with_clearance :: (splits: *Splits, k: i64, share: f32, size: V2, wid
 // lower left too where it has lifelink), or sky-cyan first strike at its
 // lower right when it takes no life; lifelink's rose heart in warm ivory
 // hands with the steel power symbol's badge; poison in venom green.
-draw_damage_symbol :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, cell: f32, kind: Attack, shows: f32, style: Draw.Text_Style) {
+draw_damage_symbol :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, cell: f32, kind: Action, shows: f32, style: Draw.Text_Style) {
     if self_life_delta(kind) != 0 {
         draw_life_shortcut(canvas, fonts, at, angle, cell, kind, shows, style)
         return
@@ -934,7 +939,7 @@ draw_damage_symbol :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, c
         draw_lifelink(canvas, at, angle, f32'i32'(cell * ATTACK_EM), faded(LIFELINK_ROSE, shows), faded(LIFELINK_HANDS_IVORY, shows), style)
     }
     else {
-        glyph := attack_glyph(kind)
+        glyph := attack_glyph(Attack_Action'kind)
         width := f32'fonts.attack.text_width(glyph)
         ink := faded(attack_accent(kind), shows)
         canvas.draw_text(fonts.attack, placed(at, angle, ⟨-width / 2, f32'fonts.attack.cap_height / 2⟩),
@@ -943,24 +948,24 @@ draw_damage_symbol :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, c
     *badge_style := style
     badge_style.outline_width = Math.max(1, cell * 0.018)
     badge :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, glyph: string, colour: Draw.RGBA, style: Draw.Text_Style) {
-        width := f32'fonts.commander_badge.text_width(glyph)
-        canvas.draw_text(fonts.commander_badge, placed(at, angle, ⟨-width / 2, f32'fonts.commander_badge.cap_height / 2⟩),
+        width := f32'fonts.mana.text_width(glyph)
+        canvas.draw_text(fonts.mana, placed(at, angle, ⟨-width / 2, f32'fonts.mana.cap_height / 2⟩),
                          glyph, colour, style, angle)
     }
     if is_commander(kind) or kind == .LIFELINK {
         lower_right := if kind == .COMMANDER_ONLY then FIRST_STRIKE_GLYPH else DAMAGE_GLYPH
         right_colour := if kind == .COMMANDER_ONLY then FIRST_STRIKE_SKY else DAMAGE_STEEL
-        badge(canvas, fonts, placed(at, angle, ⟨cell * 0.17, cell * 0.16⟩), angle, lower_right, faded(right_colour, shows), badge_style)
+        badge(canvas, fonts, placed(at, angle, ⟨cell * 0.216, cell * 0.19⟩), angle, lower_right, faded(right_colour, shows), badge_style)
     }
     if kind == .COMMANDER_LIFELINK {
-        badge(canvas, fonts, placed(at, angle, ⟨0 - cell * 0.17, cell * 0.16⟩), angle, LIFELINK_GLYPH, faded(LIFELINK_ROSE, shows), badge_style)
+        badge(canvas, fonts, placed(at, angle, ⟨0 - cell * 0.216, cell * 0.19⟩), angle, LIFELINK_GLYPH, faded(LIFELINK_ROSE, shows), badge_style)
     }
 }
 
 // The attack icons' symbols' size, in cells (fonts.attack's em).
 ATTACK_EM :: 0.5
 
-draw_life_shortcut :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, cell: f32, kind: Attack, shown: f32, style: Draw.Text_Style) {
+draw_life_shortcut :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, cell: f32, kind: Action, shown: f32, style: Draw.Text_Style) {
     // (in sixteenths: each colour of the heart, its alpha too, is an image
     // Icons makes, uploads and keeps, so a fade of any fineness made and
     // kept one a frame)
@@ -1028,7 +1033,7 @@ LIFELINK_HANDS_IVORY :: Draw.rgb(0xF2DEC2)
 LIFE_GAIN_JADE       :: Draw.rgb(0x5AD694)
 LIFE_LOSS_CORAL      :: Draw.rgb(0xEE5D52)
 
-attack_accent :: (kind: Attack -> Draw.RGBA) #pure {
+attack_accent :: (kind: Action -> Draw.RGBA) #pure {
     return if kind is {
     case .DAMAGE: DAMAGE_STEEL
     case .COMMANDER, .COMMANDER_ONLY, .COMMANDER_LIFELINK: COMMANDER_PARCHMENT
@@ -1064,7 +1069,7 @@ draw_damage_icons :: (canvas: *Draw.Canvas, layout: Layout, game: Game, screen: 
 
 // The attack icon at a point, of a player who isn't out: its player, and
 // its attack; or absent.
-icon_at :: (layout: Layout, game: Game, p: V2 -> player: i64, kind: Attack) [absent] {
+icon_at :: (layout: Layout, game: Game, p: V2 -> player: i64, kind: Action) [absent] {
     player = -1
     kind = .DAMAGE
     reach := DAMAGE_ICON_RADIUS * widget_cell(layout)
@@ -1145,18 +1150,22 @@ fill_toggle_cache :: (layout: Layout) {
 }
 
 ////////////////////////////////
-// Options: each player's attacks to turn on (Attack's after plain damage),
+// Options: each player's attacks to turn on (Action's after plain damage),
 // two rows on glass in their bottom right corner, each its
 // attack's symbol, lit when it's on, folding into the options button
 // (OPTIONS_GLYPH) as the colours fold into theirs, and opened by it; turned
 // on and off as the colours are, a run of taps one step to undo.
 
-OPTION_KINDS :: [11] Attack⟨.GAIN_ONE, .GAIN_TWO, .LIFE_UP, .COMMANDER, .LOSE_ONE, .LOSE_TWO, .LIFE_DOWN, .COMMANDER_ONLY, .LIFELINK, .POISON,
+OPTION_KINDS :: [11] Action⟨.GAIN_ONE, .GAIN_TWO, .LIFE_UP, .COMMANDER, .LOSE_ONE, .LOSE_TWO, .LIFE_DOWN, .COMMANDER_ONLY, .LIFELINK, .POISON,
                               .COMMANDER_LIFELINK⟩
 CONCEDE_CORAL        :: Draw.rgb(0xE86A5E)
+IMMORTAL_GOLD        :: Draw.rgb(0xF6D365)
+IMMORTAL_GLYPH       :: "\u{E95A}" // Mana ms-ability-indestructible
+IMMORTAL_OPTION_SLOT  :: 10        // column 2, row 2 (under lifelink and poison)
+IMMORTAL_OPTION_INDEX :: 11
 // Each option's place in the panel's grid (OPTION_COLUMNS across, row by
 // row): each gain beside its loss (+1 -1, +2 -2, life+ life-, a row each),
-// lifelink and poison at the ends of the first two rows, the commander's
+// lifelink, poison and immortal down the third column, the commander's
 // three down the right (damage, damage alone, lifelink: as attacks_of
 // orders them when they're on). (Conceding is the surrender button below
 // the panel.)
@@ -1184,7 +1193,7 @@ options_folded :: (layout: Layout, k: i64 -> V2) {
 
 // The option at a point, of a part whose options are open: its part, and
 // which attack; or absent.
-option_at :: (layout: Layout, screen: Screen_State, p: V2 -> seat: i64, kind: Attack) [absent] {
+option_at :: (layout: Layout, screen: Screen_State, p: V2 -> seat: i64, kind: Action) [absent] {
     seat = 0
     kind = .COMMANDER
     r := TOGGLE_RADIUS * widget_cell(layout)
@@ -1199,6 +1208,22 @@ option_at :: (layout: Layout, screen: Screen_State, p: V2 -> seat: i64, kind: At
                 kind = each
                 return
             }
+        }
+    }
+    fail: absent
+}
+
+// The Immortal toggle in an open options panel at a point: its part; or absent.
+immortal_option_at :: (layout: Layout, screen: Screen_State, p: V2 -> seat: i64) [absent] {
+    seat = 0
+    r := TOGGLE_RADIUS * widget_cell(layout)
+    for i: 0 < layout.count {
+        k := layout.count - 1 - i
+        if controls_hidden(layout, screen, k) or !screen.options.open[k] then continue
+        places := options_of(layout, k)
+        if Math.length(p - places[IMMORTAL_OPTION_INDEX]) <= r * 1.15 {
+            seat = k
+            return
         }
     }
     fail: absent
@@ -1254,7 +1279,7 @@ options_middle_at :: (layout: Layout, screen: Screen_State, p: V2 -> i64) [absen
 }
 
 // A player's attack turned on, or off (plain damage is always on).
-toggle_attack :: (game: *Game, k: i64, kind: Attack) {
+toggle_attack :: (game: *Game, k: i64, kind: Action) {
     if kind == .DAMAGE then return
     bit := attack_bit(kind)
     game.attacks[k] = if game.attacks[k] & bit != 0 then game.attacks[k] & ~bit else game.attacks[k] | bit
@@ -1270,7 +1295,7 @@ toggle_attack :: (game: *Game, k: i64, kind: Attack) {
 draw_colours :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, screen: Screen_State, k: i64) {
     seat := layout.seats[k]
     cell := widget_cell(layout)
-    if seat.room < 0.6 * cell_of(layout) then return
+    if !has_room(layout, k) then return
     shows := player_controls_visibility(screen.drums[k], k) * screen.count_ui_visible
     if shows <= 0 then return
     places := toggles_of(layout, k)
@@ -1278,7 +1303,7 @@ draw_colours :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts,
     // button beside it, or the commander button that stands in for it)
     hub := colour_button_place(layout, k)
     opened := Math.clamp(screen.toggles.shown[k], 0, 1)
-    s := opened * opened * (3 - 2 * opened)
+    s := Math.smoothstep(0, 1, opened)
     r := TOGGLE_RADIUS * cell * (0.5 + 0.5 * s)
     alpha := s * shows
     if alpha > 0 {
@@ -1320,12 +1345,12 @@ draw_colours :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts,
 draw_options :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, screen: Screen_State, k: i64) {
     seat := layout.seats[k]
     cell := widget_cell(layout)
-    if seat.room < 0.6 * cell_of(layout) then return
+    if !has_room(layout, k) then return
     shows := player_controls_visibility(screen.drums[k], k) * screen.count_ui_visible
     if shows <= 0 then return
     spots := options_of(layout, k)
     opened := Math.clamp(screen.options.shown[k], 0, 1)
-    s := opened * opened * (3 - 2 * opened)
+    s := Math.smoothstep(0, 1, opened)
     r := TOGGLE_RADIUS * cell * (0.5 + 0.5 * s)
     alpha := s * shows
     if alpha > 0 {
@@ -1345,6 +1370,26 @@ draw_options :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts,
             symbol_alpha := if selected then alpha else 0.72 * alpha
             draw_option_symbol(canvas, as_widget(fonts), at, seat.angle, cell, kind, symbol_alpha)
             if alpha >= 0.5 then button_tip(.OPTION, at, r, seat.angle, u8'kind)
+        }
+        // The Immortal toggle in slot 10 (column 2, row 2): per-game flag
+        // keeping the player in the game at lethal life, commander or poison.
+        {
+            imm_at := Math.mix(centre, spots[IMMORTAL_OPTION_INDEX], s)
+            immortal := is_immortal(game, k)
+            if immortal {
+                canvas.fill_glow(imm_at, r * 2.0, faded(IMMORTAL_GOLD, 0.36 * alpha))
+            }
+            else {
+                canvas.fill_glow(imm_at, r * 1.8, Draw.rgba(0x000000, 0.3 * alpha))
+            }
+            imm_face := if !immortal then Draw.rgba(0x000000, 0.38 * alpha) else faded(Math.mix(Draw.rgb(0x0C0E12), IMMORTAL_GOLD, 0.30), 0.72 * alpha)
+            canvas.fill_circle(imm_at, r, imm_face)
+            if immortal {
+                draw_ring(canvas, imm_at, r, Math.max(1.5, cell * 0.03), faded(IMMORTAL_GOLD, alpha))
+            }
+            shield_col := if immortal then faded(IMMORTAL_GOLD, alpha) else faded(IMMORTAL_GOLD, 0.65 * alpha)
+            draw_symbol(canvas, as_widget(fonts).mana, imm_at, seat.angle, IMMORTAL_GLYPH, shield_col)
+            if alpha >= 0.5 then button_tip(.IMMORTAL, imm_at, r, seat.angle)
         }
         // The concede button, left of the options button, its left edge the
         // panel's, on the same glass: a white flag in a circle; touched, it
@@ -1390,7 +1435,7 @@ draw_options_button :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, scre
     seat := layout.seats[k]
     // (the button at the fixed cell: only what it opens is at the widgets' scale)
     cell := cell_of(layout)
-    if seat.room < 0.6 * cell then return
+    if !has_room(layout, k) then return
     // (hidden, as while the count column's open, its place isn't looked for:
     // that's a search, done again whenever the lines move)
     shows := player_controls_visibility(screen.drums[k], k) * screen.count_ui_visible
@@ -1407,25 +1452,11 @@ draw_options_button :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, scre
 
 // An option's symbol in its toggle, in the same colours as its attack icon
 // or life shortcut.
-draw_option_symbol :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, cell: f32, kind: Attack, shows: f32) {
-    if self_life_delta(kind) != 0 {
-        draw_life_shortcut(canvas, fonts, at, angle, cell * (MANA_EM / ATTACK_EM), kind, shows, ⟨⟩)
-        return
-    }
-    if kind == .LIFELINK {
-        draw_lifelink(canvas, at, angle, f32'i32'(cell * MANA_EM), faded(LIFELINK_ROSE, shows), faded(LIFELINK_HANDS_IVORY, shows))
-    }
-    else {
-        draw_symbol(canvas, fonts.mana, at, angle, attack_glyph(kind), faded(attack_accent(kind), shows))
-    }
-    if is_commander(kind) or kind == .LIFELINK {
-        lower_right := if kind == .COMMANDER_ONLY then FIRST_STRIKE_GLYPH else DAMAGE_GLYPH
-        right_colour := if kind == .COMMANDER_ONLY then FIRST_STRIKE_SKY else DAMAGE_STEEL
-        draw_symbol(canvas, fonts.option_badge, placed(at, angle, ⟨cell * 0.11, cell * 0.1⟩), angle, lower_right, faded(right_colour, shows))
-    }
-    if kind == .COMMANDER_LIFELINK {
-        draw_symbol(canvas, fonts.option_badge, placed(at, angle, ⟨0 - cell * 0.11, cell * 0.1⟩), angle, LIFELINK_GLYPH, faded(LIFELINK_ROSE, shows))
-    }
+draw_option_symbol :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, cell: f32, kind: Action, shows: f32) {
+    *small := fonts
+    small.attack = fonts.mana
+    small.mana = fonts.option_badge
+    draw_damage_symbol(canvas, small, at, angle, cell * (MANA_EM / ATTACK_EM), kind, shows, ⟨⟩)
 }
 
 // The toggles' symbols' size, in cells (fonts.mana's em).
@@ -1500,7 +1531,7 @@ colour_button_place :: (layout: Layout, k: i64 -> V2) {
 // touch, as draw_colours and draw_options leave them out: the part too thin
 // for them, its drum open, or the count column taking the table.
 controls_hidden :: (layout: Layout, screen: Screen_State, k: i64 -> bool) #pure {
-    return screen.drums[k].open or layout.seats[k].room < 0.6 * cell_of(layout) or screen.count_ui_visible <= 0
+    return screen.drums[k].open or !has_room(layout, k) or screen.count_ui_visible <= 0
 }
 
 // The open pentagon's middle at a point (the space inside its five toggles),
@@ -1550,7 +1581,6 @@ Fonts :: struct {
     title:     Draw.Font         // the credits' name, large
     credits:   Draw.Font         // the credits' lines
     card:      Draw.Font         // a card's name, on the profile page (CARD_EM)
-    tax:       Draw.Font         // the commander tax's lozenge
     widget:    Widget_Fonts      // the players' widgets' (attack, commander_badge, mana, option_badge and small at widget_cell's size)
 }
 
@@ -1588,7 +1618,7 @@ load_widget_fonts :: (family: string, layout: Layout -> widget: Widget_Fonts) [o
     widget = ⟨scale: layout.widget_scale⟩
     cell := widget_cell(layout)
     if mana := Draw.load_font(ICON_FAMILY, i32'(cell * MANA_EM)) { widget.mana = mana } else if os_error { fail: os_error }
-    if option_badge := Draw.load_font(ICON_FAMILY, i32'(cell * 0.15)) { widget.option_badge = option_badge } else if os_error { fail: os_error }
+    if option_badge := Draw.load_font(ICON_FAMILY, i32'(cell * MANA_EM * MANA_EM / ATTACK_EM)) { widget.option_badge = option_badge } else if os_error { fail: os_error }
     if attack := Draw.load_font(ICON_FAMILY, i32'(cell * ATTACK_EM)) { widget.attack = attack } else if os_error { fail: os_error }
     if badge := Draw.load_font(ICON_FAMILY, i32'(cell * 0.25)) { widget.commander_badge = badge } else if os_error { fail: os_error }
     if small := Draw.load_font(family, i32'(cell * 0.3), 600) { widget.small = small } else if os_error { fail: os_error }
@@ -1693,14 +1723,13 @@ load_fonts :: (family: string, layout: Layout -> fonts: Fonts) [os_error: Draw.D
     if output := Draw.load_font(family, i32'(cell * 0.8), 500) { fonts.output = output } else if os_error { fail: os_error }
     if confirming := Draw.load_font(family, i32'(cell * 1.6), 500) { fonts.confirming = confirming } else if os_error { fail: os_error }
     if mana := Draw.load_font(ICON_FAMILY, i32'(cell * MANA_EM)) { fonts.mana = mana } else if os_error { fail: os_error }
-    if option_badge := Draw.load_font(ICON_FAMILY, i32'(cell * 0.15)) { fonts.option_badge = option_badge } else if os_error { fail: os_error }
+    if option_badge := Draw.load_font(ICON_FAMILY, i32'(cell * MANA_EM * MANA_EM / ATTACK_EM)) { fonts.option_badge = option_badge } else if os_error { fail: os_error }
     if attack := Draw.load_font(ICON_FAMILY, i32'(cell * ATTACK_EM)) { fonts.attack = attack } else if os_error { fail: os_error }
     if badge := Draw.load_font(ICON_FAMILY, i32'(cell * 0.25)) { fonts.commander_badge = badge } else if os_error { fail: os_error }
     if widget := load_widget_fonts(family, layout) { fonts.widget = widget } else if os_error { fail: os_error }
     if title := Draw.load_font(family, i32'(cell * 2.6), 600) { fonts.title = title } else if os_error { fail: os_error }
     if credits := Draw.load_font(family, i32'(cell * 0.36), 500) { fonts.credits = credits } else if os_error { fail: os_error }
     if card := Draw.load_font(family, i32'(cell * CARD_EM), 600) { fonts.card = card } else if os_error { fail: os_error }
-    if tax := Draw.load_font(family, i32'(cell * 0.22), 600) { fonts.tax = tax } else if os_error { fail: os_error }
 }
 
 // The smallest text that faces a player (a card's name, a deck's count, a
@@ -1723,7 +1752,6 @@ reload_fonts :: (fonts: *Fonts, family: string, layout: Layout) [os_error: Draw.
     fonts.title.destroy()
     fonts.credits.destroy()
     fonts.card.destroy()
-    fonts.tax.destroy()
     fonts.loss.destroy()
     destroy_widget_fonts(fonts.widget)
     if loaded := load_fonts(family, layout) { fonts = loaded } else if os_error { fail: os_error }
@@ -1738,7 +1766,7 @@ reload_fonts :: (fonts: *Fonts, family: string, layout: Layout) [os_error: Draw.
 Drag :: struct {
     active:  bool
     from:    i64
-    kind:    Attack = .COMMANDER
+    kind:    Action = .COMMANDER
     finger:  V2           // where its finger is
     pointer: u32          // which finger (Pointer's id)
 }
@@ -1874,8 +1902,7 @@ spin_light :: (spin: Start_Spin, players: i64 -> seat: i64, strength: f32) #pure
         strength = 1
         return
     }
-    t := Math.clamp((spin.elapsed - SPIN_SETTLE) / SPIN_FADE, 0, 1)
-    strength = 1 - t * t * (3 - 2 * t)
+    strength = 1 - Math.smoothstep(SPIN_SETTLE, SPIN_SETTLE + SPIN_FADE, spin.elapsed)
 }
 
 // When, after it enters its part, the sun hits a channel the k'th time (from
@@ -1961,7 +1988,7 @@ raised_channels :: (spin: Start_Spin -> seat: i64, amount: f32) #pure {
     amount = 0
     if !spin.active or spin.raise <= 0 then return
     seat = spin.winner
-    amount = spin.raise * spin.raise * (3 - 2 * spin.raise)
+    amount = Math.smoothstep(0, 1, spin.raise)
 }
 
 // Restart's spin begun: at once, or, a part's deck shuffling first (its
@@ -2027,7 +2054,7 @@ entry_point :: (from: V2, to: V2, points: [] V2 -> V2) #pure {
 // A player's own life total can be aimed at too (their own life: a pain
 // land, a spell's cost), only with the finger over it (on_own_life's), its
 // amount then asked for (the number grid, as past another's life total).
-aim :: (layout: Layout, game: Game, from: i64, at: V2, kind: Attack = .DAMAGE -> to: i64, amount: Drag_Amount) [missed] {
+aim :: (layout: Layout, game: Game, from: i64, at: V2, kind: Action = .DAMAGE -> to: i64, amount: Drag_Amount) [missed] {
     to = -1
     amount = Drag_Amount.damage(1)
     if target := seat_at(layout, at) is absent then fail: missed
@@ -2072,24 +2099,82 @@ on_own_life :: (layout: Layout, game: Game, k: i64, at: V2 -> bool) #pure {
 // and the tick (tinted green, showing the attack it makes) deals the two
 // together (00 and 0 none). Only they end it: a touch anywhere else is
 // whatever it would be without it. It faces the player who dragged.
-Picker :: struct {
-    open:        bool
-    from:        i64
-    to:          i64
-    tens:        i32 = 10      // the tens chosen (0, 10, ... 90)
-    units:       i32           // the units chosen (0 to 9)
-    tens_page:   i64           // the tens' page shown (0 to TENS_PAGES - 1)
-    kind:        Attack = .COMMANDER   // the drag's attack (life+'s or life-'s: its player's own life)
-    at:          V2            // where it was asked for: where the finger let go, or touched
+Picker_Mode :: enum u8 {
+    DEAL           // deal attack damage or add/subtract life
+    SET_POISON     // set to's total poison counters (0..99)
+    SET_COMMANDER  // set to's total commander damage from subject (0..99)
 }
 
-// A key touched: its tens or units chosen.
+Picker :: struct {
+    open:          bool
+    from:          i64
+    to:            i64
+    tens:          i32 = 10      // the tens chosen (0, 10, ... 90)
+    units:         i32           // the units chosen (0 to 9)
+    tens_page:     i64           // the tens' page shown (0 to TENS_PAGES - 1)
+    tens_from:     f32           // page position the tens' slide started from
+    tens_progress: f32 = 1       // 0..1 progress of the tens' row slide (1 = settled)
+    kind:          Action = .COMMANDER   // the drag's attack (life+'s or life-'s: its player's own life)
+    mode:          Picker_Mode = .DEAL
+    subject:       i64 = -1      // for SET_COMMANDER: which seat's commander damage is being set
+    at:            V2            // where it was asked for: where the finger let go, or touched
+}
+
+// Open the picker pre-selected on an existing counter total (0..99) so the
+// player can adjust it or set it to 00 + 0 to clear it.
+value_picker :: (owner: i64, mode: Picker_Mode, kind: Action, current: i32, at: V2, subject: i64 = -1 -> Picker) #pure {
+    clamped := Math.clamp(current, 0, 99)
+    tens := (clamped / 10) * 10
+    units := clamped % 10
+    page: i64 = if tens <= 30 then 0 else if tens <= 60 then 1 else 2
+    return Picker⟨open: true, from: owner, to: owner, tens: tens, units: units,
+                  tens_page: page, tens_from: f32'page, tens_progress: 1,
+                  kind: kind, mode: mode, subject: subject, at: at⟩
+}
+
+PICK_PAGE_SECONDS :: 0.22
+
+// The tens row's current continuous page position (0 to TENS_PAGES - 1),
+// smoothly eased out as it slides between pages.
+picker_tens_shown :: (picker: Picker -> f32) #pure {
+    if picker.tens_progress >= 1 then return f32'picker.tens_page
+    t := Math.clamp(picker.tens_progress, 0, 1)
+    inv := 1 - t
+    eased := 1 - inv * inv * inv
+    return Math.mix(picker.tens_from, f32'picker.tens_page, eased)
+}
+
+step_picker :: (picker: *Picker, seconds: f32) {
+    if !picker.open or picker.tens_progress >= 1 then return
+    picker.tens_progress = Math.min(picker.tens_progress + seconds / PICK_PAGE_SECONDS, 1)
+}
+
+picker_moving :: (screen: Screen_State -> bool) #pure {
+    for p: screen.pickers {
+        if p.open and p.tens_progress < 1 then return true
+    }
+    return false
+}
+
+// A key touched: its tens or units chosen, or its tens' row slid to another page.
 pick :: (picker: *Picker, part: Picker_Part) {
     if part is {
     case tens: picker.tens = tens
     case units: picker.units = units
-    case previous: picker.tens_page = Math.max(picker.tens_page - 1, 0)
-    case next: picker.tens_page = Math.min(picker.tens_page + 1, TENS_PAGES - 1)
+    case previous:
+        target := Math.max(picker.tens_page - 1, 0)
+        if target != picker.tens_page {
+            picker.tens_from = picker_tens_shown(picker)
+            picker.tens_page = target
+            picker.tens_progress = 0
+        }
+    case next:
+        target := Math.min(picker.tens_page + 1, TENS_PAGES - 1)
+        if target != picker.tens_page {
+            picker.tens_from = picker_tens_shown(picker)
+            picker.tens_page = target
+            picker.tens_progress = 0
+        }
     case accept, cancel, outside, blank: _
     }
 }
@@ -2122,22 +2207,11 @@ picker_frame :: (layout: Layout, picker: Picker -> origin: V2, angle: f32, pitch
     half := f32'PICK_COLUMNS / 2 * pitch + GLASS_PAD * cell
     up := PICK_KEYS_TALL * pitch
     below := (GLASS_PAD + PICK_BUTTON_GAP + PICK_BUTTON_TALL) * cell
-    origin = placed(picker.at, angle, V2⟨0, (up - below) / 2⟩)
     // (moved, if it must be, to keep the keys and the buttons below them a
     // little in from the screen's edges)
-    *low := V2⟨1e30, 1e30⟩
-    *high := V2⟨-1e30, -1e30⟩
-    for corner: [4] V2⟨⟨0 - half, below⟩, ⟨half, below⟩, ⟨0 - half, 0 - up⟩, ⟨half, 0 - up⟩⟩ {
-        at := placed(origin, angle, corner)
-        low = Math.min(low, at)
-        high = Math.max(high, at)
-    }
-    *shift := V2⟨0, 0⟩
-    if low.x < margin then shift.x = margin - low.x
-    else if high.x > layout.size.x - margin then shift.x = layout.size.x - margin - high.x
-    if low.y < margin then shift.y = margin - low.y
-    else if high.y > layout.size.y - margin then shift.y = layout.size.y - margin - high.y
-    origin = origin + shift
+    placed_at := placed(picker.at, angle, V2⟨0, (up - below) / 2⟩)
+    low, high := turned_bounds(placed_at, angle, box_corners(V2⟨0 - half, 0 - up⟩, V2⟨half, below⟩)[:])
+    origin = placed_at + onto_screen(low, high, layout.size, margin)
 }
 
 // The number grid's buttons: in cells, the gap between them and the keys'
@@ -2153,11 +2227,11 @@ PICK_PILL_RIM    :: Draw.rgba(0x7CE08C, 0.85)
 
 // A chosen key's pill, behind its number: emerald, rimmed in a lighter
 // green, a little narrower than its pitch.
-draw_chosen_key :: (canvas: *Draw.Canvas, origin: V2, angle: f32, middle: V2, pitch: f32) {
+draw_chosen_key :: (canvas: *Draw.Canvas, origin: V2, angle: f32, middle: V2, pitch: f32, alpha: f32 = 1) {
     half := V2⟨0.46, 0.38⟩ * pitch
     rim := Math.max(1.5, 0.03 * pitch)
-    fill_turned_box(canvas, origin, angle, middle - half - V2⟨rim, rim⟩, 2 * half + V2⟨2 * rim, 2 * rim⟩, half.y + rim, PICK_PILL_RIM)
-    fill_turned_box(canvas, origin, angle, middle - half, 2 * half, half.y, PICK_PILL)
+    fill_turned_box(canvas, origin, angle, middle - half - V2⟨rim, rim⟩, 2 * half + V2⟨2 * rim, 2 * rim⟩, half.y + rim, faded(PICK_PILL_RIM, alpha))
+    fill_turned_box(canvas, origin, angle, middle - half, 2 * half, half.y, faded(PICK_PILL, alpha))
 }
 
 // The number grid's cross or tick, in its frame (x across as its player
@@ -2231,6 +2305,21 @@ tens_pages_hold_every_ten :: () #test {
     for s, i: seen { assert(s, "«i * 10» on a page") }
 }
 
+tens_row_animates_between_pages :: () #test {
+    *picker := Picker⟨open: true⟩
+    assert(picker_tens_shown(picker) == 0, "starts settled on page 0")
+    picker.pick(Picker_Part.next)
+    assert(picker.tens_page == 1 and picker.tens_progress == 0 and picker_tens_shown(picker) == 0, "starts sliding from 0 toward 1")
+    step_picker(picker, PICK_PAGE_SECONDS / 2)
+    mid := picker_tens_shown(picker)
+    assert(mid > 0.5 and mid < 1, "ease-out is past halfway at half duration")
+    // Rapid second tap picks up from the current sliding position without snapping.
+    picker.pick(Picker_Part.next)
+    assert(picker.tens_page == 2 and Math.abs(picker_tens_shown(picker) - mid) < 0.001, "mid-flight tap continues smoothly")
+    step_picker(picker, PICK_PAGE_SECONDS)
+    assert(picker.tens_progress == 1 and picker_tens_shown(picker) == 2, "settles cleanly on page 2")
+}
+
 // A tick (accept) or a cross (cancel) at a point of the screen, given where
 // each is and their half size, turned by angle; else outside.
 tick_or_cross_at :: (layout: Layout, angle: f32, cross: V2, tick: V2, half: V2, at: V2 -> Picker_Part) #pure {
@@ -2275,7 +2364,7 @@ Confirm :: struct {
     open:   bool
     from:   i64
     to:     i64
-    kind:   Attack = .COMMANDER
+    kind:   Action = .COMMANDER
     amount: i32
     at:     V2          // where the finger let go
 }
@@ -2316,22 +2405,15 @@ confirm_buttons :: (layout: Layout, confirm: Confirm, wide: f32 -> buttons: [5] 
         buttons[count] = button
         count += 1
     }
-    margin := 0.15 * cell
-    *low := V2⟨1e30, 1e30⟩
-    *high := V2⟨-1e30, -1e30⟩
+    // (moved, if it must be, to keep the buttons a little in from the screen's edges)
+    *from := V2⟨1e30, 1e30⟩
+    *to := V2⟨-1e30, -1e30⟩
     for button: buttons[:count] {
-        for corner: [4] V2⟨⟨-1, -1⟩, ⟨1, -1⟩, ⟨-1, 1⟩, ⟨1, 1⟩⟩ {
-            at := placed(confirm.at, angle, button.middle + button.half * corner)
-            low = Math.min(low, at)
-            high = Math.max(high, at)
-        }
+        from = Math.min(from, button.middle - button.half)
+        to = Math.max(to, button.middle + button.half)
     }
-    *shift := V2⟨0, 0⟩
-    if low.x < margin then shift.x = margin - low.x
-    else if high.x > layout.size.x - margin then shift.x = layout.size.x - margin - high.x
-    if low.y < margin then shift.y = margin - low.y
-    else if high.y > layout.size.y - margin then shift.y = layout.size.y - margin - high.y
-    origin = confirm.at + shift
+    low, high := turned_bounds(confirm.at, angle, box_corners(from, to)[:])
+    origin = confirm.at + onto_screen(low, high, layout.size, 0.15 * cell)
 }
 
 // How wide a confirm's amount's button is: as wide as its drag's amount's
@@ -2375,7 +2457,7 @@ draw_confirm :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, confirm: Co
 
 // The attack and amount centred together on a confirmation button.
 draw_confirm_amount :: (canvas: *Draw.Canvas, fonts: Fonts, font: Draw.Font, at: V2, angle: f32, cell: f32,
-                        kind: Attack, amount: i32, style: Draw.Text_Style) {
+                        kind: Action, amount: i32, style: Draw.Text_Style) {
     text := "«amount»"
     label := amount_label(fonts, cell, kind)
     left := 0 - (label.symbol_width + label.gap + f32'font.text_width(text)) / 2
@@ -2566,8 +2648,7 @@ recess_distance :: (p: V2, shape: V4, column: V4 -> f32) #pure {
 recess_shape :: (layout: Layout, counts: f32 = 0 -> shape: V4, column: V4) #pure {
     cell := cell_of(layout)
     shape = ⟨layout.centre.x, layout.centre.y, CAPSULE_REACH * cell, CAPSULE_HALF * cell⟩
-    grooved := Math.clamp(counts, 0, 1)
-    c := grooved * grooved * (3 - 2 * grooved)
+    c := Math.smoothstep(0, 1, counts)
     column = ⟨RUNNER_JOIN * cell, COLUMN_HALF * cell, RUNNER_HALF * cell, c⟩
 }
 
@@ -2691,9 +2772,7 @@ lines_moving :: (counts: Count_Picker, players: i64 -> bool) #pure {
 // or closes.
 shown_splits :: (counts: Count_Picker, splits: [] Splits, size: V2 -> Splits) #pure {
     if counts.toward == counts.laid or Math.abs(counts.toward - counts.laid) != 1 then return splits_for(splits, counts.laid, size)
-    // (eased in and out: smoothstep's curve)
-    p := Math.clamp(counts.progress, 0, 1)
-    t := p * p * (3 - 2 * p)
+    t := Math.smoothstep(0, 1, counts.progress)
     more := Math.max(counts.laid, counts.toward)
     slot := slot_going(size, more)
     if counts.toward > counts.laid {
@@ -2777,18 +2856,32 @@ draw_centred :: (canvas: *Draw.Canvas, font: Draw.Font, middle: V2, angle: f32, 
     canvas.draw_text(font, at, text, colour, angle)
 }
 
-// A box of a frame turned a whole number of quarters (as every player's
-// is), from at to at + size in the frame, as the rounded box it is on the
-// screen.
-// A rounded box in a frame turned a quarter turn (or two, or three) about an
-// origin: the screen's box between its turned corners (so square to the
-// screen only at a quarter turn: picker_angle's).
+// Half extents of a rotated rectangle in screen coordinates, for clipping and shader coverage.
+box_extent :: (half: V2, angle: f32 -> V2) #pure {
+    c := Math.abs(Math.cos(angle))
+    s := Math.abs(Math.sin(angle))
+    return ⟨c * half.x + s * half.y, s * half.x + c * half.y⟩
+}
+
+// Fill a rectangle about its centre in its own coordinate frame.
+fill_box :: (canvas: *Draw.Canvas, middle: V2, angle: f32, half: V2, corner_radius: f32, ink: Draw.RGBA) {
+    if half.x <= 0 or half.y <= 0 then return
+    radius := Math.clamp(corner_radius, 0, Math.min(half.x, half.y))
+    // Draw's native primitives batch upright and quarter-turned boxes, including QR modules.
+    if angle == 0 or Math.min(Math.abs(Math.sin(angle)), Math.abs(Math.cos(angle))) < 0.000001 {
+        across := if angle == 0 then half else box_extent(half, angle)
+        if radius == 0 then canvas.fill_rect(middle - across, across * 2, ink)
+        else canvas.fill_rounded_rect(middle - across, across * 2, radius, ink)
+        return
+    }
+    // (turned otherwise, Draw's turned box: as round as upright)
+    canvas.fill_rounded_rect(middle - half, 2 * half, radius, ink, angle)
+}
+
+// A local rectangle specified by its corner in a frame.
 fill_turned_box :: (canvas: *Draw.Canvas, origin: V2, angle: f32, at: V2, size: V2, radius: f32, colour: Draw.RGBA) {
-    a := placed(origin, angle, at)
-    b := placed(origin, angle, at + size)
-    low := V2⟨Math.min(a.x, b.x), Math.min(a.y, b.y)⟩
-    high := V2⟨Math.max(a.x, b.x), Math.max(a.y, b.y)⟩
-    canvas.fill_rounded_rect(low, high - low, radius, colour)
+    half := size / 2
+    fill_box(canvas, placed(origin, angle, at + half), angle, half, radius, colour)
 }
 
 draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, k: i64, targeted: i64, time: f32,
@@ -2805,7 +2898,7 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
     // (drawn here, or kept: keep_surfaces')
     if !surface_kept then draw_part(canvas, layout, k, colours[:n], pattern, surface, game.identity[k], out, targeted)
     // (a part too thin for its displays, as it opens or closes, is its colour alone)
-    if seat.room < 0.6 * cell then return
+    if !has_room(layout, k) then return
     // (dark ink where its colours are light at its middle, where its life is)
     // (out, its colours as dimmed as the shader dims them)
     middle_ground := middle_of(colours[:n])
@@ -2819,8 +2912,11 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
     // as they read it) and a little to their right, as a drop shadow falls,
     // on any part.
     cap := f32'fonts.life.cap_height
-    // (out: dimmed further, under the label saying why: draw_out_label's)
-    life_colour := if out then Draw.rgba(0xD8D4CC, 0.3) else Draw.rgb(0xFFFFFF)
+    // (out: dimmed, with the cause beside the number; immortal surviving a
+    // lethal total: warm angelic gold tint and subtle halo)
+    immortal := is_immortal(game, k) and !has_conceded(game, k)
+    surviving := immortal and has_lethal_totals(game, k)
+    life_colour := if out then Draw.rgb(0xAAA69F) else if surviving then Draw.rgb(0xFFF0B8) else Draw.rgb(0xFFFFFF)
     *away := seat.toward
     if Math.length(seat.middle - layout.centre) > 1 then away = Math.normalize(seat.middle - layout.centre)
     reader_right := V2⟨Math.cos(seat.angle), Math.sin(seat.angle)⟩
@@ -2834,11 +2930,26 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
     // number centred in it)
     life_width := life_area_width(fonts, game.life[k])
     text_width := f32'fonts.life.text_width(life_text)
+    widget := widget_cell(layout)
     // (touched, a drum, over the chips; let go, flat again, with its change
     // beside it a while)
     if !drum_showing(drum, k) {
+        if immortal {
+            halo_alpha: f32 = if surviving then 0.34 else 0.16
+            canvas.fill_glow(seat.middle + recoil, cap * 1.20, faded(IMMORTAL_GOLD, halo_alpha))
+        }
         canvas.draw_text(fonts.life, placed(seat.middle + recoil, seat.angle + recoil_turn, ⟨-text_width / 2, cap / 2⟩), life_text, life_colour, life_style, seat.angle + recoil_turn)
-        if out then draw_out_label(canvas, layout, game, fonts, k)
+        if immortal {
+            crest := placed(seat.middle + recoil, seat.angle + recoil_turn, ⟨text_width / 2 + 0.18 * widget, -cap * 0.36⟩)
+            crest_alpha: f32 = if surviving then 0.50 else 0.30
+            canvas.fill_glow(crest, 0.36 * widget, faded(IMMORTAL_GOLD, crest_alpha))
+            crest_style := Draw.Text_Style⟨outline: Draw.rgba(0x000000, 0.92), outline_width: Math.max(1.5, widget * 0.025),
+                                           shadow: Draw.rgba(0x000000, 0.55), shadow_offset: V2⟨0.03, 0.045⟩ * widget, shadow_soft: 0.03 * widget⟩
+            shield_w := f32'fonts.widget.mana.text_width(IMMORTAL_GLYPH)
+            canvas.draw_text(fonts.widget.mana, placed(crest, seat.angle + recoil_turn, ⟨-shield_w / 2, f32'fonts.widget.mana.cap_height / 2⟩),
+                             IMMORTAL_GLYPH, IMMORTAL_GOLD, crest_style, seat.angle + recoil_turn)
+            button_tip(.IMMORTAL, crest, 0.28 * widget, seat.angle)
+        }
         shows := change_showing(drum, k)
         if shows > 0 then draw_change(canvas, seat, fonts, drum, life_colour, shows, life_width)
     }
@@ -2847,8 +2958,10 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
     // until they have dealt damage, then a chip in their colour.
     // (the chips, poison and tax at the widgets' scale, as the rest round
     // the life total is; faded out while a live player's drum is open)
-    widget := widget_cell(layout)
     chips := chip_places(layout, k, life_width, cap, game.poison[k] > 0)
+    if out and !drum_showing(drum, k) {
+        draw_out_label(canvas, layout, game, fonts, k, V2⟨text_width / 2, cap / 2⟩ + V2⟨1, 1⟩ * Math.max(2, cap * LIFE_OUTLINE), chips)
+    }
     chip_shows: f32 = if out then 1 else player_controls_visibility(drum, k)
     if chip_shows > 0 {
         for from: 0 < layout.count {
@@ -2877,6 +2990,9 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
             canvas.fill_circle(middle, CHIP_RADIUS * widget - rim_width, faded(source, chip_shows))
             canvas.fill_circle(middle, CHIP_RADIUS * widget - rim_width - band, faded(CHIP_FACE, chip_shows))
             draw_centred(canvas, fonts.widget.small, middle, seat.angle, "«d»", faded(Draw.rgb(0xFFFFFF), chip_shows))
+            if chip_shows >= 0.5 and !has_conceded(game, k) and !drum.open {
+                button_tip(.COMMANDER_CHIP, middle, CHIP_RADIUS * widget, seat.angle)
+            }
         }
     }
     if !out {
@@ -2896,6 +3012,7 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
     tax_at := sliding_tax_place(layout, k, life_width, cap, chips[k], game.poison[k] > 0, tax_slide)
     if poison_visible {
         draw_poison_badge(canvas, poison_at, seat.angle, as_widget(fonts), game.poison[k], widget, poison_bump)
+        if !has_conceded(game, k) then button_tip(.POISON_CHIP, poison_at, POISON_HALF * widget, seat.angle)
     }
     if !out {
         draw_tax_button(canvas, as_widget(fonts), tax_at, seat.angle, widget, game.tax[k], player_controls_visibility(drum, k))
@@ -2916,7 +3033,7 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
         *spinning := seat
         spinning.middle = drum_middle(layout, fonts, drum, k)
         draw_drum_glass(canvas, spinning, fonts, drum, cell)
-        draw_drum(canvas, layer, spinning, fonts, drum, life_colour, life_style, colours[:n])
+        draw_drum(canvas, layer, spinning, fonts, drum, life_colour, life_style, colours[:n], cell)
     }
 }
 
@@ -3249,8 +3366,7 @@ step_drum :: (drum: *Life_Drum, game: Game, seconds: f32) {
 // much its change shows, flat beside it (0 none).
 player_controls_visibility :: (drum: Life_Drum, k: i64 -> f32) #pure {
     if drum.player != k then return 1
-    t := Math.clamp(drum.bend, 0, 1)
-    return 1 - t * t * (3 - 2 * t)
+    return 1 - Math.smoothstep(0, 1, drum.bend)
 }
 
 drum_showing :: (drum: Life_Drum, k: i64 -> bool) #pure {
@@ -3282,7 +3398,7 @@ life_area_width :: (fonts: Fonts, life: i32 -> f32) #pure {
 life_at :: (layout: Layout, fonts: Fonts, game: Game, p: V2 -> i64) [absent] {
     cap := f32'fonts.life.cap_height
     for seat, k: layout.seats[:layout.count] {
-        if seat.room < 0.6 * cell_of(layout) then continue
+        if !has_room(layout, k) then continue
         half := Math.max(life_area_width(fonts, game.life[k]) / 2, cap * 0.6) + cap * 0.25
         l := local_of(seat.middle, seat.angle, p)
         if Math.abs(l.x) <= half and Math.abs(l.y) <= cap * 0.85 then return k
@@ -3373,13 +3489,7 @@ drum_middle :: (layout: Layout, fonts: Fonts, drum: Life_Drum, player: i64 -> V2
     half, away := drum_button_half(layout, fonts)
     from := shape.left - away - half.x
     to := shape.change_at + shape.change_half + away + half.x
-    *low := V2⟨1e30, 1e30⟩
-    *high := V2⟨-1e30, -1e30⟩
-    for corner: [4] V2⟨⟨from, 0 - half.y⟩, ⟨to, 0 - half.y⟩, ⟨from, half.y⟩, ⟨to, half.y⟩⟩ {
-        at := placed(seat.middle, seat.angle, corner)
-        low = Math.min(low, at)
-        high = Math.max(high, at)
-    }
+    low, high := turned_bounds(seat.middle, seat.angle, box_corners(V2⟨from, 0 - half.y⟩, V2⟨to, half.y⟩)[:])
     margin := DRUM_SCREEN_MARGIN * cell_of(layout)
     offset := V2⟨Math.max(0, margin - low.x) - Math.max(0, high.x - (layout.size.x - margin)),
                  Math.max(0, margin - low.y) - Math.max(0, high.y - (layout.size.y - margin))⟩
@@ -3488,7 +3598,7 @@ drum_shade :: (from: Draw.Quad_Between, drum: Shader.Uniforms(Drum_Params), laye
     parts := Shader.sample_level(layer, filtering, (drum.source.xy + V2⟨local.x, along⟩) / drum.turn.zw, 0)
     covered := Math.clamp(parts.x + parts.y + parts.z, 0, 1) * drum.ink.w
     text := V4⟨drum.ink.x * parts.x * drum.ink.w, drum.ink.y * parts.x * drum.ink.w, drum.ink.z * parts.x * drum.ink.w, covered⟩
-    shade := Math.mix(1, 0.2 + 0.8 * facing * facing, bend)
+    shade := Math.mix(1, 1 - 0.88 * Math.smoothstep(0.30, 0.96, Math.abs(local.y) / radius), bend)
     // (the band, each wheel itself: soft at its ends across, so wheels part,
     // dark toward its edges along the cylinder, a light's gleam a little
     // above its middle)
@@ -3518,7 +3628,7 @@ DRUM :: Drum(Draw.SHADER_TARGET)
 // The unwrapped cylinder must not be clipped by the player's screen position.
 drum_source: Kept_Canvas
 
-draw_drum :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, seat: Seat, fonts: Fonts, drum: Life_Drum, colour: Draw.RGBA, style: Draw.Text_Style, colours: [] Draw.RGBA) {
+draw_drum :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, seat: Seat, fonts: Fonts, drum: Life_Drum, colour: Draw.RGBA, style: Draw.Text_Style, colours: [] Draw.RGBA, cell: f32) {
     cap := f32'fonts.life.cap_height
     pitch := DRUM_PITCH * cap
     radius := DRUM_RADIUS * pitch
@@ -3582,17 +3692,11 @@ draw_drum :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, seat: Seat, fonts: Font
         drum_source.canvas.draw_text(fonts.change, source_middle + V2⟨shape.change_at - width / 2, y + change_cap / 2⟩, change,
                         Draw.rgba(0xFF0000, shows), ⟨outline: Draw.rgba(0x00FF00, shows), outline_width: change_style.outline_width⟩, 0)
     }
-    // (the quad: the screen's box round the drum's turned rectangle)
-    *low := V2⟨1e30, 1e30⟩
-    *high := V2⟨-1e30, -1e30⟩
+    // (the quad: the screen's box round the drum's turned rectangle, to whole pixels and 2 more)
     far := shape.change_at + shape.change_half
-    for corner: [4] V2⟨⟨shape.left, -radius⟩, ⟨far, -radius⟩, ⟨shape.left, radius⟩, ⟨far, radius⟩⟩ {
-        at := placed(seat.middle, seat.angle, corner)
-        low = Math.min(low, at)
-        high = Math.max(high, at)
-    }
-    low = Math.floor(low) - V2⟨2, 2⟩
-    high = Math.ceil(high) + V2⟨2, 2⟩
+    box_low, box_high := turned_bounds(seat.middle, seat.angle, box_corners(V2⟨shape.left, -radius⟩, V2⟨far, radius⟩)[:])
+    low := Math.floor(box_low) - V2⟨2, 2⟩
+    high := Math.ceil(box_high) + V2⟨2, 2⟩
     *params := Drum_Params⟨V4⟨seat.middle.x, seat.middle.y, radius, drum.bend⟩,
                           V4⟨Math.cos(seat.angle), Math.sin(seat.angle), layer_size.x, layer_size.y⟩,
                           V4⟨source_middle.x, source_middle.y, 0, 0⟩,
@@ -3600,6 +3704,21 @@ draw_drum :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, seat: Seat, fonts: Font
                           V4⟨colour.r, colour.g, colour.b, colour.a⟩, ⟨⟩⟩
     for tint, i: colours { params.tints[i] = V4⟨tint.r, tint.g, tint.b, 1⟩ }
     canvas.draw_shader_canvas(low, high - low, DRUM.code, DRUM.bindings.drum, params, drum_source.canvas, DRUM.bindings.layer, DRUM.bindings.filtering)
+    if drum.bend > 0 {
+        bronze := faded(Draw.rgb(0xDCB57C), drum.bend)
+        life_edge := placed(seat.middle, seat.angle, ⟨shape.right, 0⟩)
+        change_edge := placed(seat.middle, seat.angle, ⟨shape.change_at - shape.change_half, 0⟩)
+        canvas.draw_line(life_edge, change_edge, Math.max(1, 0.018 * cell), bronze)
+        mark := 0.115 * cell
+        for side: [2] f32⟨-1, 1⟩ {
+            x := if side < 0 then shape.left else far
+            edge := placed(seat.middle, seat.angle, ⟨x, 0⟩)
+            *points := [3] V2⟨placed(edge, seat.angle, ⟨side * mark, 0 - mark * 0.63⟩),
+                              placed(edge, seat.angle, ⟨0 - side * mark * 0.45, 0⟩),
+                              placed(edge, seat.angle, ⟨side * mark, mark * 0.63⟩)⟩
+            canvas.fill_polygon(points[:], bronze)
+        }
+    }
     // (a life below nothing: its minus, flat, before its digits' wheels)
     if base < 0 and next <= 0 {
         minus := f32'fonts.life.text_width("-")
@@ -3860,6 +3979,16 @@ placed_chips :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_
     }
 }
 
+// The bronze capsule grows to the player's right. Its upper-left curve
+// meets the shield's centre, including as a wider count moves its far end.
+tax_capsule :: (cell: f32, text_width: f32 -> first: V2, last: V2, radius: f32, rim: f32) #pure {
+    radius = 0.16 * cell
+    rim = Math.max(1, 0.022 * cell)
+    corner := (radius + rim) * 0.707107
+    first = ⟨corner, corner⟩
+    last = first + V2⟨Math.max(0.16 * cell, text_width + 0.15 * cell - 2 * radius), 0⟩
+}
+
 // A commander (in parchment) with the current extra mana cost at its
 // lower-right corner, subtly dimmed at +0 until cast.
 draw_tax_button :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, cell: f32, tax: i32, shows: f32) {
@@ -3870,19 +3999,14 @@ draw_tax_button :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, cell
                              shadow: Draw.rgba(0x000000, 0.45 * alpha), shadow_offset: V2⟨0.03, 0.04⟩ * cell, shadow_soft: cell * 0.025⟩
     canvas.draw_text(fonts.attack, placed(at, angle, ⟨-width / 2, f32'fonts.attack.cap_height / 2⟩),
                      COMMANDER_GLYPH, faded(COMMANDER_PARCHMENT, alpha), style, angle)
-    // (its count on a small lozenge of its own at the shield's lower right:
-    // dark, rimmed in bronze, white, a little dimmed at +0; always wider
-    // than it's tall, widening for two digits)
     text := "+«tax»"
-    font := fonts.tax
+    font := fonts.small
     badge_width := f32'font.text_width(text)
-    badge := placed(at, angle, ⟨cell * 0.22, cell * 0.22⟩)
+    first, last, radius, rim := tax_capsule(cell, badge_width)
+    a := placed(at, angle, first)
+    b := placed(at, angle, last)
+    badge := (a + b) / 2
     chip_alpha := if tax > 0 then shows else 0.85 * shows
-    radius := 0.12 * cell
-    reach := Math.max(badge_width / 2 + 0.06 * cell - radius, 0.06 * cell)
-    rim := Math.max(1, 0.022 * cell)
-    a := placed(badge, angle, ⟨0 - reach, 0⟩)
-    b := placed(badge, angle, ⟨reach, 0⟩)
     canvas.draw_line(a, b, radius * 2 + 2 * rim, faded(CHIP_BRONZE, chip_alpha))
     canvas.draw_line(a, b, radius * 2, faded(CHIP_FACE, chip_alpha))
     canvas.draw_text(font, placed(badge, angle, ⟨-badge_width / 2, f32'font.cap_height / 2⟩),
@@ -3988,12 +4112,12 @@ own_pair_place :: (seat: Seat, points: [] V2, toggles: [5] V2, life_width: f32, 
     return placed(seat.middle, seat.angle, best)
 }
 
-LIFE_SHORTCUTS :: [6] Attack⟨.GAIN_ONE, .GAIN_TWO, .LOSE_ONE, .LOSE_TWO, .LIFE_UP, .LIFE_DOWN⟩
+LIFE_SHORTCUTS :: [6] Action⟨.GAIN_ONE, .GAIN_TWO, .LOSE_ONE, .LOSE_TWO, .LIFE_UP, .LIFE_DOWN⟩
 
 // A life shortcut's column, left of the life total: the ones' nearest it,
 // then the twos', then life+ and life-'s (each column only where it has
 // one turned on).
-shortcut_group :: (kind: Attack -> i64) #pure {
+shortcut_group :: (kind: Action -> i64) #pure {
     return if kind is {
     case .GAIN_TWO, .LOSE_TWO: 1
     case .LIFE_UP, .LIFE_DOWN: 2
@@ -4001,7 +4125,7 @@ shortcut_group :: (kind: Attack -> i64) #pure {
     }
 }
 
-life_shortcut_place :: (layout: Layout, k: i64, kind: Attack, enabled: Attacks, chips: [MAX_PLAYERS] V2, width: f32 -> V2) #pure {
+life_shortcut_place :: (layout: Layout, k: i64, kind: Action, enabled: Actions, chips: [MAX_PLAYERS] V2, width: f32 -> V2) #pure {
     seat := layout.seats[k]
     cell := widget_cell(layout)
     *left := -width / 2
@@ -4011,11 +4135,11 @@ life_shortcut_place :: (layout: Layout, k: i64, kind: Attack, enabled: Attacks, 
     pitch := f32'OPTION_PITCH * cell
     inner := left - 0.45 * cell
     // (top to bottom in one column; or each group a column of its own)
-    *keys: [6] Attack
+    *keys: [6] Action
     *count: i64 = 0
     *index: i64 = 0
     *sizes: [3] i64
-    for key: [6] Attack⟨.LIFE_UP, .GAIN_TWO, .GAIN_ONE, .LOSE_ONE, .LOSE_TWO, .LIFE_DOWN⟩ {
+    for key: [6] Action⟨.LIFE_UP, .GAIN_TWO, .GAIN_ONE, .LOSE_ONE, .LOSE_TWO, .LIFE_DOWN⟩ {
         if !has_attack(enabled, key) then continue
         if key == kind then index = count
         sizes[shortcut_group(key)] += 1
@@ -4069,7 +4193,7 @@ life_shortcut_place :: (layout: Layout, k: i64, kind: Attack, enabled: Attacks, 
 }
 
 // The life shortcut at a point: its player, and which.
-life_shortcut_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_State, p: V2 -> player: i64, shortcut: Attack) [absent] {
+life_shortcut_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_State, p: V2 -> player: i64, shortcut: Action) [absent] {
     player = -1
     shortcut = .GAIN_ONE
     for i: 0 < layout.count {
@@ -4095,7 +4219,54 @@ tax_button_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_State
         width := life_area_width(fonts, game.life[k])
         places := chip_places(layout, k, width, f32'fonts.life.cap_height, game.poison[k] > 0)
         button := sliding_tax_place(layout, k, width, f32'fonts.life.cap_height, places[k], game.poison[k] > 0, screen.tax_slides[k])
-        if Math.length(at - button) <= 0.42 * widget_cell(layout) then return k
+        cell := widget_cell(layout)
+        if Math.length(at - button) <= 0.42 * cell then return k
+        local := local_of(button, layout.seats[k].angle, at)
+        if local.x <= 0 or local.y < -0.1 * cell or local.y > 0.35 * cell then continue
+        first, last, radius, rim := tax_capsule(cell, f32'fonts.widget.small.text_width("+«game.tax[k]»"))
+        nearest := V2⟨Math.clamp(local.x, first.x, last.x), first.y⟩
+        if Math.length(local - nearest) <= radius + rim then return k
+    }
+    fail: absent
+}
+
+// The poison badge at a point (shown whenever poison > 0, even if lethal so
+// a player can correct or clear it): its player, or absent.
+poison_badge_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_State, at: V2 -> player: i64) [absent] {
+    widget := widget_cell(layout)
+    cap := f32'fonts.life.cap_height
+    for k: 0 < layout.count {
+        if has_conceded(game, k) or screen.drums[k].open or game.poison[k] <= 0 then continue
+        width := life_area_width(fonts, game.life[k])
+        chips := chip_places(layout, k, width, cap, true)
+        seat := layout.seats[k]
+        poison_at, _ := poison_tax_places(seat, chips[k], widget, true)
+        local := local_of(poison_at, seat.angle, at)
+        if Math.abs(local.x) <= (POISON_HALF + 0.12) * widget and Math.abs(local.y) <= 0.36 * widget then return k
+    }
+    fail: absent
+}
+
+// A non-zero commander damage chip at a point (clickable even at lethal 21+
+// so a player can adjust or clear it): the victim seat and attacking seat.
+commander_chip_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_State, at: V2 -> victim: i64, attacker: i64) [absent] {
+    victim = -1
+    attacker = -1
+    widget := widget_cell(layout)
+    cap := f32'fonts.life.cap_height
+    reach := (CHIP_RADIUS + 0.08) * widget
+    for k: 0 < layout.count {
+        if has_conceded(game, k) or screen.drums[k].open then continue
+        width := life_area_width(fonts, game.life[k])
+        chips := chip_places(layout, k, width, cap, game.poison[k] > 0)
+        for from: 0 < layout.count {
+            if from == k or from >= game.players or game.commander[k][from] <= 0 then continue
+            if Math.length(at - chips[from]) <= reach {
+                victim = k
+                attacker = from
+                return
+            }
+        }
     }
     fail: absent
 }
@@ -4123,62 +4294,103 @@ chip_fits :: (at: V2, points: [] V2, r: f32 -> bool) #pure {
     return inside(at, points) and clearance(at, points) >= 0.8 * r
 }
 
-// A translucent landing panel. The foil reflection travels in the attacker's frame.
-Foil_Params :: struct { box: V4; turn: V4 }
+// A sleek smoked-obsidian capsule badge for an attack drag's pending damage,
+// rimmed in the attack's own luminous colour(s) with a soft floating shadow.
+Foil_Params :: struct {
+    box:    V4   // centre.xy, half size.zw
+    turn:   V4   // cos(angle), sin(angle), cell, animation time
+    accent: V4   // primary rim RGB, w = 1 if lifelink
+    second: V4   // secondary rim RGB (for multicoloured commanders), w = distinct colour count
+}
 foil_shade :: (from: Draw.Quad_Between, foil: Shader.Uniforms(Foil_Params) -> colour: V4) {
     offset := from.pixel - foil.box.xy
     p := V2⟨Math.dot(offset, foil.turn.xy), offset.y * foil.turn.x - offset.x * foil.turn.y⟩
-    cell := foil.turn.z
-    d := round_box_distance(p, foil.box.zw, cell * 0.17)
+    cell := Math.max(foil.turn.z, 1)
+    // True capsule pill (semicircular ends) matching the table's dark-metal pills.
+    radius := Math.min(foil.box.z, foil.box.w)
+    d := round_box_distance(p, foil.box.zw, radius)
     coverage := Math.clamp(0.5 - d, 0, 1)
-    // The user's pinned foil (glass_foil) in the panel's own frame, moving
-    // with time (turn.w, seconds), warmed to Old-Frame gold-champagne over
-    // smoked glass.
-    shine := glass_foil(p / Math.max(Math.min(foil.box.z, foil.box.w), 1), foil.turn.w)
-    rim := Math.smoothstep(0 - Math.max(1.5, cell * 0.025), 0, d)
-    backing := Math.smoothstep(0, 0.18 * cell, 0 - d)
-    glass := Math.mix(V3⟨0.12, 0.13, 0.16⟩, shine * 0.92, 0.58 - 0.10 * backing)
-    rgb := Math.mix(glass, V3⟨0.96, 0.80, 0.50⟩, rim * 0.72)
-    alpha := coverage * (0.76 + 0.20 * backing + rim * 0.10)
-    return V4⟨rgb.x, rgb.y, rgb.z, 1⟩ * alpha
+
+    // Soft floating drop shadow underneath the pill so it separates cleanly
+    // from bright Plains, busy Forest, and dark Swamp alike.
+    shadow_d := round_box_distance(p - V2⟨0, 0.05 * cell⟩, foil.box.zw, radius)
+    shadow := Math.exp(0 - (Math.max(shadow_d, 0) * Math.max(shadow_d, 0)) / (0.12 * cell * 0.12 * cell)) * 0.46
+
+    // Velvety obsidian glass interior with a subtle top-lit bevel gradient.
+    up_grad := Math.clamp(0.5 - p.y / Math.max(foil.box.w * 2, 1), 0, 1)
+    obsidian := Math.mix(V3⟨0.07, 0.08, 0.11⟩, V3⟨0.15, 0.17, 0.22⟩, up_grad * up_grad)
+
+    // Luminous rim colour matching the arrow: gradient across two colours for
+    // multicolour commanders, clean single accent otherwise.
+    along := Math.clamp(0.5 + p.x / Math.max(foil.box.z * 2, 1), 0, 1)
+    rim_col := if foil.second.w > 1.5 then Math.mix(foil.accent.xyz, foil.second.xyz, along) else foil.accent.xyz
+
+    // Subtle coloured inner edge tint + razor-clean bright rim stroke + tiny outer halo.
+    rim_w := Math.max(1.8, cell * 0.032)
+    rim := Math.smoothstep(0 - rim_w * 1.4, 0 - rim_w * 0.25, d) * coverage
+    inner_glow := Math.exp(0 - (Math.max(0 - d, 0) * Math.max(0 - d, 0)) / (0.14 * cell * 0.14 * cell)) * coverage
+    outer_glow := Math.exp(0 - (Math.max(d, 0) * Math.max(d, 0)) / (0.06 * cell * 0.06 * cell)) * (1 - coverage)
+
+    // Subtle specular gleam sweeping softly along the top rim.
+    top_spec := Math.pow(up_grad, 3.0) * rim * 0.35
+    body_rgb := obsidian + rim_col * (inner_glow * 0.18)
+    pill_rgb := Math.mix(body_rgb, rim_col * 0.95 + V3⟨0.12, 0.12, 0.12⟩, rim * 0.90) + V3⟨1, 0.99, 0.96⟩ * top_spec
+    pill_a := coverage * 0.94
+
+    // Composite shadow + tiny coloured rim bloom outside the pill, crisp pill inside.
+    bg_a := Math.clamp(shadow + outer_glow * 0.26, 0, 1)
+    bg_rgb := rim_col * (outer_glow * 0.26 / Math.max(bg_a, 0.001))
+    out_a := pill_a + bg_a * (1 - pill_a)
+    out_rgb := (pill_rgb * pill_a + bg_rgb * bg_a * (1 - pill_a)) / Math.max(out_a, 0.001)
+    return V4⟨out_rgb.x, out_rgb.y, out_rgb.z, 1⟩ * out_a
 }
 Attack_Foil :: shader { vertex: Draw.quad_place; fragment: foil_shade }
 ATTACK_FOIL :: Attack_Foil(Draw.SHADER_TARGET)
 
-// A drag's arrow, from its damage icon to the life total it's aimed at (or
-// to the finger, aimed at no one), and its amount on glass (labelled) at
-// the tip, facing the victim, and over the attack icon it was dragged from,
-// facing whoever's dragging.
-draw_drag :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, drag: Drag, foil_time: f32, labelled := true) {
+// Draw just a drag's targeting arrow (called before drag badges so arrows never
+// slice across any player's damage count).
+draw_drag_arrow :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, drag: Drag, foil_time: f32) {
     cell := cell_of(layout)
     seat := layout.seats[drag.from]
-    if to, amount := aim(layout, game, drag.from, drag.finger, drag.kind) is not missed {
-        // (the arrow ending at the life total's near edge, not over it: the
-        // number the attacker's checking for lethal stays in sight; the
-        // label beyond the life total, not on it)
+    if to, _ := aim(layout, game, drag.from, drag.finger, drag.kind) is not missed {
         back := layout.seats[to].toward * -1.0
         life_reach := f32'fonts.life.cap_height * 0.62 + 0.1 * cell
         tip := layout.seats[to].middle + back * life_reach
         draw_target_arrow(canvas, layout, game, drag, tip, back, foil_time)
-        if !labelled then return
-        text := if amount is { case damage: "«damage»"; case asked: "10+" }
-        label := amount_label(fonts, cell, drag.kind)
-        // (at the tip, facing the victim, who it's aimed at; over the
-        // attack icon, facing the attacker)
-        victim_angle := layout.seats[to].angle
-        c := Math.cos(victim_angle)
-        sn := Math.sin(victim_angle)
-        // (beyond the arrow's tip, along the way it points: the box's
-        // nearest edge a little past the tip, so it's not over the arrow)
-        ahead := back * -1.0
-        across := Math.abs(Math.dot(ahead, V2⟨c, sn⟩)) * label.half.x + Math.abs(Math.dot(ahead, V2⟨0 - sn, c⟩)) * label.half.y
-        draw_amount_label(canvas, layout, fonts, label, drag.kind, text, layout.seats[to].middle + ahead * (life_reach + across + 0.15 * cell), victim_angle, foil_time)
-        draw_amount_label(canvas, layout, fonts, label, drag.kind, text, attack_icon(layout, game, drag.from, drag.kind), seat.angle, foil_time)
     }
     else {
         back := free_arrow_back(attack_icon(layout, game, drag.from, drag.kind), drag.finger, seat.toward)
         draw_target_arrow(canvas, layout, game, drag, drag.finger, back, foil_time)
     }
+}
+
+// Draw a drag's pending damage badges: one compact glowing-rimmed obsidian pill
+// paired just behind the defender's life total (facing them), and one cleanly
+// anchoring the arrow's launch at the attacker's icon (facing the attacker).
+draw_drag_labels :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, drag: Drag, foil_time: f32) {
+    cell := cell_of(layout)
+    seat := layout.seats[drag.from]
+    if to, amount := aim(layout, game, drag.from, drag.finger, drag.kind) is not missed {
+        life_reach := f32'fonts.life.cap_height * 0.62 + 0.1 * cell
+        text := if amount is { case damage: "«damage»"; case asked: "10+" }
+        label := drag_badge_label(fonts, cell, drag.kind, text)
+        deck := seat_deck(drag.from)
+        identity := if deck >= 0 then commander_identity(i64'deck) else game.identity[drag.from]
+        strands := attack_strand_colours(drag.kind, identity)
+        victim_angle := layout.seats[to].angle
+        c := Math.cos(victim_angle)
+        sn := Math.sin(victim_angle)
+        ahead := layout.seats[to].toward
+        across := Math.abs(Math.dot(ahead, V2⟨c, sn⟩)) * label.half.x + Math.abs(Math.dot(ahead, V2⟨0 - sn, c⟩)) * label.half.y
+        draw_amount_label(canvas, layout, fonts, label, drag.kind, text, layout.seats[to].middle + ahead * (life_reach + across + 0.08 * cell), victim_angle, foil_time, strands[0], strands[1])
+        draw_amount_label(canvas, layout, fonts, label, drag.kind, text, attack_icon(layout, game, drag.from, drag.kind), seat.angle, foil_time, strands[0], strands[1])
+    }
+}
+
+// A drag's arrow and (when labelled) its pending damage badges.
+draw_drag :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, drag: Drag, foil_time: f32, labelled := true) {
+    draw_drag_arrow(canvas, layout, game, fonts, drag, foil_time)
+    if labelled then draw_drag_labels(canvas, layout, game, fonts, drag, foil_time)
 }
 
 // A drag's amount on its foil glass: its attack's symbol, then the amount
@@ -4196,10 +4408,10 @@ Amount_Label :: struct {
 
 AMOUNT_ROOM :: "10+"
 
-amount_label :: (fonts: Fonts, cell: f32, kind: Attack -> label: Amount_Label) {
+amount_label :: (fonts: Fonts, cell: f32, kind: Action -> label: Amount_Label) {
     // (life+ and life-, and the shortcuts, draw a heart, not an attack's
     // glyph: theirs as wide as an attack's em)
-    symbol: f32 = if self_life_delta(kind) != 0 then cell * ATTACK_EM else f32'fonts.attack.text_width(attack_glyph(kind))
+    symbol: f32 = if self_life_delta(kind) != 0 then cell * ATTACK_EM else f32'fonts.attack.text_width(attack_glyph(Attack_Action'kind))
     label.symbol_width = Math.max(symbol, cell * 0.6)
     label.gap = 0.16 * cell
     label.room = f32'fonts.output.text_width(AMOUNT_ROOM)
@@ -4207,25 +4419,42 @@ amount_label :: (fonts: Fonts, cell: f32, kind: Attack -> label: Amount_Label) {
     label.half = V2⟨0 - label.left + 0.20 * cell, Math.max(f32'fonts.output.cap_height, f32'fonts.attack.cap_height) / 2 + 0.20 * cell⟩
 }
 
-// A drag's amount on its foil glass, its middle at a point (kept on the
-// screen, its edges a little inside it), turned as its dragger's text is.
-draw_amount_label :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, label: Amount_Label, kind: Attack, text: string, at: V2, angle: f32,
-                      foil_time: f32) {
+// Compact capsule badge dimensions for an active drag: steady single-digit
+// width for 1..9 (zero jitter as you drag) and smoothly expanding only for "10+".
+drag_badge_label :: (fonts: Fonts, cell: f32, kind: Action, text: string -> label: Amount_Label) {
+    symbol: f32 = if self_life_delta(kind) != 0 then cell * ATTACK_EM * 0.85 else f32'fonts.attack.text_width(attack_glyph(Attack_Action'kind)) * 0.85
+    badge_width: f32 = if is_commander(kind) then 0.69 else 0.46
+    label.symbol_width = Math.max(symbol, cell * badge_width)
+    label.gap = 0.13 * cell
+    digit_w := f32'fonts.output.text_width("8")
+    label.room = Math.max(f32'fonts.output.text_width(text), digit_w)
+    label.left = (0 - label.symbol_width - label.gap - label.room) / 2
+    half_h := Math.max(f32'fonts.output.cap_height, f32'fonts.attack.cap_height * 0.85) / 2 + 0.14 * cell
+    pad_x := Math.max(half_h * 0.62, 0.22 * cell)
+    label.half = V2⟨0 - label.left + pad_x, half_h⟩
+}
+
+// A drag's amount on its obsidian capsule badge, its middle at a point (kept on
+// the screen, its edges a little inside it), turned as its reader's text is.
+draw_amount_label :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, label: Amount_Label, kind: Action, text: string, at: V2, angle: f32,
+                      foil_time: f32, accent: V4 = V4⟨1.0, 0.88, 0.20, 0⟩, second: V4 = V4⟨1.0, 0.88, 0.20, 1⟩) {
     cell := cell_of(layout)
     c := Math.cos(angle)
     sn := Math.sin(angle)
     half := label.half
-    pad := V2⟨Math.abs(c) * half.x + Math.abs(sn) * half.y, Math.abs(sn) * half.x + Math.abs(c) * half.y⟩ + V2⟨1, 1⟩
-    edge := pad + V2⟨0.1, 0.1⟩ * cell
+    margin := 0.24 * cell
+    pad := V2⟨Math.abs(c) * half.x + Math.abs(sn) * half.y, Math.abs(sn) * half.x + Math.abs(c) * half.y⟩ + V2⟨margin, margin⟩
+    edge := V2⟨Math.abs(c) * half.x + Math.abs(sn) * half.y, Math.abs(sn) * half.x + Math.abs(c) * half.y⟩ + V2⟨0.12, 0.12⟩ * cell
     middle := Math.clamp(at, edge, layout.size - edge)
-    params := Foil_Params⟨⟨middle.x, middle.y, half.x, half.y⟩, ⟨c, sn, cell, foil_time⟩⟩
+    params := Foil_Params⟨⟨middle.x, middle.y, half.x, half.y⟩, ⟨c, sn, cell, foil_time⟩, accent, second⟩
     canvas.draw_shader(middle - pad, pad * 2, ATTACK_FOIL.code, ATTACK_FOIL.bindings.foil, params)
-    style := Draw.Text_Style⟨outline: Draw.rgb(0x000000), outline_width: Math.max(1.5, 0.025 * cell)⟩
+    cap := f32'fonts.output.cap_height
+    style := Draw.Text_Style⟨outline: Draw.rgb(0x000000), outline_width: Math.max(1.4, 0.022 * cell),
+                             shadow: Draw.rgba(0x000000, 0.55), shadow_offset: V2⟨0.05, 0.08⟩ * cap, shadow_soft: 0.06 * cap⟩
     symbol_at := placed(middle, angle, ⟨label.left + label.symbol_width / 2, 0⟩)
-    // (the amount in the middle of its room)
     number_left := label.left + label.symbol_width + label.gap + (label.room - f32'fonts.output.text_width(text)) / 2
-    number_at := placed(middle, angle, ⟨number_left, f32'fonts.output.cap_height / 2⟩)
-    draw_damage_symbol(canvas, fonts, symbol_at, angle, cell, kind, 1, style)
+    number_at := placed(middle, angle, ⟨number_left, cap / 2⟩)
+    draw_damage_symbol(canvas, fonts, symbol_at, angle, cell, kind, 0.84, style)
     canvas.draw_text(fonts.output, number_at, text, Draw.rgb(0xFFFFFF), style, angle)
 }
 
@@ -4375,26 +4604,8 @@ draw_drum_glass :: (canvas: *Draw.Canvas, seat: Seat, fonts: Fonts, drum: Life_D
     left := shape.left - pad
     right := shape.change_at + shape.change_half + pad
     reach := DRUM_RADIUS * DRUM_PITCH * cap + pad
-    middle := placed(seat.middle, seat.angle, V2⟨(left + right) / 2, 0⟩)
-    *low := V2⟨1e30, 1e30⟩
-    *high := V2⟨-1e30, -1e30⟩
-    for corner: [4] V2⟨⟨left, 0 - reach⟩, ⟨right, 0 - reach⟩, ⟨left, reach⟩, ⟨right, reach⟩⟩ {
-        at := placed(seat.middle, seat.angle, corner)
-        low = Math.min(low, at)
-        high = Math.max(high, at)
-    }
-    radius := 0.3 * cell
-    if surfaces_kept_now {
-        scene := kept_surfaces.kept.canvas.size
-        params := Glass_Params⟨V4⟨middle.x, middle.y, (right - left) / 2, reach⟩,
-                                V4⟨radius, GLASS_BLUR * cell, f32'scene[0], f32'scene[1]⟩,
-                                V4⟨Math.cos(seat.angle), Math.sin(seat.angle), shows, 0⟩, V4⟨0, 0, 0, 0⟩⟩
-        canvas.draw_shader_canvas(low - V2⟨2, 2⟩, high - low + V2⟨4, 4⟩, GLASS.code, GLASS.bindings.glass, params, kept_surfaces.kept.canvas,
-                                  GLASS.bindings.scene, GLASS.bindings.filtering)
-    }
-    else {
-        canvas.fill_rounded_rect(low, high - low, radius, faded(GLASS_FALLBACK, shows))
-    }
+    draw_pane(canvas, seat.middle, seat.angle, V2⟨(left + right) / 2, 0⟩, V2⟨(right - left) / 2, reach⟩, 0.3 * cell, ⟨0, 0, 0, 0⟩,
+              kept_surfaces.kept.canvas, surfaces_kept_now, cell, shows)
 }
 
 // The number grid, over the glass (scene: the table as it's drawn, blurred
@@ -4414,28 +4625,48 @@ draw_picker :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, picker: Pick
     cap := f32'fonts.output.cap_height
     style := Draw.Text_Style⟨outline: Draw.rgb(0x000000), outline_width: Math.max(1.5, cell * 0.03),
                               shadow: Draw.rgba(0x000000, 0.65), shadow_offset: V2⟨0.1, 0.14⟩ * cap, shadow_soft: 0.07 * cap⟩
-    for row: 0 < PICK_ROWS {
+    // Units rows (0 to 4, then 5 to 9): stationary in rows 0 and 1.
+    for row: 0 < 2 {
         for column: 0 < PICK_COLUMNS {
-            *label := ""
-            *colour := Draw.rgb(0xFFFFFF)
             middle := pick_key_middle(row, column, pitch)
-            if pick_key(row, column, picker.tens_page) is {
-            case tens:
-                label = if tens == 0 then "00" else "«tens»"
-                if tens == picker.tens then draw_chosen_key(canvas, origin, angle, middle, pitch)
-            case units:
-                label = "«units»"
+            if pick_key(row, column, picker.tens_page) is units {
+                label := "«units»"
                 if units == picker.units then draw_chosen_key(canvas, origin, angle, middle, pitch)
-            case previous, next:
-                // (the tens' page turned: a chevron, as the numbers are drawn)
-                chevron := if pick_key(row, column, picker.tens_page) is previous then PREVIOUS_ICON else NEXT_ICON
-                draw_outlined_icon(canvas, layout, chevron, placed(origin, angle, middle), angle, style.shadow_offset, 1)
-                continue
-            case blank, accept, cancel, outside: continue
+                width := f32'fonts.output.text_width(label)
+                canvas.draw_text(fonts.output, placed(origin, angle, middle + V2⟨0 - width / 2, cap / 2⟩), label, Draw.rgb(0xFFFFFF), style, angle)
             }
-            width := f32'fonts.output.text_width(label)
-            canvas.draw_text(fonts.output, placed(origin, angle, middle + V2⟨0 - width / 2, cap / 2⟩), label, colour, style, angle)
         }
+    }
+    // Tens row (00 to 90): one continuous sliding strip animated smoothly
+    // between pages, fading cleanly at the < / > edges so keys glide in and
+    // out inside the glass pane without colliding with the chevrons.
+    shown_page := picker_tens_shown(picker)
+    left_edge := Math.min(shown_page, 1.0)
+    right_edge: f32 = 3.0
+    fade_span: f32 = 0.60
+    tens_y := 0 - (2.5 + PICK_TENS_GAP) * pitch
+    for ten_idx: 0 < 10 {
+        col := f32'ten_idx - shown_page * 3.0
+        left_a := Math.smoothstep(left_edge - fade_span, left_edge, col)
+        right_a := 1 - Math.smoothstep(right_edge, right_edge + fade_span, col)
+        alpha := Math.clamp(left_a * right_a, 0, 1)
+        if alpha <= 0.005 then continue
+        tens := i32'(ten_idx * 10)
+        middle := V2⟨(col - f32'(PICK_COLUMNS - 1) / 2) * pitch, tens_y⟩
+        if tens == picker.tens then draw_chosen_key(canvas, origin, angle, middle, pitch, alpha)
+        label := if tens == 0 then "00" else "«tens»"
+        width := f32'fonts.output.text_width(label)
+        key_style := Draw.Text_Style⟨outline: faded(Draw.rgb(0x000000), alpha), outline_width: style.outline_width,
+                                     shadow: faded(Draw.rgba(0x000000, 0.65), alpha), shadow_offset: style.shadow_offset, shadow_soft: style.shadow_soft⟩
+        canvas.draw_text(fonts.output, placed(origin, angle, middle + V2⟨0 - width / 2, cap / 2⟩), label, faded(Draw.rgb(0xFFFFFF), alpha), key_style, angle)
+    }
+    prev_alpha := Math.smoothstep(0.15, 0.85, shown_page)
+    if prev_alpha > 0.005 {
+        draw_outlined_icon(canvas, layout, PREVIOUS_ICON, placed(origin, angle, pick_key_middle(2, 0, pitch)), angle, style.shadow_offset, prev_alpha)
+    }
+    next_alpha := 1 - Math.smoothstep(f32'(TENS_PAGES - 2) + 0.15, f32'(TENS_PAGES - 1) - 0.15, shown_page)
+    if next_alpha > 0.005 {
+        draw_outlined_icon(canvas, layout, NEXT_ICON, placed(origin, angle, pick_key_middle(2, PICK_COLUMNS - 1, pitch)), angle, style.shadow_offset, next_alpha)
     }
     // The cross and the tick: glass buttons below the keys' pane, tinted red
     // and green, the cross's a cross and the tick shows the attack and its selected amount.
@@ -4461,13 +4692,7 @@ draw_picker :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, picker: Pick
 // pane of the tint.
 draw_pane :: (canvas: *Draw.Canvas, origin: V2, angle: f32, middle: V2, half: V2, radius: f32, tint: V4, scene: *Draw.Canvas, holds_table: bool,
               cell: f32, shows: f32 = 1) {
-    *low := V2⟨1e30, 1e30⟩
-    *high := V2⟨-1e30, -1e30⟩
-    for corner: [4] V2⟨⟨0 - half.x, 0 - half.y⟩, ⟨half.x, 0 - half.y⟩, ⟨0 - half.x, half.y⟩, ⟨half.x, half.y⟩⟩ {
-        at := placed(origin, angle, middle + corner)
-        low = Math.min(low, at)
-        high = Math.max(high, at)
-    }
+    low, high := turned_bounds(origin, angle, box_corners(middle - half, middle + half)[:])
     centre := placed(origin, angle, middle)
     if holds_table {
         params := Glass_Params⟨V4⟨centre.x, centre.y, half.x, half.y⟩,
@@ -4478,7 +4703,7 @@ draw_pane :: (canvas: *Draw.Canvas, origin: V2, angle: f32, middle: V2, half: V2
     }
     else {
         plain := Math.mix(GLASS_FALLBACK.rgb, tint.xyz, tint.w)
-        canvas.fill_rounded_rect(low, high - low, radius, Draw.RGBA⟨plain.x, plain.y, plain.z, GLASS_FALLBACK.a * shows⟩)
+        fill_box(canvas, centre, angle, half, radius, Draw.RGBA⟨plain.x, plain.y, plain.z, GLASS_FALLBACK.a * shows⟩)
     }
 }
 
@@ -4599,7 +4824,7 @@ draw_counts :: (canvas: *Draw.Canvas, layout: Layout, screen: Screen_State, game
     middle := (count_place(layout, shown, 2) + count_place(layout, shown, MAX_PLAYERS)) / 2
     half := V2⟨BAR_WIDTH, BAR_HALF⟩ * cell
     // A close contact shadow lifts the slider above the steel and narrow guide groove.
-    canvas.fill_rounded_rect(middle - half + V2⟨0.025 * cell, 0.045 * cell⟩, half * 2, half.x, Draw.rgba(0x000000, 0.38 * shows))
+    fill_box(canvas, middle + V2⟨0.025, 0.045⟩ * cell, 0, half, half.x, Draw.rgba(0x000000, 0.38 * shows))
     draw_metal_bar(canvas, middle, half, shows)
     for count: 2 <= MAX_PLAYERS {
         away := Math.abs(f32'count - shown)
@@ -4730,7 +4955,7 @@ draw_fps :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, fps: f32) {
     pad := 0.18 * cell
     size := V2⟨width + 2 * pad, height + 2 * pad⟩
     at := V2⟨layout.size.x - 0.25 * cell - size.x, 0.25 * cell⟩
-    canvas.fill_rounded_rect(at, size, 0.2 * size.y, CAPSULE)
+    fill_box(canvas, at + size / 2, 0, size / 2, 0.2 * size.y, CAPSULE)
     draw_centred(canvas, fonts.label, at + size / 2, 0, text, INK)
 }
 
@@ -4903,8 +5128,7 @@ SCALE_PREVIEW_TIME :: 0.2
 // How far the players' widgets show for the scale slider (a smooth step of
 // scale_preview's).
 scale_preview_shows :: (preview: f32 -> f32) #pure {
-    t := Math.clamp(preview, 0, 1)
-    return t * t * (3 - 2 * t)
+    return Math.smoothstep(0, 1, preview)
 }
 SCALE_ICON :: icon(Mdi.RESIZE)
 
@@ -4952,7 +5176,7 @@ draw_channel_slider :: (canvas: *Draw.Canvas, layout: Layout, from: f32, to: f32
     }
     // (the bar: a close contact shadow under it, then it)
     half := V2⟨BRIGHTNESS_KNOB.x, BRIGHTNESS_KNOB.y⟩ * cell
-    canvas.fill_rounded_rect(knob - half + V2⟨0.025, 0.045⟩ * cell, half * 2, half.x, Draw.rgba(0x000000, 0.38 * shown))
+    fill_box(canvas, knob + V2⟨0.025, 0.045⟩ * cell, 0, half, half.x, Draw.rgba(0x000000, 0.38 * shown))
     draw_metal_bar(canvas, knob, half, shown)
 }
 
@@ -4992,7 +5216,7 @@ draw_slider_value :: (canvas: *Draw.Canvas, font: Draw.Font, knob: V2, text: str
     width := f32'font.text_width(text)
     half := V2⟨width / 2 + 0.16 * cell, f32'font.cap_height / 2 + 0.12 * cell⟩
     middle := knob + V2⟨0, 0.5 * cell + half.y⟩
-    canvas.fill_rounded_rect(middle - half, half * 2, half.y, Draw.rgba(0x0B0D11, 0.9 * shown))
+    fill_box(canvas, middle, 0, half, half.y, Draw.rgba(0x0B0D11, 0.9 * shown))
     canvas.draw_text(font, middle + V2⟨0 - width / 2, f32'font.cap_height / 2⟩, text, Draw.rgba(0xFFE7B3, shown), 0)
 }
 
@@ -5159,14 +5383,16 @@ INFO_PADDING :: 0.75
 Info_Panel_Params :: struct {
     box:  V4      // its middle, and its half size (pixels)
     more: V4      // its corners' radius, its piping's width, the steel's scale (pixels), and 1 for the piping alone round a screen (its shadow over what's under it, black past it), 2 the piping alone round something (nothing past it)
-    fade: V4 = ⟨1, 0, 0, 0⟩   // how much it shows (a panel's button fading in with it), then unused
+    fade: V4 = ⟨1, 0, 0, 0⟩   // opacity
+    turn: V4 = ⟨1, 0, 0, 0⟩   // cosine and sine of the panel angle
 }
 
 // The panel: the channel's brushed steel inside a round bronze tube (lit
 // from the top left, a bright line along its crown), the tube casting a
 // soft shadow just inside it onto the steel.
 info_panel_shade :: (from: Draw.Quad_Between, panel: Shader.Uniforms(Info_Panel_Params), steel: Shader.Texture_2D, filtering: Shader.Sampler -> colour: V4) {
-    p := from.pixel - panel.box.xy
+    offset := from.pixel - panel.box.xy
+    p := V2⟨offset.x * panel.turn.x + offset.y * panel.turn.y, offset.y * panel.turn.x - offset.x * panel.turn.y⟩
     radius := panel.more.x
     d := round_box_distance(p, panel.box.zw, radius)
     // (the piping alone, round a screen: black past it, so its corners are
@@ -5189,7 +5415,7 @@ info_panel_shade :: (from: Draw.Quad_Between, panel: Shader.Uniforms(Info_Panel_
     if d > 0 - width {
         gx := round_box_distance(p + V2⟨0.5, 0⟩, panel.box.zw, radius) - round_box_distance(p - V2⟨0.5, 0⟩, panel.box.zw, radius)
         gy := round_box_distance(p + V2⟨0, 0.5⟩, panel.box.zw, radius) - round_box_distance(p - V2⟨0, 0.5⟩, panel.box.zw, radius)
-        outward := Math.normalize(V2⟨gx, gy⟩ + V2⟨0.00001, 0⟩)
+        outward := Math.normalize(V2⟨gx * panel.turn.x - gy * panel.turn.y, gx * panel.turn.y + gy * panel.turn.x⟩ + V2⟨0.00001, 0⟩)
         // (across the tube, -1 inside to 1 outside, and its surface's way out there)
         t := Math.clamp((d + width * 0.5) / (width * 0.5), -1, 1)
         normal := V3⟨outward.x * t, outward.y * t, Math.sqrt(Math.max(1 - t * t, 0))⟩
@@ -5295,8 +5521,8 @@ draw_info :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, time: f32) {
     middle := layout.centre
     inner := middle - half + V2⟨pad, pad⟩
     // (the table dimmed, the panel's shadow, the panel)
-    canvas.fill_rect(⟨0, 0⟩, layout.size, Draw.rgba(0x000000, 0.45))
-    canvas.fill_rounded_rect(middle - half + V2⟨0.05, 0.08⟩ * cell, half * 2, INFO_RADIUS * cell, Draw.rgba(0x000000, 0.5))
+    fill_box(canvas, layout.centre, 0, layout.size / 2, 0, Draw.rgba(0x000000, 0.45))
+    fill_box(canvas, middle + V2⟨0.05, 0.08⟩ * cell, 0, half, INFO_RADIUS * cell, Draw.rgba(0x000000, 0.5))
     panel := Info_Panel_Params⟨V4⟨middle.x, middle.y, half.x, half.y⟩, V4⟨INFO_RADIUS * cell, INFO_PIPING * cell, cell * 6, 0⟩⟩
     canvas.draw_shader_image(middle - half - V2⟨2, 2⟩, half * 2 + V2⟨4, 4⟩, INFO_PANEL.code, INFO_PANEL.bindings.panel, panel, under_table_image,
                              INFO_PANEL.bindings.steel, INFO_PANEL.bindings.filtering)
@@ -5332,8 +5558,8 @@ draw_info :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, time: f32) {
     // Gesture hint above the fine etched rule, then Wizards of the Coast's notices.
     draw_etched(canvas, fonts.small, V2⟨middle.x, inner.y + top_tall + 0.2 * cell + 0.5 * foot_pitch⟩, INFO_TIP_HINT, cell)
     rule_y := inner.y + top_tall + tip_tall + rule_gap
-    canvas.fill_rect(V2⟨inner.x, rule_y⟩, V2⟨inner_width, Math.max(1, 0.012 * cell)⟩, Draw.rgba(0x1A1F25, 0.45))
-    canvas.fill_rect(V2⟨inner.x, rule_y + Math.max(1, 0.012 * cell)⟩, V2⟨inner_width, Math.max(1, 0.012 * cell)⟩, Draw.rgba(0xFFFFFF, 0.35))
+    fill_turned_box(canvas, ⟨inner.x, rule_y⟩, 0, ⟨0, 0⟩, V2⟨inner_width, Math.max(1, 0.012 * cell)⟩, 0, Draw.rgba(0x1A1F25, 0.45))
+    fill_turned_box(canvas, ⟨inner.x, rule_y + Math.max(1, 0.012 * cell)⟩, 0, ⟨0, 0⟩, V2⟨inner_width, Math.max(1, 0.012 * cell)⟩, 0, Draw.rgba(0xFFFFFF, 0.35))
     for line, i: WIZARDS_NOTICES {
         draw_etched(canvas, fonts.small, V2⟨middle.x, rule_y + rule_gap + (f32'i + 0.5) * foot_pitch⟩, line, cell)
     }
@@ -5377,15 +5603,18 @@ CHANNEL_TOUCH :: Channel_Touch(Draw.SHADER_TARGET)
 // did it, and whose (their commander's name, or their seat's); the poison;
 // or no life left. (From the game as it is, so it's said for as long as
 // they're out: several at once, the first of those.)
-elimination_cause :: (game: Game, k: i64 -> title: string, source: string) {
+Out_Symbol :: enum u8 { FLAG; COMMANDER; POISON; LIFE }
+elimination_cause :: (game: Game, k: i64 -> title: string, source: string, symbol: Out_Symbol) {
     source = ""
     if has_conceded(game, k) {
         title = "Conceded"
+        symbol = .FLAG
         return
     }
     for d, from: game.commander[k][:game.players] {
         if d < LETHAL_COMMANDER_DAMAGE then continue
         title = "«d» commander damage"
+        symbol = .COMMANDER
         deck := seat_deck(from)
         name := if deck >= 0 then commander_name(deck) else history_seat(game, from)
         source = "from «name»"
@@ -5393,35 +5622,86 @@ elimination_cause :: (game: Game, k: i64 -> title: string, source: string) {
     }
     if game.poison[k] >= LETHAL_POISON {
         title = "«game.poison[k]» poison counters"
+        symbol = .POISON
         return
     }
     title = "No life left"
+    symbol = .LIFE
 }
 
-// An out player's label, laid across their dimmed life total (the chips
-// have the room below it): why they're out, white on a dark crimson-rimmed
-// plate, turned to them.
+// Try either side of the digits in reading order, sliding past occupied
+// chips. In a narrow seat the space above or below the total can fit better.
+out_label_middle :: (layout: Layout, game: Game, k: i64, digits: V2, half: V2,
+                     chips: [MAX_PLAYERS] V2 -> V2) {
+    seat := layout.seats[k]
+    cell := cell_of(layout)
+    widget := widget_cell(layout)
+    gap := 0.17 * cell
+    reach := digits + half + V2⟨gap, gap⟩
+    extent := box_extent(half, seat.angle)
+    points := seat.outline[:seat.count]
+    poison, flag := poison_tax_places(seat, chips[k], widget, game.poison[k] > 0)
+    *best := placed(seat.middle, seat.angle, ⟨reach.x, 0⟩)
+    *best_cost: f32 = 1e30
+    for offset: [8] V2⟨⟨reach.x, 0⟩, ⟨-reach.x, 0⟩,
+                         ⟨reach.x, -reach.y⟩, ⟨-reach.x, -reach.y⟩, ⟨reach.x, reach.y⟩, ⟨-reach.x, reach.y⟩,
+                         ⟨0, -reach.y⟩, ⟨0, reach.y⟩⟩ {
+        at := Math.clamp(placed(seat.middle, seat.angle, offset), extent, layout.size - extent)
+        local := local_of(seat.middle, seat.angle, at)
+        if Math.abs(local.x) < digits.x + half.x and Math.abs(local.y) < digits.y + half.y then continue
+        *cost: f32 = 0
+        for sign: [4] V2⟨⟨-1, -1⟩, ⟨1, -1⟩, ⟨1, 1⟩, ⟨-1, 1⟩⟩ {
+            corner := placed(at, seat.angle, half * sign)
+            if !inside(corner, points) then cost += cell + clearance(corner, points)
+        }
+        for chip, j: chips[:layout.count] {
+            if j == k or game.commander[k][j] <= 0 then continue
+            cost += Math.max(0, CHIP_RADIUS * widget + gap - round_box_distance(local_of(at, seat.angle, chip), half, 0))
+        }
+        if game.poison[k] > 0 then cost += Math.max(0, (PAIR_REACH + POISON_HALF) * widget + gap - round_box_distance(local_of(at, seat.angle, poison), half, 0))
+        if has_conceded(game, k) then cost += Math.max(0, PAIR_REACH * widget + gap - round_box_distance(local_of(at, seat.angle, flag), half, 0))
+        if cost == 0 then return at
+        if cost < best_cost { best = at; best_cost = cost }
+    }
+    return best
+}
+
+
 OUT_CRIMSON :: Draw.rgb(0xC8423C)
-draw_out_label :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, k: i64) {
+draw_out_label :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, k: i64, digits: V2, chips: [MAX_PLAYERS] V2) {
     with scratch.rewind()
     seat := layout.seats[k]
     cell := cell_of(layout)
     font := fonts.small
     `scratch {
-        title, whose := elimination_cause(game, k)
+        title, whose, symbol := elimination_cause(game, k)
         source := fitted_text(font, whose, 5 * cell)
         pitch := f32'font.cap_height * 1.65
         lines: i64 = if source == "" then 1 else 2
-        half := V2⟨Math.max(f32'font.text_width(title), f32'font.text_width(source)) / 2 + 0.22 * cell,
-                   (f32'(lines - 1) * pitch + f32'font.cap_height) / 2 + 0.16 * cell⟩
+        symbol_size := 0.38 * cell
+        symbol_space := symbol_size + 0.11 * cell
+        half := V2⟨(Math.max(f32'font.text_width(title), f32'font.text_width(source)) + symbol_space) / 2 + 0.17 * cell,
+                   Math.max(symbol_size, f32'(lines - 1) * pitch + f32'font.cap_height) / 2 + 0.12 * cell⟩
         rim := Math.max(1.5, 0.035 * cell)
         radius := Math.min(half.y, 0.22 * cell)
-        fill_turned_box(canvas, seat.middle, seat.angle, V2⟨0, 0⟩ - half - V2⟨rim, rim⟩, 2 * half + V2⟨2 * rim, 2 * rim⟩, radius + rim, OUT_CRIMSON)
-        fill_turned_box(canvas, seat.middle, seat.angle, V2⟨0, 0⟩ - half, 2 * half, radius, Draw.rgb(0x1A1214))
+        outer := half + V2⟨rim, rim⟩
+        middle := out_label_middle(layout, game, k, digits, outer, chips)
+        fill_box(canvas, middle, seat.angle, outer, radius + rim, OUT_CRIMSON)
+        fill_box(canvas, middle, seat.angle, half, radius, Draw.rgb(0x1A1214))
+        cause_at := placed(middle, seat.angle, ⟨0.17 * cell + symbol_size / 2 - half.x, 0⟩)
+        if symbol is {
+        case .FLAG: draw_icon_at(canvas, CONCEDE_ICON, cause_at, symbol_size, CONCEDE_CORAL, seat.angle)
+        case .COMMANDER: draw_centred(canvas, fonts.mana, cause_at, seat.angle, COMMANDER_GLYPH, COMMANDER_PARCHMENT)
+        case .POISON: draw_centred(canvas, fonts.mana, cause_at, seat.angle, POISON_GLYPH, POISON_GREEN)
+        case .LIFE:
+            size := symbol_size / 0.65
+            corner := placed(cause_at, seat.angle, ⟨0, size * 0.155⟩) - V2⟨size, size⟩ / 2
+            Icons.draw_svg(canvas, LIFELINK_HEART, corner, size, LIFE_LOSS_CORAL, seat.angle)
+        }
         for line, i: [2] string⟨title, source⟩ {
             if line == "" then continue
             y := (f32'i - f32'(lines - 1) / 2) * pitch
-            at := placed(seat.middle, seat.angle, ⟨0 - f32'font.text_width(line) / 2, y + f32'font.cap_height / 2⟩)
+            at := placed(middle, seat.angle, ⟨(symbol_space - f32'font.text_width(line)) / 2, y + f32'font.cap_height / 2⟩)
             canvas.draw_text(font, at, line, Draw.rgb(0xF4EFE6), seat.angle)
         }
     }
@@ -5576,6 +5856,12 @@ sample_game :: (players: i64 -> game: Game) {
     if players >= 3 then game.identity[2] = (u8'1 << u8'Mana.WHITE) | (u8'1 << u8'Mana.BLACK) | (u8'1 << u8'Mana.GREEN)
 }
 
+// A snapshot: what's drawn on `canvas`, written to folder/name.png.
+save_shot :: (canvas: *Draw.Canvas, folder: string, name: string) [failed: string] {
+    path := `scratch "«folder»/«name».png"
+    if canvas.save_png(path) is os_error then fail: failed = "can't write «path»: «os_error»"
+}
+
 // Each count of players drawn as a tablet in landscape (and two in
 // portrait too), a drag from the second player's icon half way into the
 // first's part, into folder as raza_2.png and the like; and the number
@@ -5597,14 +5883,13 @@ save_attack_frames :: (folder: string) [failed: string] {
     game.identity[1] = mono(.RED)
     game.identity[2] = mono(.BLUE) | mono(.GREEN)
     *volleys: Volleys
-    *pending: [MAX_PLAYERS] [MAX_PLAYERS] i32
-    strike(game, volleys, layout, pending, 1, 0, 12)
+    strike(game, volleys, layout, 1, 0, 12)
     for frame: 0 < 72 {
-        if frame == 12 then strike(game, volleys, layout, pending, 2, 0, 5, .DAMAGE)
-        draw(canvas, layer, layout, shown_game(game, pending, volleys), fonts, ⟨surface_time: 2⟩, volleys)
-        path := `scratch "«folder»/frame_«frame».png"
-        if canvas.save_png(path) is os_error then fail: failed = "can't write frame: "
-        steer_volleys(volleys, pending, 1.0 / 24)
+        if frame == 12 then strike(game, volleys, layout, 2, 0, 5, .DAMAGE)
+        draw(canvas, layer, layout, shown_game(game, volleys), fonts, ⟨surface_time: 2⟩, volleys)
+        // (the message a literal: the shot's own is in scratch, rewound as this fails)
+        if save_shot(canvas, folder, `scratch "frame_«frame»") is failed then fail: failed = "can't write a frame"
+        steer_volleys(volleys, 1.0 / 24)
     }
     }
 }
@@ -5635,9 +5920,22 @@ save_snapshots :: (folder: string) [failed: string] {
         *dragged: Screen_State = ⟨can_undo: true, fps: 60, foil_time: 3.7⟩
         dragged.drags[1] = ⟨active: true, from: 1, finger: finger⟩
         draw(canvas, layer, layout, game, fonts, dragged)
-        path := `scratch "«folder»/«names[i]».png"
-        if canvas.save_png(path) is os_error then fail: failed = "can't write «path»: «os_error»"
+        if save_shot(canvas, folder, names[i]) is failed then fail: failed
         if counts[i] == 6 {
+            // Poison eliminated a diagonal seat, with commander damage still visible.
+            *poisoned := game
+            poisoned.life[1] = 34
+            poisoned.poison[1] = 23
+            poisoned.commander[1][0] = 5
+            draw(canvas, layer, layout, poisoned, fonts, ⟨⟩)
+            if save_shot(canvas, folder, `scratch "«names[i]»_elimination") is failed then fail: failed
+            *rejoined := game
+            set_conceded(rejoined, 1, true)
+            *rejoin: Screen_State = ⟨can_undo: true, keep_surfaces: true⟩
+            rejoin.options.open[1] = true
+            rejoin.options.shown[1] = 1
+            draw(canvas, layer, layout, rejoined, fonts, rejoin)
+            if save_shot(canvas, folder, `scratch "«names[i]»_rejoin") is failed then fail: failed
             // A diagonal seat exercises tooltip angles between quarter turns.
             saved_tips := tooltips
             defer tooltips = saved_tips
@@ -5650,8 +5948,7 @@ save_snapshots :: (folder: string) [failed: string] {
             tooltips.finger = Math.mix(diagonal.icon, diagonal.middle, 0.5)
             begin_tips()
             draw(canvas, layer, layout, game, fonts, ⟨can_undo: true⟩)
-            tip_path := `scratch "«folder»/«names[i]»_tips.png"
-            if canvas.save_png(tip_path) is os_error then fail: failed = "can't write «tip_path»: «os_error»"
+            if save_shot(canvas, folder, `scratch "«names[i]»_tips") is failed then fail: failed
         }
         if counts[i] == 4 {
             // (a finger held still between the first player's buttons and the
@@ -5669,8 +5966,7 @@ save_snapshots :: (folder: string) [failed: string] {
                 begin_tips()
                 draw(canvas, layer, layout, game, fonts, ⟨can_undo: true⟩)
                 portrait_name := if size[0] > size[1] then "" else "_portrait"
-                tips_path := `scratch "«folder»/raza_tips«portrait_name».png"
-                if canvas.save_png(tips_path) is os_error then fail: failed = "can't write «tips_path»: «os_error»"
+                if save_shot(canvas, folder, `scratch "raza_tips«portrait_name»") is failed then fail: failed
                 // (and held on Undo, then on the first player's tax: tips
                 // led by a tap's icon and a hold's, as raza_tips_undo.png and
                 // raza_tips_tax.png)
@@ -5684,8 +5980,7 @@ save_snapshots :: (folder: string) [failed: string] {
                     begin_tips()
                     draw(canvas, layer, layout, game, fonts, ⟨can_undo: true⟩)
                     led_name := if led == .UNDO then "undo" else "tax"
-                    led_path := `scratch "«folder»/raza_tips_«led_name»«portrait_name».png"
-                    if canvas.save_png(led_path) is os_error then fail: failed = "can't write «led_path»: «os_error»"
+                    if save_shot(canvas, folder, `scratch "raza_tips_«led_name»«portrait_name»") is failed then fail: failed
                 }
                 // (a finger held 0.3 s, the tips not yet shown: the hold's
                 // ring growing round it, as raza_tips_hold.png)
@@ -5694,15 +5989,13 @@ save_snapshots :: (folder: string) [failed: string] {
                 tooltips.pressed = Math.mix(layout.centre, seat.middle, 0.45)
                 tooltips.since = Time.since_launch().in_seconds() - 0.3
                 draw(canvas, layer, layout, game, fonts, ⟨can_undo: true⟩)
-                hold_path := `scratch "«folder»/raza_tips_hold«portrait_name».png"
-                if canvas.save_png(hold_path) is os_error then fail: failed = "can't write «hold_path»: «os_error»"
+                if save_shot(canvas, folder, `scratch "raza_tips_hold«portrait_name»") is failed then fail: failed
             }
             // (after a reset, the hint below the pill: as raza_hint.png)
             {
                 draw(canvas, layer, layout, game, fonts, ⟨can_undo: true, hint_shown: true⟩)
                 hint_name := if size[0] > size[1] then "" else "_portrait"
-                hint_path := `scratch "«folder»/raza_hint«hint_name».png"
-                if canvas.save_png(hint_path) is os_error then fail: failed = "can't write «hint_path»: «os_error»"
+                if save_shot(canvas, folder, `scratch "raza_hint«hint_name»") is failed then fail: failed
             }
             // (that drag let go there, its damage asked for, as
             // raza_confirm.png and raza_confirm_portrait.png)
@@ -5710,31 +6003,27 @@ save_snapshots :: (folder: string) [failed: string] {
             confirming.confirms[1] = ⟨open: true, from: 1, to: 0, amount: 6, at: finger⟩
             draw(canvas, layer, layout, game, fonts, confirming)
             turned_name := if size[0] > size[1] then "" else "_portrait"
-            confirm_path := `scratch "«folder»/raza_confirm«turned_name».png"
-            if canvas.save_png(confirm_path) is os_error then fail: failed = "can't write «confirm_path»: «os_error»"
+            if save_shot(canvas, folder, `scratch "raza_confirm«turned_name»") is failed then fail: failed
             // (Restart's starting-player spin landed on a seat, as raza_spin.png
             // and raza_spin_portrait.png)
             fresh := new_game(4, starting_colours(screen_size, 4))
             spin_winner := if size[0] > size[1] then 2 else 1
             *spun: Screen_State = ⟨can_undo: true, start_spin: ⟨active: true, winner: spin_winner, step: 20, steps: 20, elapsed: 0.21⟩⟩
             draw(canvas, layer, layout, fresh, fonts, spun)
-            spin_path := `scratch "«folder»/raza_spin«turned_name».png"
-            if canvas.save_png(spin_path) is os_error then fail: failed = "can't write «spin_path»: «os_error»"
+            if save_shot(canvas, folder, `scratch "raza_spin«turned_name»") is failed then fail: failed
             // (and long after: its light faded, its channels raised into
             // piping, as raza_spin_raised.png; and halfway up)
             for raise, r: [2] f32⟨1, 0.5⟩ {
                 spun.start_spin = ⟨active: true, winner: spin_winner, step: 20, steps: 20, elapsed: SPIN_SETTLE + SPIN_FADE, raise: raise⟩
                 draw(canvas, layer, layout, fresh, fonts, spun)
                 raised_name := if r == 0 then "raised" else "rising"
-                raised_path := `scratch "«folder»/raza_spin_«raised_name»«turned_name».png"
-                if canvas.save_png(raised_path) is os_error then fail: failed = "can't write «raised_path»: «os_error»"
+                if save_shot(canvas, folder, `scratch "raza_spin_«raised_name»«turned_name»") is failed then fail: failed
             }
             if size[1] > size[0] {
                 // (the brightness slider held: its value above its knob)
                 draw(canvas, layer, layout, game, fonts, ⟨settings_open: true, settings_shown: 1, motion: .SLOW, can_undo: true, brightness: 0.75, widget_scale: DEFAULT_WIDGET_SCALE,
                                                           slider_held: 1⟩)
-                portrait_settings_path := `scratch "«folder»/raza_settings_portrait.png"
-                if canvas.save_png(portrait_settings_path) is os_error then fail: failed = "can't write «portrait_settings_path»: «os_error»"
+                if save_shot(canvas, folder, "raza_settings_portrait") is failed then fail: failed
             }
         }
         if counts[i] == 5 and size[0] > size[1] {
@@ -5742,8 +6031,7 @@ save_snapshots :: (folder: string) [failed: string] {
             *slanted: Screen_State = ⟨can_undo: true⟩
             slanted.pickers[1] = ⟨open: true, from: 1, to: 0, at: finger⟩
             draw(canvas, layer, layout, game, fonts, slanted)
-            slanted_path := `scratch "«folder»/raza_grid_5.png"
-            if canvas.save_png(slanted_path) is os_error then fail: failed = "can't write «slanted_path»: «os_error»"
+            if save_shot(canvas, folder, "raza_grid_5") is failed then fail: failed
         }
         if counts[i] == 4 and size[0] > size[1] {
             // (as a window taller than wide shows it: the landscape drawing
@@ -5753,8 +6041,7 @@ save_snapshots :: (folder: string) [failed: string] {
             defer upright.destroy()
             upright.draw_shader_canvas(V2⟨0, 0⟩, V2⟨f32'size[1], f32'size[0]⟩, TURN.code, TURN.bindings.turn, Turn_Params⟨⟩, canvas,
                                        TURN.bindings.drawing, TURN.bindings.filtering)
-            turned_path := `scratch "«folder»/raza_turned.png"
-            if upright.save_png(turned_path) is os_error then fail: failed = "can't write «turned_path»: «os_error»"
+            if save_shot(upright, folder, "raza_turned") is failed then fail: failed
             // A lethal commander volley just after the last bolt (its
             // volleys in scratch).
             `scratch {
@@ -5764,43 +6051,55 @@ save_snapshots :: (folder: string) [failed: string] {
                 hits := `scratch settled_volleys(layout, lethal, 1, 0, 3, 0.9)
                 lethal.deal(1, 0, 3)
                 draw(canvas, layer, layout, lethal, fonts, ⟨⟩, hits)
-                loss_path := `scratch "«folder»/raza_elimination.png"
-                if canvas.save_png(loss_path) is os_error then fail: failed = "can't write «loss_path»: «os_error»"
+                if save_shot(canvas, folder, "raza_elimination") is failed then fail: failed
             }
             // A volley of 12 from the second to the first, in flight, then landing.
             for age, a: [2] f32⟨0.35, 0.72⟩ {
                 volleys := settled_volleys(layout, game, 1, 0, 12, age)
-                *pending: [MAX_PLAYERS] [MAX_PLAYERS] i32
-                for v: volleys.list { pending[v.to][v.from] += v.amount - v.landed }
                 *dealt := game
                 dealt.deal(1, 0, 12)
-                draw(canvas, layer, layout, shown_game(dealt, pending, volleys), fonts, ⟨can_undo: true⟩, volleys)
-                volley_path := `scratch "«folder»/raza_volley_«a».png"
-                if canvas.save_png(volley_path) is os_error then fail: failed = "can't write «volley_path»: «os_error»"
+                draw(canvas, layer, layout, shown_game(dealt, volleys), fonts, ⟨can_undo: true⟩, volleys)
+                if save_shot(canvas, folder, `scratch "raza_volley_«a»") is failed then fail: failed
             }
             // A volley of 12 from the third (white, black and green: its dots
             // in those three colours) to the first, in flight, then landing.
             for age, a: [3] f32⟨0.36, 0.62, 0.92⟩ {
                 volleys := settled_volleys(layout, game, 2, 0, 12, age)
-                *pending: [MAX_PLAYERS] [MAX_PLAYERS] i32
-                for v: volleys.list { pending[v.to][v.from] += v.amount - v.landed }
                 *dealt := game
                 dealt.deal(2, 0, 12)
-                draw(canvas, layer, layout, shown_game(dealt, pending, volleys), fonts, ⟨can_undo: true⟩, volleys)
-                black_path := `scratch "«folder»/raza_black_«a».png"
-                if canvas.save_png(black_path) is os_error then fail: failed = "can't write «black_path»: «os_error»"
+                draw(canvas, layer, layout, shown_game(dealt, volleys), fonts, ⟨can_undo: true⟩, volleys)
+                if save_shot(canvas, folder, `scratch "raza_black_«a»") is failed then fail: failed
             }
             *gridded: Screen_State = ⟨can_undo: true⟩
             gridded.pickers[1] = ⟨open: true, from: 1, to: 0, at: finger, tens: 20, units: 3⟩
             draw(canvas, layer, layout, game, fonts, gridded)
-            grid_path := `scratch "«folder»/raza_grid.png"
-            if canvas.save_png(grid_path) is os_error then fail: failed = "can't write «grid_path»: «os_error»"
+            if save_shot(canvas, folder, "raza_grid") is failed then fail: failed
             // (and asked for by life+: its tick a heart, not an attack;
             // its second page, as raza_grid_life.png)
             gridded.pickers[1] = ⟨open: true, from: 1, to: 1, at: finger, kind: .LIFE_UP, tens: 50, units: 2, tens_page: 1⟩
             draw(canvas, layer, layout, game, fonts, gridded)
-            life_grid_path := `scratch "«folder»/raza_grid_life.png"
-            if canvas.save_png(life_grid_path) is os_error then fail: failed = "can't write «life_grid_path»: «os_error»"
+            if save_shot(canvas, folder, "raza_grid_life") is failed then fail: failed
+            // Four attack arrow kinds together: normal damage (yellow),
+            // lifelink (yellow + reverse black/white strand), commander
+            // (blue/red), and commander lifelink (white/black/green + reverse).
+            {
+                *arrow_game := game
+                for *a: arrow_game.attacks { a = 31 }
+                *arrow_screen: Screen_State = ⟨can_undo: true, foil_time: 3.7⟩
+                pairs := [4] [2] i64⟨⟨1, 0⟩, ⟨3, 2⟩, ⟨0, 3⟩, ⟨2, 1⟩⟩
+                kinds := [4] Action⟨.DAMAGE, .LIFELINK, .COMMANDER, .COMMANDER_LIFELINK⟩
+                for pair, p: pairs {
+                    from := pair[0]
+                    to := pair[1]
+                    t_seat := layout.seats[to]
+                    ent := entry_point(attack_icon(layout, arrow_game, from, kinds[p]), t_seat.middle, t_seat.outline[:t_seat.count])
+                    in_d := Math.dot(ent - layout.centre, t_seat.toward)
+                    at := ent + t_seat.toward * (t_seat.reach - in_d) * 0.45
+                    arrow_screen.drags[from] = ⟨active: true, from: from, kind: kinds[p], finger: at⟩
+                }
+                draw(canvas, layer, layout, arrow_game, fonts, arrow_screen)
+                if save_shot(canvas, folder, "raza_arrows") is failed then fail: failed
+            }
             // The column dragged past five: the lines half way through
             // snapping from four's to five's, the game as five shown.
             *none: [MAX_PLAYERS + 1] Splits
@@ -5809,16 +6108,14 @@ save_snapshots :: (folder: string) [failed: string] {
             preview := game_for(game, moving.count, none[:], screen_size)
             if fonts.resize_life(TEXT_FAMILY, moving) is os_error then fail: failed = "no font: «os_error»"
             draw(canvas, layer, moving, preview, fonts, ⟨counts: picking, counts_shown: 1, previewing: true, can_undo: true⟩)
-            counts_path := `scratch "«folder»/raza_counts.png"
-            if canvas.save_png(counts_path) is os_error then fail: failed = "can't write «counts_path»: «os_error»"
+            if save_shot(canvas, folder, "raza_counts") is failed then fail: failed
             // The colour toggles folded into the five-colour icon, and half way.
             for fold, f: [2] f32⟨0, 0.5⟩ {
                 *folded: Toggles
                 for *s: folded.shown { s = fold }
                 for *o: folded.open { o = false }
                 draw(canvas, layer, layout, game, fonts, ⟨toggles: folded, can_undo: true⟩)
-                folded_path := `scratch "«folder»/raza_folded_«f».png"
-                if canvas.save_png(folded_path) is os_error then fail: failed = "can't write «folded_path»: «os_error»"
+                if save_shot(canvas, folder, `scratch "raza_folded_«f»") is failed then fail: failed
             }
             // The options: the first player's open (commander damage on,
             // lifelink on), the second with every attack on (their icons
@@ -5826,30 +6123,26 @@ save_snapshots :: (folder: string) [failed: string] {
             // volley of 3 from the second to the first in flight.
             {
                 *optioned := game
-                optioned.attacks[0] = STARTING_ATTACKS | Attacks'(1 << u8'Attack.LIFELINK)
+                optioned.attacks[0] = STARTING_ACTIONS | Actions'(1 << u8'Action.LIFELINK)
                 optioned.attacks[1] = 31
                 optioned.poison[2] = 4
                 *opened: Toggles = FOLDED_TOGGLES
                 opened.open[0] = true
                 opened.shown[0] = 1
                 volleys := settled_volleys(layout, optioned, 1, 0, 3, 0.62, .POISON)
-                *pending: [MAX_PLAYERS] [MAX_PLAYERS] i32
                 *dealt := optioned
                 dealt.deal_attack(.POISON, 1, 0, 3)
-                draw(canvas, layer, layout, shown_game(dealt, pending, volleys), fonts, ⟨options: opened, can_undo: true, keep_surfaces: true⟩, volleys)
-                options_path := `scratch "«folder»/raza_options.png"
-                if canvas.save_png(options_path) is os_error then fail: failed = "can't write «options_path»: «os_error»"
+                draw(canvas, layer, layout, shown_game(dealt, volleys), fonts, ⟨options: opened, can_undo: true, keep_surfaces: true⟩, volleys)
+                if save_shot(canvas, folder, "raza_options") is failed then fail: failed
                 // (the concede button touched, open; then conceded: Rejoin)
                 *armed: Screen_State = ⟨options: opened, can_undo: true, keep_surfaces: true⟩
                 armed.concede_armed[0] = Time.since_launch().in_seconds() - 1
-                draw(canvas, layer, layout, shown_game(dealt, pending, volleys), fonts, armed, volleys)
-                armed_path := `scratch "«folder»/raza_options_concede.png"
-                if canvas.save_png(armed_path) is os_error then fail: failed = "can't write «armed_path»: «os_error»"
+                draw(canvas, layer, layout, shown_game(dealt, volleys), fonts, armed, volleys)
+                if save_shot(canvas, folder, "raza_options_concede") is failed then fail: failed
                 *out := dealt
                 set_conceded(out, 0, true)
-                draw(canvas, layer, layout, shown_game(out, pending, volleys), fonts, ⟨options: opened, can_undo: true, keep_surfaces: true⟩, volleys)
-                rejoin_path := `scratch "«folder»/raza_options_rejoin.png"
-                if canvas.save_png(rejoin_path) is os_error then fail: failed = "can't write «rejoin_path»: «os_error»"
+                draw(canvas, layer, layout, shown_game(out, volleys), fonts, ⟨options: opened, can_undo: true, keep_surfaces: true⟩, volleys)
+                if save_shot(canvas, folder, "raza_options_rejoin") is failed then fail: failed
             }
             // The widgets at their largest (the settings' scale slider at its
             // right): the first player's options open, the second's colours
@@ -5859,7 +6152,7 @@ save_snapshots :: (folder: string) [failed: string] {
                 grown := lay_out(layout.size, layout.splits, MAX_WIDGET_SCALE)
                 if fonts.resize_widget_fonts(grown) is os_error then fail: failed = "no font: «os_error»"
                 *scaled := game
-                scaled.attacks[0] = STARTING_ATTACKS | Attacks'(1 << u8'Attack.LIFELINK)
+                scaled.attacks[0] = STARTING_ACTIONS | Actions'(1 << u8'Action.LIFELINK)
                 scaled.attacks[2] = 31
                 scaled.poison[3] = 2
                 *opened: Toggles = FOLDED_TOGGLES
@@ -5869,8 +6162,7 @@ save_snapshots :: (folder: string) [failed: string] {
                 colours_open.open[1] = true
                 colours_open.shown[1] = 1
                 draw(canvas, layer, grown, scaled, fonts, ⟨options: opened, toggles: colours_open, can_undo: true, widget_scale: MAX_WIDGET_SCALE, keep_surfaces: true⟩)
-                scaled_path := `scratch "«folder»/raza_scaled.png"
-                if canvas.save_png(scaled_path) is os_error then fail: failed = "can't write «scaled_path»: «os_error»"
+                if save_shot(canvas, folder, "raza_scaled") is failed then fail: failed
                 if fonts.resize_widget_fonts(layout) is os_error then fail: failed = "no font: «os_error»"
             }
             // A life drum open: its units' wheel turned up a row and two
@@ -5890,19 +6182,16 @@ save_snapshots :: (folder: string) [failed: string] {
                 *drummed: Screen_State = ⟨can_undo: true, keep_surfaces: true⟩
                 drummed.drums[0] = drum
                 draw(canvas, layer, layout, game, fonts, drummed)
-                drum_path := `scratch "«folder»/raza_drum_«d».png"
-                if canvas.save_png(drum_path) is os_error then fail: failed = "can't write «drum_path»: «os_error»"
+                if save_shot(canvas, folder, `scratch "raza_drum_«d»") is failed then fail: failed
             }
             for step, morph_index: [3] f32⟨0, 0.35, 0.7⟩ {
                 draw(canvas, layer, moving, preview, fonts, ⟨counts: picking, counts_shown: step, previewing: true, can_undo: true⟩)
-                morph_path := `scratch "«folder»/raza_count_morph_«morph_index».png"
-                if canvas.save_png(morph_path) is os_error then fail: failed = "can't write «morph_path»: «os_error»"
+                if save_shot(canvas, folder, `scratch "raza_count_morph_«morph_index»") is failed then fail: failed
             }
             // The settings: part of the way into the pill, then in.
             for shown, s: [2] f32⟨0.4, 1⟩ {
                 draw(canvas, layer, layout, game, fonts, ⟨settings_open: true, settings_shown: shown, motion: .SLOW, can_undo: true, brightness: 0.75, widget_scale: 1.25⟩)
-                settings_path := `scratch "«folder»/raza_settings_«s».png"
-                if canvas.save_png(settings_path) is os_error then fail: failed = "can't write «settings_path»: «os_error»"
+                if save_shot(canvas, folder, `scratch "raza_settings_«s»") is failed then fail: failed
             }
             // The scale slider held at 1.5: the players' widgets shown over
             // the opened table at that scale.
@@ -5910,15 +6199,13 @@ save_snapshots :: (folder: string) [failed: string] {
                 grown := lay_out(layout.size, layout.splits, 1.5)
                 if fonts.resize_widget_fonts(grown) is os_error then fail: failed = "no font: «os_error»"
                 draw(canvas, layer, grown, game, fonts, ⟨settings_open: true, settings_shown: 1, motion: .SLOW, can_undo: true, widget_scale: 1.5, scale_preview: 1⟩)
-                scaling_path := `scratch "«folder»/raza_settings_scaling.png"
-                if canvas.save_png(scaling_path) is os_error then fail: failed = "can't write «scaling_path»: «os_error»"
+                if save_shot(canvas, folder, "raza_settings_scaling") is failed then fail: failed
                 if fonts.resize_widget_fonts(layout) is os_error then fail: failed = "no font: «os_error»"
             }
             // The credits, over the settings (the info button touched).
             {
                 draw(canvas, layer, layout, game, fonts, ⟨settings_open: true, settings_shown: 1, motion: .SLOW, can_undo: true, info_open: true⟩)
-                info_path := `scratch "«folder»/raza_info_«layout.count».png"
-                if canvas.save_png(info_path) is os_error then fail: failed = "can't write «info_path»: «os_error»"
+                if save_shot(canvas, folder, `scratch "raza_info_«layout.count»") is failed then fail: failed
             }
             // Profiles: Ann's at the first part, its deck panel open; Bo's
             // at the second, its profile panel open. Then the editor on
@@ -5935,7 +6222,8 @@ save_snapshots :: (folder: string) [failed: string] {
                 for name: SAMPLE_DECKS {
                     if sample := commander_named(name) is not absent then toggle_deck(profiles.list[ann], i32'sample)
                 }
-                profiles.list[ann].enabled[1] = true
+                profiles.list[ann].decks[1].enabled = true
+                profiles.list[ann].decks[1].title.set("Friday Night Spells")
                 bo := new_profile()
                 set_name(profiles.list[bo], "Bo")
                 profiles.seat[0] = ann
@@ -5972,7 +6260,7 @@ save_snapshots :: (folder: string) [failed: string] {
                         // round, its bronze edge showing)
                         deck_named_at[0] = -100
                         *spinning := Shuffle⟨active: true, step: 2, steps: 10, count: profiles.list[ann].deck_count⟩
-                        for d, j: profiles.list[ann].decks[:profiles.list[ann].deck_count] { spinning.choices[j] = d }
+                        for deck, j: profiles.list[ann].decks[:profiles.list[ann].deck_count] { spinning.choices[j] = deck.commander }
                         spinning.elapsed = 0.36 * shuffle_step_time(2, 10)
                         shuffles[0] = spinning
                     }
@@ -6051,8 +6339,16 @@ save_snapshots :: (folder: string) [failed: string] {
                     draw(canvas, layer, layout, game, fonts, panels)
                     settle_pages()
                     draw(canvas, layer, layout, game, fonts, panels)
-                    shot_path := `scratch "«folder»/«names[i]»_«shot».png"
-                    if canvas.save_png(shot_path) is os_error then fail: failed = "can't write «shot_path»: «os_error»"
+                    if save_shot(canvas, folder, `scratch "«names[i]»_«shot»") is failed then fail: failed
+                    if s == 6 {
+                        editor.edit_names = true
+                        editor.naming_deck = 1
+                        focus_field(null, .DECK_NAME)
+                        draw(canvas, layer, layout, game, fonts, panels)
+                        if save_shot(canvas, folder, `scratch "«names[i]»_editor_rename") is failed then fail: failed
+                        focus_field(null, .NONE)
+                        editor.edit_names = false
+                    }
                 }
                 no_keyboard_pretended = false
             }
@@ -6074,31 +6370,26 @@ save_snapshots :: (folder: string) [failed: string] {
         *fonts: Fonts
         if fonts.reload_fonts(TEXT_FAMILY, layout) is os_error then fail: failed = "no font: «os_error»"
         draw(canvas, layer, layout, game, fonts, ⟨can_undo: true⟩)
-        path := `scratch "«folder»/raza_frames.png"
-        if canvas.save_png(path) is os_error then fail: failed = "can't write «path»: «os_error»"
+        if save_shot(canvas, folder, "raza_frames") is failed then fail: failed
         // (green's forest lit at raking morning sun, and white halfway through its slow fade)
         draw(canvas, layer, layout, game, fonts, ⟨can_undo: true, start_spin: ⟨active: true, winner: 4, step: 14, steps: 14, elapsed: 0.06⟩⟩)
-        spin_frames_path := `scratch "«folder»/raza_spin_frames.png"
-        if canvas.save_png(spin_frames_path) is os_error then fail: failed = "can't write «spin_frames_path»: «os_error»"
+        if save_shot(canvas, folder, "raza_spin_frames") is failed then fail: failed
         draw(canvas, layer, layout, game, fonts, ⟨can_undo: true, start_spin: ⟨active: true, winner: 0, step: 26, steps: 26, elapsed: SPIN_SETTLE + SPIN_FADE * 0.5⟩⟩)
-        spin_fade_path := `scratch "«folder»/raza_spin_fade.png"
-        if canvas.save_png(spin_fade_path) is os_error then fail: failed = "can't write «spin_fade_path»: «os_error»"
+        if save_shot(canvas, folder, "raza_spin_fade") is failed then fail: failed
         // All ten hybrid pairs, plus gold for comparison on each sheet.
         hybrids := [10] Identity⟨3, 5, 9, 17, 6, 10, 18, 12, 20, 24⟩
         for page: 0 < 2 {
             for k: 0 < 5 { game.identity[k] = hybrids[page * 5 + k] }
             game.identity[5] = 0x1F
             draw(canvas, layer, layout, game, fonts, ⟨surface_time: 2⟩)
-            hybrid_path := `scratch "«folder»/raza_hybrids_«page».png"
-            if canvas.save_png(hybrid_path) is os_error then fail: failed = "can't write «hybrid_path»: «os_error»"
+            if save_shot(canvas, folder, `scratch "raza_hybrids_«page»") is failed then fail: failed
         }
         for k: 0 < 5 { game.identity[k] = u8'1 << u8'k }
         // Two surface times isolate material animation.
         game.identity[5] = 0
         for moment: [2] f32⟨0, 2⟩ {
             draw(canvas, layer, layout, game, fonts, ⟨surface_time: moment⟩)
-            material_path := `scratch "«folder»/raza_materials_«i32'moment».png"
-            if canvas.save_png(material_path) is os_error then fail: failed = "can't write «material_path»: «os_error»"
+            if save_shot(canvas, folder, `scratch "raza_materials_«i32'moment»") is failed then fail: failed
         }
     }
 }
@@ -6117,7 +6408,7 @@ History_Action :: struct {
     from: i64 = -1
     to: i64
     amount: i32
-    attack: Attack
+    attack: Action
     title: string
 }
 
@@ -6239,7 +6530,7 @@ show_history_changes :: (screen: *Screen_State, before: Game, after: Game, undon
 // those off the table forgotten, everyone at 40 with no damage or volleys, the
 // motion back to slow, and the colour toggles open.
 reset_table :: (timeline: *Timeline, game: *Game, splits: *Lines, screen: *Screen_State,
-                volleys: *Volleys, pending: *[MAX_PLAYERS] [MAX_PLAYERS] i32, layout: *Layout, size: V2) {
+                volleys: *Volleys, layout: *Layout, size: V2) {
     timeline.remember(game, splits, ⟨title: "Table reset"⟩)
     // (the table as new: a hint that long presses explain things, till the
     // next touch)
@@ -6256,7 +6547,7 @@ reset_table :: (timeline: *Timeline, game: *Game, splits: *Lines, screen: *Scree
     splits[game.players] = equal_splits(game.players, size)
     layout = lay_out(size, splits[game.players], screen.widget_scale)
     game = new_game(game.players, starting_colours(size, game.players))
-    call_off_volleys(volleys, pending)
+    call_off_volleys(volleys)
     screen.drums = ⟨⟩
     screen.history_changes = ⟨⟩
     call_off_spin(screen)
@@ -6294,6 +6585,10 @@ main :: (args: [] string) [failed: string] {
     if options.scene != "" {
         if named := scene_named(options.scene) { scene = named } else if absent { fail: failed = "no scene «options.scene»: -help lists them" }
     }
+    // (a scene or -busy measures, and stores nothing: not the game, the
+    // profiles, the lines or the settings it plays with, nor as it quits;
+    // the player's own are as they left them)
+    storing := scene == .NONE and !options.busy
     // (the textures decoding, a thread each, while the window and the
     // device are made; made images once they are, take_textures')
     *decoders: [Texture] Thread
@@ -6395,9 +6690,8 @@ main :: (args: [] string) [failed: string] {
     // (the game carried on from the last run: its colours set, so each
     // player's toggles start folded, the five-colour icon to open them)
     fold_toggles(screen.toggles)
-    // The volleys, and the damage dealt whose volleys haven't landed yet
-    // (pending[to][from]: shown undone); and -busy's strikes' numbers.
-    *pending: [MAX_PLAYERS] [MAX_PLAYERS] i32
+    // The volleys (and the damage dealt whose volleys haven't landed yet,
+    // their pending: shown undone); and -busy's strikes' numbers.
     *volleys: Volleys
     *random := Random.generator()
 
@@ -6503,7 +6797,7 @@ main :: (args: [] string) [failed: string] {
         #if #program.mode == .DEBUG {
             if w.keys[.F10].PRESSED then no_keyboard_pretended = !no_keyboard_pretended
         }
-        if !no_keyboard_pretended then step_keys(input, w, screen, timeline, game, splits, volleys, pending)
+        if !no_keyboard_pretended then step_keys(input, w, screen, timeline, game, splits, volleys)
         // (the buttons the last frame drew, what a finger held between them
         // is told of)
         begin_tips()
@@ -6511,25 +6805,27 @@ main :: (args: [] string) [failed: string] {
             step_editor(w, layout, fonts, pointers)
         }
         else {
-            step_input(input, screen, timeline, game, splits, volleys, pending, layout, fonts, pointers, frame_start, random)
+            step_input(input, screen, timeline, game, splits, volleys, layout, fonts, pointers, frame_start, random)
         }
         step_tips(pointers, cell_of(layout), frame_start)
         if input.quitting {
             w.destroy()
             break
         }
-        if screen.orientation != stored_orientation and scene == .NONE {
+        if screen.orientation != stored_orientation and storing {
             _ := Window.keep_orientation(display_orientation(screen.orientation))
             if Defaults.set("orientation", screen.orientation) is os_error { }
             stored_orientation = screen.orientation
         }
         if input.store_all_lines {
             input.store_all_lines = false
-            store_lines(splits, lines_portrait)
+            if storing then store_lines(splits, lines_portrait)
         }
         if input.store_count_lines {
             input.store_count_lines = false
-            if Defaults.set(`scratch lines_key(game.players, lines_portrait), splits[game.players]) is os_error { }
+            if storing {
+                if Defaults.set(`scratch lines_key(game.players, lines_portrait), splits[game.players]) is os_error { }
+            }
         }
 
         // The lines snap to the count at the button as it changes (or, let
@@ -6561,51 +6857,52 @@ main :: (args: [] string) [failed: string] {
                 busy_clock -= 0.5
                 striker := random.below(layout.count)
                 struck := (striker + 1 + random.below(layout.count - 1)) % layout.count
-                busy_kind := if random.chance(0.5) then Attack.COMMANDER else Attack.DAMAGE
-                strike(game, volleys, layout, pending, striker, struck, i32'random.through(1, 9), busy_kind)
+                busy_kind := if random.chance(0.5) then Action.COMMANDER else Action.DAMAGE
+                strike(game, volleys, layout, striker, struck, i32'random.through(1, 9), busy_kind)
                 *low := false
                 for life: game.life[:game.players] { if life < 12 then low = true }
                 if low {
-                    call_off_volleys(volleys, pending)
+                    call_off_volleys(volleys)
                     game = new_game(game.players, game.identity, game.attacks)
                 }
             }
         }
-        if scene != .NONE then play_scene(scene, Time.since_launch().in_seconds() - started, w, game, screen, layout, volleys, pending, random, timeline, splits)
-        steer_volleys(volleys, pending, seconds)
+        if scene != .NONE then play_scene(scene, Time.since_launch().in_seconds() - started, w, game, screen, layout, volleys, random, timeline, splits)
+        steer_volleys(volleys, seconds)
         if !screen.previewing {
-            shown = shown_game(game, pending, volleys)
+            shown = shown_game(game, volleys)
             show_shuffling_colours(shown)
         }
         for *slide, k: screen.tax_slides { step_tax_slide(slide, shown.poison[k] > 0, seconds) }
+        for *picker: screen.pickers { step_picker(picker, seconds) }
 
         // The settings coming into the pill, or going; and a pending Reset
         // once the seam has closed.
         opening: f32 = if screen.settings_open then 1 else -1
         screen.settings_shown = Math.clamp(screen.settings_shown + opening * seconds / SETTINGS_TIME, 0, 1)
         // (the players' widgets fading in while the scale slider's held, out once it's let go)
-        previewing_scale: f32 = if input.scale_held then 1 else -1
-        screen.slider_held = if input.brightness_held then 1 else if input.scale_held then 2 else 0
+        previewing_scale: f32 = if input.scale.held then 1 else -1
+        screen.slider_held = if input.brightness.held then 1 else if input.scale.held then 2 else 0
         screen.scale_preview = Math.clamp(screen.scale_preview + previewing_scale * seconds / SCALE_PREVIEW_TIME, 0, 1)
         if input.reset_pending and screen.settings_shown <= 0 {
             input.reset_pending = false
-            reset_table(timeline, game, splits, screen, volleys, pending, layout, size)
+            reset_table(timeline, game, splits, screen, volleys, layout, size)
         }
 
         // What changed this frame, stored (a failure to store isn't the game's).
-        if game != stored_game and !options.busy and scene == .NONE {
+        if game != stored_game and storing {
             if Defaults.set("game", game) is os_error { }
             stored_game = game
         }
-        if screen.motion != stored_motion {
+        if screen.motion != stored_motion and storing {
             if Defaults.set("motion", screen.motion) is os_error { }
             stored_motion = screen.motion
         }
-        if screen.brightness != stored_brightness and !input.brightness_held {
+        if screen.brightness != stored_brightness and !input.brightness.held and storing {
             if Defaults.set("brightness", screen.brightness) is os_error { }
             stored_brightness = screen.brightness
         }
-        if screen.widget_scale != stored_widget_scale and !input.scale_held {
+        if screen.widget_scale != stored_widget_scale and !input.scale.held and storing {
             if Defaults.set("widget_scale", screen.widget_scale) is os_error { }
             stored_widget_scale = screen.widget_scale
         }
@@ -6638,7 +6935,7 @@ main :: (args: [] string) [failed: string] {
         // and stored if they've changed)
         step_shuffles(game, timeline, splits, seconds)
         follow_profile_options(game)
-        if scene == .NONE then store_profiles(unix_seconds())
+        if storing then store_profiles(unix_seconds())
         // (a run of taps ends as its toggles fold: a player's colours', or
         // their options', MAX_PLAYERS on)
         if timeline.colours_of >= 0 {
@@ -6702,7 +6999,7 @@ main :: (args: [] string) [failed: string] {
         slowest = Math.max(slowest, worked)
         busy_frames += 1
         scratch.reset()
-        still := !dragging(screen) and !spin_moving(screen.start_spin) and screen.debug_lit < 0 and screen.moving_end < 0 and !screen.counts.held and !screen.counts.settling and !screen.previewing and !any_shuffling()
+        still := !dragging(screen) and !picker_moving(screen) and !spin_moving(screen.start_spin) and screen.debug_lit < 0 and screen.moving_end < 0 and !screen.counts.held and !screen.counts.settling and !screen.previewing and !any_shuffling()
         // (still, it waits for input, but only for what's left of the frame
         // after its work: it's drawn at IDLE_FPS even so, as the surfaces
         // move, and anything touched is answered at once)
@@ -6716,7 +7013,10 @@ main :: (args: [] string) [failed: string] {
         }
         woke = Time.since_launch().in_seconds()
     }
-    // (the game left: its decks played, this session)
-    end_profile_game(game.players, unix_seconds())
-    store_profiles(unix_seconds())
+    // (the game left: its decks played, this session; a scene's or -busy's
+    // left as it is, nothing stored: its profiles are a scene's own)
+    if storing {
+        end_profile_game(game.players, unix_seconds())
+        store_profiles(unix_seconds())
+    }
 }

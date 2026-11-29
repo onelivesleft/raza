@@ -53,7 +53,7 @@ build/Raza.exe -quit_after:8 -busy           a busy table, its frames' work prin
 |---|---|
 | `src/raza.rain` | The program: its declaration, `main`, the controls (the pill, settings, count runner), the life drum, the drag, the number grid and the confirm buttons, the colour toggles and options, chips, poison and tax, the fonts, the snapshots |
 | `src/input.rain` | Input: pointers, keyboard shortcuts, what each touch does (the settings, a confirm, options, a number grid, an open drum, the pill, a part's controls, a divider line), and how each held gesture follows its finger |
-| `src/game.rain` | The rules: `Game` (life, commander damage, poison, tax, colours, attacks), `Attack` and `deal_attack`, how far a drag goes for how much |
+| `src/game.rain` | The rules: `Game` (life, commander damage, poison, tax, colours, attacks), `Action`, `Attack_Action` and `deal_attack`, how far a drag goes for how much |
 | `src/layout.rain` | The screen cut into parts (`Splits`, `lay_out`, each `Seat`'s outline, middle, angle, attack spot) |
 | `src/frames.rain` | Each part's surface (the `part_shade` shader: each colour's material, two colours' halves, three or more colours' gold lit by a strip of each round its edge), and the surfaces kept between frames |
 | `src/materials.rain` | The textures (decoded on threads at start), the material atlas's tiles |
@@ -77,9 +77,11 @@ build/Raza.exe -quit_after:8 -busy           a busy table, its frames' work prin
   seat's profile and deck, the session). A change to `Game`'s fields
   changes what's read back: add a migration from the old layout, as
   `from_bytes` reads a game whose attacks were a byte.
-- **Attack values.** A player's attacks are a bit for each `Attack` value
-  (`Attacks`, a u16), saved: a new kind goes at the end of `Attack`, never
-  between, or every saved game's attacks change meaning. `OPTION_KINDS`
+- **Action values.** A player's attacks are a bit for each `Action` value
+  (`Actions`, a u16), saved: a new kind goes at the end of `Action`, never
+  between, or every saved game's attacks change meaning. `Attack_Action`
+  is the actions that attack another player (not the life shortcuts):
+  a new attack goes in it too. `OPTION_KINDS`
   and `OPTION_SLOTS` say where each shows in the options panel.
 - **Every player count, both ways round.** 2 to 6 players, landscape and
   portrait (the settings' orientation button: auto, kept landscape, kept

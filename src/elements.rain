@@ -175,6 +175,34 @@ lifelink_disc_facing :: (pivot: V2, return_travel: V2, attacker: V2 -> f32) #pur
     return Math.cos(f32'Math.PI * flip)
 }
 
+// How far the coin centre can travel before its rim reaches a screen edge.
+loss_room :: (origin: V2, direction: V2, size: V2, radius: f32 -> f32) #pure {
+    *room: f32 = 1e20
+    if direction.x > 0.0001 then room = Math.min(room, (size.x - radius - origin.x) / direction.x)
+    if direction.x < -0.0001 then room = Math.min(room, (radius - origin.x) / direction.x)
+    if direction.y > 0.0001 then room = Math.min(room, (size.y - radius - origin.y) / direction.y)
+    if direction.y < -0.0001 then room = Math.min(room, (radius - origin.y) / direction.y)
+    return Math.max(room, 0)
+}
+
+// Follow the impact if it fits. Otherwise choose the smallest turn into open space.
+loss_direction :: (impact: V2, spread: f32, origin: V2, size: V2, radius: f32, travel: f32 -> V2) #pure {
+    angle := spread * 0.82
+    desired := impact * Math.cos(angle) + V2⟨0 - impact.y, impact.x⟩ * Math.sin(angle)
+    *best := desired
+    *score := loss_room(origin, desired, size, radius)
+    if score >= travel then return desired
+    side := V2⟨0 - desired.y, desired.x⟩
+    for step, i: [7] V2⟨⟨0.7071, 0.7071⟩, ⟨0.7071, -0.7071⟩, ⟨0, 1⟩, ⟨0, -1⟩,
+                              ⟨-0.7071, 0.7071⟩, ⟨-0.7071, -0.7071⟩, ⟨-1, 0⟩⟩ {
+        direction := desired * step.x + side * step.y
+        room := Math.min(travel, loss_room(origin, direction, size, radius))
+        value := room - travel * 0.065 * f32'(1 + i / 2)
+        if value > score { score = value; best = direction }
+    }
+    return best
+}
+
 // Each landed point of life flies out along the impact, facing the victim:
 // a "-1" of their life (poison's tokens are their own count: none).
 draw_bolt_losses :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, volleys: Volleys) {
@@ -187,22 +215,25 @@ draw_bolt_losses :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, volleys
         if !takes_life(v.kind) then continue
         link := has_lifelink(v.kind)
         seat := layout.seats[v.to]
+        digits := V2⟨life_area_width(fonts, v.life_before), f32'fonts.life.cap_height⟩ / 2
         for j: 0 < i64'v.landed {
             age := v.age - bolt_impact(v, j)
             duration: f32 = if link then LIFELINK_ARRIVAL else LOSS_DURATION
             if age < 0 or age >= duration then continue
-            way := bolt_direction(v, j, cell)
-            spread := Math.sin(f32'j * 2.39996 + f32'v.id * 1.73)
-            side := V2⟨0 - way.y, way.x⟩ * spread
+            impact := bolt_direction(v, j, cell)
+            spread := 2 * Math.fract(f32'j * 0.618034 + f32'v.id * 0.381966) - 1
             brake: f32 = if link then LIFELINK_TURN else LOSS_OUTWARD
+            flight := cell * (10 * brake / 3)
+            way := loss_direction(impact, spread, v.end, layout.size, radius, flight + radius + Math.max(digits.x, digits.y))
+            local := Math.abs(local_of(v.end, seat.angle, v.end + way))
+            rim := Math.min(digits.x / Math.max(local.x, 0.0001), digits.y / Math.max(local.y, 0.0001))
+            room := loss_room(v.end, way, layout.size, radius)
+            origin := v.end + way * Math.min(rim + radius * 0.12, room)
+            pivot := v.end + way * Math.min(rim + radius + flight, room)
             remaining := 1 - Math.clamp(age / brake, 0, 1)
-            out_time := brake / 3 * (1 - remaining * remaining * remaining)
-            origin := v.end + (way * 0.45 + side * 0.28) * cell
-            push := (way * 10 + side * 5) * cell
-            pivot := origin + push * (brake / 3)
-            outbound := if age >= brake then pivot else origin + push * out_time
+            outbound := Math.mix(origin, pivot, 1 - remaining * remaining * remaining)
             *at := outbound
-            *turn := seat.angle + spread * out_time * 1.1
+            *turn := seat.angle + spread * (1 - remaining * remaining * remaining) * brake * 0.37
             attacker := layout.seats[v.from]
             if link and age >= LIFELINK_TURN {
                 progress := (age - LIFELINK_TURN) / LIFELINK_FLIGHT
