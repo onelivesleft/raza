@@ -73,23 +73,38 @@ table_shaders_ready :: (-> bool) {
 choose_intro_decks :: (intro: *Intro) {
     *random := Random.generator()
     intro.count = 0
-    add_deck :: (commander: i64) {
-        if intro.count == INTRO_DECKS or commander < 0 or commander >= catalog.commanders.count then return
-        if catalog.commanders[commander].images == 0 then return
-        for d: intro.decks[:intro.count] { if d == commander then return }
-        intro.decks[intro.count] = commander
-        intro.count += 1
-    }
     for p: profiles.list[:profiles.count] {
-        for deck: p.decks[:p.deck_count] { add_deck(i64'deck.commander) }
+        for deck: p.decks[:p.deck_count] { add_intro_deck(intro, i64'deck.commander) }
     }
-    *tries := 0
-    while intro.count < 14 and tries < 200 and catalog.commanders.count > 0 {
-        add_deck(random.below(catalog.commanders.count))
-        tries += 1
-    }
+    top_up_intro_decks(intro, random, ready_only: false)
     random.shuffle(intro.decks[:intro.count])
     load_avatars(intro.decks[:intro.count])
+}
+
+INTRO_FEWEST :: 14      // the decks thrown at least, the catalog's filling in for the profiles'
+
+// A commander added to those thrown, unless it's there already (or can't be
+// drawn, or there's no room).
+add_intro_deck :: (intro: *Intro, commander: i64) {
+    if intro.count == INTRO_DECKS or commander < 0 or commander >= catalog.commanders.count then return
+    if catalog.commanders[commander].images == 0 then return
+    for d: intro.decks[:intro.count] { if d == commander then return }
+    intro.decks[intro.count] = commander
+    intro.count += 1
+}
+
+// Commanders from the catalog added at random till there are INTRO_FEWEST
+// (only those whose art is read, as it begins: whichever pages the shuffled
+// order brought first).
+top_up_intro_decks :: (intro: *Intro, random: *Random.Generator, ready_only: bool) {
+    *tries := 0
+    while intro.count < INTRO_FEWEST and tries < 400 and catalog.commanders.count > 0 {
+        tries += 1
+        commander := random.below(catalog.commanders.count)
+        if catalog.commanders[commander].images == 0 then continue
+        if ready_only and !intro_art_ready(commander) then continue
+        add_intro_deck(intro, commander)
+    }
 }
 
 // Whether a deck's art can be drawn small: its avatar, else its thumbnail
@@ -117,16 +132,17 @@ step_intro :: (intro: *Intro, now: f64) {
             *art: i64 = 0
             for d: intro.decks[:intro.count] { if intro_art_ready(d) then art += 1 }
             if decks and (art >= Math.min(INTRO_LEAST_DECKS, intro.count) or intro.waited >= INTRO_ART_WAIT) {
-                // (only those with their art, so none is drawn as a stand-in)
-                if art > 0 {
-                    *kept: i64 = 0
-                    for d: intro.decks[:intro.count] {
-                        if !intro_art_ready(d) then continue
-                        intro.decks[kept] = d
-                        kept += 1
-                    }
-                    intro.count = kept
+                // (only those with their art, so none is drawn as a stand-in,
+                // and others whose art is read in place of those without)
+                *kept: i64 = 0
+                for d: intro.decks[:intro.count] {
+                    if !intro_art_ready(d) then continue
+                    intro.decks[kept] = d
+                    kept += 1
                 }
+                intro.count = kept
+                *random := Random.generator()
+                top_up_intro_decks(intro, random, ready_only: true)
                 intro.phase = .PLAYING
                 intro.time = 0
             }
