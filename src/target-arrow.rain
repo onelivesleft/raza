@@ -9,7 +9,7 @@ Target_Arrow_Params :: struct {
     sizes:       V4       // ribbon half width, cell size, diamond length, animation time
     c0:          V4       // strand 0 RGB, w = 1 if lifelink (reverse black/white strand)
     c1:          V4       // strand 1 RGB, w = distinct colour count (1..5) for arrowhead swirl
-    c2:          V4       // strand 2 RGB
+    c2:          V4       // strand 2 RGB, w = 1 for metal (an artifact's brass: its core whitened less)
     c3:          V4       // strand 3 RGB
     c4:          V4       // strand 4 RGB
 }
@@ -159,7 +159,9 @@ target_arrow_shade :: (from: Draw.Quad_Between, arrow: Shader.Uniforms(Target_Ar
     bundle_fill := Math.exp(0 - (best_signed * best_signed) / (core_w * core_w)) * cap_mask
     hot_spine := Math.exp(0 - (best_signed * best_signed) / (spine_w * spine_w)) * cap_mask
     // (the spine fainter for several colours, which it would whiten)
-    spine: f32 = if colour_count > 1.5 then 0.3 else 0.55
+    metal := arrow.c2.w
+    spine_most: f32 = if colour_count > 1.5 then 0.3 else 0.55
+    spine := spine_most * (1 - 0.7 * metal)
     glow = glow + dom_col * (bundle_fill * 0.95) + V3⟨1, 0.99, 0.96⟩ * (hot_spine * spine)
     dom_ink := 1 - Math.smoothstep(0.06, 0.25, Math.max(dom_col.x, Math.max(dom_col.y, dom_col.z)))
     darkness = darkness + bundle_fill * 0.9 * dom_ink
@@ -177,15 +179,18 @@ target_arrow_shade :: (from: Draw.Quad_Between, arrow: Shader.Uniforms(Target_Ar
     waist := head_len * 0.60
     half_w := head_len * 0.28
     dd := diamond_distance(head_along, head_across, head_len, waist, half_w)
-    diamond_fill := Math.clamp(0.5 - dd, 0, 1)
+    // (its back point faded into the shaft running into it: from a little
+    // behind its waist, the diamond gives way, and no point shows behind it)
+    rear := 1 - Math.smoothstep(waist + (head_len - waist) * 0.15, head_len * 0.98, head_along)
+    diamond_fill := Math.clamp(0.5 - dd, 0, 1) * rear
 
     // Nested inner crystal needle (aligned with the shaft's incandescent spine).
     core_dd := diamond_distance(head_along - head_len * 0.14, head_across, head_len * 0.66, head_len * 0.39, half_w * 0.44)
     inner_core := Math.exp(0 - (Math.max(core_dd, 0) * Math.max(core_dd, 0)) / (0.026 * cell * 0.026 * cell)) * diamond_fill
 
     // Crisp luminous bevel edge hugging the diamond silhouette + tight outer bloom.
-    edge_glow := Math.exp(0 - (dd * dd) / (0.018 * cell * 0.018 * cell))
-    outer_bloom := Math.exp(0 - (Math.max(dd, 0) * Math.max(dd, 0)) / (0.085 * cell * 0.085 * cell))
+    edge_glow := Math.exp(0 - (dd * dd) / (0.018 * cell * 0.018 * cell)) * rear
+    outer_bloom := Math.exp(0 - (Math.max(dd, 0) * Math.max(dd, 0)) / (0.085 * cell * 0.085 * cell)) * rear
 
     // Four-plane cut-diamond bevel lighting: distinct front/rear and left/right
     // facets with razor-fine ridge glints along the central spine and waist.
@@ -241,7 +246,7 @@ target_arrow_shade :: (from: Draw.Quad_Between, arrow: Shader.Uniforms(Target_Ar
     // against every table surface.
     veil_span := Math.max(local_half * 0.72, 1.5)
     curve_veil := Math.exp(0 - (best_signed * best_signed) / (veil_span * veil_span)) * cap_mask * shaft_in_head
-    diamond_outline := Math.exp(0 - (Math.max(dd, 0) * Math.max(dd, 0)) / (0.022 * cell * 0.022 * cell)) * 0.58
+    diamond_outline := Math.exp(0 - (Math.max(dd, 0) * Math.max(dd, 0)) / (0.022 * cell * 0.022 * cell)) * 0.58 * rear
     veil := Math.max(curve_veil * 0.24, Math.max(diamond_fill * 0.92, diamond_outline))
 
     // Hue-preserving tonemap: vivid saturated aura with a razor-bright hot core.
@@ -253,7 +258,7 @@ target_arrow_shade :: (from: Draw.Quad_Between, arrow: Shader.Uniforms(Target_Ar
     // (less whitened with several colours, whose own it would hide)
     whiten: f32 = if colour_count > 1.5 then 0.4 else 1
     in_head: f32 = if diamond_fill > 0.01 then Math.mix(0.48, 0.22, diamond_fill) else 0.48
-    hot_amount := whiten * in_head
+    hot_amount := whiten * in_head * (1 - 0.8 * metal)
     *rgb := Math.clamp(Math.mix(lit, V3⟨1, 0.99, 0.96⟩, hot * hot_amount), V3⟨0, 0, 0⟩, V3⟨1, 1, 1⟩)
     core_a := Math.clamp(energy * 0.62, 0, 1)
     *alpha := Math.clamp(Math.max(diamond_fill * 0.99, veil + core_a * (1 - veil)), 0, 1)
@@ -341,7 +346,7 @@ strand_colours :: (identity: Identity -> out: [5] V4) #pure {
         OIL:    V3⟨0.03, 0.03, 0.035⟩,
         FIRE:   V3⟨1.00, 0.35, 0.16⟩,
         WIND:   V3⟨0.30, 0.94, 0.42⟩,
-        BRASS:  V3⟨0.86, 0.60, 0.26⟩,
+        BRASS:  V3⟨0.58, 0.40, 0.18⟩,
     ⟩
     if n == 1 {
         base := palette[list[0]]
@@ -350,10 +355,15 @@ strand_colours :: (identity: Identity -> out: [5] V4) #pure {
         ink := list[0] == .OIL
         warm := if ink then base else Math.clamp(base * V3⟨1.12, 1.05, 0.90⟩ + V3⟨0.08, 0.05, 0.0⟩, V3⟨0, 0, 0⟩, V3⟨1, 1, 1⟩)
         cool := if ink then base else Math.clamp(base * V3⟨0.88, 1.04, 1.14⟩ + V3⟨0.0, 0.04, 0.08⟩, V3⟨0, 0, 0⟩, V3⟨1, 1, 1⟩)
-        bright := if ink then base else Math.mix(base, V3⟨1, 0.98, 0.92⟩, 0.32)
+        // (an artifact's brass is metal: none of it lightened toward white, and
+        // the shader told so (c2.w), to whiten its core less: whitened, it
+        // read as a regular attack's yellow)
+        metal := list[0] == .BRASS
+        bright := if ink or metal then base else Math.mix(base, V3⟨1, 0.98, 0.92⟩, 0.32)
         picks := [5] V3⟨base, bright, warm, cool, base⟩
         for c, i: picks { out[i] = V4⟨c.x, c.y, c.z, 0⟩ }
         out[1].w = 1
+        if metal then out[2].w = 1
         return
     }
     if n == 2 {
@@ -416,7 +426,10 @@ strand_colours_match_identity :: () #test {
     wubrg := strand_colours(0x1F)
     assert(wubrg[0] != wubrg[1] and wubrg[1] != wubrg[2] and wubrg[2] != wubrg[3] and wubrg[3] != wubrg[4] and wubrg[1].w == 5, "five distinct strands")
     colorless := strand_colours(0)
-    assert(colorless[0].x > 0.8 and colorless[0].y > 0.5 and colorless[0].z < 0.4, "colorless uses brass")
+    assert(colorless[0].x > 0.5 and colorless[0].y > 0.35 and colorless[0].z < 0.3, "colorless uses brass")
+    // (darker and browner than a regular attack's yellow, not mistaken for it)
+    yellow := attack_strand_colours(.DAMAGE, 0)
+    assert(colorless[0].x < yellow[0].x - 0.2 and colorless[0].y / colorless[0].x < yellow[0].y / yellow[0].x - 0.1, "brass isn't yellow: «colorless[0]»")
     black := strand_colours(u8'1 << u8'Mana.BLACK)
     for c: black { assert(Math.max(c.x, Math.max(c.y, c.z)) < 0.1, "black's strands are black, not purple: «c»") }
 
