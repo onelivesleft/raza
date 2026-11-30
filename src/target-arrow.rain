@@ -105,13 +105,26 @@ target_arrow_shade :: (from: Draw.Quad_Between, arrow: Shader.Uniforms(Target_Ar
     *blended := V3⟨0, 0, 0⟩
     *blended_ink: f32 = 0
 
-    // (several colours' strands spread wider, each a line of its own: as
-    // close as one colour's, they merged, and white and blue were white)
-    spread: f32 = if colour_count > 1.5 then 2.6 else 1
+    // (several colours: a rope of five strands twisted about the shaft, each
+    // round it a fifth of a turn from the next, so each colour shows (as
+    // close as one colour's they merged: white and blue were white); where
+    // two cross, the one in front passes over the other, its colour winning
+    // smoothly by its depth rather than the two cut where they meet, and each
+    // strand dimmer as it goes round the back)
+    rope := colour_count > 1.5
+    *ys: [5] f32
+    *depths: [5] f32
+    *colours: [5] V3
     for i: 0 < 5 {
         fi := f32'i
-        braid := ((fi - 2.0) * 0.12 * spread * Math.cos(ux * 0.75 + fi * 0.8 - t * 2.0) +
-                  0.09 * Math.sin(ux + fi * 1.35 - t * 2.4)) * pinch
+        *braid := ((fi - 2.0) * 0.12 * Math.cos(ux * 0.75 + fi * 0.8 - t * 2.0) +
+                   0.09 * Math.sin(ux + fi * 1.35 - t * 2.4)) * pinch
+        *depth: f32 = 0
+        if rope {
+            turn := ux * 1.6 - t * 2.0 + fi * f32'Math.TAU / 5
+            braid = ROPE_RADIUS * Math.cos(turn) * pinch
+            depth = Math.sin(turn) * pinch
+        }
         ripple := (0.045 * Math.sin(best_u * 9.5 + fi * 2.1 - t * 3.2) +
                    0.025 * Math.sin(best_u * 16.0 - fi * 2.6 - t * 4.4)) * pinch
         y := vy + braid + ripple
@@ -121,16 +134,21 @@ target_arrow_shade :: (from: Draw.Quad_Between, arrow: Shader.Uniforms(Target_Ar
         line_intensity := 0.62 + pulse * pulse
         w := (line_intensity / (9.0 * Math.sqrt(y * y + 0.014))) * radial_fade
         col := if i == 0 then arrow.c0.xyz else if i == 1 then arrow.c1.xyz else if i == 2 then arrow.c2.xyz else if i == 3 then arrow.c3.xyz else arrow.c4.xyz
-        if w > dom_w {
-            dom_w = w
+        ys[i] = y
+        // (each a hair apart, so two at one depth, at the shaft's ends, aren't both in front)
+        depths[i] = depth + fi * 0.001
+        colours[i] = col
+        // (the front strand the strongest where strands cross)
+        strength := w * w * w * Math.exp(3.5 * depth)
+        if strength > dom_w {
+            dom_w = strength
             dom_col = col
         }
         ink := 1 - Math.smoothstep(0.06, 0.25, Math.max(col.x, Math.max(col.y, col.z)))
-        strength := w * w * w
         shade = shade + col * strength
         shade_w = shade_w + strength
         ink_w = ink_w + ink * strength
-        lit := w * w * 0.45 + w * 0.22
+        lit := (w * w * 0.45 + w * 0.22) * (0.8 + 0.2 * depth)
         bright = bright + lit
         blended = blended + col * lit
         blended_ink = blended_ink + ink * lit
@@ -246,9 +264,44 @@ target_arrow_shade :: (from: Draw.Quad_Between, arrow: Shader.Uniforms(Target_Ar
     core_a := Math.clamp(energy * 0.62, 0, 1)
     *alpha := Math.clamp(Math.max(diamond_fill * 0.99, veil + core_a * (1 - veil)), 0, 1)
     // (black's ink over the shaft, its white-hot spine still showing through)
-    dark := Math.clamp(darkness, 0, 1) * Math.max(inked, dom_ink) * shaft_in_head
+    // (a rope's strands draw their own: black's a dark strand of the rope)
+    ink_over: f32 = if rope then 0 else 1
+    dark := Math.clamp(darkness, 0, 1) * Math.max(inked, dom_ink) * shaft_in_head * ink_over
     rgb = Math.mix(rgb, V3⟨0.015, 0.015, 0.02⟩, dark * (1 - hot_spine * 0.6))
     alpha = Math.max(alpha, dark)
+
+    // A rope of several colours: each strand a tube, its edge sharp, round
+    // (lit along its middle, darker toward its sides and as it goes round
+    // the back), drawn over those behind it: where two cross, the front one's
+    // edge passes cleanly over the other.
+    if rope {
+        edge := 1.2 / Math.max(local_half, 1)
+        *rope_rgb := V3⟨0, 0, 0⟩
+        *rope_a: f32 = 0
+        for i: 0 < 5 {
+            cover := Math.smoothstep(ROPE_TUBE + edge, ROPE_TUBE - edge, Math.abs(ys[i]))
+            if cover <= 0 then continue
+            // (as much as the strands in front of it leave showing)
+            *seen := cover
+            for j: 0 < 5 {
+                if depths[j] > depths[i] then seen = seen * (1 - Math.smoothstep(ROPE_TUBE + edge, ROPE_TUBE - edge, Math.abs(ys[j])))
+            }
+            across := Math.clamp(ys[i] / ROPE_TUBE, -1, 1)
+            round := Math.sqrt(Math.max(1 - across * across, 0))
+            front := 0.65 + 0.35 * (depths[i] * 0.5 + 0.5)
+            col := colours[i]
+            ink := 1 - Math.smoothstep(0.06, 0.25, Math.max(col.x, Math.max(col.y, col.z)))
+            shine := round * round * round * round
+            light := col * (0.45 + 0.65 * round) + V3⟨1, 0.99, 0.96⟩ * (0.35 * shine * round * round)
+            inked_tube := V3⟨0.02, 0.02, 0.025⟩ + ARROW_SHEEN * (0.45 * shine)
+            tube := Math.clamp(Math.mix(light, inked_tube, ink) * front, V3⟨0, 0, 0⟩, V3⟨1, 1, 1⟩)
+            rope_rgb = rope_rgb + tube * seen
+            rope_a = rope_a + seen
+        }
+        shown := Math.clamp(rope_a, 0, 1) * cap_mask * shaft_in_head
+        rgb = rgb * (1 - shown) + rope_rgb / Math.max(rope_a, 0.0001) * shown
+        alpha = Math.max(alpha, shown)
+    }
 
     // Lifelink: an intertwining black/white strand pulsing BACKWARDS from behind
     // the arrowhead's base to the attacker (u=0), never drawn over the arrowhead itself.
@@ -272,6 +325,11 @@ target_arrow_shade :: (from: Draw.Quad_Between, arrow: Shader.Uniforms(Target_Ar
 
     return V4⟨rgb.x, rgb.y, rgb.z, alpha⟩
 }
+// A rope's strands: how far each goes from the shaft's middle, and each
+// tube's half width (both in the shaft's half widths).
+ROPE_RADIUS :: 0.3
+ROPE_TUBE :: 0.17
+
 // The faint grey light black's ink strands give.
 ARROW_SHEEN :: V3⟨0.55, 0.58, 0.66⟩
 
