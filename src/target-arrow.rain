@@ -1,6 +1,6 @@
 // Glowing braided energy strands arcing from the attacker's icon to a diamond
 // arrowhead at the target: yellow for normal damage, commander colours for
-// commander attacks (black's dark ink, an artifact's silver), poison green
+// commander attacks (black's dark ink, an artifact's brass), poison green
 // for poison, plus a reverse-pulsing black/white strand for lifelink attacks.
 Target_Arrow_Params :: struct {
     curve_start: V4       // start.xy, first control.zw
@@ -94,6 +94,13 @@ target_arrow_shade :: (from: Draw.Quad_Between, arrow: Shader.Uniforms(Target_Ar
     // (black's strands are ink, not light: they darken where they run, with
     // only a faint grey sheen of light)
     *darkness: f32 = 0
+    // (where strands cross, the strongest's colour, not their sum: white and
+    // blue added are white, and blue was lost; each by its weight cubed, and
+    // their brightness summed)
+    *shade := V3⟨0, 0, 0⟩
+    *shade_w: f32 = 0
+    *ink_w: f32 = 0
+    *bright: f32 = 0
 
     for i: 0 < 5 {
         fi := f32'i
@@ -112,18 +119,39 @@ target_arrow_shade :: (from: Draw.Quad_Between, arrow: Shader.Uniforms(Target_Ar
             dom_w = w
             dom_col = col
         }
-        glow = glow + col * (w * w * 0.45 + w * 0.22)
         ink := 1 - Math.smoothstep(0.06, 0.25, Math.max(col.x, Math.max(col.y, col.z)))
-        glow = glow + ARROW_SHEEN * (w * 0.10 * ink)
+        strength := w * w * w
+        shade = shade + col * strength
+        shade_w = shade_w + strength
+        ink_w = ink_w + ink * strength
+        bright = bright + w * w * 0.45 + w * 0.22
         darkness = darkness + w * 0.55 * ink
     }
+    *tone := shade / Math.max(shade_w, 0.000001)
+    *inked := ink_w / Math.max(shade_w, 0.000001)
+    if colour_count > 1.5 {
+        // (several colours: each in turn along the shaft, flowing toward the
+        // target, as the crystal's do; the strands lie too close to show
+        // apart, and blended, white and blue were white)
+        phase := Math.fract(best_u * 1.4 - t * 0.35) * colour_count
+        seg := Math.floor(phase)
+        next_seg := if seg + 1 >= colour_count then 0 else seg + 1
+        blend := Math.smoothstep(0.3, 0.7, Math.fract(phase))
+        tone = Math.mix(swirl_colour(seg, arrow.c0.xyz, arrow.c1.xyz, arrow.c2.xyz, arrow.c3.xyz, arrow.c4.xyz),
+                        swirl_colour(next_seg, arrow.c0.xyz, arrow.c1.xyz, arrow.c2.xyz, arrow.c3.xyz, arrow.c4.xyz), blend)
+        inked = 1 - Math.smoothstep(0.06, 0.25, Math.max(tone.x, Math.max(tone.y, tone.z)))
+        dom_col = tone
+    }
+    glow = tone * bright + ARROW_SHEEN * (bright * 0.15 * inked)
 
     // Crisp incandescent white-hot spine + tight saturated core (zero hollow gaps).
     core_w := Math.max(local_half * 0.55, 1.5)
     spine_w := Math.max(local_half * 0.24, 1.0)
     bundle_fill := Math.exp(0 - (best_signed * best_signed) / (core_w * core_w)) * cap_mask
     hot_spine := Math.exp(0 - (best_signed * best_signed) / (spine_w * spine_w)) * cap_mask
-    glow = glow + dom_col * (bundle_fill * 0.95) + V3⟨1, 0.99, 0.96⟩ * (hot_spine * 0.55)
+    // (the spine fainter for several colours, which it would whiten)
+    spine: f32 = if colour_count > 1.5 then 0.3 else 0.55
+    glow = glow + dom_col * (bundle_fill * 0.95) + V3⟨1, 0.99, 0.96⟩ * (hot_spine * spine)
     dom_ink := 1 - Math.smoothstep(0.06, 0.25, Math.max(dom_col.x, Math.max(dom_col.y, dom_col.z)))
     darkness = darkness + bundle_fill * 0.9 * dom_ink
 
@@ -213,12 +241,15 @@ target_arrow_shade :: (from: Draw.Quad_Between, arrow: Shader.Uniforms(Target_Ar
     mag := energy / (1 + energy * 0.32)
     lit := hue * mag
     hot := Math.smoothstep(2.2, 5.0, energy)
-    hot_amount := if diamond_fill > 0.01 then Math.mix(0.48, 0.22, diamond_fill) else 0.48
+    // (less whitened with several colours, whose own it would hide)
+    whiten: f32 = if colour_count > 1.5 then 0.4 else 1
+    in_head: f32 = if diamond_fill > 0.01 then Math.mix(0.48, 0.22, diamond_fill) else 0.48
+    hot_amount := whiten * in_head
     *rgb := Math.clamp(Math.mix(lit, V3⟨1, 0.99, 0.96⟩, hot * hot_amount), V3⟨0, 0, 0⟩, V3⟨1, 1, 1⟩)
     core_a := Math.clamp(energy * 0.62, 0, 1)
     *alpha := Math.clamp(Math.max(diamond_fill * 0.99, veil + core_a * (1 - veil)), 0, 1)
     // (black's ink over the shaft, its white-hot spine still showing through)
-    dark := Math.clamp(darkness, 0, 1) * shaft_in_head
+    dark := Math.clamp(darkness, 0, 1) * Math.max(inked, dom_ink) * shaft_in_head
     rgb = Math.mix(rgb, V3⟨0.015, 0.015, 0.02⟩, dark * (1 - hot_spine * 0.6))
     alpha = Math.max(alpha, dark)
 
@@ -298,7 +329,7 @@ strand_colours :: (identity: Identity -> out: [5] V4) #pure {
         OIL:    V3⟨0.03, 0.03, 0.035⟩,
         FIRE:   V3⟨1.00, 0.35, 0.16⟩,
         WIND:   V3⟨0.30, 0.94, 0.42⟩,
-        CHROME: V3⟨0.78, 0.83, 0.90⟩,
+        BRASS:  V3⟨0.86, 0.60, 0.26⟩,
     ⟩
     if n == 1 {
         base := palette[list[0]]
@@ -373,7 +404,7 @@ strand_colours_match_identity :: () #test {
     wubrg := strand_colours(0x1F)
     assert(wubrg[0] != wubrg[1] and wubrg[1] != wubrg[2] and wubrg[2] != wubrg[3] and wubrg[3] != wubrg[4] and wubrg[1].w == 5, "five distinct strands")
     colorless := strand_colours(0)
-    assert(colorless[0].x > 0.7 and colorless[0].y > 0.7 and colorless[0].z > colorless[0].x, "colorless uses silver")
+    assert(colorless[0].x > 0.8 and colorless[0].y > 0.5 and colorless[0].z < 0.4, "colorless uses brass")
     black := strand_colours(u8'1 << u8'Mana.BLACK)
     for c: black { assert(Math.max(c.x, Math.max(c.y, c.z)) < 0.1, "black's strands are black, not purple: «c»") }
 
