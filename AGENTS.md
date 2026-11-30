@@ -31,6 +31,7 @@ rain -test:src/raza.rain           the tests (raza.tests.rain, and the #tests be
 rain -check:all src/raza.rain      every configuration checked (Windows only: see the declaration)
 build/raza_debug.exe -snapshot:folder    about 30 PNGs of known states (DESIGN.md's "Checking it" lists them)
 rain -profile src/raza.rain -quit_after:25    a profile, the window open 25 s (drag or play meanwhile)
+build/raza_debug.exe -intro_frames:folder    the intro's frames (the decks thrown while the shaders are made); -intro plays it live
 build/raza_debug.exe -quit_after:8 -busy           a busy table, its frames' work printed
 ```
 

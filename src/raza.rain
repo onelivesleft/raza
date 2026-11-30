@@ -77,6 +77,7 @@ Raza :: program {
 #include "tips.rain"
 #include "keyboard.rain"
 #include "scenes.rain"
+#include "intro.rain"
 
 V2 :: #alias Math.Vector2(f32)
 
@@ -6500,6 +6501,8 @@ Options :: struct {
     quit_after: f64 = 0 ⟦help: "quit after this many seconds, as if Quit were pressed (to profile it: rain -profile raza.rain -quit_after:15)"⟧
     busy: bool ⟦help: "a busy table, to measure: a strike between two players every half second and two players dragging, nothing stored (with -quit_after)"⟧
     adding: bool ⟦help: "open on the profile page, adding decks to the first profile, to measure it (with -quit_after)"⟧
+    intro: bool ⟦help: "play the intro the decks are thrown in while the shaders are made, though they're made already"⟧
+    intro_frames: string ⟦help: "render the intro as PNG frames in this folder, without opening a window"⟧
     scene: string ⟦help: "play a scene, to measure it (with -quit_after; nothing's stored): table, colours, options, profiles, decks, panels, shuffle, names, settings, counts, spin, drums, volleys, grids, large, info, turned, resize, editor, editor_decks, adding, typing, scrolling, lines"⟧
 }
 
@@ -6619,6 +6622,11 @@ main :: (args: [] string) [failed: string] {
         if save_snapshots(options.snapshot) is failed then fail: failed
         return
     }
+    if options.intro_frames != "" {
+        if take_textures(decoders) is failed then fail: failed
+        if save_intro_frames(options.intro_frames) is failed then fail: failed
+        return
+    }
     *w: ^Window = null
     // (TOUCHES: each finger the table's own, no mouse made of them, nor a
     // right click of a held finger)
@@ -6664,6 +6672,11 @@ main :: (args: [] string) [failed: string] {
     }
     keep_thumb_pages()
     keep_profile_pages()
+    // (the intro, while the shaders are made: none for what's measured)
+    *intro: Intro
+    intro.forced = options.intro
+    intro.last = Time.since_launch().in_seconds()
+    if scene != .NONE or options.busy or options.adding then intro.phase = .DONE else choose_intro_decks(intro)
     *timeline: Timeline
     *input: Input
     if Defaults.remove("font") is { case absent, os_error: _ }
@@ -6786,6 +6799,19 @@ main :: (args: [] string) [failed: string] {
         take_pages()
         keep_thumb_pages()
         keep_profile_pages()
+        // (while the intro plays, or before it, only it's drawn, and nothing's
+        // touched; as it fades, the table's drawn under it)
+        if intro.phase != .DONE then step_intro(intro, frame_start)
+        if intro.phase == .WAITING or intro.phase == .PLAYING {
+            window_size := V2⟨f32'w.size[0], f32'w.size[1]⟩
+            canvas.clear(INTRO_BACKDROP)
+            draw_intro(canvas, window_size, cell_of(layout), intro, 0, 1)
+            if screen.brightness < 1 then fill_box(canvas, window_size / 2, 0, window_size / 2, 0, Draw.rgba(0x000000, 1 - Math.max(screen.brightness, MIN_BRIGHTNESS)))
+            canvas.present(w.handle, vsync: true)
+            scratch.reset()
+            last_frame = Time.since_launch().in_seconds()
+            continue
+        }
         if options.adding and busy_frames == 0 and !editor.open and profiles.count > 0 {
             open_editor(layout, 0, 0)
             editor.mode = .ADD
@@ -6971,6 +6997,11 @@ main :: (args: [] string) [failed: string] {
         }
         else {
             draw(canvas, layer, layout, shown, fonts, screen, volleys)
+        }
+        if intro.phase == .FADING {
+            window_size := V2⟨f32'w.size[0], f32'w.size[1]⟩
+            gone := Math.smoothstep(0, 1, intro.fade)
+            draw_intro(canvas, window_size, cell_of(layout), intro, 1 - gone, (1 - gone) * Math.max(screen.brightness, MIN_BRIGHTNESS))
         }
         // (the frame's work, its drawing given to the GPU; then present's
         // wait, for the GPU and the screen's refresh)
