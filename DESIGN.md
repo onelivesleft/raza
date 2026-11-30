@@ -795,10 +795,14 @@ as a tap anywhere else, or Escape, does.
 
 The repository: `src/` the code (and `src/icons/`, what the icons tool
 writes), `fonts/` and `textures/` the art it carries; `rain src/raza.rain`
-builds a dev build into `build/` (ignored by git), and `rain -release
+builds a dev build into `build/` (ignored by git), and `rain -publish
 src/raza.rain` the tablet's into `release/`, which is tracked: `Raza.exe`,
-`atlas/` (the commanders' art) and `notices/`, so the folder copied
-anywhere runs.
+`atlas/` (the commanders' art), `notices/` and `Raza.published` (its
+version and its code's hash), so the folder copied anywhere runs. `rain
+-release` builds the same code into rain's build folder, leaving `release/`
+be, for measuring it (`-profile -release`). The version, `0.1.0`, is the
+declaration's, shown on the credits; publishing other code under it is an
+error until `rain -bump:patch src/raza.rain` (or minor, or major) raises it.
 
 `Raza.exe -snapshot:folder` draws each count of players (`raza_2.png` to
 `raza_6.png`, a drag's arrow in each), `raza_confirm.png` and

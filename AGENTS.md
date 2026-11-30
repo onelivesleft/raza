@@ -24,7 +24,9 @@ compiler's path: Bash and PowerShell aren't used here).
 
 ```
 rain src/raza.rain                 a dev build: build/raza_debug.exe (not tracked)
-rain -release src/raza.rain        the tablet's: release/Raza.exe (tracked), optimized through LLVM
+rain -publish src/raza.rain        the tablet's: release/Raza.exe (tracked), optimized through LLVM
+rain -release src/raza.rain        the same release code, into rain's build folder (release/ left be): to measure it
+rain -bump:patch src/raza.rain     raise the version (or minor, or major) before publishing other code
 rain -test:src/raza.rain           the tests (raza.tests.rain, and the #tests beside the code)
 rain -check:all src/raza.rain      every configuration checked (Windows only: see the declaration)
 build/raza_debug.exe -snapshot:folder    about 30 PNGs of known states (DESIGN.md's "Checking it" lists them)
@@ -42,7 +44,9 @@ build/raza_debug.exe -quit_after:8 -busy           a busy table, its frames' wor
   change, not apart from it. The release folder runs on its own, copied
   anywhere: beside the exe are `atlas/` (the commanders' art, which it
   reads as it runs) and `notices/` (the licences a release carries, which
-  the release build writes), all tracked.
+  -publish writes), all tracked, with `Raza.published` (the version
+  published, and its code's hash: publishing other code under that version
+  is an error until it's raised).
 - After naming a new icon (`icon(Mdi.NAME)`), run `rain -run
   C:/rain/tools/icons/icons.rain update C:/repos/raza/src/raza.rain`,
   which writes `src/icons/` (generated: never edit it).
