@@ -322,6 +322,16 @@ TIP_STILL :: 0.2        // cells it may move meanwhile
 TIP_GLOW  :: 3.0        // cells: a button this near the held finger glows, brighter the nearer
 TIP_FADE  :: 0.25       // seconds the tips take to go, let go
 
+// Which way a tip's label turns: to the player whose part the held finger
+// was first pressed in (who's asking); or, a box of the profile page's, as
+// its page is (turned to its player already), and a press in no part (off
+// the screen's parts), as its button's player.
+reader_angle :: (layout: Layout, t: Tip, pressed: V2 -> f32) {
+    if t.half.x > 0 then return t.angle
+    if k := seat_at(layout, pressed) { return layout.seats[k].angle } else if absent { }
+    return t.angle
+}
+
 // How brightly a button glows a gap from the finger (0 at `reach`, 1 on it).
 tip_glow :: (gap: f32, reach: f32 -> f32) #pure {
     near := Math.clamp(1 - gap / reach, 0, 1)
@@ -597,6 +607,18 @@ tip_lines_are_led :: () #test {
     assert(lines[1] == "Add 2" and leads[1] == .TAP and lines[2] == "Subtract 2" and leads[2] == .HOLD, "led by tap and hold")
 }
 
+// A tip's label faces the player whose part the press began in, not the
+// button's; a profile page's box keeps its page's turn.
+tips_face_the_asker :: () #test {
+    layout := lay_out(V2⟨2160, 1440⟩, equal_splits(4, V2⟨2160, 1440⟩))
+    t := Tip⟨kind: .LIFE, at: layout.seats[0].middle, radius: 30, angle: layout.seats[0].angle⟩
+    other := layout.seats[2]
+    assert(reader_angle(layout, t, other.middle) == other.angle and other.angle != t.angle, "pressed in part 2: part 2's way")
+    assert(reader_angle(layout, t, layout.seats[0].middle) == t.angle, "pressed in its own: its own way")
+    page := Tip⟨kind: .NAME, at: layout.centre, half: V2⟨40, 20⟩, angle: 1.5⟩
+    assert(reader_angle(layout, page, other.middle) == 1.5, "a page's box: its page's way")
+}
+
 // Every tip's text, in every state, has each of its arguments given (no {
 // left), its marks only at a line's start, and its stars in pairs.
 tips_are_whole :: () #test {
@@ -718,6 +740,8 @@ draw_tips :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, now: f64) {
     if held_in < 0 then return
     {
         t := tooltips.drawn[held_in]
+        // (turned to whoever's asking: reader_angle's)
+        angle := reader_angle(layout, t, tooltips.pressed)
         alpha := shown
         font := fonts.small
         bold := fonts.tip_bold
@@ -743,47 +767,47 @@ draw_tips :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, now: f64) {
         half := V2⟨width / 2, tall / 2⟩
         rim_pad := Math.max(1.5, 0.022 * cell)
         outer_half := half + V2⟨rim_pad, rim_pad⟩
-        extent := box_extent(outer_half, t.angle)
+        extent := box_extent(outer_half, angle)
         stem_gap := 0.22 * cell
         // (beside it, away from its player, so the finger, nearer them,
         // isn't over it; moved along to lie wholly on the screen)
         picked_side: f32 = -1
-        *middle := placed(t.at, t.angle, V2⟨0, picked_side * (reach + stem_gap + tall / 2)⟩)
+        *middle := placed(t.at, angle, V2⟨0, picked_side * (reach + stem_gap + tall / 2)⟩)
         box := V4⟨middle.x - extent.x, middle.y - extent.y, middle.x + extent.x, middle.y + extent.y⟩
         middle += on_screen_shift(box, layout.size, 0.15 * cell)
         // (short gold leader connecting the ringed button to its pill so
         // adjacent ringed buttons are unambiguously paired)
         pill_corner := Math.min(tall / 2, 0.28 * cell)
-        button_local := local_of(middle, t.angle, t.at)
+        button_local := local_of(middle, angle, t.at)
         stem_x := Math.clamp(button_local.x, 0 - width / 2 + pill_corner, width / 2 - pill_corner)
-        pill_edge := placed(middle, t.angle, V2⟨stem_x, (0 - picked_side) * tall / 2⟩)
-        ring_anchor := placed(t.at, t.angle, V2⟨0, picked_side * (reach + out)⟩)
+        pill_edge := placed(middle, angle, V2⟨stem_x, (0 - picked_side) * tall / 2⟩)
+        ring_anchor := placed(t.at, angle, V2⟨0, picked_side * (reach + out)⟩)
         canvas.draw_line(ring_anchor, pill_edge, Math.max(1.5, 0.03 * cell), Draw.rgba(0xFFE7B3, 0.72 * alpha))
         canvas.fill_circle(pill_edge, Math.max(2, 0.045 * cell), Draw.rgba(0xFFE7B3, 0.85 * alpha))
-        fill_box(canvas, middle, t.angle, outer_half, pill_corner + rim_pad, Draw.rgba(0xFFE7B3, 0.32 * alpha))
-        fill_box(canvas, middle, t.angle, half, pill_corner, Draw.rgba(0x0B0D11, 0.92 * alpha))
+        fill_box(canvas, middle, angle, outer_half, pill_corner + rim_pad, Draw.rgba(0xFFE7B3, 0.32 * alpha))
+        fill_box(canvas, middle, angle, half, pill_corner, Draw.rgba(0x0B0D11, 0.92 * alpha))
         ink := faded(Draw.rgb(0xF4EFE6), alpha)
         bold_ink := faded(Draw.rgb(0xFFE7B3), alpha)
         for line, l: lines[:line_count] {
             y_off := (f32'l - f32'(line_count - 1) / 2) * line_pitch
             if !led {
-                draw_rich(canvas, font, bold, middle, t.angle, V2⟨0 - rich_width(font, bold, line) / 2, y_off + cap / 2⟩, line, ink, bold_ink)
+                draw_rich(canvas, font, bold, middle, angle, V2⟨0 - rich_width(font, bold, line) / 2, y_off + cap / 2⟩, line, ink, bold_ink)
                 continue
             }
             *x := 0 - widest / 2
             if leads[l] != .NONE {
                 gold := faded(Draw.rgb(0xFFE7B3), alpha)
-                draw_icon_at(canvas, TAP_ICON, placed(middle, t.angle, V2⟨x + icon_size / 2, y_off⟩), icon_size, gold, t.angle, by_ink: true)
+                draw_icon_at(canvas, TAP_ICON, placed(middle, angle, V2⟨x + icon_size / 2, y_off⟩), icon_size, gold, angle, by_ink: true)
                 if leads[l] == .HOLD {
                     // (the clock on a dark disc, so it reads over the finger)
                     clock := 0.55 * icon_size
-                    at := placed(middle, t.angle, V2⟨x + icon_size - clock * 0.4, y_off - icon_size / 2 + clock * 0.4⟩)
+                    at := placed(middle, angle, V2⟨x + icon_size - clock * 0.4, y_off - icon_size / 2 + clock * 0.4⟩)
                     canvas.fill_circle(at, clock * 0.62, Draw.rgba(0x0B0D11, 0.95 * alpha))
-                    draw_icon_at(canvas, HOLD_ICON, at, clock, gold, t.angle)
+                    draw_icon_at(canvas, HOLD_ICON, at, clock, gold, angle)
                 }
                 x += icon_size + icon_gap
             }
-            draw_rich(canvas, font, bold, middle, t.angle, V2⟨x, y_off + cap / 2⟩, line, ink, bold_ink)
+            draw_rich(canvas, font, bold, middle, angle, V2⟨x, y_off + cap / 2⟩, line, ink, bold_ink)
         }
     }
 }
