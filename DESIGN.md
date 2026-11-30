@@ -441,13 +441,22 @@ throws**, each colour as its own element, as damage or commander damage.
   turned off in Windows' privacy settings, gone).
 - **Tooltips** (tips.rain). Buttons act as they're touched, so a long press
   on one would already have acted: a finger held still (0.45 s, moving less
-  than 0.2 cells) where no button takes it shows what the buttons near it
-  do instead. Each of the nearest five within 2 cells (full within 1,
-  fading past) is ringed (a box outlined, on the profile page) with a line
-  of what it does on a dark lozenge beside it, turned to face its player:
-  away from them, so the finger nearer them isn't over it, else toward
-  them, or not shown where it would lie over one already placed. Moved, the
-  tips follow the finger; let go, they fade (0.25 s). Every button says
+  than 0.2 cells) where no button takes it shows which buttons near it have
+  help: each within 3 cells is ringed (a box outlined, on the profile
+  page), glowing brighter the nearer the finger (the square of how near).
+  Moved inside a ring (the smallest, where it's inside several: a chip
+  within its life total's), that button's help alone is shown on a dark
+  lozenge beside it, turned to face whoever's asking: the player whose part
+  the press began in (a profile page's box as its page is; a press in no
+  part, as the button's player), on the side away from them, so their
+  finger isn't over it, moved onto the screen. Let go, they fade (0.25 s).
+  The help's text is the Translation module's (tips.rain's `Help` messages,
+  English its source, in ICU MessageFormat): *words* in a bold weight and
+  gold; {tap} and {hold} a line's lead, that gesture's icon; and the rest
+  in { } the button's own (the layout the lines' button goes to next, the
+  life a drum's cross puts back, a confirm's damage, a profile's or a
+  deck's name). A single long line splits in two where its halves are
+  most even, a bold run across the split closed and opened again. Every button says
   what it is as it's drawn (the capsule's, the settings', each player's
   colours, options, attacks, life shortcuts, life, tax, drum, confirm,
   profile and deck buttons and panels; the profile page's list, buttons,
@@ -655,8 +664,8 @@ taken (anything Undo would undo: damage, a life changed, a colour, the
 tax), then sinks back into the grooves; raised and still, the frames idle
 as at rest. Undo, a reset or a new player count calls the spin off.
 
-The settings' channel has a brightness slider between the orientation's
-button and Quit in landscape (and along the lower right row in portrait), as the count runner is: a narrow bronze-lined groove in
+The settings' channel has a brightness slider between Reset and Quit in
+landscape (and along the lower right row in portrait), as the count runner is: a narrow bronze-lined groove in
 the steel, and a round domed bronze knob riding in it with a sun engraved
 on it (dimmest at its left, full at its right). Touched, or dragged, it dims everything drawn toward black,
 from full down to 30%; it's kept between runs, as the motion is, and isn't
@@ -697,7 +706,8 @@ symbols are Wizards of the Coast's and Raza unofficial. Where the two
 sides wouldn't fit beside each other, the credits go below the name. A
 touch anywhere, or Escape, closes it, and does nothing else.
 
-The orientation's button, a place right of Reset, goes round auto,
+The orientation's button, a place left of undo (right of the motion's),
+goes round auto,
 landscape and portrait, showing which (a screen turning; a tablet, on its
 side or upright), kept between runs. Auto draws as the window is, the
 display turning as the tablet's held (Window's keep_orientation(.ANY)).
@@ -717,6 +727,35 @@ an attack button against a line stops where it is. Lifting either finger
 ends it. Each count keeps its lines for a landscape screen and its own for a
 portrait one, so turning the tablet over to the other and back finds them as
 they were.
+
+The lines lie angled (a pie: each from the centre, every life total with
+the same margins, equal_splits') or square (a grid, square_splits'): a
+spine across the middle between the lines on two opposite sides (the short
+sides' middles), and the parts in two rows along the long sides, each row
+split by lines straight in from its side to the spine, every channel at
+right angles. Two players have the halves; three, two over one; four, two
+and two; five, two over three (as angled has two at the top); six, three
+and three. In portrait three's and four's rows are columns; five's and
+six's stay rows, so the pill lies in the spine. A grid's lines are numbered
+from where angled's are, so each player's part stays where it was; each
+part faces the long side it's along, its life total in line with its
+middle (slid along a column the pill reaches into, clear of it), its
+attack row kept inside it. A grid's line is dragged along its own side,
+straight in still, never round a corner; dragged across the spine, it goes
+to the other row (two over three becomes three over two, then four over
+one, a row with none), the parts round the table each a player's as they
+were in order. A spine's end, dragged, tilts the spine. A two-finger turn
+makes them angled. A grid's channels are each its own line's: a targeted
+part lights both its lines' and its stretch of the spine.
+
+The lines' button, a place left of Reset, shows the lines as they lie (the
+screen's outline, each line, small; in gold when moved by hand) and goes
+round: lines moved by hand are kept (every count's, both ways round, kept
+between runs) and the grid laid; the grid goes to the pie; the pie goes
+back to those kept, where this count has some (else to the grid). Each tap
+lays every count's lines in the style, both ways round, and is a step undo
+takes back (the style then as the lines it brings back are). The style's
+kept between runs; Reset keeps it, laying its lines.
 
 A short tap on Undo goes back on release. Holding for 0.45 seconds shows the latest action above the pill, and releasing it dismisses the preview.
 
@@ -753,13 +792,17 @@ the upper one's shadow falling into the channel; the pill stays where it
 is, its buttons as they are (the count slider seen through the players'
 button), lying on the halves and over the channel with a soft shadow of its
 own (drawn apart, over the table drawn without it). In the steel channel that opens, each
-on a chip of the pill's floor: in landscape, the four motion speed buttons
-left of undo and the widgets' scale slider left of them, and right of the
-menu button Reset, the orientation's button, the brightness slider, the
-info button and Quit; in portrait, a taller two-row channel with the info
-button and one grouped motion button (cycling pause, ▶ slow, ▶▶ medium, ▶▶▶
-fast) above the widgets' scale slider on the left, and Reset, Orientation
-and Quit above the brightness slider on the right. Quit's chip is tinted
+on a chip of the pill's floor: in landscape, the orientation's button left
+of undo, the four motion speed buttons left of it and the widgets' scale
+slider left of them, and right of the menu button the lines' button,
+Reset, the brightness slider, the info button and Quit; in portrait, a
+taller two-row channel with the info button, one grouped motion button
+(cycling pause, ▶ slow, ▶▶ medium, ▶▶▶ fast) and the orientation's button
+above the widgets' scale slider on the left, and the lines' button, Reset
+and Quit above the brightness slider on the right. The players' button,
+pressed while the settings are open, closes them and takes the count, as
+it does with them shut (unless something else is under way: then they
+stay). Quit's chip is tinted
 crimson; Reset's is as the others are, its icon in their ink, its circle
 and dot centred in the button (as every icon is centred: by its square,
 where its designer centred it, not by what's drawn; the arrow's tail

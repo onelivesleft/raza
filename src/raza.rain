@@ -1816,6 +1816,10 @@ step_history :: (screen: *Screen_State, timeline: *Timeline, game: *Game, lines:
     before := game
     moved := if again then timeline.redo(game, lines) else timeline.undo(game, lines)
     if !moved then return false
+    // (the lines' style as the lines it brought back are laid: square or
+    // angled, so the lines' button shows them as they are, not as moved by
+    // hand)
+    screen.lines_style = if lines[game.players].square then .SQUARE else .ANGLED
     call_off_spin(screen)
     show_history_changes(screen, before, game, !again)
     return true
@@ -5342,9 +5346,9 @@ Lines_Shown :: enum u8 {
     CUSTOM
 }
 
-// The style's lines for a count at a size, made once and kept (equal_splits
+// Each style's lines for a count at a size, made once and kept (equal_splits
 // can take a few hundred layouts to settle).
-style_lines_kept: struct {
+style_lines_kept: [Lines_Style] struct {
     made:    bool
     style:   Lines_Style
     players: i64
@@ -5353,11 +5357,20 @@ style_lines_kept: struct {
 }
 
 kept_style_splits :: (style: Lines_Style, players: i64, size: V2 -> Splits) {
-    k := style_lines_kept
-    if !k.made or k.style != style or k.players != players or k.size != size {
-        style_lines_kept = ⟨true, style, players, size, style_splits(style, players, size)⟩
+    k := style_lines_kept[style]
+    if !k.made or k.players != players or k.size != size {
+        style_lines_kept[style] = ⟨true, style, players, size, style_splits(style, players, size)⟩
     }
-    return style_lines_kept.lines
+    return style_lines_kept[style].lines
+}
+
+// Whether the lines' button, on angled lines, brings back lines kept from
+// moving them by hand: kept, for this count, and not angled's own (kept
+// when another count was the one moved, this count's are none).
+custom_comes_back :: (screen: Screen_State, players: i64, size: V2 -> bool) {
+    if !screen.custom_kept then return false
+    kept := screen.custom_lines[players]
+    return splits_fit(kept, players) and !splits_alike(kept, kept_style_splits(.ANGLED, players, size))
 }
 
 lines_shown_of :: (layout: Layout, style: Lines_Style -> Lines_Shown) {
@@ -6677,7 +6690,26 @@ lines_key :: (n: i64, portrait: bool -> string) {
 load_lines :: (portrait: bool -> lines: Lines) {
     with scratch.rewind()
     lines = ⟨⟩
-    for n: 2 <= MAX_PLAYERS { lines[n] = Defaults.get(`scratch lines_key(n, portrait), Splits⟨⟩) }
+    for n: 2 <= MAX_PLAYERS {
+        key := `scratch lines_key(n, portrait)
+        lines[n] = Defaults.get(key, Splits⟨⟩)
+        // (stored before Splits had square: its bytes as they were, angled)
+        if lines[n].count == 0 {
+            before := Defaults.get(key, Splits_Before_Square⟨⟩)
+            lines[n] = splits_from_before(before)
+        }
+    }
+}
+
+// Splits as stored before they said whether they're square: a count and
+// its lines' ends (32 bytes, where Splits is 40).
+Splits_Before_Square :: struct {
+    count: i64
+    at:    [MAX_PLAYERS] f32
+}
+
+splits_from_before :: (before: Splits_Before_Square -> Splits) #pure {
+    return ⟨count: before.count, at: before.at⟩
 }
 
 // Each count's lines stored, as they are now, for an orientation (a count's
@@ -7049,7 +7081,7 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
             screen.lines_style = .ANGLED
             lay_style_lines(.ANGLED, splits, other_lines, game.players, size)
         case .ANGLED:
-            if screen.custom_kept {
+            if custom_comes_back(screen, game.players, size) {
                 splits = screen.custom_lines
                 other_lines = screen.custom_other
             }
