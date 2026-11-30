@@ -1,0 +1,236 @@
+////////////////////////////////
+// Sound. The settings' sound button goes round Off, C, G and X: each
+// letter a set of sound effects, C's made here (G's and X's left for
+// others, silent till then). What the table does (a volley landing, a
+// player out, the restart's spin, a button, undo) cues a sound
+// (cue_sound); once a frame, live, the frame's cues are played
+// (play_sound_cues), each panned by where on the table it happened. Audio's
+// device is held while the frames run (main's with).
+
+// Which set of sound effects plays: none, or one of three.
+Sound_Set :: enum u8 { OFF; C; G; X }
+
+next_sound_set :: (set: Sound_Set -> Sound_Set) #pure {
+    return if set is { case .OFF: .C; case .C: .G; case .G: .X; case .X: .OFF }
+}
+
+// What happened, to be heard.
+Sound_Kind :: enum u8 {
+    TICK            // a button, a count passed, a life's turn kept
+    STRIKE          // damage landing on a life total
+    COMMANDER       // commander damage landing
+    POISON          // poison landing
+    LIFELINK        // lifelink damage landing
+    GAIN            // a life shortcut up
+    LOSE            // ...and down
+    ELIMINATED      // a player out
+    SPIN_TICK       // the restart's light stepping on a part
+    SPIN_LAND       // ...and coming to rest
+    UNDO
+    REDO
+    OPEN            // the table split open (the settings, the count)
+}
+
+// A sound cued this frame: what, where on the table it happened (x below
+// 0: its middle), how loud.
+Sound_Cue :: struct {
+    kind:   Sound_Kind
+    at:     V2 = ⟨-1, -1⟩
+    volume: f32 = 1
+}
+
+MAX_SOUND_CUES :: 24
+
+// This frame's cues (more than MAX_SOUND_CUES left out).
+sound_cues: struct {
+    list:  [MAX_SOUND_CUES] Sound_Cue
+    count: i64
+}
+
+// A sound cued: `at` where on the table it happened (none: its middle).
+cue_sound :: (kind: Sound_Kind, at: V2 = ⟨-1, -1⟩, volume: f32 = 1) {
+    if sound_cues.count >= MAX_SOUND_CUES then return
+    sound_cues.list[sound_cues.count] = ⟨kind: kind, at: at, volume: volume⟩
+    sound_cues.count += 1
+}
+
+// Where a cue's heard, left to right (-0.6 to 0.6: toward its side, not all
+// the way), on a table `width` across.
+cue_pan :: (cue: Sound_Cue, width: f32 -> f32) #pure {
+    if cue.at.x < 0 or width <= 0 then return 0
+    return (Math.clamp(cue.at.x / width, 0, 1) * 2 - 1) * 0.6
+}
+
+// Each kind's sound, made once Audio's started (main's with: none where
+// there's no device).
+sound_clips: struct {
+    made:  bool
+    clips: [Sound_Kind] Audio.Clip
+}
+
+make_sounds :: () {
+    for *clip, kind: sound_clips.clips {
+        with scratch.rewind()
+        clip = Audio.add(`scratch synthesize(kind, Audio.mix_rate()))
+    }
+    sound_clips.made = true
+}
+
+// The frame's cues played (in a set that has sounds: C's, once they're
+// made) and forgotten: each panned by where it happened, toward its side
+// but not all the way.
+play_sound_cues :: (set: Sound_Set, playing: bool, width: f32) {
+    defer sound_cues.count = 0
+    if !playing or set != .C or !sound_clips.made then return
+    for cue: sound_cues.list[:sound_cues.count] {
+        _ := Audio.play(sound_clips.clips[cue.kind], volume: cue.volume, pan: cue_pan(cue, width))
+    }
+}
+
+////////////////////////////////
+// Set C's sounds, made: each a few voices, a voice a wave whose pitch slides
+// from one frequency to another (exponentially), under an envelope rising
+// over its attack's seconds and dying away by e every decay's; noise through
+// a low-pass whose cutoff slides as a wave's pitch does.
+
+Wave :: enum u8 { SINE; TRIANGLE; NOISE }
+
+Voice_Shape :: struct {
+    start:   f32 = 0        // seconds in
+    from:    f32            // its pitch, Hz, at its start...
+    to:      f32            // ...and at its end (its cutoff, a noise's)
+    wave:    Wave = .SINE
+    gain:    f32 = 0.5
+    attack:  f32 = 0.002
+    decay:   f32 = 0.05
+    length:  f32 = 0.2      // seconds it sounds
+}
+
+// A sound's voices added into its samples (mono, `rate` a second).
+add_voice :: (samples: [] *f32, rate: i32, v: Voice_Shape) {
+    first := i64'(v.start * f32'rate)
+    frames := i64'(v.length * f32'rate)
+    *phase: f32 = 0
+    *noise: u32 = 0x9E3779B9 + u32'first
+    *low: f32 = 0
+    for i: 0 < frames {
+        at := first + i
+        if at >= samples.count then break
+        t := f32'i / f32'rate
+        along := Math.clamp(t / Math.max(v.length, 0.0001), 0, 1)
+        frequency := v.from * Math.pow(v.to / v.from, along)
+        envelope := (1 - Math.exp(0 - t / Math.max(v.attack, 0.0001))) * Math.exp(0 - t / Math.max(v.decay, 0.0001))
+        *value: f32 = 0
+        if v.wave is {
+        case .SINE:
+            value = Math.sin(phase)
+        case .TRIANGLE:
+            cycle := phase / f32'Math.TAU
+            value = 4 * Math.abs(cycle - Math.floor(cycle + 0.5)) - 1
+        case .NOISE:
+            // (xorshift's white noise, through a one-pole low-pass at the
+            // slid cutoff)
+            noise ~= noise << 13
+            noise ~= noise >> 17
+            noise ~= noise << 5
+            white := f32'noise / 2147483648.0 - 1
+            k := 1 - Math.exp(0 - f32'Math.TAU * frequency / f32'rate)
+            low += (white - low) * k
+            value = low
+        }
+        samples[at] += value * envelope * v.gain
+        phase += f32'Math.TAU * frequency / f32'rate
+        if phase > f32'Math.TAU then phase -= f32'Math.TAU
+    }
+}
+
+// A kind's sound, in the current arena.
+synthesize :: (kind: Sound_Kind, rate: i32 -> Audio_Files.Sound) {
+    voices := sound_voices(kind)
+    *seconds: f32 = 0
+    for v: voices { seconds = Math.max(seconds, v.start + v.length) }
+    frames := Math.max(i64'(seconds * f32'rate), 1)
+    *samples: [frames] f32 in #arena
+    for v: voices { add_voice(samples[:], rate, v) }
+    for *s: samples { s = Math.clamp(s, -1, 1) }
+    return ⟨rate: rate, channels: 1, samples: samples[:]⟩
+}
+
+// A thud: a low sine falling, and a short burst of muffled noise.
+THUD :: [2] Voice_Shape⟨
+    ⟨from: 150, to: 48, gain: 0.85, attack: 0.002, decay: 0.07, length: 0.3⟩,
+    ⟨from: 1800, to: 400, wave: .NOISE, gain: 0.5, attack: 0.001, decay: 0.022, length: 0.09⟩⟩
+
+// Each kind's voices.
+sound_voices :: (kind: Sound_Kind -> [] Voice_Shape) {
+    return if kind is {
+        case .TICK: [] Voice_Shape⟨
+            ⟨from: 2100, to: 1500, gain: 0.3, attack: 0.0008, decay: 0.009, length: 0.05⟩,
+            ⟨from: 5000, to: 3000, wave: .NOISE, gain: 0.1, attack: 0.0005, decay: 0.003, length: 0.02⟩⟩
+        case .STRIKE: THUD[:]
+        case .COMMANDER: [] Voice_Shape⟨
+            THUD[0], THUD[1],
+            ⟨start: 0.01, from: 523, to: 520, gain: 0.22, decay: 0.28, length: 0.9⟩,
+            ⟨start: 0.01, from: 787, to: 784, gain: 0.15, decay: 0.22, length: 0.8⟩,
+            ⟨start: 0.01, from: 1059, to: 1052, gain: 0.08, decay: 0.16, length: 0.6⟩⟩
+        case .POISON: [] Voice_Shape⟨
+            ⟨from: 380, to: 720, gain: 0.35, attack: 0.004, decay: 0.03, length: 0.08⟩,
+            ⟨start: 0.07, from: 420, to: 800, gain: 0.3, attack: 0.004, decay: 0.03, length: 0.08⟩,
+            ⟨start: 0.14, from: 460, to: 880, gain: 0.25, attack: 0.004, decay: 0.03, length: 0.08⟩,
+            ⟨from: 900, to: 300, wave: .NOISE, gain: 0.15, attack: 0.01, decay: 0.08, length: 0.2⟩⟩
+        case .LIFELINK: [] Voice_Shape⟨
+            THUD[0],
+            ⟨start: 0.05, from: 880, to: 880, wave: .TRIANGLE, gain: 0.18, decay: 0.15, length: 0.5⟩,
+            ⟨start: 0.13, from: 1320, to: 1320, wave: .TRIANGLE, gain: 0.15, decay: 0.2, length: 0.6⟩⟩
+        case .GAIN: [] Voice_Shape⟨⟨from: 620, to: 1040, wave: .TRIANGLE, gain: 0.3, attack: 0.003, decay: 0.06, length: 0.15⟩⟩
+        case .LOSE: [] Voice_Shape⟨⟨from: 700, to: 420, wave: .TRIANGLE, gain: 0.3, attack: 0.003, decay: 0.06, length: 0.15⟩⟩
+        case .ELIMINATED: [] Voice_Shape⟨
+            ⟨from: 220, to: 70, wave: .TRIANGLE, gain: 0.5, attack: 0.01, decay: 0.35, length: 1.1⟩,
+            ⟨from: 110, to: 52, gain: 0.55, attack: 0.01, decay: 0.45, length: 1.2⟩,
+            ⟨from: 600, to: 120, wave: .NOISE, gain: 0.2, attack: 0.05, decay: 0.3, length: 0.9⟩⟩
+        case .SPIN_TICK: [] Voice_Shape⟨
+            ⟨from: 1150, to: 1100, gain: 0.25, attack: 0.0005, decay: 0.014, length: 0.06⟩,
+            ⟨from: 1700, to: 1650, gain: 0.1, attack: 0.0005, decay: 0.009, length: 0.04⟩⟩
+        case .SPIN_LAND: [] Voice_Shape⟨
+            ⟨from: 523, to: 523, gain: 0.18, attack: 0.005, decay: 0.5, length: 1.6⟩,
+            ⟨start: 0.04, from: 659, to: 659, gain: 0.16, attack: 0.005, decay: 0.5, length: 1.6⟩,
+            ⟨start: 0.08, from: 784, to: 784, gain: 0.15, attack: 0.005, decay: 0.5, length: 1.6⟩,
+            ⟨start: 0.12, from: 1047, to: 1047, wave: .TRIANGLE, gain: 0.1, attack: 0.005, decay: 0.45, length: 1.5⟩⟩
+        case .UNDO: [] Voice_Shape⟨⟨from: 900, to: 560, gain: 0.28, attack: 0.002, decay: 0.045, length: 0.12⟩⟩
+        case .REDO: [] Voice_Shape⟨⟨from: 560, to: 900, gain: 0.28, attack: 0.002, decay: 0.045, length: 0.12⟩⟩
+        case .OPEN: [] Voice_Shape⟨⟨from: 500, to: 3200, wave: .NOISE, gain: 2.4, attack: 0.08, decay: 0.16, length: 0.4⟩⟩
+    }
+}
+
+// Every kind's sound is made, of samples within -1 and 1, not silent.
+sounds_are_made :: () #test {
+    for k: 0 < #values_of(Sound_Kind).count {
+        with scratch.rewind()
+        kind := Sound_Kind'k
+        sound := `scratch synthesize(kind, 48000)
+        *loudest: f32 = 0
+        for s: sound.samples { loudest = Math.max(loudest, Math.abs(s)) }
+        assert(sound.rate == 48000 and sound.channels == 1 and sound.samples.count > 0, "«kind» made")
+        assert(loudest > 0.05 and loudest <= 1, "«kind» heard, not past 1: «loudest»")
+    }
+}
+
+// Cues are kept a frame, as many as there's room for, panned by where they
+// were; the sound button goes round Off, C, G, X.
+sound_cues_are_kept :: () #test {
+    saved := sound_cues
+    defer sound_cues = saved
+    sound_cues = ⟨⟩
+    cue_sound(.STRIKE, ⟨900, 100⟩)
+    cue_sound(.TICK)
+    assert(sound_cues.count == 2 and Math.abs(cue_pan(sound_cues.list[0], 1200) - 0.3) < 0.001 and cue_pan(sound_cues.list[1], 1200) == 0, "kept, panned by where")
+    for _: 0 < 40 { cue_sound(.TICK) }
+    assert(sound_cues.count == MAX_SOUND_CUES, "no more than there's room for")
+    play_sound_cues(.OFF, true, 1200)
+    assert(sound_cues.count == 0, "forgotten once the frame's played them")
+    *set := Sound_Set.OFF
+    for expected: [4] Sound_Set⟨.C, .G, .X, .OFF⟩ {
+        set = next_sound_set(set)
+        assert(set == expected, "«set»")
+    }
+}

@@ -793,13 +793,28 @@ is, its buttons as they are (the count slider seen through the players'
 button), lying on the halves and over the channel with a soft shadow of its
 own (drawn apart, over the table drawn without it). In the steel channel that opens, each
 on a chip of the pill's floor: in landscape, the orientation's button left
-of undo, the four motion speed buttons left of it and the widgets' scale
-slider left of them, and right of the menu button the lines' button,
-Reset, the brightness slider, the info button and Quit; in portrait, a
-taller two-row channel with the info button, one grouped motion button
-(cycling pause, ▶ slow, ▶▶ medium, ▶▶▶ fast) and the orientation's button
-above the widgets' scale slider on the left, and the lines' button, Reset
-and Quit above the brightness slider on the right. The players' button,
+of undo, the motion button left of it (cycling pause, ▶ slow, ▶▶ medium,
+▶▶▶ fast, three pips under it for how fast), the sound's button left of
+that and the widgets' scale slider left of them, and right of the menu
+button the lines' button, Reset, the brightness slider, the info button and
+Quit; in portrait, a taller two-row channel with the info button, the
+motion button and the orientation's button above the sound's button and
+the widgets' scale slider on the left, and the lines' button, Reset and
+Quit above the brightness slider on the right.
+
+The sound's button goes round Off, C, G and X (a speaker, struck through
+when off, else the set's letter by it, gold for C), kept between runs. Each
+letter is a set of sound effects: C's are Raza's own, made as it starts
+(sounds.rain: each a few voices, a wave sliding in pitch under an envelope,
+or filtered noise), G's and X's left for others, silent till then. What the
+table does cues a sound, panned toward where on the table it happened: a
+volley landing (a thud; commander damage's rings, poison bubbles, lifelink
+chimes), louder the more it does; a player out; each step of the restart's
+spin, and its landing chord; a life's turn kept and a life shortcut (up or
+down); undo and redo; the table splitting open (the settings, the count);
+a count passed on the count runner; a button. Played live only: not
+Record's overlay or a replay. Audio's device is held while the frames run
+(main's with); with none, it's silent. The players' button,
 pressed while the settings are open, closes them and takes the count, as
 it does with them shut (unless something else is under way: then they
 stay). Quit's chip is tinted

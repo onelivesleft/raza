@@ -80,7 +80,7 @@ build/raza_debug.exe -quit_after:8 -busy           a busy table, its frames' wor
   (a `Splits`; those stored before it had `square` are read as
   `Splits_Before_Square`), `"lines_style"`, `"custom_lines"` and
   `"custom_lines.portrait"` (the lines the lines' button keeps, a `Lines`),
-  `"motion"`, `"brightness"`, `"widget_scale"`, `"orientation"`, and
+  `"motion"`, `"sound"` (the sound's set), `"brightness"`, `"widget_scale"`, `"orientation"`, and
   `"profiles"` (JSON: the profiles, decks by their commanders' names, each
   seat's profile and deck, the session). A change to `Game`'s fields
   changes what's read back: add a migration from the old layout, as
