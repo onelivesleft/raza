@@ -407,7 +407,7 @@ choose_profile :: (game: *Game, timeline: *Timeline, lines: Lines, k: i64, index
 pick_deck :: (game: *Game, timeline: *Timeline, lines: Lines, k: i64, commander: i32) {
     profiles.deck[k] = commander
     remember_deck(k, game.players)
-    name_deck(k, commander, Time.since_launch().in_seconds())
+    name_deck(k, commander, now_seconds())
     take_seat_attacks(game, timeline, lines, k)
     take_commander_colours(game, timeline, lines, k, commander)
     profiles.changed = true
@@ -518,7 +518,7 @@ take_seat_attacks :: (game: *Game, timeline: *Timeline, lines: Lines, k: i64) {
 
 // The deck whose name each part shows beside its commander button, as it's
 // picked (in the deck panel, or by a shuffle landing on it), and when
-// (Time.since_launch's seconds).
+// (now_seconds', the table's clock).
 deck_named: [MAX_PLAYERS] i32 = ⟨-1, -1, -1, -1, -1, -1⟩
 deck_named_at: [MAX_PLAYERS] f64 = ⟨-100, -100, -100, -100, -100, -100⟩
 
@@ -837,7 +837,7 @@ reset_undone_reseats :: () #test {
     *timeline: Timeline
     *game := new_game(4)
     *lines: Lines
-    timeline.remember(game, lines, ⟨title: "Table reset"⟩, seating_now())
+    timeline.remember(game, lines, ⟨title: .TABLE_RESET⟩, seating_now())
     unseat_everyone(4, 2000)
     game.life[0] = 31
     assert(timeline.undo(game, lines) and profiles.seat[0] == index and profiles.seat[2] == index and seat_deck(2) == 7 and seat_deck(0) == 3,
@@ -872,8 +872,20 @@ sessions_are_kept :: () #test {
 
 // Now, in seconds since 1970.
 unix_seconds :: (-> i64) {
-    return i64'Time.now() / 1_000_000_000
+    // (the table's clock as a date, so a replayed frame's is its own; the
+    // system's before the table's clock is set: a test's)
+    if unix_at_zero == 0 then return i64'Time.now() / 1_000_000_000
+    return i64'(unix_at_zero + table_clock)
 }
+
+// The table's clock: seconds, Time.since_launch's as Raza began, each frame's
+// seconds on from there (the world's, so a replayed frame has its own time),
+// and Unix seconds at its 0. Every time a frame or its drawing keeps or
+// compares is this clock's, not the system's.
+table_clock: f64
+unix_at_zero: f64
+
+now_seconds :: (-> f64) { return table_clock }
 
 ////////////////////////////////
 // The shuffle
@@ -1528,11 +1540,14 @@ keep_profile_pages :: () {
 }
 
 // The profiles stored, if they've changed.
-store_profiles :: (now: i64) {
+store_profiles :: (now: i64, write: bool = true) {
     with scratch.rewind()
     if !profiles.changed then return
     profiles.changed = false
     profiles.last_active = Math.max(profiles.last_active, now)
+    // (a frame replayed, or measured, changes the profiles as a live one
+    // did, but writes nothing)
+    if !write then return
     text := `scratch profiles_json()
     if Defaults.set("profiles", text) is os_error { }
 }
@@ -1819,7 +1834,7 @@ draw_profile_controls :: (canvas: *Draw.Canvas, layout: Layout, game: Game, font
         if button_shows >= 0.5 then button_tip(.COMMANDER, at, button_radius, seat.angle)
         // (a deck just picked: its commander's name beside it, on its right
         // as its player sees it, fading away)
-        named := deck_name_shows(k, Time.since_launch().in_seconds()) * button_shows
+        named := deck_name_shows(k, now_seconds()) * button_shows
         if named > 0 and !shuffles[k].active and deck_named[k] >= 0 and deck_named[k] == seat_deck(k) {
             // (at the widgets' scale too, as the button is)
             unit := base * scale
