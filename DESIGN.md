@@ -474,8 +474,8 @@ throws**, each colour as its own element, as damage or commander damage.
   then fading over 0.8 s: under it from its left edge where the name fits
   in the part there, else on its right), the five-colour
   button (its toggles opening as they always do), a shuffle (in bronze,
-  dice), and a shuffle toggle (in bronze: shuffle-variant on,
-  shuffle-disabled off, as it starts; kept with the profile): the toggle in
+  dice), and a shuffle toggle (in bronze: shuffle-variant on, as a new
+  profile starts, shuffle-disabled off; kept with the profile): the toggle in
   its bottom right slot, the shuffle just left of it and the five-colour
   button left of that, however many decks there are. The toggle on, the
   part's deck is shuffled as Restart's pressed, first: Restart's spin
@@ -578,6 +578,10 @@ An attack is drawn as mana is drawn into a spell in MTG Arena (the user's
 reference: its lands' orbs swinging up and streaking into the card cast,
 all at once).
 
+Every time below is half the speed the attack first had (the user's
+choice, 2026-11-30: the orbs, their sparkles, the flare, the recoil and the
+coin all take twice as long, along the same paths).
+
 - **Orbs of ones, fives and tens.** An attack's points are grouped: its
   ones as small orbs, then a five as a larger orb, then its tens as larger
   still (27: two small, a five, two tens), so a big attack is a few heavy
@@ -586,18 +590,18 @@ all at once).
   of the attacker's colours in turn (WUBRG; colourless's own for none).
   Poison's are a token a point (the counters it gives, counted).
 - **Gathering and the wind-up.** The orbs swell at the attacker's damage
-  icon (damage's or commander damage's) for 0.22 s, then leave one a
-  little after another (all within 0.18 s), each swinging back past the
+  icon (damage's or commander damage's) for 0.44 s, then leave one a
+  little after another (all within 0.36 s), each swinging back past the
   icon and out to its own side (fanned across them), then sweeping in on a
   wide curve bowed out on that side, onto the victim's life total from its
   own angle (bolt_path's cubic). Each eases out slowly and streaks in.
 - **Ribbons and sparkles.** Each orb trails a long ribbon of its light,
   most of its path at full speed, narrowing and fading behind it (drawn
   into the light layer too, for the bloom), and sheds ten sparkles where it
-  passes, which drift out and fade over half a second.
-- **Landing at once.** Every orb arrives together, 0.77 s after the
+  passes, which drift out and fade over a second.
+- **Landing at once.** Every orb arrives together, 1.54 s after the
   attack's made: a white-gold flare with the attacker's colour round it,
-  and short rays bursting out and gone in a quarter of a second, the
+  and short rays bursting out and gone in half a second, the
   bigger for more points. The life shown drops by the whole attack in one
   step (and a combat attack's commander damage chip grows by it), the life
   total recoils once, the harder for more points (a damped spring, moved
@@ -605,8 +609,8 @@ all at once).
   digits, following the impact toward open space on the display: "-27",
   white on black with a brushed silver edge, as wide as its number needs.
   A lifelink coin turns back to its attacker, flipping to its white "+27"
-  (showing its edge as it turns). A second after it lands, the volley's
-  gone.
+  (showing its edge as it turns). The coin's out and faded 2.7 s after it
+  lands, and the volley's gone with it.
 
 The life spinner has two bronze pointers level with its reading row and a fine bronze line
 at that height across the gap between the digits and the change drum. Digits
