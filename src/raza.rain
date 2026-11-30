@@ -2565,7 +2565,6 @@ CAPSULE_PARTS :: [5] Capsule_Part⟨.UNDO, .REDO, .PLAYERS, .RESTART, .SYSTEM⟩
 CAPSULE_PITCH :: 1.2
 CAPSULE_REACH :: 2 * CAPSULE_PITCH + CAPSULE_HALF
 CAPSULE_HALF  :: 0.6
-CAPSULE_DOME  :: 0.44     // a capsule button's dome's radius, in cells
 
 // How far a damage spot's middle keeps from the pill, in cells (its
 // button's half and a little).
@@ -4815,28 +4814,14 @@ draw_capsule :: (canvas: *Draw.Canvas, layout: Layout, game: Game, screen: Scree
     // The system's button, the power icon; undo and redo (each dim with
     // nothing to undo or redo), and a new game. (The players' button is the
     // count slider, seen through its hole in the table.)
-    if old_deck_controls {
-        draw_icon_at(canvas, SYSTEM_ICON, capsule_centre(layout, .SYSTEM), 0.62 * cell, lighter(CAPSULE, 0.75))
-        undo_ink := if screen.can_undo then INK else lighter(CAPSULE, 0.25)
-        draw_icon_at(canvas, UNDO_ICON, capsule_centre(layout, .UNDO), 0.62 * cell, undo_ink)
-        redo_ink := if screen.can_redo then INK else lighter(CAPSULE, 0.25)
-        draw_icon_at(canvas, REDO_ICON, capsule_centre(layout, .REDO), 0.62 * cell, redo_ink)
-        draw_icon_at(canvas, RESTART_ICON, capsule_centre(layout, .RESTART), 0.62 * cell, lighter(CAPSULE, 0.75))
-    }
-    else {
-        // (each on a dome, as the profile pages' buttons are: ivory, undo
-        // and redo dim with nothing to undo or redo)
-        dome :: (part: Capsule_Part, drawn: Icons.Icon, lit: bool) {
-            at := capsule_centre(layout, part)
-            draw_dome(canvas, at, CAPSULE_DOME * cell, 0)
-            ink := if lit then PAGE_BUTTON_INK else faded(PAGE_BUTTON_INK, 0.3)
-            draw_dome_icon(canvas, drawn, at, 0.52 * cell, 0, ink: ink)
-        }
-        dome(.SYSTEM, SYSTEM_ICON, true)
-        dome(.UNDO, UNDO_ICON, screen.can_undo)
-        dome(.REDO, REDO_ICON, screen.can_redo)
-        dome(.RESTART, RESTART_ICON, true)
-    }
+    // (plain icons on the steel: always there, they stay quiet, not domed
+    // as the settings trench's buttons are)
+    draw_icon_at(canvas, SYSTEM_ICON, capsule_centre(layout, .SYSTEM), 0.62 * cell, lighter(CAPSULE, 0.75))
+    undo_ink := if screen.can_undo then INK else lighter(CAPSULE, 0.25)
+    draw_icon_at(canvas, UNDO_ICON, capsule_centre(layout, .UNDO), 0.62 * cell, undo_ink)
+    redo_ink := if screen.can_redo then INK else lighter(CAPSULE, 0.25)
+    draw_icon_at(canvas, REDO_ICON, capsule_centre(layout, .REDO), 0.62 * cell, redo_ink)
+    draw_icon_at(canvas, RESTART_ICON, capsule_centre(layout, .RESTART), 0.62 * cell, lighter(CAPSULE, 0.75))
     for kind, part: [5] Tip_Kind⟨.SETTINGS, .UNDO, .REDO, .RESTART, .PLAYERS⟩ {
         place := [5] Capsule_Part⟨.SYSTEM, .UNDO, .REDO, .RESTART, .PLAYERS⟩
         button_tip(kind, capsule_centre(layout, place[part]), 0.45 * cell, 0)
@@ -4870,7 +4855,7 @@ draw_counts :: (canvas: *Draw.Canvas, layout: Layout, screen: Screen_State, game
     half := V2⟨BAR_WIDTH, BAR_HALF⟩ * cell
     // A close contact shadow lifts the slider above the steel and narrow guide groove.
     fill_box(canvas, middle + V2⟨0.025, 0.045⟩ * cell, 0, half, half.x, Draw.rgba(0x000000, 0.38 * shows))
-    draw_metal_bar(canvas, middle, half, shows)
+    draw_metal_bar(canvas, middle, half, shows, layout.centre)
     for count: 2 <= MAX_PLAYERS {
         away := Math.abs(f32'count - shown)
         selected := 1 - Math.smoothstep(0, 0.65, away)
@@ -4888,14 +4873,17 @@ BAR_WIDTH :: 0.5
 
 Metal_Bar_Params :: struct {
     box:  V4      // its middle, and its half width and half length (pixels)
-    more: V4      // how much it shows, its corners' radius (0: its ends rounded whole), then unused
+    more: V4      // how much it shows, its corners' radius (0: its ends rounded whole), then the screen's centre (pixels: where the room it reflects is centred)
 }
 
-// A softly domed bronze bar, sharing the circular button's finish. Its surface turns from
-// facing out along its middle to facing sideways at its edges (and its
-// ends), reflecting a bright band from the light at the top left and a
-// softer one from the other side, brushed along its length, darker toward
-// its edges; laid over what's under it (its colour premultiplied).
+// A bronze bar, rounded across like a rod, shaded as polished metal is:
+// metal has no colour of its own but what it reflects, tinted, so each
+// point shows the room above it in the direction its surface turns the
+// view. Its shape gives its light: the round edges catch the room's
+// darker sides, the spine looks up at the lamp. The room is fixed to the
+// screen, not the bar, so as the bar slides its highlights move over it as
+// a real one's do, rather than a streak painted on. Brushed along its
+// length; laid over what's under it (its colour premultiplied).
 metal_bar_shade :: (from: Draw.Quad_Between, bar: Shader.Uniforms(Metal_Bar_Params) -> colour: V4) {
     p := from.pixel - bar.box.xy
     // (its corners' radius: its half width, rounding its ends whole, unless
@@ -4905,29 +4893,54 @@ metal_bar_shade :: (from: Draw.Quad_Between, bar: Shader.Uniforms(Metal_Bar_Para
     d := round_box_distance(p, bar.box.zw, radius)
     if d > 1 then return ⟨0, 0, 0, 0⟩
     coverage := Math.clamp(0.5 - d, 0, 1) * bar.more.x
-    // (the way out of it, and how far toward its edge: 0 on its spine, 1 at its edge)
+    // (its surface's normal: the way out of it across the screen, and how
+    // far round its rounded section, 0 on its spine to nearly sideways at
+    // its edge)
     gx := round_box_distance(p + V2⟨0.5, 0⟩, bar.box.zw, radius) - round_box_distance(p - V2⟨0.5, 0⟩, bar.box.zw, radius)
     gy := round_box_distance(p + V2⟨0, 0.5⟩, bar.box.zw, radius) - round_box_distance(p - V2⟨0, 0.5⟩, bar.box.zw, radius)
     outward := Math.normalize(V2⟨gx, gy⟩ + V2⟨0.00001, 0⟩)
-    edge := Math.clamp(1 + d / Math.max(radius, 1), 0, 1)
-    tilt := p / bar.box.zw * 0.65 + outward * edge * 0.35
-    up := Math.sqrt(Math.max(1 - Math.dot(tilt, tilt), 0))
-    // (what it reflects: a view from straight above turned by its surface)
-    reflected := tilt * (2 * up)
-    key := Math.exp(0 - Math.pow(Math.dot(reflected, PART_LIGHT) - 0.55, 2) * 18)
-    fill := Math.exp(0 - Math.pow(Math.dot(reflected, PART_LIGHT * -1.0) - 0.7, 2) * 10)
+    across := Math.clamp(1 + d / Math.max(radius, 1), 0, 1)
+    bend := across * 1.35
+    side := Math.sin(bend)
+    facing := Math.cos(bend)
+    // (the view, straight down onto it, reflected: its x and y, where in the
+    // room it looks; z, how far up)
+    reflected := V3⟨outward.x * side, outward.y * side, facing⟩ * (2 * facing) - V3⟨0, 0, 1⟩
+    // (the room, fixed to the screen: a dim floor, brighter overhead, a lamp
+    // toward the top left and a dimmer window opposite)
+    look := V2⟨reflected.x, reflected.y⟩ * 0.8 + (from.pixel - bar.more.zw) * METAL_ROOM_DRIFT
+    overhead := Math.smoothstep(-0.3, 0.95, reflected.z)
+    to_lamp := look - METAL_LAMP
+    to_window := look - METAL_WINDOW
+    lamp := Math.exp(0 - Math.dot(to_lamp, to_lamp) * 5)
+    window := Math.exp(0 - Math.dot(to_window, to_window) * 5)
+    room := 0.08 + 0.6 * overhead + 1.3 * lamp + 0.35 * window
+    // (bronze tints what it reflects face on; toward grazing, at its edges,
+    // less: Schlick's Fresnel)
+    grazing := Math.pow(1 - Math.max(facing, 0), 5)
+    tint := Math.mix(METAL_BRONZE, V3⟨1, 1, 1⟩, grazing * 0.6)
     brushed := Patterns.noise(V2⟨p.x * 2.3, p.y * 0.15⟩ + V2⟨3.1, 0⟩)
-    bronze := V3⟨0.58, 0.44, 0.30⟩ * (0.94 + 0.045 * brushed) * (1 - 0.45 * edge * edge)
-    rgb := bronze + V3⟨1, 0.87, 0.65⟩ * (key * 0.30) + V3⟨0.75, 0.62, 0.46⟩ * (fill * 0.14)
+    rgb := Math.clamp(tint * (room * (0.93 + 0.07 * brushed)) + V3⟨1, 0.95, 0.85⟩ * (lamp * 0.18), V3⟨0, 0, 0⟩, V3⟨1, 1, 1⟩)
     colour = V4⟨rgb.x, rgb.y, rgb.z, 1⟩ * coverage
 }
+
+// The bar's metal and the room it reflects: bronze's colour face on; the
+// lamp's and the window's places in the reflected view (x, y of the room,
+// as the screen's axes); how far the room's drawn across the screen per
+// pixel the bar moves (so its highlights slide over it as it slides).
+METAL_BRONZE :: V3⟨0.86, 0.62, 0.38⟩
+METAL_LAMP :: V2⟨-0.25, -0.35⟩
+METAL_WINDOW :: V2⟨0.55, 0.45⟩
+METAL_ROOM_DRIFT :: 0.0005
 
 Metal_Bar :: shader { vertex: Draw.quad_place; fragment: metal_bar_shade }
 METAL_BAR :: Metal_Bar(Draw.SHADER_TARGET)
 
-// The count bar drawn about a middle, half a size each way, showing a share.
-draw_metal_bar :: (canvas: *Draw.Canvas, middle: V2, half: V2, shows: f32) {
-    canvas.draw_shader(middle - half - V2⟨2, 2⟩, half * 2 + V2⟨4, 4⟩, METAL_BAR.code, METAL_BAR.bindings.bar, Metal_Bar_Params⟨V4⟨middle.x, middle.y, half.x, half.y⟩, V4⟨shows, 0, 0, 0⟩⟩)
+// The count bar drawn about a middle, half a size each way, showing a share;
+// the room it reflects centred on the screen's centre.
+draw_metal_bar :: (canvas: *Draw.Canvas, middle: V2, half: V2, shows: f32, centre: V2) {
+    canvas.draw_shader(middle - half - V2⟨2, 2⟩, half * 2 + V2⟨4, 4⟩, METAL_BAR.code, METAL_BAR.bindings.bar,
+                       Metal_Bar_Params⟨V4⟨middle.x, middle.y, half.x, half.y⟩, V4⟨shows, 0, centre.x, centre.y⟩⟩)
 }
 
 // What's happening on the screen besides the game: what's being dragged,
@@ -5226,7 +5239,7 @@ draw_channel_slider :: (canvas: *Draw.Canvas, layout: Layout, from: f32, to: f32
     }
     half := V2⟨BRIGHTNESS_KNOB.x, BRIGHTNESS_KNOB.y⟩ * cell
     fill_box(canvas, knob + V2⟨0.025, 0.045⟩ * cell, 0, half, half.x, Draw.rgba(0x000000, 0.38 * shown))
-    draw_metal_bar(canvas, knob, half, shown)
+    draw_metal_bar(canvas, knob, half, shown, layout.centre)
 }
 
 // A settings slider's ends on the screen (from and to in the channel's
