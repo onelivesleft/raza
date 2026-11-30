@@ -58,6 +58,7 @@ Raza :: program {
 #import UI
 #import QR
 #import Camera
+#import Record(State: World)
 #include "icons/icons.rain"
 
 #include "layout.rain"
@@ -1403,7 +1404,7 @@ draw_options :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts,
         rejoin_text_cells = f32'font.text_width("Rejoin") / cell
         conceded := has_conceded(game, k)
         word := if conceded then "Rejoin" else "Concede"
-        open := concede_opened(screen, game, k, Time.since_launch().in_seconds())
+        open := concede_opened(screen, game, k, now_seconds())
         size := concede_size_at(cell, open, conceded)
         left_at := concede_left(layout, centre, seat.angle)
         concede_at := Math.mix(options_folded(layout, k), placed(left_at, seat.angle, V2⟨size.x / 2, 0⟩), s)
@@ -6016,7 +6017,7 @@ save_snapshots :: (folder: string) [failed: string] {
                 tooltips.showing = false
                 tooltips.down = true
                 tooltips.pressed = Math.mix(layout.centre, seat.middle, 0.45)
-                tooltips.since = Time.since_launch().in_seconds() - 0.3
+                tooltips.since = now_seconds() - 0.3
                 draw(canvas, layer, layout, game, fonts, ⟨can_undo: true⟩)
                 if save_shot(canvas, folder, `scratch "raza_tips_hold«portrait_name»") is failed then fail: failed
             }
@@ -6165,7 +6166,7 @@ save_snapshots :: (folder: string) [failed: string] {
                 if save_shot(canvas, folder, "raza_options") is failed then fail: failed
                 // (the concede button touched, open; then conceded: Rejoin)
                 *armed: Screen_State = ⟨options: opened, can_undo: true, keep_surfaces: true⟩
-                armed.concede_armed[0] = Time.since_launch().in_seconds() - 1
+                armed.concede_armed[0] = now_seconds() - 1
                 draw(canvas, layer, layout, shown_game(dealt, volleys), fonts, armed, volleys)
                 if save_shot(canvas, folder, "raza_options_concede") is failed then fail: failed
                 *out := dealt
@@ -6282,7 +6283,7 @@ save_snapshots :: (folder: string) [failed: string] {
                         panels.deck_panels = FOLDED_TOGGLES
                         panels.profile_panels = FOLDED_TOGGLES
                         panels.toggles = FOLDED_TOGGLES
-                        name_deck(0, seat_deck(0), Time.since_launch().in_seconds())
+                        name_deck(0, seat_deck(0), now_seconds())
                     }
                     if s == 2 {
                         // (its shuffle mid-turn: the coin a third of the way
@@ -6438,7 +6439,18 @@ History_Action :: struct {
     to: i64
     amount: i32
     attack: Action
-    title: string
+    title: Moment_Title
+}
+
+// A moment's own title, Undo's while it's held, where it isn't a damage's.
+Moment_Title :: enum u8 { NONE; NEW_GAME; TABLE_RESET }
+
+title_text :: (title: Moment_Title -> string) #pure {
+    return if title is {
+        case .NONE: ""
+        case .NEW_GAME: "New game"
+        case .TABLE_RESET: "Table reset"
+    }
 }
 
 Moment :: struct {
@@ -6566,17 +6578,20 @@ show_history_changes :: (screen: *Screen_State, before: Game, after: Game, undon
 // profiles off the table), each seat given its starting colours, those off
 // the table forgotten, everyone at 40 with no damage or volleys, the motion
 // back to slow, and the colour toggles open.
-reset_table :: (timeline: *Timeline, game: *Game, splits: *Lines, screen: *Screen_State,
+reset_table :: (timeline: *Timeline, game: *Game, splits: *Lines, other_lines: *Lines, screen: *Screen_State,
                 volleys: *Volleys, layout: *Layout, size: V2) {
     // (who sat where kept with it: undone, they're seated again)
-    timeline.remember(game, splits, ⟨title: "Table reset"⟩, seating_now())
+    timeline.remember(game, splits, ⟨title: .TABLE_RESET⟩, seating_now())
     // (the table as new: a hint that long presses explain things, till the
     // next touch)
     screen.hint_shown = true
     screen.hint_faded_at = -100
+    other_lines = ⟨⟩
     with scratch.rewind() {
         for n: 2 <= MAX_PLAYERS {
             splits[n] = ⟨⟩
+            // (stored, live: a replayed Reset writes nothing)
+            if Record.replaying() then continue
             for either: [2] bool⟨false, true⟩ {
                 if Defaults.remove(`scratch lines_key(n, either)) is { case absent, os_error: _ }
             }
@@ -6595,9 +6610,332 @@ reset_table :: (timeline: *Timeline, game: *Game, splits: *Lines, screen: *Scree
     open_toggles(screen.toggles)
 }
 
+////////////////////////////////
+// The table's state, all a frame changes, and its frame (Record's, TODO
+// 128: a debug build keeps the last minutes of play, F9 replays them). A
+// frame is step_table: the globals the table keeps put from the world,
+// stepped with its input (the window's, or Record's as it replays) and its
+// seconds, and taken back; what's stored (Defaults', the clipboard) is
+// main's, after it, live, or a frame's own, left undone as it's replayed
+// (Record.replaying). Not in it: the intro (its shaders' and art's making
+// time it), what's drawn and the drawing's own (the tips a frame draws,
+// a part raised), caches made from it, and the camera's sharing.
+
+World :: struct {
+    clock:           f64          // the table's seconds (table_clock's)
+    unix_at_zero:    f64          // ...and Unix seconds at its 0 (unix_seconds')
+    game:            Game
+    colours_pending: bool         // its colours to be chosen for the table's size, as it's first laid out
+    shown:           Game         // the game as drawn: what's in flight not yet done, or another count's
+    screen:          Screen_State
+    timeline:        Timeline
+    input:           Input
+    splits:          Lines        // each count's lines, for the orientation drawn
+    other_lines:     Lines        // ...and the other orientation's
+    lines_portrait:  bool         // which orientation splits are
+    lines_swapped:   bool         // the orientation turned this frame: main stores both
+    volleys:         Volleys
+    random:          Random.Generator
+    layout:          Layout
+    fps_frames:      i64          // frames since fps_time began (screen.fps, over FPS_WINDOW)
+    fps_time:        f64
+    // (the globals a frame changes)
+    profiles:        Profiles
+    editor:          Editor
+    shuffles:        [MAX_PLAYERS] Shuffle
+    deck_named:      [MAX_PLAYERS] i32
+    deck_named_at:   [MAX_PLAYERS] f64
+    parts_taken:     [MAX_PLAYERS] Part_Profile
+    import_notice:   Import_Notice
+    no_keyboard_pretended: bool
+}
+
+// The globals a frame changes, as the world has them (a frame replayed by
+// Record, or the frame it shows, has its own).
+put_globals :: (world: World) {
+    table_clock = world.clock
+    unix_at_zero = world.unix_at_zero
+    profiles = world.profiles
+    editor = world.editor
+    shuffles = world.shuffles
+    deck_named = world.deck_named
+    deck_named_at = world.deck_named_at
+    parts_taken = world.parts_taken
+    import_notice = world.import_notice
+    no_keyboard_pretended = world.no_keyboard_pretended
+}
+
+take_globals :: (world: *World) {
+    world.clock = table_clock
+    world.unix_at_zero = unix_at_zero
+    world.profiles = profiles
+    world.editor = editor
+    world.shuffles = shuffles
+    world.deck_named = deck_named
+    world.deck_named_at = deck_named_at
+    world.parts_taken = parts_taken
+    world.import_notice = import_notice
+    world.no_keyboard_pretended = no_keyboard_pretended
+}
+
+// What a frame takes from main that isn't the table's: how it's run, and
+// the fonts (made for the layout, a cache), its light layer for drawing,
+// and a frame's failure (a font that couldn't be made), main's to fail with.
+run: struct {
+    storing:       bool
+    busy:          bool
+    adding:        bool
+    scene:         Scene
+    started:       f64
+    busy_frames:   i64
+    busy_clock:    f32
+    fonts:         Fonts
+    fonts_for:     V2
+    fonts_players: i64
+    layer:         Draw.Canvas
+    failed:        String.Array_String(200)
+}
+
+fail_frame :: (what: string, error: $E) {
+    with scratch.rewind()
+    text := `scratch "«what»: «error»"
+    run.failed.set(text)
+}
+
+// A frame (Record's Update): the world moved on by its input and seconds.
+// What it keeps in its [..] arrays (undo's moments, the volleys) grows in
+// the global arena, as a procedure value's caller's arena isn't known.
+step_table :: (world: *World, w: ^Window, seconds: f32) {
+    `global {
+        world.clock += f64'seconds
+        put_globals(world)
+        // (what the last frame asked main to store, done: this frame's own)
+        world.input.store_all_lines = false
+        world.input.store_count_lines = false
+        world.lines_swapped = false
+        step_parts(w, seconds, world.game, world.shown, world.colours_pending, world.screen, world.timeline, world.input, world.splits,
+                   world.other_lines, world.lines_portrait, world.lines_swapped, world.volleys, world.random, world.layout,
+                   world.fps_frames, world.fps_time)
+        take_globals(world)
+    }
+}
+
+// The world drawn into a canvas, as main draws it (for Record's snapshot and
+// export), upright.
+draw_world :: (world: *World, canvas: *Draw.Canvas) {
+    put_globals(world)
+    if run.layer.size != canvas.size {
+        if run.layer.resize(canvas.size) is os_error then return
+    }
+    draw(canvas, run.layer, world.layout, world.shown, run.fonts, world.screen, world.volleys)
+}
+
+// The layout the world would be drawn in, at a window's size, without
+// changing it (the intro's, before the table's first frame).
+layout_for :: (world: World, window: Wide.i32x2 -> Layout) {
+    sideways := turned_onto_window(world.screen.orientation, window)
+    drawn := if sideways then Wide.i32x2⟨window[1], window[0]⟩ else window
+    size := V2⟨f32'drawn[0], f32'drawn[1]⟩
+    players := world.game.players
+    *lines := world.splits[players]
+    if !splits_fit(lines, players) then lines = equal_splits(players, size)
+    return lay_out(size, lines, world.screen.widget_scale)
+}
+
+step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pending: *bool, screen: *Screen_State, timeline: *Timeline,
+               input: *Input, splits: *Lines, other_lines: *Lines, lines_portrait: *bool, lines_swapped: *bool, volleys: *Volleys,
+               random: *Random.Generator, layout: *Layout, fps_frames: *i64, fps_time: *f64) {
+    frame_start := now_seconds()
+    // (drawn as the orientation says: auto, as the window is; kept
+    // landscape or portrait, where keep_orientation couldn't turn the
+    // display, the table drawn that way and turned onto the window)
+    sideways := turned_onto_window(screen.orientation, w.size)
+    drawn := if sideways then Wide.i32x2⟨w.size[1], w.size[0]⟩ else w.size
+    size := V2⟨f32'drawn[0], f32'drawn[1]⟩
+    // (the table turned to the other orientation: its lines swapped for
+    // that orientation's, each its own, and both stored)
+    portrait := size.y > size.x
+    if portrait != lines_portrait {
+        held := splits
+        splits = other_lines
+        other_lines = held
+        lines_portrait = portrait
+        lines_swapped = true
+        timeline.portrait = portrait
+    }
+    if colours_pending {
+        game.identity = starting_colours(size, game.players)
+        colours_pending = false
+    }
+    // The screen laid out each frame (its lines may be moving), and its
+    // fonts made again for a new size or count, or once a line's let go.
+    if !splits_fit(splits[game.players], game.players) then splits[game.players] = equal_splits(game.players, size)
+    layout = lay_out(size, splits[game.players], screen.widget_scale)
+    if size != run.fonts_for or game.players != run.fonts_players {
+        if run.fonts.reload_fonts(TEXT_FAMILY, layout) is os_error {
+            fail_frame("no font", os_error)
+            return
+        }
+        run.fonts_for = size
+        run.fonts_players = game.players
+    }
+    if run.fonts.resize_widget_fonts(layout) is os_error {
+        fail_frame("no font", os_error)
+        return
+    }
+    made_up, made_up_count := busy_pointers(layout, screen, run.busy, f32'(Time.since_launch().in_seconds() - run.started))
+    pointers := `scratch pointers_of(w, sideways, made_up[:made_up_count])
+    if run.adding and run.busy_frames == 0 and !editor.open and profiles.count > 0 {
+        open_editor(layout, 0, 0)
+        editor.mode = .ADD
+    }
+    // (a debug build's F10: pretending no keyboard's at hand, or again,
+    // that one is; pretending, the keys go unheard)
+    #if #program.mode == .DEBUG {
+        if w.keys[.F10].PRESSED then no_keyboard_pretended = !no_keyboard_pretended
+    }
+    if !no_keyboard_pretended then step_keys(input, w, screen, timeline, game, splits, volleys)
+    // (the buttons the last frame drew, what a finger held between them
+    // is told of)
+    begin_tips()
+    if editor.open {
+        step_editor(w, layout, run.fonts, pointers)
+    }
+    else {
+        step_input(input, screen, timeline, game, splits, volleys, layout, run.fonts, pointers, frame_start, random)
+    }
+    step_tips(pointers, cell_of(layout), frame_start)
+    if input.quitting then return
+    // (the frames a second, over FPS_WINDOW of the table's seconds)
+    fps_frames += 1
+    fps_time += f64'seconds
+    if fps_time >= FPS_WINDOW {
+        screen.fps = f32'(f64'fps_frames / fps_time)
+        fps_frames = 0
+        fps_time = 0
+    }
+
+    // The lines snap to the count at the button as it changes (or, let
+    // go, to the game's), a count at a time; while they're another
+    // count's, the parts show the game as that count would have it.
+    target := if screen.counts.open then i64'Math.round(screen.counts.shown) else game.players
+    screen.counts.move_lines(target, seconds)
+    shown = game
+    screen.previewing = lines_moving(screen.counts, game.players)
+    if screen.previewing {
+        layout = lay_out(size, shown_splits(screen.counts, splits[:], size), screen.widget_scale)
+        if layout.count != game.players then shown = game_for(game, layout.count, splits[:], size)
+    }
+
+    // The volleys moved on, their points landing; and the game shown with
+    // what's still in flight not yet done.
+    if run.busy and layout.count >= 2 {
+        run.busy_clock += seconds
+        if run.busy_clock >= 0.5 {
+            run.busy_clock -= 0.5
+            striker := random.below(layout.count)
+            struck := (striker + 1 + random.below(layout.count - 1)) % layout.count
+            busy_kind := if random.chance(0.5) then Action.COMMANDER else Action.DAMAGE
+            strike(game, volleys, layout, striker, struck, i32'random.through(1, 9), busy_kind)
+            *low := false
+            for life: game.life[:game.players] { if life < 12 then low = true }
+            if low {
+                call_off_volleys(volleys)
+                game = new_game(game.players, game.identity, game.attacks)
+            }
+        }
+    }
+    if run.scene != .NONE then play_scene(run.scene, Time.since_launch().in_seconds() - run.started, w, game, screen, layout, volleys, random, timeline, splits)
+    steer_volleys(volleys, seconds)
+    if !screen.previewing {
+        shown = shown_game(game, volleys)
+        show_shuffling_colours(shown)
+    }
+    for *slide, k: screen.tax_slides { step_tax_slide(slide, shown.poison[k] > 0, seconds) }
+    for *picker: screen.pickers { step_picker(picker, seconds) }
+
+    // The settings coming into the pill, or going; and a pending Reset
+    // once the seam has closed.
+    opening: f32 = if screen.settings_open then 1 else -1
+    screen.settings_shown = Math.clamp(screen.settings_shown + opening * seconds / SETTINGS_TIME, 0, 1)
+    // (the players' widgets fading in while the scale slider's held, out once it's let go)
+    previewing_scale: f32 = if input.scale.held then 1 else -1
+    screen.slider_held = if input.brightness.held then 1 else if input.scale.held then 2 else 0
+    screen.scale_preview = Math.clamp(screen.scale_preview + previewing_scale * seconds / SCALE_PREVIEW_TIME, 0, 1)
+    if input.reset_pending and screen.settings_shown <= 0 {
+        input.reset_pending = false
+        reset_table(timeline, game, splits, other_lines, screen, volleys, layout, size)
+    }
+
+    // The life totals sized for the parts drawn, whatever moved them
+    // (a dragged line, lines settling on a count, a reset); the font's
+    // made again only when the size changes (a dragged line's, only when
+    // it's changed by LIFE_RESIZE_SLACK, till it's let go).
+    if run.fonts.resize_life(TEXT_FAMILY, layout, loose: screen.moving_end >= 0) is os_error {
+        fail_frame("no font", os_error)
+        return
+    }
+
+    // (greyed while something's under way, as they wait till it's done)
+    screen.can_undo = timeline.past.count > 0 and !under_way(screen)
+    screen.can_redo = timeline.future.count > 0 and !under_way(screen)
+    screen.counts_shown = step_count_opening(screen.counts_shown, screen.counts.held, seconds)
+    // Both splits share the same fade: stay hidden while closing, return after reconnection.
+    table_opened := Math.max(screen.counts_shown, screen.settings_shown)
+    table_held := screen.counts.held or screen.settings_open
+    screen.count_ui_visible = step_count_player_ui(screen.count_ui_visible, table_opened, table_held, seconds)
+    // (a part playing a deck takes its commander's colours: its colours
+    // aren't left open waiting to be set, as a reset leaves them; its
+    // deck panel's five-colour button gives it its own)
+    for k: 0 < MAX_PLAYERS {
+        if screen.toggles.open[k] and screen.toggles.left[k] < 0 and plays_commander(k) then fold_now(screen.toggles, k)
+    }
+    step_toggles(screen.toggles, seconds)
+    step_toggles(screen.options, seconds)
+    step_toggles(screen.profile_panels, seconds)
+    step_toggles(screen.deck_panels, seconds)
+    // (the profiles: shuffles landing, each part's options its profile's,
+    // and stored if they've changed: live, and not while measuring)
+    step_shuffles(game, timeline, splits, seconds)
+    follow_profile_options(game)
+    store_profiles(unix_seconds(), write: run.storing and !Record.replaying())
+    // (a run of taps ends as its toggles fold: a player's colours', or
+    // their options', MAX_PLAYERS on)
+    if timeline.colours_of >= 0 {
+        run_of := timeline.colours_of
+        still := if run_of < MAX_PLAYERS then screen.toggles.open[run_of] else screen.options.open[run_of - MAX_PLAYERS]
+        if !still then timeline.colours_of = -1
+    }
+    for k: 0 < MAX_PLAYERS { screen.history_changes[k].since += seconds }
+    for drum, k: screen.drums { if drum.open then screen.history_changes[k] = ⟨⟩ }
+    for *drum, k: screen.drums {
+        step_drum(drum, game, seconds)
+        // (a spin settled on a row: that's the life, undone as a turn is)
+        if drum.settled {
+            drum.settled = false
+            timeline.remember(game, splits)
+            game.life[k] = drum.settled_life
+        }
+    }
+    // (Restart's spin, waiting for the decks Restart shuffled: begun once
+    // they've all landed)
+    step_restart_wait(screen, random, game.players)
+    follow_start_spin(screen.start_spin, timeline.past.count)
+    step_start_spin(screen.start_spin, seconds)
+    if screen.debug_lit >= 0 {
+        screen.debug_light_time = Math.fract((screen.debug_light_time + seconds) / DEBUG_LIGHT_PERIOD) * DEBUG_LIGHT_PERIOD
+    }
+    screen.surface_time += seconds * MOTION_RATES[screen.motion]
+    screen.foil_phase = Math.fract(screen.foil_phase + seconds * 0.65)
+    screen.foil_time = Math.fract((screen.foil_time + seconds) / 600) * 600
+}
+
 main :: (args: [] string) [failed: string] {
     // (the screen kept on while it runs: it's watched, not typed into)
     with System.keep_awake()
+    // (the table's clock, from now, and the date at its 0)
+    table_clock = Time.since_launch().in_seconds()
+    unix_at_zero = f64'(i64'Time.now() / 1_000_000_000) - table_clock
     defer {
         count_table.release()
         player_ui.release()
@@ -6673,19 +7011,19 @@ main :: (args: [] string) [failed: string] {
         fail: failed = "can't open a window: «os_error»"
     }
     w.set_fullscreen(true)
-    *screen: Screen_State
-    screen.keep_surfaces = true
+    // (the table's state, all a frame changes: what Record keeps)
+    *world: World
+    world.screen.keep_surfaces = true
     plain_until_ready = true
-    screen.orientation = Defaults.get("orientation", Orientation.AUTO)
-    screen.motion = Defaults.get("motion", Motion.SLOW)
-    screen.brightness = Math.clamp(Defaults.get("brightness", f32'1), MIN_BRIGHTNESS, 1)
-    screen.widget_scale = Math.clamp(Defaults.get("widget_scale", f32'DEFAULT_WIDGET_SCALE), MIN_WIDGET_SCALE, MAX_WIDGET_SCALE)
-    _ := Window.keep_orientation(display_orientation(screen.orientation))
+    world.screen.orientation = Defaults.get("orientation", Orientation.AUTO)
+    world.screen.motion = Defaults.get("motion", Motion.SLOW)
+    world.screen.brightness = Math.clamp(Defaults.get("brightness", f32'1), MIN_BRIGHTNESS, 1)
+    world.screen.widget_scale = Math.clamp(Defaults.get("widget_scale", f32'DEFAULT_WIDGET_SCALE), MIN_WIDGET_SCALE, MAX_WIDGET_SCALE)
+    _ := Window.keep_orientation(display_orientation(world.screen.orientation))
     *canvas: Draw.Canvas
     if c := Draw.create_canvas(w.size, w.handle) { canvas = c } else if os_error { fail: failed = "no canvas: «os_error»" }
     // (the light the volleys give, drawn each frame, then added with its bloom)
-    *layer: Draw.Canvas
-    if l := Draw.create_canvas(w.size) { layer = l } else if os_error { fail: failed = "no light layer: «os_error»" }
+    if l := Draw.create_canvas(w.size) { run.layer = l } else if os_error { fail: failed = "no light layer: «os_error»" }
     // (the table drawn the other way about from the window, made when it's
     // first needed, to be turned onto it)
     *turned_table: Kept_Canvas
@@ -6697,7 +7035,9 @@ main :: (args: [] string) [failed: string] {
     // of four and lines as equal_splits starts them.
     *kept := Defaults.get("game", Game⟨players: 0⟩)
     if kept.players == 0 then kept = from_bytes(Defaults.get("game", Game_Of_Bytes⟨players: 0⟩))
-    *game, *colours_pending := kept_game(kept)
+    game_kept, pending := kept_game(kept)
+    world.game = game_kept
+    world.colours_pending = pending
     // (the players' profiles, as they were left, their decks' art asked for
     // at once: the parts' own decks' avatars, kept from the last run, read
     // back, and where there's none, their thumbnails' pages first, waited
@@ -6705,7 +7045,7 @@ main :: (args: [] string) [failed: string] {
     load_profiles(unix_seconds())
     {
         *playing: [MAX_PLAYERS] i64
-        for *d, k: playing { d = if k < game.players then i64'seat_deck(k) else -1 }
+        for *d, k: playing { d = if k < world.game.players then i64'seat_deck(k) else -1 }
         load_avatars(playing[:])
         wait_for_thumbs(playing[:])
     }
@@ -6715,35 +7055,28 @@ main :: (args: [] string) [failed: string] {
     *intro: Intro
     intro.forced = options.intro
     intro.last = Time.since_launch().in_seconds()
-    if scene != .NONE or options.busy or options.adding then intro.phase = .DONE else choose_intro_decks(intro)
-    *timeline: Timeline
-    *input: Input
+    // (none for a replay, rain -replay:, which goes straight to its frame)
+    *replay_asked := false
+    if _ := System.environment("RAIN_REPLAY") { replay_asked = true } else if absent or os_error { }
+    if scene != .NONE or options.busy or options.adding or replay_asked then intro.phase = .DONE else choose_intro_decks(intro)
     if Defaults.remove("font") is { case absent, os_error: _ }
     if Defaults.remove("era") is { case absent, os_error: _ }
-    // (each count's lines, for the orientation the table's drawn in: a
-    // landscape table's to start with, swapped as it turns: lines_portrait)
-    *lines_portrait := false
-    *splits := load_lines(lines_portrait)
+    // (each count's lines, for both orientations: a landscape table's drawn
+    // to start with, the portrait's beside them, swapped as it turns)
+    world.splits = load_lines(false)
+    world.other_lines = load_lines(true)
     // (what was last stored, to store again only what's changed)
-    *stored_game := game
-    *stored_motion := screen.motion
-    *stored_brightness := screen.brightness
-    *stored_widget_scale := screen.widget_scale
-    *stored_orientation := screen.orientation
+    *stored_game := world.game
+    *stored_motion := world.screen.motion
+    *stored_brightness := world.screen.brightness
+    *stored_widget_scale := world.screen.widget_scale
+    *stored_orientation := world.screen.orientation
     *last_frame := Time.since_launch().in_seconds()
-    *fps_since := last_frame
-    *fps_frames: i64 = 0
-    *layout: Layout
-    *fonts: Fonts
-    *fonts_for := V2⟨0, 0⟩           // the size the fonts were made for (0: none yet)
-    *fonts_players: i64 = 0          // ...and the count of players
     // (the game carried on from the last run: its colours set, so each
     // player's toggles start folded, the five-colour icon to open them)
-    fold_toggles(screen.toggles)
-    // The volleys (and the damage dealt whose volleys haven't landed yet,
-    // their pending: shown undone); and -busy's strikes' numbers.
-    *volleys: Volleys
-    *random := Random.generator()
+    fold_toggles(world.screen.toggles)
+    // (-busy's strikes' numbers, and the spins' and shuffles')
+    world.random = Random.generator()
 
     // (for -quit_after's report: each frame's work, from its start to its
     // present, its waits for input left out)
@@ -6757,7 +7090,6 @@ main :: (args: [] string) [failed: string] {
     *first_shown: f64 = 0
     *steady: f64 = 0
     *steady_slowest: f64 = 0
-    *busy_clock: f32 = 0
     *presents: f64 = 0
     *present_slowest: f64 = 0
     *settled_slowest: f64 = 0
@@ -6772,6 +7104,21 @@ main :: (args: [] string) [failed: string] {
             echo("«pages_taken» pages read, of «atlas_pages.count»")
         }
     }
+    run.storing = storing
+    run.busy = options.busy
+    run.adding = options.adding
+    run.scene = scene
+    run.started = started
+    // Recording (a debug build's: Record's) the table's play, F9 to replay
+    // it; not a scene's, -busy's or -adding's, which measure. The world
+    // starts with the globals as they are; rain -replay: ends it at its
+    // first frame, with nothing stored.
+    world.clock = table_clock
+    world.unix_at_zero = unix_at_zero
+    take_globals(world)
+    recording := storing and !options.adding
+    if recording then Record.start(world, step_table, draw_world)
+    *replayed := false
     *was_minimized := false
     while Window.update_windows() {
         frame_start := Time.since_launch().in_seconds()
@@ -6792,256 +7139,111 @@ main :: (args: [] string) [failed: string] {
             woke = last_frame
             continue
         }
+        // (the commanders' pages read since)
+        take_pages()
+        keep_thumb_pages()
+        keep_profile_pages()
         // (drawn as the orientation says: auto, as the window is; kept
         // landscape or portrait, where keep_orientation couldn't turn the
         // display, the table drawn that way and turned onto the window)
-        sideways := turned_onto_window(screen.orientation, w.size)
+        sideways := turned_onto_window(world.screen.orientation, w.size)
         drawn := if sideways then Wide.i32x2⟨w.size[1], w.size[0]⟩ else w.size
-        size := V2⟨f32'drawn[0], f32'drawn[1]⟩
-        // (the table turned to the other orientation: its lines stored, and
-        // that orientation's brought back, each its own)
-        portrait := size.y > size.x
-        if portrait != lines_portrait {
-            store_lines(splits, lines_portrait)
-            splits = load_lines(portrait)
-            lines_portrait = portrait
-            timeline.portrait = portrait
-        }
-        if colours_pending {
-            game.identity = starting_colours(size, game.players)
-            colours_pending = false
-        }
         if canvas.size != w.size {
             if canvas.resize(w.size) is os_error then fail: failed = "can't resize the canvas"
         }
-        if layer.size != drawn {
-            if layer.resize(drawn) is os_error then fail: failed = "can't resize the light layer"
+        if run.layer.size != drawn {
+            if run.layer.resize(drawn) is os_error then fail: failed = "can't resize the light layer"
         }
         if sideways {
             if !turned_table.prepare(drawn) then fail: failed = "no turned canvas"
         }
-        // The screen laid out each frame (its lines may be moving), and its
-        // fonts made again for a new size or count, or once a line's let go.
-        if !splits_fit(splits[game.players], game.players) then splits[game.players] = equal_splits(game.players, size)
-        layout = lay_out(size, splits[game.players], screen.widget_scale)
-        if size != fonts_for or game.players != fonts_players {
-            if fonts.reload_fonts(TEXT_FAMILY, layout) is os_error then fail: failed = "no font: «os_error»"
-            fonts_for = size
-            fonts_players = game.players
-        }
-        if fonts.resize_widget_fonts(layout) is os_error then fail: failed = "no font: «os_error»"
-        made_up, made_up_count := busy_pointers(layout, screen, options.busy, f32'(Time.since_launch().in_seconds() - started))
-        pointers := `scratch pointers_of(w, sideways, made_up[:made_up_count])
-
-        // (the commanders' pages read since; the profile editor, while it's
-        // open, takes every touch)
-        take_pages()
-        keep_thumb_pages()
-        keep_profile_pages()
         // (while the intro plays, or before it, only it's drawn, and nothing's
         // touched; as it fades, the table's drawn under it)
         if intro.phase != .DONE then step_intro(intro, frame_start)
         if intro.phase == .WAITING or intro.phase == .PLAYING {
             window_size := V2⟨f32'w.size[0], f32'w.size[1]⟩
             canvas.clear(INTRO_BACKDROP)
-            draw_intro(canvas, window_size, cell_of(layout), intro, 0, 1)
-            if screen.brightness < 1 then fill_box(canvas, window_size / 2, 0, window_size / 2, 0, Draw.rgba(0x000000, 1 - Math.max(screen.brightness, MIN_BRIGHTNESS)))
+            draw_intro(canvas, window_size, cell_of(layout_for(world, w.size)), intro, 0, 1)
+            if world.screen.brightness < 1 then fill_box(canvas, window_size / 2, 0, window_size / 2, 0, Draw.rgba(0x000000, 1 - Math.max(world.screen.brightness, MIN_BRIGHTNESS)))
             canvas.present(w.handle, vsync: true)
             scratch.reset()
             last_frame = Time.since_launch().in_seconds()
             continue
         }
-        if options.adding and busy_frames == 0 and !editor.open and profiles.count > 0 {
-            open_editor(layout, 0, 0)
-            editor.mode = .ADD
-        }
-        // (a debug build's F10: pretending no keyboard's at hand, or again,
-        // that one is; pretending, the keys go unheard)
-        #if #program.mode == .DEBUG {
-            if w.keys[.F10].PRESSED then no_keyboard_pretended = !no_keyboard_pretended
-        }
-        if !no_keyboard_pretended then step_keys(input, w, screen, timeline, game, splits, volleys)
-        // (the buttons the last frame drew, what a finger held between them
-        // is told of)
-        begin_tips()
-        if editor.open {
-            step_editor(w, layout, fonts, pointers)
-        }
-        else {
-            step_input(input, screen, timeline, game, splits, volleys, layout, fonts, pointers, frame_start, random)
-        }
-        step_tips(pointers, cell_of(layout), frame_start)
-        if input.quitting {
-            w.destroy()
-            break
-        }
-        if screen.orientation != stored_orientation and storing {
-            _ := Window.keep_orientation(display_orientation(screen.orientation))
-            if Defaults.set("orientation", screen.orientation) is os_error { }
-            stored_orientation = screen.orientation
-        }
-        if input.store_all_lines {
-            input.store_all_lines = false
-            if storing then store_lines(splits, lines_portrait)
-        }
-        if input.store_count_lines {
-            input.store_count_lines = false
-            if storing {
-                if Defaults.set(`scratch lines_key(game.players, lines_portrait), splits[game.players]) is os_error { }
-            }
-        }
-
-        // The lines snap to the count at the button as it changes (or, let
-        // go, to the game's), a count at a time; while they're another
-        // count's, the parts show the game as that count would have it.
+        // The frame: the table moved on by its input and seconds (live; or,
+        // in Record's overlay, the frame it shows, replayed)
         now := Time.since_launch().in_seconds()
         seconds := f32'Math.min(now - last_frame, 0.1)
         last_frame = now
-        fps_frames += 1
-        if now - fps_since >= FPS_WINDOW {
-            screen.fps = f32'(f64'fps_frames / (now - fps_since))
-            fps_frames = 0
-            fps_since = now
-        }
-        target := if screen.counts.open then i64'Math.round(screen.counts.shown) else game.players
-        screen.counts.move_lines(target, seconds)
-        *shown := game
-        screen.previewing = lines_moving(screen.counts, game.players)
-        if screen.previewing {
-            layout = lay_out(size, shown_splits(screen.counts, splits[:], size), screen.widget_scale)
-            if layout.count != game.players then shown = game_for(game, layout.count, splits[:], size)
-        }
-
-        // The volleys moved on, their points landing; and the game shown with
-        // what's still in flight not yet done.
-        if options.busy and layout.count >= 2 {
-            busy_clock += seconds
-            if busy_clock >= 0.5 {
-                busy_clock -= 0.5
-                striker := random.below(layout.count)
-                struck := (striker + 1 + random.below(layout.count - 1)) % layout.count
-                busy_kind := if random.chance(0.5) then Action.COMMANDER else Action.DAMAGE
-                strike(game, volleys, layout, striker, struck, i32'random.through(1, 9), busy_kind)
-                *low := false
-                for life: game.life[:game.players] { if life < 12 then low = true }
-                if low {
-                    call_off_volleys(volleys)
-                    game = new_game(game.players, game.identity, game.attacks)
-                }
+        run.busy_frames = busy_frames
+        if recording {
+            if !Record.frame(w, world, seconds) {
+                replayed = true
+                break
             }
         }
-        if scene != .NONE then play_scene(scene, Time.since_launch().in_seconds() - started, w, game, screen, layout, volleys, random, timeline, splits)
-        steer_volleys(volleys, seconds)
-        if !screen.previewing {
-            shown = shown_game(game, volleys)
-            show_shuffling_colours(shown)
+        else {
+            step_table(world, w, seconds)
         }
-        for *slide, k: screen.tax_slides { step_tax_slide(slide, shown.poison[k] > 0, seconds) }
-        for *picker: screen.pickers { step_picker(picker, seconds) }
-
-        // The settings coming into the pill, or going; and a pending Reset
-        // once the seam has closed.
-        opening: f32 = if screen.settings_open then 1 else -1
-        screen.settings_shown = Math.clamp(screen.settings_shown + opening * seconds / SETTINGS_TIME, 0, 1)
-        // (the players' widgets fading in while the scale slider's held, out once it's let go)
-        previewing_scale: f32 = if input.scale.held then 1 else -1
-        screen.slider_held = if input.brightness.held then 1 else if input.scale.held then 2 else 0
-        screen.scale_preview = Math.clamp(screen.scale_preview + previewing_scale * seconds / SCALE_PREVIEW_TIME, 0, 1)
-        if input.reset_pending and screen.settings_shown <= 0 {
-            input.reset_pending = false
-            reset_table(timeline, game, splits, screen, volleys, layout, size)
+        if run.failed.as_string() != "" then fail: failed = "«run.failed»"
+        // (the globals as the frame shown has them)
+        put_globals(world)
+        reviewing := Record.reviewing()
+        if world.input.quitting and !reviewing {
+            w.destroy()
+            break
         }
-
-        // What changed this frame, stored (a failure to store isn't the game's).
-        if game != stored_game and storing {
-            if Defaults.set("game", game) is os_error { }
-            stored_game = game
-        }
-        if screen.motion != stored_motion and storing {
-            if Defaults.set("motion", screen.motion) is os_error { }
-            stored_motion = screen.motion
-        }
-        if screen.brightness != stored_brightness and !input.brightness.held and storing {
-            if Defaults.set("brightness", screen.brightness) is os_error { }
-            stored_brightness = screen.brightness
-        }
-        if screen.widget_scale != stored_widget_scale and !input.scale.held and storing {
-            if Defaults.set("widget_scale", screen.widget_scale) is os_error { }
-            stored_widget_scale = screen.widget_scale
-        }
-
-        // The life totals sized for the parts drawn, whatever moved them
-        // (a dragged line, lines settling on a count, a reset); the font's
-        // made again only when the size changes (a dragged line's, only when
-        // it's changed by LIFE_RESIZE_SLACK, till it's let go).
-        if fonts.resize_life(TEXT_FAMILY, layout, loose: screen.moving_end >= 0) is os_error then fail: failed = "no font: «os_error»"
-
-        // (greyed while something's under way, as they wait till it's done)
-        screen.can_undo = timeline.past.count > 0 and !under_way(screen)
-        screen.can_redo = timeline.future.count > 0 and !under_way(screen)
-        screen.counts_shown = step_count_opening(screen.counts_shown, screen.counts.held, seconds)
-        // Both splits share the same fade: stay hidden while closing, return after reconnection.
-        table_opened := Math.max(screen.counts_shown, screen.settings_shown)
-        table_held := screen.counts.held or screen.settings_open
-        screen.count_ui_visible = step_count_player_ui(screen.count_ui_visible, table_opened, table_held, seconds)
-        // (a part playing a deck takes its commander's colours: its colours
-        // aren't left open waiting to be set, as a reset leaves them; its
-        // deck panel's five-colour button gives it its own)
-        for k: 0 < MAX_PLAYERS {
-            if screen.toggles.open[k] and screen.toggles.left[k] < 0 and plays_commander(k) then fold_now(screen.toggles, k)
-        }
-        step_toggles(screen.toggles, seconds)
-        step_toggles(screen.options, seconds)
-        step_toggles(screen.profile_panels, seconds)
-        step_toggles(screen.deck_panels, seconds)
-        // (the profiles: shuffles landing, each part's options its profile's,
-        // and stored if they've changed)
-        step_shuffles(game, timeline, splits, seconds)
-        follow_profile_options(game)
-        if storing then store_profiles(unix_seconds())
-        // (a run of taps ends as its toggles fold: a player's colours', or
-        // their options', MAX_PLAYERS on)
-        if timeline.colours_of >= 0 {
-            run := timeline.colours_of
-            still := if run < MAX_PLAYERS then screen.toggles.open[run] else screen.options.open[run - MAX_PLAYERS]
-            if !still then timeline.colours_of = -1
-        }
-        for k: 0 < MAX_PLAYERS { screen.history_changes[k].since += seconds }
-        for drum, k: screen.drums { if drum.open then screen.history_changes[k] = ⟨⟩ }
-        for *drum, k: screen.drums {
-            step_drum(drum, game, seconds)
-            // (a spin settled on a row: that's the life, undone as a turn is)
-            if drum.settled {
-                drum.settled = false
-                timeline.remember(game, splits)
-                game.life[k] = drum.settled_life
+        // What changed this frame, stored, live (a failure to store isn't
+        // the game's): not the overlay's frame, one gone by.
+        if storing and !reviewing {
+            if world.screen.orientation != stored_orientation {
+                _ := Window.keep_orientation(display_orientation(world.screen.orientation))
+                if Defaults.set("orientation", world.screen.orientation) is os_error { }
+                stored_orientation = world.screen.orientation
+            }
+            if world.input.store_all_lines or world.lines_swapped {
+                store_lines(world.splits, world.lines_portrait)
+                store_lines(world.other_lines, !world.lines_portrait)
+            }
+            else if world.input.store_count_lines {
+                if Defaults.set(`scratch lines_key(world.game.players, world.lines_portrait), world.splits[world.game.players]) is os_error { }
+            }
+            if world.game != stored_game {
+                if Defaults.set("game", world.game) is os_error { }
+                stored_game = world.game
+            }
+            if world.screen.motion != stored_motion {
+                if Defaults.set("motion", world.screen.motion) is os_error { }
+                stored_motion = world.screen.motion
+            }
+            if world.screen.brightness != stored_brightness and !world.input.brightness.held {
+                if Defaults.set("brightness", world.screen.brightness) is os_error { }
+                stored_brightness = world.screen.brightness
+            }
+            if world.screen.widget_scale != stored_widget_scale and !world.input.scale.held {
+                if Defaults.set("widget_scale", world.screen.widget_scale) is os_error { }
+                stored_widget_scale = world.screen.widget_scale
             }
         }
-        // (Restart's spin, waiting for the decks Restart shuffled: begun once
-        // they've all landed)
-        step_restart_wait(screen, random, game.players)
-        follow_start_spin(screen.start_spin, timeline.past.count)
-        step_start_spin(screen.start_spin, seconds)
-        if screen.debug_lit >= 0 {
-            screen.debug_light_time = Math.fract((screen.debug_light_time + seconds) / DEBUG_LIGHT_PERIOD) * DEBUG_LIGHT_PERIOD
-        }
-        screen.surface_time += seconds * MOTION_RATES[screen.motion]
-        screen.foil_phase = Math.fract(screen.foil_phase + seconds * 0.65)
-        screen.foil_time = Math.fract((screen.foil_time + seconds) / 600) * 600
         if sideways {
-            draw(turned_table.canvas, layer, layout, shown, fonts, screen, volleys)
+            draw(turned_table.canvas, run.layer, world.layout, world.shown, run.fonts, world.screen, world.volleys)
             window_size := V2⟨f32'w.size[0], f32'w.size[1]⟩
             canvas.draw_shader_canvas(V2⟨0, 0⟩, window_size, TURN.code, TURN.bindings.turn, Turn_Params⟨⟩, turned_table.canvas, TURN.bindings.drawing,
                                       TURN.bindings.filtering)
         }
         else {
-            draw(canvas, layer, layout, shown, fonts, screen, volleys)
+            draw(canvas, run.layer, world.layout, world.shown, run.fonts, world.screen, world.volleys)
         }
+        // (what the drawing changed of the globals it keeps (the profile
+        // page's field, as it's laid out), the world's too, live)
+        if !reviewing then take_globals(world)
         if intro.phase == .FADING {
             window_size := V2⟨f32'w.size[0], f32'w.size[1]⟩
             gone := Math.smoothstep(0, 1, intro.fade)
-            draw_intro(canvas, window_size, cell_of(layout), intro, 1 - gone, (1 - gone) * Math.max(screen.brightness, MIN_BRIGHTNESS))
+            draw_intro(canvas, window_size, cell_of(world.layout), intro, 1 - gone, (1 - gone) * Math.max(world.screen.brightness, MIN_BRIGHTNESS))
         }
+        // (Record's overlay, over it all, while it's open)
+        Record.draw_overlay(canvas, w)
         // (the frame's work, its drawing given to the GPU; then present's
         // wait, for the GPU and the screen's refresh)
         worked := Time.since_launch().in_seconds() - frame_start
@@ -7067,6 +7269,7 @@ main :: (args: [] string) [failed: string] {
         slowest = Math.max(slowest, worked)
         busy_frames += 1
         scratch.reset()
+        screen := world.screen
         still := !dragging(screen) and !picker_moving(screen) and !spin_moving(screen.start_spin) and screen.debug_lit < 0 and screen.moving_end < 0 and !screen.counts.held and !screen.counts.settling and !screen.previewing and !any_shuffling()
         // (still, it waits for input, but only for what's left of the frame
         // after its work: it's drawn at IDLE_FPS even so, as the surfaces
@@ -7082,9 +7285,10 @@ main :: (args: [] string) [failed: string] {
         woke = Time.since_launch().in_seconds()
     }
     // (the game left: its decks played, this session; a scene's or -busy's
-    // left as it is, nothing stored: its profiles are a scene's own)
-    if storing {
-        end_profile_game(game.players, unix_seconds())
+    // left as it is, nothing stored: its profiles are a scene's own; and a
+    // replay's, rain -replay:'s, or the overlay's frame, one gone by)
+    if storing and !replayed and !Record.reviewing() {
+        end_profile_game(world.game.players, unix_seconds())
         store_profiles(unix_seconds())
     }
 }
