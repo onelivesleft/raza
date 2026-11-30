@@ -26,12 +26,17 @@ ATTACK_ABOVE_CELLS :: 2.2
 // is dragged toward the next.
 LEAST_SPLIT :: 0.04
 
+// Half the length of a part's row of attack icons, in widget cells (as far
+// as a square part's life total slides to keep the row clear of the pill).
+SQUARE_ROW_HALF :: 1.6
+
 // Where the lines from the centre meet the screen's edge: each a share of
 // the way round it, clockwise from its top-left corner (0 up to 1), in
 // order round. Shares, so they're the same on a screen of another size.
 Splits :: struct {
-    count: i64
-    at:    [MAX_PLAYERS] f32
+    count:  i64
+    at:     [MAX_PLAYERS] f32
+    square: bool     // laid square (square_lines'): each line straight in from its side to the spine, not to the centre
 }
 
 // A player's part of the screen.
@@ -53,7 +58,10 @@ Layout :: struct {
     count:  i64
     seats:  [MAX_PLAYERS] Seat
     splits: Splits
-    ends:   [MAX_PLAYERS] V2     // where each line from the centre meets the screen's edge
+    ends:   [MAX_PLAYERS] V2     // where each line meets the screen's edge
+    starts: [MAX_PLAYERS] V2     // ...and where it starts: the centre, or laid square, where it meets the spine
+    square: bool                 // laid square (square_lines'), its spine from spine[0] to spine[1]
+    spine:  [2] V2
     life_size: i32               // the life totals' font size (fitted_life_size's)
     widget_scale: f32 = 1        // the players' widgets' size (the settings' scale slider): widget_cell's
 }
@@ -168,8 +176,8 @@ equal_area_splits :: (players: i64, size: V2 -> splits: Splits) #pure {
 
 // How the lines a count starts with lie: angled (equal_splits': every life
 // total with the same margins, the lines going where that puts them), or
-// square (square_splits': along the screen's axes, each line straight out
-// from the centre to a side's middle, the parts' channels at right angles).
+// square (square_splits': the parts in two rows along the screen's long
+// sides, every channel at right angles to the next).
 Lines_Style :: enum u8 {
     ANGLED
     SQUARE
@@ -183,29 +191,137 @@ style_splits :: (style: Lines_Style, players: i64, size: V2 -> Splits) #pure {
     }
 }
 
-// Lines along the screen's axes, from the centre to the sides' middles: two
-// players the halves (top and bottom), three the top halved (a line straight
-// up) over a bottom half, four the quarters. Five and six can't be split so
-// (the sides have four middles): theirs are equal_splits'.
+// Square lines (square_lines' rule): a spine across the middle from one
+// short side's middle to the other's, and the parts in two rows along the
+// long sides, each row split evenly by lines straight in from its side to
+// the spine. Two players have the halves (as angled has them, the spine
+// across in portrait too); three, a row of two over one; four, two and
+// two; five, two over three (as angled has two at the top, and three below);
+// six, three and three. In portrait three's and four's rows are columns
+// (the first, as the top row is in landscape, the right one); five's and
+// six's stay rows, across the short sides, so the controls' pill lies in
+// the spine (in columns, it would cross their middle parts, too short to
+// hold their attack icons beside it).
 square_splits :: (players: i64, size: V2 -> splits: Splits) #pure {
     n := Math.clamp(players, 2, MAX_PLAYERS)
-    if n > 4 then return equal_splits(n, size)
     p := perimeter_of(size)
-    top := size.x / 2 / p
-    right := (size.x + size.y / 2) / p
-    bottom := (size.x + size.y + size.x / 2) / p
-    left := (2 * size.x + size.y + size.y / 2) / p
-    splits = ⟨count: n⟩
-    if n is {
-        case 2: splits.at = ⟨right, left, 0, 0, 0, 0⟩
-        case 3: splits.at = ⟨top, right, left, 0, 0, 0⟩
-        case: splits.at = ⟨top, right, bottom, left, 0, 0⟩
+    w := size.x
+    h := size.y
+    top :: (x: f32 -> f32) #pure { return x / p }
+    right :: (y: f32 -> f32) #pure { return (w + y) / p }
+    bottom :: (x: f32 -> f32) #pure { return (w + h + (w - x)) / p }
+    left :: (y: f32 -> f32) #pure { return (2 * w + h + (h - y)) / p }
+    *round := Splits⟨count: n, square: true⟩
+    if w >= h or n == 2 or n >= 5 {
+        round.at = if n is {
+            case 2: ⟨right(h / 2), left(h / 2), 0, 0, 0, 0⟩
+            case 3: ⟨top(w / 2), right(h / 2), left(h / 2), 0, 0, 0⟩
+            case 4: ⟨top(w / 2), right(h / 2), bottom(w / 2), left(h / 2), 0, 0⟩
+            case 5: ⟨top(w / 2), right(h / 2), bottom(2 * w / 3), bottom(w / 3), left(h / 2), 0⟩
+            case: ⟨top(w / 3), top(2 * w / 3), right(h / 2), bottom(2 * w / 3), bottom(w / 3), left(h / 2)⟩
+        }
+    }
+    else {
+        round.at = if n is {
+            case 3: ⟨top(w / 2), right(h / 2), bottom(w / 2), 0, 0, 0⟩
+            case: ⟨top(w / 2), right(h / 2), bottom(w / 2), left(h / 2), 0, 0⟩
+        }
+    }
+    // (numbered from where angled's are, so each player's part is where it
+    // was: the turn round them nearest equal_area_splits', which number them
+    // as equal_splits does)
+    angled := equal_area_splits(n, size)
+    *best: i64 = 0
+    *least: f32 = 1e30
+    for turn: 0 < n {
+        *apart: f32 = 0
+        for i: 0 < n { apart += Math.abs(share_between(round.at[(i + turn) % n], angled.at[i])) }
+        if apart < least {
+            least = apart
+            best = turn
+        }
+    }
+    splits = ⟨count: n, square: true⟩
+    for i: 0 < n { splits.at[i] = round.at[(i + best) % n] }
+}
+
+// Which side of the screen a share of the way round is on (0 the top, 1 the
+// right, 2 the bottom, 3 the left), or -1 at a corner.
+side_of :: (size: V2, share: f32 -> i64) #pure {
+    s := wrapped_share(share)
+    c := corner_shares(size)
+    e: f32 = 0.0005
+    if s > e and s < c[0] - e then return 0
+    if s > c[0] + e and s < c[1] - e then return 1
+    if s > c[1] + e and s < c[2] - e then return 2
+    if s > c[2] + e and s < 1 - e then return 3
+    return -1
+}
+
+// A side's shares of the way round, from its first corner to its last.
+side_range :: (size: V2, side: i64 -> from: f32, to: f32) #pure {
+    c := corner_shares(size)
+    all := [5] f32⟨0, c[0], c[1], c[2], 1⟩
+    from = all[side]
+    to = all[side + 1]
+}
+
+// Square lines as they lie: the spine from the line on one side to the line
+// on the opposite side (the left's to the right's, or the top's to the
+// bottom's: the sides with one line each; both pairs have, the long axis's),
+// and every other line straight in from its side to the spine, its foot
+// there. A spine's own ends' feet are their ends; each starts (where it's
+// drawn and held from) at the nearest foot along the spine, or its middle.
+// Absent where no two opposite sides have a line each (a line moving round
+// a corner as the count changes): those are laid as angled lines are.
+square_lines :: (size: V2, splits: Splits -> feet: [MAX_PLAYERS] V2, starts: [MAX_PLAYERS] V2, spine_from: V2, spine_to: V2, across: bool) [absent] #pure {
+    n := splits.count
+    *on: [4] i64
+    *one: [4] i64
+    for k: 0 < n {
+        side := side_of(size, splits.at[k])
+        if side < 0 then fail: absent
+        on[side] += 1
+        one[side] = k
+    }
+    across_fits := on[1] == 1 and on[3] == 1
+    upright_fits := on[0] == 1 and on[2] == 1
+    if !across_fits and !upright_fits then fail: absent
+    across = across_fits and (!upright_fits or size.x >= size.y)
+    first := if across then one[3] else one[0]
+    last := if across then one[1] else one[2]
+    spine_from = edge_at(size, splits.at[first])
+    spine_to = edge_at(size, splits.at[last])
+    feet = ⟨⟩
+    starts = ⟨⟩
+    for k: 0 < n {
+        end := edge_at(size, splits.at[k])
+        feet[k] = end
+        if k == first or k == last then continue
+        if across {
+            t := (end.x - spine_from.x) / (spine_to.x - spine_from.x)
+            feet[k] = V2⟨end.x, Math.mix(spine_from.y, spine_to.y, t)⟩
+        }
+        else {
+            t := (end.y - spine_from.y) / (spine_to.y - spine_from.y)
+            feet[k] = V2⟨Math.mix(spine_from.x, spine_to.x, t), end.y⟩
+        }
+    }
+    for k: 0 < n {
+        starts[k] = feet[k]
+        if k != first and k != last then continue
+        *nearest := (spine_from + spine_to) / 2
+        for foot, j: feet[:n] {
+            if j == first or j == last then continue
+            if Math.length(foot - feet[k]) < Math.length(nearest - feet[k]) then nearest = foot
+        }
+        starts[k] = nearest
     }
 }
 
 // Whether two counts' lines lie alike (each end within a hair).
 splits_alike :: (a: Splits, b: Splits -> bool) #pure {
-    if a.count != b.count then return false
+    if a.count != b.count or a.square != b.square then return false
     for k: 0 < a.count {
         if Math.abs(share_between(a.at[k], b.at[k])) > 0.002 then return false
     }
@@ -259,14 +375,29 @@ splits_fit :: (splits: Splits, players: i64 -> bool) #pure {
 }
 
 // A line's end moved to a share of the way round (dragged), kept between
-// its neighbours (LEAST_SPLIT from each).
-move_split :: (splits: *Splits, k: i64, share: f32) {
+// its neighbours (LEAST_SPLIT from each); laid square (on a screen of a
+// size), kept on its side too, half LEAST_SPLIT from its corners, or left
+// where it was.
+move_split :: (splits: *Splits, k: i64, share: f32, size: V2) {
     n := splits.count
     previous := splits.at[(k + n - 1) % n]
     next := splits.at[(k + 1) % n]
     span := if n == 2 then f32'1 else wrapped_share(next - previous)
-    along := Math.clamp(wrapped_share(share - previous), LEAST_SPLIT, span - LEAST_SPLIT)
-    splits.at[k] = wrapped_share(previous + along)
+    *wanted := share
+    side := side_of(size, splits.at[k])
+    if splits.square {
+        if side < 0 then return
+        low, high := side_range(size, side)
+        length := high - low
+        *along_side := wrapped_share(share - low)
+        // (off the side: to its nearer end)
+        if along_side > length then along_side = if along_side - length < 1 - along_side then length else 0
+        wanted = low + Math.clamp(along_side, LEAST_SPLIT / 2, length - LEAST_SPLIT / 2)
+    }
+    along := Math.clamp(wrapped_share(wanted - previous), LEAST_SPLIT, span - LEAST_SPLIT)
+    moved := wrapped_share(previous + along)
+    if splits.square and side_of(size, moved) != side then return
+    splits.at[k] = moved
 }
 
 // The shortest way round the edge from a to b, as a share (-0.5 up to 0.5).
@@ -318,7 +449,7 @@ morph_choice :: (a: Splits, b: Splits, new: i64 -> doubled: i64, turn: i64) #pur
 // meet in one.
 morph_splits :: (a: Splits, b: Splits, f: f32, new: i64 = -1 -> splits: Splits) #pure {
     m := b.count
-    splits = ⟨count: m⟩
+    splits = ⟨count: m, square: a.square and b.square⟩
     doubled, turn := morph_choice(a, b, new)
     for i: 0 < m {
         source := a.at[source_of(i, doubled)]
@@ -423,16 +554,41 @@ lay_out :: (size: V2, splits: Splits, widget_scale: f32 = 1 -> layout: Layout) #
     n := splits.count
     centre := size / 2
     layout = ⟨size: size, centre: centre, count: n, splits: splits, widget_scale: widget_scale⟩
-    for k: 0 < n { layout.ends[k] = edge_at(size, splits.at[k]) }
+    for k: 0 < n {
+        layout.ends[k] = edge_at(size, splits.at[k])
+        layout.starts[k] = centre
+    }
+    // (laid square: each line from its foot on the spine; else, or where
+    // the square lines can't lie so, each from the centre)
+    *feet: [MAX_PLAYERS] V2
+    for *foot: feet { foot = centre }
+    *across := true
+    if splits.square {
+        if lines_feet, lines_starts, spine_from, spine_to, lines_across := square_lines(size, splits) {
+            feet = lines_feet
+            layout.starts = lines_starts
+            layout.spine = ⟨spine_from, spine_to⟩
+            layout.square = true
+            across = lines_across
+        }
+        else if absent { }
+    }
     corners := corner_shares(size)
     all_corners := [4] f32⟨0, corners[0], corners[1], corners[2]⟩
     for k: 0 < n {
         from := splits.at[k]
         span := wrapped_share(splits.at[(k + 1) % n] - from)
         *seat: Seat
-        seat.outline[0] = centre
-        seat.outline[1] = layout.ends[k]
-        *count: i64 = 2
+        *count: i64 = 0
+        // (each point unless it's where the last is: a spine's end is its
+        // own foot)
+        add_point :: (q: V2) {
+            if count > 0 and Math.length(q - seat.outline[count - 1]) < 0.5 then return
+            seat.outline[count] = q
+            count += 1
+        }
+        add_point(feet[k])
+        add_point(layout.ends[k])
         // The corners between its lines, in order round.
         *between: [4] f32
         *found: i64 = 0
@@ -448,22 +604,34 @@ lay_out :: (size: V2, splits: Splits, widget_scale: f32 = 1 -> layout: Layout) #
                 found += 1
             }
         }
-        for r: between[:found] {
-            seat.outline[count] = edge_at(size, from + r)
-            count += 1
-        }
-        seat.outline[count] = layout.ends[(k + 1) % n]
-        seat.count = count + 1
+        for r: between[:found] { add_point(edge_at(size, from + r)) }
+        add_point(layout.ends[(k + 1) % n])
+        add_point(feet[(k + 1) % n])
+        if count > 1 and Math.length(seat.outline[count - 1] - seat.outline[0]) < 0.5 then count -= 1
+        seat.count = count
         points := seat.outline[:seat.count]
         area_middle := centroid(points)
 
         // Its player faces it halfway between its lines, and its life total
-        // is on that line, slightly nearer them than the part's centroid.
-        facing := halfway_between(centre, layout.ends[k], layout.ends[(k + 1) % n])
-        seat.toward = ⟨Math.cos(facing), Math.sin(facing)⟩
-        seat.angle = text_angle(seat.toward)
-        depth := Math.dot(area_middle - centre, seat.toward) + 0.35 * cell_of(layout)
-        seat.middle = centre + seat.toward * depth
+        // is on that line, slightly nearer them than the part's centroid;
+        // laid square, its player's at the long side it's along (the side of
+        // the spine it's on), its life total in line with its centroid.
+        if layout.square {
+            spine := layout.spine[1] - layout.spine[0]
+            off := area_middle - layout.spine[0]
+            beyond := spine.x * off.y - spine.y * off.x
+            way: f32 = if beyond < 0 then -1 else 1
+            seat.toward = if across then V2⟨0, way⟩ else V2⟨0 - way, 0⟩
+            seat.angle = text_angle(seat.toward)
+            seat.middle = area_middle + seat.toward * (0.35 * cell_of(layout))
+        }
+        else {
+            facing := halfway_between(centre, layout.ends[k], layout.ends[(k + 1) % n])
+            seat.toward = ⟨Math.cos(facing), Math.sin(facing)⟩
+            seat.angle = text_angle(seat.toward)
+            depth := Math.dot(area_middle - centre, seat.toward) + 0.35 * cell_of(layout)
+            seat.middle = centre + seat.toward * depth
+        }
         *reach: f32 = 0
         for a: points { reach = Math.max(reach, Math.dot(a - centre, seat.toward)) }
         seat.room = room_round(seat.middle, points)
@@ -482,7 +650,45 @@ lay_out :: (size: V2, splits: Splits, widget_scale: f32 = 1 -> layout: Layout) #
     grown := (ATTACK_LIFE_GAP - 0.1) * (widget_cell(layout) - cell_of(layout))
     for *seat: layout.seats[:n] {
         above := Math.max(ATTACK_ABOVE_CELLS * cell_of(layout), life_half + ATTACK_LIFE_GAP * cell_of(layout)) + grown
-        seat.icon = clear_of_controls(size, centre, seat.middle, seat.middle - seat.toward * above)
+        // (laid square, a part the pill reaches into, its attack spot's row
+        // meeting it: its life total and row slid along the part, away from
+        // the pill, as far as clears it, and the part's room allows)
+        if layout.square {
+            cell := cell_of(layout)
+            spot := seat.middle - seat.toward * above
+            along := V2⟨0 - seat.toward.y, seat.toward.x⟩
+            sideways := Math.abs(along.x) > 0.5
+            pill_along: f32 = if sideways then CAPSULE_REACH else CAPSULE_HALF
+            pill_toward: f32 = if sideways then CAPSULE_HALF else CAPSULE_REACH
+            offset := Math.dot(spot - centre, along)
+            needed := (pill_along + CONTROLS_CLEAR) * cell + SQUARE_ROW_HALF * widget_cell(layout)
+            // (only where the pill's length reaches into the part toward its
+            // player, a column's; lying along a row's edge, its row is held
+            // back and its life total moved toward its player, as angled's)
+            if !sideways and Math.abs(Math.dot(spot - centre, seat.toward)) < (pill_toward + CONTROLS_CLEAR) * cell and Math.abs(offset) < needed {
+                way: f32 = if offset >= 0 then 1 else -1
+                // (how far the part goes that way from its life total, less
+                // room for the total itself)
+                *extent: f32 = 0
+                for p: seat.outline[:seat.count] { extent = Math.max(extent, Math.dot(p - seat.middle, along) * way) }
+                amount := Math.min(needed - Math.abs(offset), extent - 2 * cell)
+                if amount > 0 {
+                    seat.middle = seat.middle + along * (way * amount)
+                    seat.room = room_round(seat.middle, seat.outline[:seat.count])
+                }
+            }
+        }
+        // (laid square, its row kept inside the part, clear of the channel
+        // toward the spine, as attack_buttons_clear wants it: where that
+        // holds it back, the life total moves toward its player below)
+        *reach_in := above
+        if layout.square {
+            *inner: f32 = 0
+            for p: seat.outline[:seat.count] { inner = Math.max(inner, Math.dot(seat.middle - p, seat.toward)) }
+            gap := DAMAGE_ICON_RADIUS * widget_cell(layout) + (BEVEL_CELLS + ATTACK_CHANNEL_GAP + 0.05) * cell_of(layout)
+            reach_in = Math.min(above, inner - gap)
+        }
+        seat.icon = clear_of_controls(size, centre, seat.middle, seat.middle - seat.toward * reach_in)
         held_back := above - Math.dot(seat.middle - seat.icon, seat.toward)
         room_ahead := seat.reach - life_half - 0.3 * cell_of(layout) - Math.dot(seat.middle - centre, seat.toward)
         down := Math.min(held_back, room_ahead)
@@ -523,7 +729,7 @@ line_at :: (layout: Layout, p: V2, reach: f32 -> i64) [absent] {
     *nearest: i64 = -1
     *least := reach
     for end, k: layout.ends[:layout.count] {
-        d := distance_to_segment(p, layout.centre, end)
+        d := distance_to_segment(p, layout.starts[k], end)
         if d <= least {
             least = d
             nearest = k
@@ -533,13 +739,39 @@ line_at :: (layout: Layout, p: V2, reach: f32 -> i64) [absent] {
     return nearest
 }
 
-// Where a line from the centre through a point meets the screen's edge, as
-// a share of the way round: where a dragged line's end goes, so the line
-// passes under the finger. Absent at the centre itself (no way to aim).
-share_through :: (layout: Layout, p: V2 -> f32) [absent] {
+// Where a dragged line's end goes, as a share of the way round, so the line
+// passes under the finger: where a line from the centre through it meets
+// the screen's edge; laid square, the point of the line's own side across
+// from it (the line goes straight in from there). Absent at the centre
+// itself (no way to aim).
+share_through :: (layout: Layout, k: i64, p: V2 -> f32) [absent] {
+    if layout.square {
+        side := side_of(layout.size, layout.splits.at[k])
+        if side >= 0 {
+            on_side := if side is {
+                case 0: V2⟨p.x, 0⟩
+                case 1: V2⟨layout.size.x, p.y⟩
+                case 2: V2⟨p.x, layout.size.y⟩
+                case: V2⟨0, p.y⟩
+            }
+            return share_at(layout.size, Math.clamp(on_side, V2⟨0, 0⟩, layout.size))
+        }
+    }
     d := p - layout.centre
     if Math.length(d) < 1 then fail: absent
     return share_at(layout.size, edge_point(layout.centre, layout.size / 2, Math.atan2(d.y, d.x)))
+}
+
+// Whether an outline's edge from a to b is a channel between parts, not
+// along the screen's edge (both its ends on one side of a screen of a
+// size). Pure arithmetic: the parts' shaders ask it too.
+channel_edge :: (a: V2, b: V2, size: V2 -> bool) #pure {
+    e: f32 = 0.5
+    if a.x <= e and b.x <= e then return false
+    if a.y <= e and b.y <= e then return false
+    if a.x >= size.x - e and b.x >= size.x - e then return false
+    if a.y >= size.y - e and b.y >= size.y - e then return false
+    return true
 }
 
 // The lines turned together about the screen's centre by an angle
@@ -547,6 +779,7 @@ share_through :: (layout: Layout, p: V2 -> f32) [absent] {
 // meets the edge.
 turned_splits :: (splits: Splits, size: V2, angle: f32 -> turned: Splits) #pure {
     turned = splits
+    turned.square = false
     centre := size / 2
     for k: 0 < splits.count {
         end := edge_at(size, splits.at[k]) - centre
