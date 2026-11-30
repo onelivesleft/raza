@@ -108,15 +108,30 @@ draw_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game:
     cell := cell_of(layout)
     *list: [6] Element
     n := elements_of(game.identity[v.from], list)
-    colours := [Element] Draw.RGBA⟨SUN: Draw.rgb(0xFFE8A3), WATER: Draw.rgb(0x39AFFF),
-        OIL: Draw.rgb(0x9E6FD9), FIRE: Draw.rgb(0xFF5426), WIND: Draw.rgb(0x62DE62), CHROME: Draw.rgb(0xD6B575)⟩
     bolts := bolt_count(v)
     for j: 0 < bolts {
         p := bolt_along(v.age, j, bolts)
-        colour := colours[list[j % n]]
+        element := list[j % n]
+        colour := ELEMENT_COLOURS[element]
         size := bolt_scale(bolt_value(v, j))
         delay := bolt_delay(j, bolts)
-        hot := Math.mix(colour, Draw.rgb(0xFFFFF4), 0.55)
+        // (black's oil is darkness, not light: painted over the table, its
+        // core darker still, nothing of it in the light layer (whose bloom
+        // would whiten it), only a faint grey rim of sheen round its head, so
+        // it shows on a dark seat too)
+        // (an artifact's silver keeps its grey: less of it whitened, less
+        // of it bloomed, or it reads as white)
+        dark := element == .OIL
+        metal := element == .CHROME
+        add: f32 = if dark then 0 else 1
+        whiten: f32 = if metal then 0.25 else 0.55
+        hot := if dark then OIL_CORE else Math.mix(colour, Draw.rgb(0xFFFFF4), whiten)
+        heart := if dark then Draw.rgb(0x000000) else Draw.rgb(0xFFFFF4)
+        light: f32 = if dark then 0 else if metal then 0.4 else 1
+        // (how solid its gathering, its ribbon and its head's halo are)
+        gather: f32 = if dark then 0.9 else 0.6
+        body: f32 = if dark then 0.85 else 0.45
+        halo: f32 = if dark then 0.9 else 0.55
         // (its sparkles, shed where it passed, drifting out, twinkling and
         // fading)
         for s: 0 < SPARKS {
@@ -129,8 +144,8 @@ draw_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game:
             at := bolt_at(v, j, cell, bolt_eased(along)) + drift
             left := 1 - since / SPARK_LIFE
             twinkle := 0.65 + 0.35 * Math.sin(since * 38 + f32's * 2.1)
-            canvas.fill_glow(at, cell * 0.11 * size * left, faded(hot, left * twinkle), 1)
-            layer.fill_glow(at, cell * 0.06 * size * left, faded(hot, left * twinkle), 1)
+            canvas.fill_glow(at, cell * 0.11 * size * left, faded(hot, left * twinkle), add)
+            layer.fill_glow(at, cell * 0.06 * size * left, faded(colour, left * twinkle * light), 1)
         }
         if p >= 1 then continue
         if p < 0 {
@@ -138,10 +153,11 @@ draw_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game:
             // each the fainter the more there are, so they don't add up to white)
             swell := Math.smoothstep(0, VOLLEY_GATHER, v.age) / Math.sqrt(f32'bolts)
             at := bolt_at(v, j, cell, 0.04)
-            canvas.fill_glow(at, cell * 0.5 * size, faded(colour, swell * 0.6), 1)
-            canvas.fill_glow(at, cell * 0.22 * size, faded(hot, swell), 1)
-            layer.fill_glow(at, cell * 0.3 * size, faded(colour, swell), 1)
-            canvas.fill_glow(at, cell * 0.08 * size, faded(Draw.rgb(0xFFFFF4), swell), 1)
+            if dark then canvas.fill_glow(at, cell * 0.6 * size, faded(OIL_SHEEN, swell * 0.15), 1)
+            canvas.fill_glow(at, cell * 0.5 * size, faded(colour, swell * gather), add)
+            canvas.fill_glow(at, cell * 0.22 * size, faded(hot, swell), add)
+            layer.fill_glow(at, cell * 0.3 * size, faded(colour, swell * light), 1)
+            canvas.fill_glow(at, cell * 0.08 * size, faded(heart, swell), add)
             continue
         }
         // (its ribbon: a broad soft glow of its colour, then a bright core
@@ -153,8 +169,8 @@ draw_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game:
             if back <= -0.01 then break
             left := 1 - behind
             at := bolt_at(v, j, cell, bolt_eased(back))
-            canvas.fill_glow(at, cell * 0.24 * size * (0.25 + 0.75 * left), faded(colour, left * 0.45), 1)
-            layer.fill_glow(at, cell * 0.14 * size * (0.25 + 0.75 * left), faded(colour, left * 0.7), 1)
+            canvas.fill_glow(at, cell * 0.24 * size * (0.25 + 0.75 * left), faded(colour, left * body), add)
+            layer.fill_glow(at, cell * 0.14 * size * (0.25 + 0.75 * left), faded(colour, left * 0.7 * light), 1)
         }
         width := cell * 0.09 * size
         *ahead := bolt_at(v, j, cell, bolt_eased(p))
@@ -165,7 +181,7 @@ draw_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game:
             *point := bolt_at(v, j, cell, bolt_eased(back))
             left := 1 - behind
             canvas.draw_line(ahead, point, width * left, faded(hot, left))
-            layer.draw_line(ahead, point, width * 1.4 * left, faded(colour, left))
+            layer.draw_line(ahead, point, width * 1.4 * left, faded(colour, left * light))
             ahead = point
         }
         // (its head: a wide halo of its colour, then hot, then white at its
@@ -175,27 +191,37 @@ draw_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game:
         at := bolt_at(v, j, cell, bolt_eased(p))
         heading := bolt_at(v, j, cell, bolt_eased(Math.min(p + 0.02, 1))) - at
         axis := if Math.length(heading) > 0.001 then Math.normalize(heading) * 1.45 else V2⟨0, 0⟩
-        canvas.fill_glow(at, cell * 0.7 * head, faded(colour, 0.55), 1, axis)
-        canvas.fill_glow(at, cell * 0.32 * head, hot, 1, axis)
-        layer.fill_glow(at, cell * 0.45 * head, colour, 1, axis)
-        canvas.fill_glow(at, cell * 0.15 * head, Draw.rgb(0xFFFFF4), 1, axis)
+        if dark then canvas.fill_glow(at, cell * 0.8 * head, faded(OIL_SHEEN, 0.2), 1, axis)
+        canvas.fill_glow(at, cell * 0.7 * head, faded(colour, halo), add, axis)
+        canvas.fill_glow(at, cell * 0.32 * head, hot, add, axis)
+        layer.fill_glow(at, cell * 0.45 * head, faded(colour, light), 1, axis)
+        canvas.fill_glow(at, cell * 0.15 * head, heart, add, axis)
     }
-    draw_flare(canvas, layer, layout, v, colours[list[0]])
+    draw_flare(canvas, layer, layout, v, list[0])
 }
 
+// Each element's colour: white's pale gold, blue's water, black's black (its
+// core blacker, and a cool grey sheen the only light it gives), red's fire,
+// green's leaf, an artifact's silver.
+ELEMENT_COLOURS :: [Element] Draw.RGBA⟨SUN: Draw.rgb(0xFFE8A3), WATER: Draw.rgb(0x39AFFF),
+    OIL: Draw.rgb(0x0A0A0D), FIRE: Draw.rgb(0xFF5426), WIND: Draw.rgb(0x62DE62), CHROME: Draw.rgb(0xA8B3C2)⟩
+OIL_CORE  :: Draw.rgb(0x000000)
+OIL_SHEEN :: Draw.rgb(0x8E98AC)
+
 // Where a volley's orbs meet on the life total: a white-gold flash, the
-// attacker's colour round it, and rays bursting out, the bigger for more
-// points (hit_scale's), gone in under half a second.
+// attacker's colour round it (black's a dark burst), and rays bursting out,
+// the bigger for more points (hit_scale's), gone in under half a second.
 FLARE_TIME :: 0.45
 FLARE_RAYS :: 10
 
-draw_flare :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, v: Volley, colour: Draw.RGBA) {
+draw_flare :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, v: Volley, element: Element) {
     since := (v.age - volley_landing(v)) * EFFECT_PACE
     if since < 0 or since >= FLARE_TIME then return
     cell := cell_of(layout)
     big := hit_scale(v.amount)
     left := 1 - since / FLARE_TIME
-    canvas.fill_glow(v.end, cell * (0.9 + since * 4) * big, faded(colour, left * 0.7), 1)
+    add: f32 = if element == .OIL then 0 else 1
+    canvas.fill_glow(v.end, cell * (0.9 + since * 4) * big, faded(ELEMENT_COLOURS[element], left * 0.7), add)
     canvas.fill_glow(v.end, cell * (0.45 + since * 1.8) * big, Draw.rgba(0xFFF1C8, left * left), 1)
     layer.fill_glow(v.end, cell * (0.5 + since * 1.6) * big, Draw.rgba(0xFFFFF4, left * left), 1)
     gold := Draw.rgb(0xFFD77A)
