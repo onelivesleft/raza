@@ -76,7 +76,10 @@ build/raza_debug.exe -quit_after:8 -busy           a busy table, its frames' wor
 - **Saved state.** The game, each count's lines (landscape and portrait
   apart), the motion, brightness, widgets' scale and orientation are kept between runs by
   rain's `Defaults` (the registry, HKCU\Software\Raza), as raw bytes:
-  `"game"` (the whole `Game`), `"splits.N"` and `"splits.N.portrait"`,
+  `"game"` (the whole `Game`), `"splits.N"` and `"splits.N.portrait"`
+  (a `Splits`; those stored before it had `square` are read as
+  `Splits_Before_Square`), `"lines_style"`, `"custom_lines"` and
+  `"custom_lines.portrait"` (the lines the lines' button keeps, a `Lines`),
   `"motion"`, `"brightness"`, `"widget_scale"`, `"orientation"`, and
   `"profiles"` (JSON: the profiles, decks by their commanders' names, each
   seat's profile and deck, the session). A change to `Game`'s fields

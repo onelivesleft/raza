@@ -313,7 +313,7 @@ Tip :: struct {
     half:   V2          // ...or, a box, its half size as its player sees it (0: round)
     angle:  f32         // which way its player faces
     value:  i64         // what its message says of it: a confirm's damage, the life a drum puts back
-    name:   String.Array_String(48)   // ...or a profile's or a deck's name
+    name:   String.Array_String(TIP_NAME_BYTES)   // ...or a profile's or a deck's name
 }
 
 MAX_TIPS  :: 256
@@ -330,6 +330,44 @@ reader_angle :: (layout: Layout, t: Tip, pressed: V2 -> f32) {
     if t.half.x > 0 then return t.angle
     if k := seat_at(layout, pressed) { return layout.seats[k].angle } else if absent { }
     return t.angle
+}
+
+// The most of a name a tip keeps: a double-faced commander's two names.
+TIP_NAME_BYTES :: 128
+
+// The tip whose ring the finger's inside (within `out` of its button), or
+// -1: the nearest; where it's inside several (a chip within its life
+// total's ring), the smallest of them.
+tip_held_in :: (tips: [] Tip, finger: V2, out: f32 -> i64) {
+    *held_in: i64 = -1
+    *best_gap: f32 = 1e30
+    *best_size: f32 = 1e30
+    for t, i: tips {
+        gap := tip_gap(t, finger)
+        if gap > out then continue
+        size := if t.half.x > 0 then Math.max(t.half.x, t.half.y) else t.radius
+        if gap < best_gap - 0.5 or (gap <= best_gap + 0.5 and size < best_size) {
+            held_in = i
+            best_gap = gap
+            best_size = size
+        }
+    }
+    return held_in
+}
+
+// Inside a chip that's inside its life total's ring, the chip's tip, not the
+// life's, whichever was drawn first; a long name kept whole.
+held_in_the_smallest :: () #test {
+    life := Tip⟨kind: .LIFE, at: ⟨500, 500⟩, radius: 120⟩
+    chip := Tip⟨kind: .COMMANDER_CHIP, at: ⟨580, 500⟩, radius: 25⟩
+    finger := V2⟨585, 502⟩
+    assert(tip_held_in([2] Tip⟨life, chip⟩[:], finger, 6) == 1 and tip_held_in([2] Tip⟨chip, life⟩[:], finger, 6) == 0, "the chip's")
+    assert(tip_held_in([2] Tip⟨life, chip⟩[:], V2⟨460, 500⟩, 6) == 0, "off the chip: the life's")
+    assert(tip_held_in([1] Tip⟨chip⟩[:], V2⟨900, 900⟩, 6) == -1, "in none")
+    *t := Tip⟨kind: .DECK_CHOICE⟩
+    long := "Chandra, Fire of Kaladesh // Chandra, Roaring Flame"
+    t.name.set(long)
+    assert(t.name.as_string() == long, "kept whole")
 }
 
 // How brightly a button glows a gap from the finger (0 at `reach`, 1 on it).
@@ -715,14 +753,9 @@ draw_tips :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, now: f64) {
     // (each button near the finger ringed, glowing brighter the nearer it
     // is; the one the finger's inside, its ring at its brightest, and its
     // help by it)
-    *held_in: i64 = -1
-    *held_in_gap: f32 = 1e30
-    for t, i: tooltips.drawn[:tooltips.count] {
+    held_in := tip_held_in(tooltips.drawn[:tooltips.count], tooltips.finger, out)
+    for t: tooltips.drawn[:tooltips.count] {
         gap := tip_gap(t, tooltips.finger)
-        if gap <= out and gap < held_in_gap {
-            held_in = i
-            held_in_gap = gap
-        }
         if gap >= glow_reach then continue
         nearness := tip_glow(gap, glow_reach)
         ring_ink := Draw.rgba(0xFFE7B3, shown * (0.2 + 0.65 * nearness))
