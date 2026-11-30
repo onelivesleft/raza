@@ -7,6 +7,77 @@ near_point :: (a: V2, b: V2 -> bool) {
     return Math.length(a - b) < 0.5
 }
 
+// The table recorded by Record and replayed (TODO 128's contract): player 1
+// drags commander damage into player 0's part and confirms it, its volley
+// flies and lands, and the recording, saved and replayed from its first
+// keyframe by step_table, ends as the live world did: the game, undo's
+// moments, the volleys, the clock and the random numbers. Nothing's stored
+// (run.storing is a test's false).
+table_replays_alike :: () #test {
+    with scratch.rewind()
+    if Draw.add_font(MANA) is bad_font then assert(false, "Mana")
+    if Draw.add_font(CRIMSON_PRO) is bad_font then assert(false, "Crimson Pro")
+    *w: Window
+    w.is_open = true
+    w.size = ⟨1280, 800⟩
+    w.scale = 1
+    *touch: [1] Window.Touch
+    *world: World
+    world.game = new_game(4)
+    world.random = Random.generator(seed: 9)
+    world.clock = 100
+    world.unix_at_zero = 1_800_000_000
+    put_globals(world)
+    take_globals(world)
+    Record.start(world, step_table)
+    // (a frame, with a finger at a point (pressed, held or let go) or none)
+    frame :: (at: V2, pressed: bool, released: bool, down: bool) {
+        touch[0] = ⟨id: 7, position: ⟨at.x, at.y⟩⟩
+        touch[0].state.PRESSED = pressed
+        touch[0].state.RELEASED = released
+        touch[0].state.HELD = down and !released
+        w.touches = if down then touch[:] else touch[:0]
+        if !Record.frame(^w, world, f32'1.0 / 60) then assert(false, "a frame ended it")
+    }
+    nothing :: V2⟨0, 0⟩
+    for _: 0 < 20 { frame(nothing, false, false, false) }
+    layout := world.layout
+    start := attack_icon(layout, world.game, 1, .COMMANDER)
+    entry := entry_point(layout.seats[1].icon, layout.seats[0].middle, layout.seats[0].outline[:layout.seats[0].count])
+    land := Math.mix(entry, layout.seats[0].middle, 0.5)
+    frame(start, true, false, true)
+    for i: 1 < 20 { frame(Math.mix(start, land, f32'i / 20), false, false, true) }
+    frame(land, false, true, true)
+    frame(nothing, false, false, false)
+    assert(world.screen.confirms[1].open, "let go: its confirm open")
+    asked := world.screen.confirms[1]
+    buttons, _, origin, angle := confirm_buttons(world.layout, asked, confirm_width(run.fonts, asked, cell_of(world.layout)))
+    hit := placed(origin, angle, buttons[0].middle)
+    frame(hit, true, false, true)
+    frame(hit, false, true, true)
+    // (its volley flying and landing, the surfaces moving: four seconds)
+    for _: 0 < 240 { frame(nothing, false, false, false) }
+    assert(world.game.life[0] == STARTING_LIFE - asked.amount and world.timeline.past.count == 1, "dealt: life «world.game.life[0]»")
+    *folder := "."
+    `scratch {
+        if temp := System.environment("TEMP") { folder = temp } else if absent or os_error { }
+    }
+    path := `scratch File.join_path(folder, "raza_table_replays_alike.rrec")
+    if Record.save(path) is absent or os_error then assert(false, "can't save «path»")
+    if replayed := Record.replay(path, step_table) {
+        assert(replayed.game == world.game, "the game replayed: life «replayed.game.life[0]», live «world.game.life[0]»")
+        assert(replayed.clock == world.clock, "the clock replayed: «replayed.clock», live «world.clock»")
+        assert(replayed.timeline.past.count == world.timeline.past.count and replayed.volleys.list.count == world.volleys.list.count, "undo and the volleys replayed")
+        assert(replayed.screen.surface_time == world.screen.surface_time and replayed.random == world.random, "the surfaces and the random numbers replayed")
+        assert(replayed.screen == world.screen and replayed.input == world.input and replayed.shown == world.shown, "the screen and the input replayed")
+        assert(replayed.profiles == world.profiles and replayed.editor == world.editor and replayed.shuffles == world.shuffles, "the profiles replayed")
+    }
+    else if bad_recording {
+        assert(false, bad_recording)
+    }
+    if File.delete_file(path) is absent or os_error { }
+}
+
 // Each finger is followed by its id: one let go this frame, or gone, has let
 // go, one still down hasn't. Opening the count column or the settings ends
 // every player's drag and grid; a drum stays open (only its cross or tick

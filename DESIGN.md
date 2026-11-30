@@ -895,6 +895,26 @@ right in a debug build, not in a release build; F12 shows or hides them in
 either (F11 is fullscreen or a window), and in a debug build L lights each
 part in order under the overhead spotlight and then turns it off.
 
+A debug build records the table as it's played (rain's Record module): the
+last five minutes, F9 to replay them over the table, paused, at any speed,
+forwards or back, a frame at a time, its state's fields watched (D checks
+it replays alike, S saves a .rrec, R plays on from the frame shown); a
+fault's dump keeps the last 30 s beside it, and `rain -replay:file.rrec
+-frame:N` prints the table's state at a frame as JSON. The table's state is
+a `World` (src/raza.rain): the game, the screen, undo's moments, the
+volleys, both orientations' lines, the random numbers, the profiles and
+the profile page. A frame is `step_table`, which puts the globals the table
+keeps (the profiles, the editor, the shuffles, the decks named) from the
+world, steps it with its input (the window's, or Record's replaying) and
+its seconds, and takes them back; its time is a clock of its own in the
+world (`now_seconds`, `unix_seconds`), never the system's; and what it
+stores (the registry, the clipboard) is main's, after it, live, or left
+undone while it's replayed (`Record.replaying()`). Not in it: the intro
+(timed by its shaders' and art's making), the tips and the part raised
+(the drawing's own), caches made from it, and the camera's sharing. A
+test, `table_replays_alike`, records a strike and its volley and replays
+it.
+
 ## Material assets and animation
 
 The embedded atlas in textures/materials-v1.png supplies fine material detail, including the single forest-floor texture (tile 4) and its pixel-registered heightmap (tile 7).
