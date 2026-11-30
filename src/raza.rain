@@ -2361,8 +2361,9 @@ picker_part_at :: (layout: Layout, picker: Picker, at: V2 -> Picker_Part) #pure 
 // (its number twice the number grid's), with one more's above it and one
 // less's below, as wide and half as tall, and two more's and two less's
 // beyond those, half as wide and half as tall as the amount's (none below
-// 1), as the dragger sees them, CONFIRM_GAP apart. A button touched deals
-// its damage; a touch anywhere else calls it off.
+// 1); above those a + (the number grid, for another amount) and below them a
+// red cross (calling it off), as the dragger sees them, CONFIRM_GAP apart. A
+// button touched deals its damage; a touch anywhere else calls it off too.
 Confirm :: struct {
     open:   bool
     from:   i64
@@ -2376,15 +2377,25 @@ Confirm :: struct {
 CONFIRM_GAP  :: 0.04
 
 // One of a confirm's buttons, in its frame (x across as its dragger sees
-// it, y toward them): its middle, its half size, and the damage it deals.
+// it, y toward them): its middle, its half size, what it does, and the
+// damage it deals.
 Confirm_Button :: struct {
     middle: V2
     half:   V2
     damage: i32
+    kind:   Confirm_Kind = .DEAL
+}
+
+// What a confirm's button does: deals its damage, opens the number grid for
+// another amount (its +), or calls it off (its red cross).
+Confirm_Kind :: enum u8 {
+    DEAL
+    MORE
+    CANCEL
 }
 
 // A confirm's buttons (the first count: the amount's, one more's, one
-// less's, two more's, two less's, but those below 1), and their frame: its
+// less's but below 1, the +, the cross), and their frame: its
 // origin (the amount's button's middle, where the finger let go, moved if
 // it must be to keep them all a little in from the screen's edges) and the
 // way it faces (its dragger's); the amount's a square, wide across
@@ -2399,12 +2410,14 @@ confirm_buttons :: (layout: Layout, confirm: Confirm, wide: f32 -> buttons: [5] 
     one := big.y + CONFIRM_GAP * cell + small.y
     two := one + small.y + CONFIRM_GAP * cell + small.y
     a := confirm.amount
+    // (the cross under one less, or under the amount where there's none)
+    cross := if a > 1 then two else one
     all := [5] Confirm_Button⟨⟨⟨0, 0⟩, big, a⟩, ⟨⟨0, 0 - one⟩, small, a + 1⟩, ⟨⟨0, one⟩, small, a - 1⟩,
-                                ⟨⟨0, 0 - two⟩, small, a + 2⟩, ⟨⟨0, two⟩, small, a - 2⟩⟩
+                                ⟨⟨0, 0 - two⟩, small, 0, .MORE⟩, ⟨⟨0, cross⟩, small, 0, .CANCEL⟩⟩
     buttons = ⟨⟩
     count = 0
     for button: all {
-        if button.damage < 1 then continue
+        if button.kind == .DEAL and button.damage < 1 then continue
         buttons[count] = button
         count += 1
     }
@@ -2427,34 +2440,51 @@ confirm_width :: (fonts: Fonts, confirm: Confirm, cell: f32 -> f32) {
     return label.symbol_width + label.gap + Math.max(number, label.room) + 0.4 * cell
 }
 
-// The damage of a confirm's button at a point of the screen, or absent
-// (not on one); its buttons wide across.
-confirm_damage_at :: (layout: Layout, confirm: Confirm, wide: f32, p: V2 -> i32) [absent] #pure {
+// A confirm's button at a point of the screen, or absent (not on one); its
+// buttons wide across.
+confirm_button_at :: (layout: Layout, confirm: Confirm, wide: f32, p: V2 -> Confirm_Button) [absent] #pure {
     buttons, count, origin, angle := confirm_buttons(layout, confirm, wide)
     local := local_of(origin, angle, p)
     for button: buttons[:count] {
         off := Math.abs(local - button.middle)
-        if off.x <= button.half.x and off.y <= button.half.y then return button.damage
+        if off.x <= button.half.x and off.y <= button.half.y then return button
     }
     fail: absent
 }
 
 // A confirm's buttons, on the number grid's glass (scene: the table as it's
 // drawn, blurred where it holds it), the amount's tinted green as the
-// grid's tick is; each's damage white, outlined in black, with a drop
-// shadow, as the grid's keys are.
+// grid's tick is and the cross red as its cross is; each's damage white,
+// outlined in black, with a drop shadow, as the grid's keys are, and the +
+// and the cross outlined icons.
 draw_confirm :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, confirm: Confirm, scene: *Draw.Canvas, holds_table: bool) {
     cell := cell_of(layout)
     buttons, count, origin, angle := confirm_buttons(layout, confirm, confirm_width(fonts, confirm, cell))
+    icon_shadow := V2⟨0.04, 0.055⟩ * cell
     for button, i: buttons[:count] {
-        font := if i == 0 then fonts.confirming else fonts.output
-        tint := if i == 0 then PICK_TICK_TINT else V4⟨0, 0, 0, 0⟩
+        tint := if button.kind is {
+            case .DEAL: if i == 0 then PICK_TICK_TINT else V4⟨0, 0, 0, 0⟩
+            case .MORE: V4⟨0, 0, 0, 0⟩
+            case .CANCEL: PICK_CROSS_TINT
+        }
         draw_pane(canvas, origin, angle, button.middle, button.half, 0.2 * cell, tint, scene, holds_table, cell)
-        cap := f32'font.cap_height
-        style := Draw.Text_Style⟨outline: Draw.rgb(0x000000), outline_width: Math.max(1.5, cap * 0.04),
-                                  shadow: Draw.rgba(0x000000, 0.65), shadow_offset: V2⟨0.1, 0.14⟩ * cap, shadow_soft: 0.07 * cap⟩
-        draw_confirm_amount(canvas, fonts, font, placed(origin, angle, button.middle), angle, cell, confirm.kind, button.damage, style)
-        button_tip(.CONFIRM, placed(origin, angle, button.middle), Math.min(button.half.x, button.half.y), angle)
+        at := placed(origin, angle, button.middle)
+        reach := Math.min(button.half.x, button.half.y)
+        if button.kind is {
+            case .DEAL:
+                font := if i == 0 then fonts.confirming else fonts.output
+                cap := f32'font.cap_height
+                style := Draw.Text_Style⟨outline: Draw.rgb(0x000000), outline_width: Math.max(1.5, cap * 0.04),
+                                          shadow: Draw.rgba(0x000000, 0.65), shadow_offset: V2⟨0.1, 0.14⟩ * cap, shadow_soft: 0.07 * cap⟩
+                draw_confirm_amount(canvas, fonts, font, at, angle, cell, confirm.kind, button.damage, style)
+                button_tip(.CONFIRM, at, reach, angle)
+            case .MORE:
+                draw_outlined_icon(canvas, layout, PLUS_ICON, at, angle, icon_shadow, 1)
+                button_tip(.CONFIRM_MORE, at, reach, angle)
+            case .CANCEL:
+                draw_outlined_icon(canvas, layout, CROSS_ICON, at, angle, icon_shadow, 1)
+                button_tip(.CONFIRM_CANCEL, at, reach, angle)
+        }
     }
 }
 
