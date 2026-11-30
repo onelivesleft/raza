@@ -59,6 +59,8 @@ Raza :: program {
 #import QR
 #import Camera
 #import Translation(Message: Help, SOURCE: HELP_TEXT)
+#import Audio
+#import Audio_Files
 #import Record(State: World)
 #include "icons/icons.rain"
 
@@ -77,6 +79,7 @@ Raza :: program {
 #include "profile_code.rain"
 #include "profile_share.rain"
 #include "tips.rain"
+#include "sounds.rain"
 #include "keyboard.rain"
 #include "scenes.rain"
 #include "intro.rain"
@@ -1820,6 +1823,8 @@ step_history :: (screen: *Screen_State, timeline: *Timeline, game: *Game, lines:
     // angled, so the lines' button shows them as they are, not as moved by
     // hand)
     screen.lines_style = if lines[game.players].square then .SQUARE else .ANGLED
+    stepped := if again then Sound_Kind.REDO else Sound_Kind.UNDO
+    cue_sound(stepped)
     call_off_spin(screen)
     show_history_changes(screen, before, game, !again)
     return true
@@ -1980,6 +1985,9 @@ step_start_spin :: (spin: *Start_Spin, seconds: f32) {
         if spin.elapsed < duration then return
         spin.elapsed -= duration
         spin.step += 1
+        // (each step heard; the last, its landing)
+        stepped := if spin.step == spin.steps then Sound_Kind.SPIN_LAND else Sound_Kind.SPIN_TICK
+        cue_sound(stepped, volume: 0.7)
     }
     // (in its last part, from the moment the light enters it: its channels
     // raised, kept so until a game action, then lowered; over once they're
@@ -3225,6 +3233,8 @@ commit_drum :: (drum: *Life_Drum, game: *Game, timeline: *Timeline, lines: Lines
     drum.pressed = false
     if life != game.life[drum.player] {
         timeline.remember(game, lines)
+        turned := if life > game.life[drum.player] then Sound_Kind.GAIN else Sound_Kind.LOSE
+        cue_sound(turned)
         game.life[drum.player] = life
     }
     close_drum(drum, game)
@@ -4972,6 +4982,7 @@ Screen_State :: struct {
     custom_lines:  Lines         // the lines last moved by hand, kept as the lines' button went on from them
     custom_other:  Lines         // ...the other orientation's
     custom_kept:   bool          // ...and whether there are: the button comes back round to them
+    sound_set:     Sound_Set     // which sound effects play (the settings' choice)
     previewing:    bool          // the lines are another count's, or moving to one
     settings_open: bool
     settings_shown: f32          // how far the settings have come into the pill, 0 to 1
@@ -5050,10 +5061,14 @@ RESET_ICON :: icon(Mdi.BACKUP_RESTORE)
 // portrait)
 AUTO_TURN_ICON :: icon(Mdi.SCREEN_ROTATION)
 TABLET_ICON    :: icon(Mdi.TABLET)
+// (the sound's: a speaker, struck through when off; the set's letter by it)
+SOUND_ON_ICON  :: icon(Mdi.VOLUME_HIGH)
+SOUND_OFF_ICON :: icon(Mdi.VOLUME_OFF)
+SOUND_SET_ICONS :: [3] Icons.Icon⟨icon(Mdi.ALPHA_C), icon(Mdi.ALPHA_G), icon(Mdi.ALPHA_X)⟩
 
 Settings_Part :: union {
-    animation: Motion   // a directly selected animation speed (landscape)
-    motion_cycle        // the grouped motion button, cycling to the next speed (portrait)
+    motion_cycle        // the motion button, cycling to the next speed
+    sound               // the sound button: on to the next set
     brightness: f32     // the brightness slider, at the brightness where it's touched
     scale: f32          // the scale slider, at the widget scale where it's touched
     orientation         // the orientation's button: on to the next
@@ -5091,22 +5106,21 @@ next_motion :: (motion: Motion -> Motion) #pure {
 
 
 // Where each of the settings' buttons is, in places from the pill's middle
-// (a place CAPSULE_PITCH cells): in landscape, the widget scale slider, the
-// four motion buttons and Orientation left of undo, and Lines, Reset,
-// Brightness, Info and Quit right of the system's button; in portrait, two
-// rows in a taller seam: Info, a single grouped Motion button and
-// Orientation above the widget scale slider on the left, and Lines, Reset
-// and Quit above the brightness slider on the right.
+// (a place CAPSULE_PITCH cells): in landscape, the widget scale slider,
+// Sound, Motion and Orientation left of undo, and Lines, Reset, Brightness,
+// Info and Quit right of the system's button; in portrait, two rows in a
+// taller seam: Info, Motion and Orientation above Sound and the widget scale
+// slider on the left, and Lines, Reset and Quit above the brightness slider
+// on the right.
 PORTRAIT_BUTTON_Y :: -0.44
 PORTRAIT_SLIDER_Y :: 0.44
-ANIMATION_PLACE   :: V2⟨-3.85, 0⟩
-MOTION_BUTTON     :: 0.33     // a motion button's radius, in cells (landscape's four)
-MOTION_PITCH      :: 0.62     // from one to the next, in places
-animation_place :: (motion: Motion -> V2) #pure {
-    return ANIMATION_PLACE + V2⟨(f32'i32'motion - 3) * MOTION_PITCH, 0⟩
-}
+MOTION_PLACE      :: V2⟨-4, 0⟩
+SOUND_PLACE       :: V2⟨-5, 0⟩
 grouped_motion_place :: (layout: Layout -> V2) #pure {
-    return if portrait_settings(layout) then V2⟨-4.12, PORTRAIT_BUTTON_Y⟩ else ANIMATION_PLACE
+    return if portrait_settings(layout) then V2⟨-4.12, PORTRAIT_BUTTON_Y⟩ else MOTION_PLACE
+}
+sound_place :: (layout: Layout -> V2) #pure {
+    return if portrait_settings(layout) then V2⟨-5.1, PORTRAIT_SLIDER_Y⟩ else SOUND_PLACE
 }
 ORIENTATION_PLACE :: V2⟨-3, 0⟩
 LINES_PLACE       :: V2⟨3, 0⟩
@@ -5213,13 +5227,16 @@ SCALE_ICON :: icon(Mdi.RESIZE)
 
 scale_track :: (layout: Layout -> from: f32, to: f32, fits: bool) #pure {
     half := layout.size.x / 2 / (CAPSULE_PITCH * cell_of(layout))
+    // (clear of the sound's button, left of it in landscape, at its left in
+    // portrait's lower row)
+    clear: f32 = SETTINGS_BUTTON / CAPSULE_PITCH + 0.1 + BRIGHTNESS_SUN
     if portrait_settings(layout) {
         to = -3.05
-        from = Math.max(0.55 - half, to - 1.95)
+        from = Math.max(Math.max(0.55 - half, to - 1.95), sound_place(layout).x + clear)
         fits = to - from >= 1
         return
     }
-    to = animation_place(.OFF).x - MOTION_BUTTON / CAPSULE_PITCH - 0.1 - BRIGHTNESS_SUN
+    to = SOUND_PLACE.x - clear
     from = Math.max(0.2 + 2 * BRIGHTNESS_SUN - half, to - BRIGHTNESS_LONGEST)
     fits = to - from >= 1
 }
@@ -5311,15 +5328,8 @@ settings_part_at :: (layout: Layout, p: V2 -> Settings_Part) #pure {
         // (a button's half a place across, less a little)
         return Math.abs(q.x - place.x) <= 0.45 and Math.abs(q.y - place.y) <= ry
     }
-    if portrait {
-        if on(local, grouped_motion_place(layout), half_y) then return Settings_Part.motion_cycle
-    }
-    else {
-        for choice: [4] Motion⟨.OFF, .SLOW, .MEDIUM, .FAST⟩ {
-            place := animation_place(choice)
-            if Math.abs(local.x - place.x) <= MOTION_PITCH / 2 and Math.abs(local.y - place.y) <= 0.38 then return Settings_Part.animation(choice)
-        }
-    }
+    if on(local, grouped_motion_place(layout), half_y) then return Settings_Part.motion_cycle
+    if on(local, sound_place(layout), half_y) then return Settings_Part.sound
     slider_y := settings_slider_y(layout)
     from, to, fits := brightness_track(layout)
     if fits and Math.abs(local.y - slider_y) <= 0.38 and local.x >= from - BRIGHTNESS_SUN and local.x <= to + BRIGHTNESS_SUN {
@@ -5424,7 +5434,7 @@ lines_detail :: (shown: Lines_Shown, custom_kept: bool -> u8) #pure {
 // widgets' scale slider left of the motion's, its bar engraved with
 // resizing's arrows (draw_channel_slider's, each).
 draw_settings :: (canvas: *Draw.Canvas, layout: Layout, motion: Motion, shown: f32, brightness: f32 = 1, orientation := Orientation.AUTO,
-                  widget_scale: f32 = 1, lines_style := Lines_Style.ANGLED, custom_kept := false) {
+                  widget_scale: f32 = 1, lines_style := Lines_Style.ANGLED, custom_kept := false, sound_set := Sound_Set.OFF) {
     cell := cell_of(layout)
     pitch := CAPSULE_PITCH * cell
     c := layout.centre
@@ -5452,7 +5462,8 @@ draw_settings :: (canvas: *Draw.Canvas, layout: Layout, motion: Motion, shown: f
     lines_at := lines_place(layout)
     domed := !old_deck_controls
     if domed then ink = faded(PAGE_BUTTON_INK, shown)
-    for place: [5] V2⟨reset, orient, quit, info, lines_at⟩ {
+    sound_at := sound_place(layout)
+    for place: [6] V2⟨reset, orient, quit, info, lines_at, sound_at⟩ {
         if place == info and !has_info then continue
         if domed {
             // (domed as the profile pages' buttons are; Quit's face crimson-tinted)
@@ -5472,7 +5483,20 @@ draw_settings :: (canvas: *Draw.Canvas, layout: Layout, motion: Motion, shown: f
     case .LANDSCAPE: draw_icon_at(canvas, TABLET_ICON, turning, size, ink)
     case .PORTRAIT: draw_icon_at(canvas, TABLET_ICON, turning, size, ink, f32'Math.TAU / 4)
     }
-    if portrait_settings(layout) {
+    // (the sound's button: a speaker, struck through when off, else the set's
+    // letter by it, gold where its set has sounds)
+    {
+        at := c + sound_at * pitch
+        if sound_set == .OFF {
+            draw_icon_at(canvas, SOUND_OFF_ICON, at, size, ink)
+        }
+        else {
+            draw_icon_at(canvas, SOUND_ON_ICON, at - V2⟨0.09, 0⟩ * cell, 0.5 * cell, ink)
+            letter_ink := if sound_set == .C then faded(ADD_GOLD, shown) else ink
+            draw_icon_at(canvas, SOUND_SET_ICONS[i64'u8'sound_set - 1], at + V2⟨0.21, 0.15⟩ * cell, 0.38 * cell, letter_ink)
+        }
+    }
+    {
         at := c + grouped_motion_place(layout) * pitch
         if domed {
             draw_dome(canvas, at, SETTINGS_BUTTON * cell, 0, shows: shown)
@@ -5495,25 +5519,6 @@ draw_settings :: (canvas: *Draw.Canvas, layout: Layout, motion: Motion, shown: f
             canvas.fill_circle(pip_at, pip_r, pip_col)
         }
     }
-    else {
-        for choice: [4] Motion⟨.OFF, .SLOW, .MEDIUM, .FAST⟩ {
-            at := c + animation_place(choice) * pitch
-            selected := choice == motion
-            strength: f32 = if selected then 1 else 0.45
-            if domed {
-                // (domed; the motion chosen ringed in gold inside its rim)
-                draw_dome(canvas, at, MOTION_BUTTON * cell, 0, shows: shown)
-                if selected then draw_ring(canvas, at, MOTION_BUTTON * DOME_FACE * cell, Math.max(1.5, 0.03 * cell), faded(ADD_GOLD, shown))
-                draw_motion(canvas, at, choice, 0.44 * cell, faded(PAGE_BUTTON_INK, shown * strength))
-                continue
-            }
-            rim := if selected then Draw.rgb(0xBA925A) else lighter(CAPSULE, 0.18)
-            canvas.fill_circle(at + V2⟨0.03, 0.05⟩ * cell, MOTION_BUTTON * cell, Draw.rgba(0x000000, 0.4 * shown))
-            canvas.fill_circle(at, MOTION_BUTTON * cell, faded(rim, shown))
-            canvas.fill_circle(at, (MOTION_BUTTON - 0.04) * cell, faded(CAPSULE, shown))
-            draw_motion(canvas, at, choice, 0.48 * cell, faded(INK, shown * strength))
-        }
-    }
     // (the lines' button: the table's lines as they lie, small)
     lines_shown := lines_shown_of(layout, lines_style)
     lines_ink := if lines_shown == .CUSTOM then faded(ADD_GOLD, shown) else ink
@@ -5529,12 +5534,8 @@ draw_settings :: (canvas: *Draw.Canvas, layout: Layout, motion: Motion, shown: f
         button_tip(.LINES, c + lines_at * pitch, button, 0, lines_detail(lines_shown, custom_kept))
         button_tip(.QUIT, c + quit * pitch, button, 0)
         if has_info then button_tip(.INFO, c + info * pitch, button, 0)
-        if portrait_settings(layout) {
-            button_tip(.MOTION, c + grouped_motion_place(layout) * pitch, button, 0, u8'motion)
-        }
-        else {
-            for choice: [4] Motion⟨.OFF, .SLOW, .MEDIUM, .FAST⟩ { button_tip(.MOTION, c + animation_place(choice) * pitch, MOTION_BUTTON * cell, 0, u8'choice) }
-        }
+        button_tip(.MOTION, c + grouped_motion_place(layout) * pitch, button, 0, u8'motion)
+        button_tip(.SOUND, c + sound_at * pitch, button, 0, u8'sound_set)
     }
 }
 
@@ -6738,6 +6739,8 @@ Options :: struct {
 
 apply_life_shortcut :: (timeline: *Timeline, game: *Game, lines: Lines, screen: *Screen_State, player: i64, delta: i32) {
     timeline.remember(game, lines)
+    changed := if delta > 0 then Sound_Kind.GAIN else Sound_Kind.LOSE
+    cue_sound(changed)
     game.life[player] += delta
     total := game.life[player]
     screen.history_changes[player] = ⟨player: player, from: total, start: total, change: delta, since: 0⟩
@@ -7246,6 +7249,7 @@ main :: (args: [] string) [failed: string] {
     world.screen.orientation = Defaults.get("orientation", Orientation.AUTO)
     world.screen.motion = Defaults.get("motion", Motion.SLOW)
     world.screen.lines_style = Defaults.get("lines_style", Lines_Style.ANGLED)
+    world.screen.sound_set = Defaults.get("sound", Sound_Set.OFF)
     world.screen.brightness = Math.clamp(Defaults.get("brightness", f32'1), MIN_BRIGHTNESS, 1)
     world.screen.widget_scale = Math.clamp(Defaults.get("widget_scale", f32'DEFAULT_WIDGET_SCALE), MIN_WIDGET_SCALE, MAX_WIDGET_SCALE)
     _ := Window.keep_orientation(display_orientation(world.screen.orientation))
@@ -7302,12 +7306,16 @@ main :: (args: [] string) [failed: string] {
         world.screen.custom_other = Defaults.get("custom_lines.portrait", world.other_lines)
     }
     // (what was last stored, to store again only what's changed)
-    *stored_game := world.game
-    *stored_motion := world.screen.motion
-    *stored_lines_style := world.screen.lines_style
-    *stored_brightness := world.screen.brightness
-    *stored_widget_scale := world.screen.widget_scale
-    *stored_orientation := world.screen.orientation
+    *stored: struct {
+        game:         Game
+        motion:       Motion
+        lines_style:  Lines_Style
+        sound_set:    Sound_Set
+        brightness:   f32
+        widget_scale: f32
+        orientation:  Orientation
+    } = ⟨world.game, world.screen.motion, world.screen.lines_style, world.screen.sound_set, world.screen.brightness, world.screen.widget_scale,
+        world.screen.orientation⟩
     *last_frame := Time.since_launch().in_seconds()
     // (the game carried on from the last run: its colours set, so each
     // player's toggles start folded, the five-colour icon to open them)
@@ -7318,26 +7326,30 @@ main :: (args: [] string) [failed: string] {
     // (for -quit_after's report: each frame's work, from its start to its
     // present, its waits for input left out)
     started := Time.since_launch().in_seconds()
-    *busy: f64 = 0
-    *slowest: f64 = 0
-    *busy_frames: i64 = 0
     *woke := started
-    // (and when the first frame was shown, from the process's start, and the
-    // frames after it: the steady work, the first's making left out)
-    *first_shown: f64 = 0
-    *steady: f64 = 0
-    *steady_slowest: f64 = 0
-    *presents: f64 = 0
-    *present_slowest: f64 = 0
-    *settled_slowest: f64 = 0
-    defer if options.quit_after > 0 and busy_frames > 0 {
-        echo("«busy_frames» frames in «Time.since_launch().in_seconds() - started, ⟨precision: 1⟩» s; each frame's work «busy / f64'busy_frames * 1000, ⟨precision: 2⟩» ms on average, «slowest * 1000, ⟨precision: 2⟩» ms at most")
-        echo("the first frame shown «first_shown * 1000, ⟨precision: 0⟩» ms from the start (the window opened at «started * 1000, ⟨precision: 0⟩» ms)")
-        if busy_frames > 1 {
-            echo("after it, each frame's work «steady / f64'(busy_frames - 1) * 1000, ⟨precision: 2⟩» ms on average, «steady_slowest * 1000, ⟨precision: 2⟩» ms at most")
-            echo("present's wait (the GPU, the refresh) «presents / f64'(busy_frames - 1) * 1000, ⟨precision: 2⟩» ms on average, «present_slowest * 1000, ⟨precision: 2⟩» ms at most")
-            echo("settled («SETTLED_AFTER, ⟨precision: 0⟩» s on), the slowest frame, its work and present's wait, «settled_slowest * 1000, ⟨precision: 2⟩» ms")
-            echo("«f64'(busy_frames - 1) / (Time.since_launch().in_seconds() - first_shown), ⟨precision: 1⟩» frames a second after it")
+    // (each frame's work, all told and the slowest, and how many; when the
+    // first frame was shown, from the process's start, and the frames after
+    // it: the steady work, the first's making left out; present's waits; the
+    // slowest once settled)
+    *times: struct {
+        busy:            f64
+        slowest:         f64
+        frames:          i64
+        first_shown:     f64
+        steady:          f64
+        steady_slowest:  f64
+        presents:        f64
+        present_slowest: f64
+        settled_slowest: f64
+    }
+    defer if options.quit_after > 0 and times.frames > 0 {
+        echo("«times.frames» frames in «Time.since_launch().in_seconds() - started, ⟨precision: 1⟩» s; each frame's work «times.busy / f64'times.frames * 1000, ⟨precision: 2⟩» ms on average, «times.slowest * 1000, ⟨precision: 2⟩» ms at most")
+        echo("the first frame shown «times.first_shown * 1000, ⟨precision: 0⟩» ms from the start (the window opened at «started * 1000, ⟨precision: 0⟩» ms)")
+        if times.frames > 1 {
+            echo("after it, each frame's work «times.steady / f64'(times.frames - 1) * 1000, ⟨precision: 2⟩» ms on average, «times.steady_slowest * 1000, ⟨precision: 2⟩» ms at most")
+            echo("present's wait (the GPU, the refresh) «times.presents / f64'(times.frames - 1) * 1000, ⟨precision: 2⟩» ms on average, «times.present_slowest * 1000, ⟨precision: 2⟩» ms at most")
+            echo("settled («SETTLED_AFTER, ⟨precision: 0⟩» s on), the slowest frame, its work and present's wait, «times.settled_slowest * 1000, ⟨precision: 2⟩» ms")
+            echo("«f64'(times.frames - 1) / (Time.since_launch().in_seconds() - times.first_shown), ⟨precision: 1⟩» frames a second after it")
             echo("«pages_taken» pages read, of «atlas_pages.count»")
         }
     }
@@ -7357,182 +7369,200 @@ main :: (args: [] string) [failed: string] {
     if recording then Record.start(world, step_table, draw_world)
     *replayed := false
     *was_minimized := false
-    while Window.update_windows() {
-        frame_start := Time.since_launch().in_seconds()
-        if w.close_requested then w.destroy()
-        if options.quit_after > 0 and Time.since_launch().in_seconds() - started >= options.quit_after then w.destroy()
-        if !w.is_open then break
-        // Taskbar restoration can precede keyboard focus. Repaint once on
-        // restore, then use the current foreground window to resume frames.
-        minimized := w.handle.is_iconic()
-        restored := was_minimized and !minimized
-        was_minimized = minimized
-        idle_window := minimized or (!restored and OS_Windows.foreground_window() != w.handle)
-        // Paint once even when Windows starts the window without foreground focus.
-        if busy_frames > 0 and idle_window and options.quit_after <= 0 {
-            if _ := Window.wait_for_input(milliseconds: 100) is timed_out { }
-            scratch.reset()
-            last_frame = Time.since_launch().in_seconds()
-            woke = last_frame
-            continue
-        }
-        // (the commanders' pages read since)
-        take_pages()
-        keep_thumb_pages()
-        keep_profile_pages()
-        // (drawn as the orientation says: auto, as the window is; kept
-        // landscape or portrait, where keep_orientation couldn't turn the
-        // display, the table drawn that way and turned onto the window)
-        sideways := turned_onto_window(world.screen.orientation, w.size)
-        drawn := if sideways then Wide.i32x2⟨w.size[1], w.size[0]⟩ else w.size
-        if canvas.size != w.size {
-            if canvas.resize(w.size) is os_error then fail: failed = "can't resize the canvas"
-        }
-        if run.layer.size != drawn {
-            if run.layer.resize(drawn) is os_error then fail: failed = "can't resize the light layer"
-        }
-        if sideways {
-            if !turned_table.prepare(drawn) then fail: failed = "no turned canvas"
-        }
-        // (while the intro plays, or before it, only it's drawn, and nothing's
-        // touched; as it fades, the table's drawn under it)
-        if intro.phase != .DONE then step_intro(intro, frame_start)
-        if intro.phase == .WAITING or intro.phase == .PLAYING {
-            window_size := V2⟨f32'w.size[0], f32'w.size[1]⟩
-            canvas.clear(INTRO_BACKDROP)
-            draw_intro(canvas, window_size, cell_of(layout_for(world, w.size)), intro, 0, 1)
-            if world.screen.brightness < 1 then fill_box(canvas, window_size / 2, 0, window_size / 2, 0, Draw.rgba(0x000000, 1 - Math.max(world.screen.brightness, MIN_BRIGHTNESS)))
-            canvas.present(w.handle, vsync: true)
-            scratch.reset()
-            last_frame = Time.since_launch().in_seconds()
-            continue
-        }
-        // The frame: the table moved on by its input and seconds (live; or,
-        // in Record's overlay, the frame it shows, replayed)
-        now := Time.since_launch().in_seconds()
-        seconds := f32'Math.min(now - last_frame, 0.1)
-        last_frame = now
-        run.busy_frames = busy_frames
-        if recording {
-            if !Record.frame(w, world, seconds) {
-                replayed = true
-                break
+    // The frames, till the window's closed (run_frames, below: inside Audio's
+    // with, where there's a device, so the sounds play; else silent).
+    run_frames :: () [failed: string] {
+        while Window.update_windows() {
+            frame_start := Time.since_launch().in_seconds()
+            if w.close_requested then w.destroy()
+            if options.quit_after > 0 and Time.since_launch().in_seconds() - started >= options.quit_after then w.destroy()
+            if !w.is_open then break
+            // Taskbar restoration can precede keyboard focus. Repaint once on
+            // restore, then use the current foreground window to resume frames.
+            minimized := w.handle.is_iconic()
+            restored := was_minimized and !minimized
+            was_minimized = minimized
+            idle_window := minimized or (!restored and OS_Windows.foreground_window() != w.handle)
+            // Paint once even when Windows starts the window without foreground focus.
+            if times.frames > 0 and idle_window and options.quit_after <= 0 {
+                if _ := Window.wait_for_input(milliseconds: 100) is timed_out { }
+                scratch.reset()
+                last_frame = Time.since_launch().in_seconds()
+                woke = last_frame
+                continue
             }
-        }
-        else {
-            step_table(world, w, seconds)
-        }
-        if run.failed.as_string() != "" then fail: failed = "«run.failed»"
-        // (the globals as the frame shown has them)
-        put_globals(world)
-        reviewing := Record.reviewing()
-        if world.input.quitting and !reviewing {
-            w.destroy()
-            break
-        }
-        // What changed this frame, stored, live (a failure to store isn't
-        // the game's): not the overlay's frame, one gone by.
-        if storing and !reviewing {
-            if world.screen.orientation != stored_orientation {
-                _ := Window.keep_orientation(display_orientation(world.screen.orientation))
-                if Defaults.set("orientation", world.screen.orientation) is os_error { }
-                stored_orientation = world.screen.orientation
+            // (the commanders' pages read since)
+            take_pages()
+            keep_thumb_pages()
+            keep_profile_pages()
+            // (drawn as the orientation says: auto, as the window is; kept
+            // landscape or portrait, where keep_orientation couldn't turn the
+            // display, the table drawn that way and turned onto the window)
+            sideways := turned_onto_window(world.screen.orientation, w.size)
+            drawn := if sideways then Wide.i32x2⟨w.size[1], w.size[0]⟩ else w.size
+            if canvas.size != w.size {
+                if canvas.resize(w.size) is os_error then fail: failed = "can't resize the canvas"
             }
-            if world.input.store_all_lines or world.lines_swapped {
-                store_lines(world.splits, world.lines_portrait)
-                store_lines(world.other_lines, !world.lines_portrait)
-                // (and those kept from moving them by hand, the landscape's
-                // and the portrait's)
-                if world.screen.custom_kept {
-                    portrait := world.lines_portrait
-                    landscape_kept := if portrait then world.screen.custom_other else world.screen.custom_lines
-                    portrait_kept := if portrait then world.screen.custom_lines else world.screen.custom_other
-                    if Defaults.set("custom_lines", landscape_kept) is os_error { }
-                    if Defaults.set("custom_lines.portrait", portrait_kept) is os_error { }
+            if run.layer.size != drawn {
+                if run.layer.resize(drawn) is os_error then fail: failed = "can't resize the light layer"
+            }
+            if sideways {
+                if !turned_table.prepare(drawn) then fail: failed = "no turned canvas"
+            }
+            // (while the intro plays, or before it, only it's drawn, and nothing's
+            // touched; as it fades, the table's drawn under it)
+            if intro.phase != .DONE then step_intro(intro, frame_start)
+            if intro.phase == .WAITING or intro.phase == .PLAYING {
+                window_size := V2⟨f32'w.size[0], f32'w.size[1]⟩
+                canvas.clear(INTRO_BACKDROP)
+                draw_intro(canvas, window_size, cell_of(layout_for(world, w.size)), intro, 0, 1)
+                if world.screen.brightness < 1 then fill_box(canvas, window_size / 2, 0, window_size / 2, 0, Draw.rgba(0x000000, 1 - Math.max(world.screen.brightness, MIN_BRIGHTNESS)))
+                canvas.present(w.handle, vsync: true)
+                scratch.reset()
+                last_frame = Time.since_launch().in_seconds()
+                continue
+            }
+            // The frame: the table moved on by its input and seconds (live; or,
+            // in Record's overlay, the frame it shows, replayed)
+            now := Time.since_launch().in_seconds()
+            seconds := f32'Math.min(now - last_frame, 0.1)
+            last_frame = now
+            run.busy_frames = times.frames
+            if recording {
+                if !Record.frame(w, world, seconds) {
+                    replayed = true
+                    break
                 }
             }
-            else if world.input.store_count_lines {
-                if Defaults.set(`scratch lines_key(world.game.players, world.lines_portrait), world.splits[world.game.players]) is os_error { }
+            else {
+                step_table(world, w, seconds)
             }
-            if world.game != stored_game {
-                if Defaults.set("game", world.game) is os_error { }
-                stored_game = world.game
+            if run.failed.as_string() != "" then fail: failed = "«run.failed»"
+            // (the globals as the frame shown has them)
+            put_globals(world)
+            reviewing := Record.reviewing()
+            // (the frame's sounds, live: not the overlay's, nor a replay's)
+            play_sound_cues(world.screen.sound_set, !reviewing and !Record.replaying(), world.layout.size.x)
+            if world.input.quitting and !reviewing {
+                w.destroy()
+                break
             }
-            if world.screen.motion != stored_motion {
-                if Defaults.set("motion", world.screen.motion) is os_error { }
-                stored_motion = world.screen.motion
+            // What changed this frame, stored, live (a failure to store isn't
+            // the game's): not the overlay's frame, one gone by.
+            if storing and !reviewing {
+                if world.screen.orientation != stored.orientation {
+                    _ := Window.keep_orientation(display_orientation(world.screen.orientation))
+                    if Defaults.set("orientation", world.screen.orientation) is os_error { }
+                    stored.orientation = world.screen.orientation
+                }
+                if world.input.store_all_lines or world.lines_swapped {
+                    store_lines(world.splits, world.lines_portrait)
+                    store_lines(world.other_lines, !world.lines_portrait)
+                    // (and those kept from moving them by hand, the landscape's
+                    // and the portrait's)
+                    if world.screen.custom_kept {
+                        portrait := world.lines_portrait
+                        landscape_kept := if portrait then world.screen.custom_other else world.screen.custom_lines
+                        portrait_kept := if portrait then world.screen.custom_lines else world.screen.custom_other
+                        if Defaults.set("custom_lines", landscape_kept) is os_error { }
+                        if Defaults.set("custom_lines.portrait", portrait_kept) is os_error { }
+                    }
+                }
+                else if world.input.store_count_lines {
+                    if Defaults.set(`scratch lines_key(world.game.players, world.lines_portrait), world.splits[world.game.players]) is os_error { }
+                }
+                if world.game != stored.game {
+                    if Defaults.set("game", world.game) is os_error { }
+                    stored.game = world.game
+                }
+                if world.screen.motion != stored.motion {
+                    if Defaults.set("motion", world.screen.motion) is os_error { }
+                    stored.motion = world.screen.motion
+                }
+                if world.screen.lines_style != stored.lines_style {
+                    if Defaults.set("lines_style", world.screen.lines_style) is os_error { }
+                    stored.lines_style = world.screen.lines_style
+                }
+                if world.screen.sound_set != stored.sound_set {
+                    if Defaults.set("sound", world.screen.sound_set) is os_error { }
+                    stored.sound_set = world.screen.sound_set
+                }
+                if world.screen.brightness != stored.brightness and !world.input.brightness.held {
+                    if Defaults.set("brightness", world.screen.brightness) is os_error { }
+                    stored.brightness = world.screen.brightness
+                }
+                if world.screen.widget_scale != stored.widget_scale and !world.input.scale.held {
+                    if Defaults.set("widget_scale", world.screen.widget_scale) is os_error { }
+                    stored.widget_scale = world.screen.widget_scale
+                }
             }
-            if world.screen.lines_style != stored_lines_style {
-                if Defaults.set("lines_style", world.screen.lines_style) is os_error { }
-                stored_lines_style = world.screen.lines_style
+            if sideways {
+                draw(turned_table.canvas, run.layer, world.layout, world.shown, run.fonts, world.screen, world.volleys)
+                window_size := V2⟨f32'w.size[0], f32'w.size[1]⟩
+                canvas.draw_shader_canvas(V2⟨0, 0⟩, window_size, TURN.code, TURN.bindings.turn, Turn_Params⟨⟩, turned_table.canvas, TURN.bindings.drawing,
+                                          TURN.bindings.filtering)
             }
-            if world.screen.brightness != stored_brightness and !world.input.brightness.held {
-                if Defaults.set("brightness", world.screen.brightness) is os_error { }
-                stored_brightness = world.screen.brightness
+            else {
+                draw(canvas, run.layer, world.layout, world.shown, run.fonts, world.screen, world.volleys)
             }
-            if world.screen.widget_scale != stored_widget_scale and !world.input.scale.held {
-                if Defaults.set("widget_scale", world.screen.widget_scale) is os_error { }
-                stored_widget_scale = world.screen.widget_scale
+            // (what the drawing changed of the globals it keeps (the profile
+            // page's field, as it's laid out), the world's too, live)
+            if !reviewing then take_globals(world)
+            if intro.phase == .FADING {
+                window_size := V2⟨f32'w.size[0], f32'w.size[1]⟩
+                gone := Math.smoothstep(0, 1, intro.fade)
+                draw_intro(canvas, window_size, cell_of(world.layout), intro, 1 - gone, (1 - gone) * Math.max(world.screen.brightness, MIN_BRIGHTNESS))
             }
-        }
-        if sideways {
-            draw(turned_table.canvas, run.layer, world.layout, world.shown, run.fonts, world.screen, world.volleys)
-            window_size := V2⟨f32'w.size[0], f32'w.size[1]⟩
-            canvas.draw_shader_canvas(V2⟨0, 0⟩, window_size, TURN.code, TURN.bindings.turn, Turn_Params⟨⟩, turned_table.canvas, TURN.bindings.drawing,
-                                      TURN.bindings.filtering)
-        }
-        else {
-            draw(canvas, run.layer, world.layout, world.shown, run.fonts, world.screen, world.volleys)
-        }
-        // (what the drawing changed of the globals it keeps (the profile
-        // page's field, as it's laid out), the world's too, live)
-        if !reviewing then take_globals(world)
-        if intro.phase == .FADING {
-            window_size := V2⟨f32'w.size[0], f32'w.size[1]⟩
-            gone := Math.smoothstep(0, 1, intro.fade)
-            draw_intro(canvas, window_size, cell_of(world.layout), intro, 1 - gone, (1 - gone) * Math.max(world.screen.brightness, MIN_BRIGHTNESS))
-        }
-        // (Record's overlay, over it all, while it's open)
-        Record.draw_overlay(canvas, w)
-        // (the frame's work, its drawing given to the GPU; then present's
-        // wait, for the GPU and the screen's refresh)
-        worked := Time.since_launch().in_seconds() - frame_start
-        canvas.present(w.handle, vsync: true)
-        presenting := Time.since_launch().in_seconds() - frame_start - worked
-        if busy_frames > 0 {
-            presents += presenting
-            present_slowest = Math.max(present_slowest, presenting)
-        }
-        // (and once it's settled, two seconds on: what starting takes, the
-        // pages read and made images, left out)
-        if Time.since_launch().in_seconds() - started >= SETTLED_AFTER {
-            settled_slowest = Math.max(settled_slowest, worked + presenting)
-        }
-        if busy_frames == 0 {
-            first_shown = Time.since_launch().in_seconds()
-        }
-        else {
-            steady += worked
-            steady_slowest = Math.max(steady_slowest, worked)
-        }
-        busy += worked
-        slowest = Math.max(slowest, worked)
-        busy_frames += 1
-        scratch.reset()
-        screen := world.screen
-        still := !dragging(screen) and !picker_moving(screen) and !spin_moving(screen.start_spin) and screen.debug_lit < 0 and screen.moving_end < 0 and !screen.counts.held and !screen.counts.settling and !screen.previewing and !any_shuffling()
-        // (still, it waits for input, but only for what's left of the frame
-        // after its work: it's drawn at IDLE_FPS even so, as the surfaces
-        // move, and anything touched is answered at once)
-        if still {
-            // (the frame's whole time, its windows' messages too, from the
-            // last wait's end)
-            left := 1.0 / IDLE_FPS - (Time.since_launch().in_seconds() - woke)
-            if left > 0.001 {
-                if _ := Window.wait_for_input(milliseconds: u32'(left * 1000)) is timed_out { }
+            // (Record's overlay, over it all, while it's open)
+            Record.draw_overlay(canvas, w)
+            // (the frame's work, its drawing given to the GPU; then present's
+            // wait, for the GPU and the screen's refresh)
+            worked := Time.since_launch().in_seconds() - frame_start
+            canvas.present(w.handle, vsync: true)
+            presenting := Time.since_launch().in_seconds() - frame_start - worked
+            if times.frames > 0 {
+                times.presents += presenting
+                times.present_slowest = Math.max(times.present_slowest, presenting)
             }
+            // (and once it's settled, two seconds on: what starting takes, the
+            // pages read and made images, left out)
+            if Time.since_launch().in_seconds() - started >= SETTLED_AFTER {
+                times.settled_slowest = Math.max(times.settled_slowest, worked + presenting)
+            }
+            if times.frames == 0 {
+                times.first_shown = Time.since_launch().in_seconds()
+            }
+            else {
+                times.steady += worked
+                times.steady_slowest = Math.max(times.steady_slowest, worked)
+            }
+            times.busy += worked
+            times.slowest = Math.max(times.slowest, worked)
+            times.frames += 1
+            scratch.reset()
+            screen := world.screen
+            still := !dragging(screen) and !picker_moving(screen) and !spin_moving(screen.start_spin) and screen.debug_lit < 0 and screen.moving_end < 0 and !screen.counts.held and !screen.counts.settling and !screen.previewing and !any_shuffling()
+            // (still, it waits for input, but only for what's left of the frame
+            // after its work: it's drawn at IDLE_FPS even so, as the surfaces
+            // move, and anything touched is answered at once)
+            if still {
+                // (the frame's whole time, its windows' messages too, from the
+                // last wait's end)
+                left := 1.0 / IDLE_FPS - (Time.since_launch().in_seconds() - woke)
+                if left > 0.001 {
+                    if _ := Window.wait_for_input(milliseconds: u32'(left * 1000)) is timed_out { }
+                }
+            }
+            woke = Time.since_launch().in_seconds()
         }
-        woke = Time.since_launch().in_seconds()
+    }
+    with Audio.start() {
+        make_sounds()
+        if run_frames() is failed { fail: failed }
+        sound_clips.made = false
+    }
+    else if os_error or unsupported {
+        if run_frames() is failed { fail: failed }
     }
     // (the game left: its decks played, this session; a scene's or -busy's
     // left as it is, nothing stored: its profiles are a scene's own; and a

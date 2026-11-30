@@ -173,15 +173,21 @@ step_keys :: (input: *Input, w: ^Window, screen: *Screen_State, timeline: *Timel
 ////////////////////////////////
 // What each new touch hits
 
-// A touch while the settings are open: the speed, the brightness slider or
-// the widgets' scale slider (each followed till let go), the orientation,
-// Reset, Quit, or anywhere else to close the table.
+// A touch while the settings are open: the speed, the sound, the brightness
+// slider or the widgets' scale slider (each followed till let go), the
+// orientation, Reset, Quit, or anywhere else to close the table. A button
+// ticks.
 touch_settings :: (input: *Input, screen: *Screen_State, layout: Layout, pointer: Pointer) {
-    if settings_part_at(layout, pointer.at) is {
-    case animation:
-        screen.motion = animation
+    part := settings_part_at(layout, pointer.at)
+    if part is {
+    case motion_cycle, sound, orientation, lines, reset, info, quit: cue_sound(.TICK)
+    case brightness, scale, close: _
+    }
+    if part is {
     case motion_cycle:
         screen.motion = next_motion(screen.motion)
+    case sound:
+        screen.sound_set = next_sound_set(screen.sound_set)
     case brightness:
         screen.brightness = brightness
         input.brightness.take(pointer)
@@ -401,6 +407,7 @@ touch_capsule :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
             end_gestures(screen)
             locked = true
             count := f32'game.players
+            cue_sound(.OPEN)
             screen.counts = ⟨open: true, held: true, grabbed: pointer.at.y, from: count, shown: count,
                              laid: screen.counts.laid, toward: screen.counts.toward, progress: screen.counts.progress⟩
             input.counts_pointer = pointer.id
@@ -413,12 +420,14 @@ touch_capsule :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
             game = new_game(game.players, game.identity, game.attacks)
             call_off_volleys(volleys)
             screen.debug_lit = -1
+            cue_sound(.TICK)
             // (any part's deck shuffling first, its toggle on: the spin once
             // they've all landed)
             begin_restart_spin(screen, random, game.players)
         case .SYSTEM:
             end_gestures(screen)
             locked = true
+            cue_sound(.OPEN)
             screen.settings_open = true
         }
     }
@@ -580,14 +589,20 @@ press_pointer :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
         touch_settings(input, screen, layout, pointer)
         return false
     }
-    if touch_confirm(screen, timeline, game, splits, volleys, layout, fonts, at) then return false
+    // (a button taken, each of these: a tick)
+    if touch_confirm(screen, timeline, game, splits, volleys, layout, fonts, at) {
+        cue_sound(.TICK, at)
+        return false
+    }
     // (an open profile or deck panel's own space, between its buttons: the
     // tips of those buttons, held)
     if profile_touch_at(layout, screen, at) is panel then empty_press(pointer, now)
-    if touch_profiles(screen, timeline, game, splits, layout, at, random) then return false
-    if touch_options(screen, timeline, game, splits, layout, at, now) then return false
-    if touch_grid(screen, timeline, game, splits, volleys, layout, at) then return false
-    if touch_open_drum(screen, timeline, game, splits, layout, fonts, pointer) then return false
+    taken := touch_profiles(screen, timeline, game, splits, layout, at, random) or touch_options(screen, timeline, game, splits, layout, at, now) or
+             touch_grid(screen, timeline, game, splits, volleys, layout, at) or touch_open_drum(screen, timeline, game, splits, layout, fonts, pointer)
+    if taken {
+        cue_sound(.TICK, at)
+        return false
+    }
     handled, took_table := touch_capsule(input, screen, timeline, game, splits, volleys, layout, pointer, now, random)
     if handled then return took_table
     // (a touch elsewhere in the part of a player whose drum is open does
@@ -613,7 +628,10 @@ press_pointer :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
             return false
         }
     }
-    if touch_part(input, screen, timeline, game, splits, volleys, layout, fonts, pointer, now) then return false
+    if touch_part(input, screen, timeline, game, splits, volleys, layout, fonts, pointer, now) {
+        cue_sound(.TICK, at, 0.7)
+        return false
+    }
     touch_line(input, screen, splits, game.players, layout, fonts, pointer)
     // (no button took it, nor a line: held still, the tips of the buttons
     // near it)
@@ -739,7 +757,10 @@ follow_counts :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
     if screen.counts.held {
         if column := pointer_with(pointers, input.counts_pointer) is not absent {
             moved := (column.at.y - screen.counts.grabbed) / (COUNT_PITCH * cell_of(layout))
+            was := Math.round(screen.counts.shown)
             screen.counts.shown = Math.clamp(screen.counts.from - moved, 2, f32'MAX_PLAYERS)
+            // (a tick each count it passes)
+            if Math.round(screen.counts.shown) != was then cue_sound(.TICK)
         }
     }
     else if screen.counts.settling {
