@@ -881,8 +881,10 @@ attack_buttons_clear :: (layout: Layout -> bool) #pure {
         for side: [2] f32⟨-1, 1⟩ {
             at := placed(seat.icon, seat.angle, V2⟨side * DAMAGE_ICON_APART * widget_cell(layout), 0⟩)
             if !inside(at, points) then return false
-            if distance_to_segment(at, points[0], points[1]) < clearance_needed then return false
-            if distance_to_segment(at, points[points.count - 1], points[0]) < clearance_needed then return false
+            for a, i: points {
+                b := points[(i + 1) % points.count]
+                if channel_edge(a, b, layout.size) and distance_to_segment(at, a, b) < clearance_needed then return false
+            }
         }
     }
     return true
@@ -892,7 +894,7 @@ attack_buttons_clear :: (layout: Layout -> bool) #pure {
 move_split_with_clearance :: (splits: *Splits, k: i64, share: f32, size: V2, widget_scale: f32 = 1) {
     original := splits
     *wanted := original
-    wanted.move_split(k, share)
+    wanted.move_split(k, share, size)
     if attack_buttons_clear(lay_out(size, wanted, widget_scale)) {
         splits = wanted
         return
@@ -4959,6 +4961,9 @@ Screen_State :: struct {
     can_redo:      bool
     orientation:   Orientation   // which way it's drawn (the settings' choice)
     lines_style:   Lines_Style   // how each count's lines start: angled or square (the settings' choice)
+    custom_lines:  Lines         // the lines last moved by hand, kept as the lines' button went on from them
+    custom_other:  Lines         // ...the other orientation's
+    custom_kept:   bool          // ...and whether there are: the button comes back round to them
     previewing:    bool          // the lines are another count's, or moving to one
     settings_open: bool
     settings_shown: f32          // how far the settings have come into the pill, 0 to 1
@@ -5364,7 +5369,10 @@ draw_lines_icon :: (canvas: *Draw.Canvas, layout: Layout, at: V2, side: f32, ink
     width := Math.max(1.5, side * 0.07)
     canvas.stroke_rounded_rect(at - half, half * 2, side * 0.08, width, ink, 0)
     for k: 0 < layout.count {
-        canvas.draw_line(at, at + (layout.ends[k] - layout.centre) * scale, width, ink)
+        canvas.draw_line(at + (layout.starts[k] - layout.centre) * scale, at + (layout.ends[k] - layout.centre) * scale, width, ink)
+    }
+    if layout.square {
+        canvas.draw_line(at + (layout.spine[0] - layout.centre) * scale, at + (layout.spine[1] - layout.centre) * scale, width, ink)
     }
 }
 
@@ -5374,7 +5382,7 @@ draw_lines_icon :: (canvas: *Draw.Canvas, layout: Layout, at: V2, side: f32, ink
 lay_style_lines :: (style: Lines_Style, splits: *Lines, other: *Lines, players: i64, size: V2) {
     turned := V2⟨size.y, size.x⟩
     for n: 2 <= MAX_PLAYERS {
-        if style == .ANGLED or n > 4 {
+        if style == .ANGLED {
             splits[n] = ⟨⟩
             other[n] = ⟨⟩
         }
@@ -5386,13 +5394,24 @@ lay_style_lines :: (style: Lines_Style, splits: *Lines, other: *Lines, players: 
     splits[players] = kept_style_splits(style, players, size)
 }
 
+// What the lines' button does next, its tip's detail (lines_tip's): angled
+// to square (0), or to the lines kept by hand where there are (3); square to
+// angled (1); and lines moved by hand kept, then square (2).
+lines_next :: (shown: Lines_Shown, custom_kept: bool -> u8) #pure {
+    return if shown is {
+        case .ANGLED: if custom_kept then 3 else 0
+        case .SQUARE: 1
+        case .CUSTOM: 2
+    }
+}
+
 // The settings' buttons in the channel, the motion's, Reset and Quit, each
 // on a chip of the pill's floor, rimmed, shown a share; the brightness
 // slider right of the orientation's, its bar engraved with a sun; and the
 // widgets' scale slider left of the motion's, its bar engraved with
 // resizing's arrows (draw_channel_slider's, each).
 draw_settings :: (canvas: *Draw.Canvas, layout: Layout, motion: Motion, shown: f32, brightness: f32 = 1, orientation := Orientation.AUTO,
-                  widget_scale: f32 = 1, lines_style := Lines_Style.ANGLED) {
+                  widget_scale: f32 = 1, lines_style := Lines_Style.ANGLED, custom_kept := false) {
     cell := cell_of(layout)
     pitch := CAPSULE_PITCH * cell
     c := layout.centre
@@ -5494,7 +5513,7 @@ draw_settings :: (canvas: *Draw.Canvas, layout: Layout, motion: Motion, shown: f
         button := SETTINGS_BUTTON * cell
         button_tip(.RESET, c + reset * pitch, button, 0)
         button_tip(.ORIENTATION, c + orient * pitch, button, 0)
-        button_tip(.LINES, c + lines_at * pitch, button, 0, u8'lines_shown)
+        button_tip(.LINES, c + lines_at * pitch, button, 0, lines_next(lines_shown, custom_kept))
         button_tip(.QUIT, c + quit * pitch, button, 0)
         if has_info then button_tip(.INFO, c + info * pitch, button, 0)
         if portrait_settings(layout) {
@@ -5889,7 +5908,8 @@ draw_player_ui :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, ga
     for end, k: layout.ends[:layout.count] {
         if k == screen.moving_end {
             radius := cell * 2.5
-            params := Channel_Touch_Params⟨⟨layout.centre.x, layout.centre.y, end.x, end.y⟩,
+            start := layout.starts[k]
+            params := Channel_Touch_Params⟨⟨start.x, start.y, end.x, end.y⟩,
                                            ⟨screen.line_finger.x, screen.line_finger.y, cell, Math.max(cell * 0.0125, 0.5)⟩⟩
             canvas.draw_shader(screen.line_finger - V2⟨radius, radius⟩, V2⟨radius * 2, radius * 2⟩,
                                CHANNEL_TOUCH.code, CHANNEL_TOUCH.bindings.touch, params)
@@ -6890,6 +6910,9 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
         held := splits
         splits = other_lines
         other_lines = held
+        held_custom := screen.custom_lines
+        screen.custom_lines = screen.custom_other
+        screen.custom_other = held_custom
         lines_portrait = portrait
         lines_swapped = true
         timeline.portrait = portrait
@@ -6900,6 +6923,15 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
     }
     // The screen laid out each frame (its lines may be moving), and its
     // fonts made again for a new size or count, or once a line's let go.
+    // (a count with none, laid square where that's the style: equal_splits'
+    // otherwise, as they're laid out)
+    if screen.lines_style == .SQUARE {
+        turned := V2⟨size.y, size.x⟩
+        for n: 2 <= MAX_PLAYERS {
+            if !splits_fit(splits[n], n) then splits[n] = square_splits(n, size)
+            if !splits_fit(other_lines[n], n) then other_lines[n] = square_splits(n, turned)
+        }
+    }
     if !splits_fit(splits[game.players], game.players) then splits[game.players] = equal_splits(game.players, size)
     layout = lay_out(size, splits[game.players], screen.widget_scale)
     if size != run.fonts_for or game.players != run.fonts_players {
@@ -7001,15 +7033,32 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
         reset_table(timeline, game, splits, other_lines, screen, volleys, layout, size)
         if screen.lines_style != .ANGLED then input.store_all_lines = true
     }
-    // (the lines' button: moved by hand, the lines laid again as their style
-    // lays them; else the other style chosen, and the lines laid so)
+    // (the lines' button, round from lines moved by hand (kept), to square,
+    // to angled, and back to those kept, where there are)
     if input.lines_pending {
         input.lines_pending = false
         timeline.remember(game, splits)
-        if lines_shown_of(layout, screen.lines_style) != .CUSTOM {
-            screen.lines_style = if screen.lines_style == .ANGLED then .SQUARE else .ANGLED
+        if lines_shown_of(layout, screen.lines_style) is {
+        case .CUSTOM:
+            screen.custom_lines = splits
+            screen.custom_other = other_lines
+            screen.custom_kept = true
+            screen.lines_style = .SQUARE
+            lay_style_lines(.SQUARE, splits, other_lines, game.players, size)
+        case .SQUARE:
+            screen.lines_style = .ANGLED
+            lay_style_lines(.ANGLED, splits, other_lines, game.players, size)
+        case .ANGLED:
+            if screen.custom_kept {
+                splits = screen.custom_lines
+                other_lines = screen.custom_other
+            }
+            else {
+                screen.lines_style = .SQUARE
+                lay_style_lines(.SQUARE, splits, other_lines, game.players, size)
+            }
         }
-        lay_style_lines(screen.lines_style, splits, other_lines, game.players, size)
+        if !splits_fit(splits[game.players], game.players) then splits[game.players] = style_splits(screen.lines_style, game.players, size)
         layout = lay_out(size, splits[game.players], screen.widget_scale)
         input.store_all_lines = true
     }
@@ -7213,6 +7262,13 @@ main :: (args: [] string) [failed: string] {
     // to start with, the portrait's beside them, swapped as it turns)
     world.splits = load_lines(false)
     world.other_lines = load_lines(true)
+    // (and the lines last moved by hand, which the lines' button comes back
+    // round to)
+    world.screen.custom_kept = Defaults.has("custom_lines")
+    if world.screen.custom_kept {
+        world.screen.custom_lines = Defaults.get("custom_lines", world.splits)
+        world.screen.custom_other = Defaults.get("custom_lines.portrait", world.other_lines)
+    }
     // (what was last stored, to store again only what's changed)
     *stored_game := world.game
     *stored_motion := world.screen.motion
@@ -7353,6 +7409,15 @@ main :: (args: [] string) [failed: string] {
             if world.input.store_all_lines or world.lines_swapped {
                 store_lines(world.splits, world.lines_portrait)
                 store_lines(world.other_lines, !world.lines_portrait)
+                // (and those kept from moving them by hand, the landscape's
+                // and the portrait's)
+                if world.screen.custom_kept {
+                    portrait := world.lines_portrait
+                    landscape_kept := if portrait then world.screen.custom_other else world.screen.custom_lines
+                    portrait_kept := if portrait then world.screen.custom_lines else world.screen.custom_other
+                    if Defaults.set("custom_lines", landscape_kept) is os_error { }
+                    if Defaults.set("custom_lines.portrait", portrait_kept) is os_error { }
+                }
             }
             else if world.input.store_count_lines {
                 if Defaults.set(`scratch lines_key(world.game.players, world.lines_portrait), world.splits[world.game.players]) is os_error { }
