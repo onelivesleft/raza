@@ -270,15 +270,28 @@ decoded_pages: Channel(Decoded_Page, closes: true) = ⟨max_count: 4⟩
 atlas_path: string
 
 // The loader: each page asked for read and decoded, in an arena of its own
-// sent back with it, till the requests close.
+// sent back with it, till the requests close. Decoded by Windows' own codec
+// (WIC's, a factory each loader, COM begun on its thread): about 20 ms a
+// page in any build, where Image_Files' takes half a second in a debug one;
+// by Image_Files' where WIC can't be had.
 load_pages :: () {
+    *factory: WIC.Imaging_Factory = null
+    if created := WIC.create_factory() { factory = created } else if com_error { }
+    defer {
+        if factory != null { _ := factory.release() }
+    }
     loop {
         if asked, request := page_requests.wait() {
             *job := arena()
             *made := Decoded_Page⟨page: request.page, bad: true⟩
             `job {
                 if bytes := File.read_file(request.path) {
-                    if size, pixels := Image_Files.decode_image([] u8'bytes) { made = ⟨request.page, size, pixels, false⟩ } else if bad_image { }
+                    if factory != null {
+                        if size, pixels := WIC.decode_image(factory, [] u8'bytes) { made = ⟨request.page, size, pixels, false⟩ } else if bad_image or com_error { }
+                    }
+                    else {
+                        if size, pixels := Image_Files.decode_image([] u8'bytes) { made = ⟨request.page, size, pixels, false⟩ } else if bad_image { }
+                    }
                 }
                 else if absent or os_error { }
             }
