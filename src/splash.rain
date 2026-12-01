@@ -1,0 +1,178 @@
+// The splash, One Lives Left's (biplanes' own): three mushrooms in pixel
+// art on white, faded in as Raza starts, then the whole of it faded out,
+// over what's under it, once the intro's decks are ready to throw (or the
+// table, on a warm start). Till the renderer's device is made (a second or
+// more) it's painted by GDI straight onto the window, on a thread of its
+// own, as the main thread is busy; from the first frame on, by Draw, over
+// the frame. Each art pixel is a whole number of the screen's, as many as
+// biplanes gives it on a screen of the same height (six on one 1080 high),
+// each a square: never scaled smoothly, so never blurred.
+
+// The art: '.' clear, '+' grey, '#' black.
+SPLASH_ART :: [16] string⟨
+    "....++++++++..........++++++++..........########....",
+    "..+++......+++......+++......+++......###......###..",
+    ".++..........++....++..........++....##..######..##.",
+    ".+............+....+............+....#.##########.#.",
+    "++............++..++............++..##.##########.##",
+    "+..............+..+..............+..#.############.#",
+    "+..............+..+..............+..#.############.#",
+    "+..............+..+..............+..#.############.#",
+    "+..............+..+..............+..#.############.#",
+    "++............++..++............++..##.....##.....##",
+    ".++++++..++++++....++++++..++++++....######..######.",
+    "....+......+..........+......+..........#......#....",
+    "...++......++........++......++........##......##...",
+    "...+........+........+........+........#........#...",
+    "...++......++........++......++........##......##...",
+    "....++++++++..........++++++++..........########...."⟩
+SPLASH_WIDTH  :: 52
+SPLASH_HEIGHT :: 16
+SPLASH_PAPER  :: 0xFFFFFF
+SPLASH_GREY   :: 0x808080
+SPLASH_BLACK  :: 0x000000
+SPLASH_FADE_IN  :: 0.6      // seconds the logo takes to show, from the window's showing
+SPLASH_FADE_OUT :: 0.6      // seconds the whole takes to go, once what's under it is ready
+
+// A row's span of one colour, in art pixels: from to just before to.
+Splash_Run :: struct {
+    row:   i32
+    from:  i32
+    to:    i32
+    black: bool
+}
+
+// The art as spans, each drawn as one rectangle.
+splash_runs :: (art: [16] string -> [] Splash_Run) #pure {
+    *runs: [..] Splash_Run
+    for line, row: art {
+        *x: i64 = 0
+        while x < line.count {
+            c := line[x]
+            // ('.': clear)
+            if c == 0x2E {
+                x += 1
+                continue
+            }
+            *end := x + 1
+            while end < line.count and line[end] == c { end += 1 }
+            // ('#': black, else '+': grey)
+            runs.add(⟨i32'row, i32'x, i32'end, c == 0x23⟩)
+            x = end
+        }
+    }
+    return runs
+}
+
+SPLASH_RUNS :: splash_runs(SPLASH_ART)
+
+// The splash as it is: whether it's shown at all (not for what's measured
+// or replayed), when its window was shown, and when it began to go (0 till
+// then). Plain data: its painter's given a copy.
+Splash :: struct {
+    shown:   bool
+    started: f64      // Time.since_launch's
+    leaving: f64      // ...or 0
+}
+
+// How far the logo shows, toward its inks from the paper, at a time
+// (Time.since_launch's).
+splash_logo :: (splash: Splash, now: f64 -> f32) #pure {
+    return f32'Math.smoothstep(0, SPLASH_FADE_IN, now - splash.started)
+}
+
+// How much of the screen the splash covers: all of it till it's leaving,
+// then less till it's gone.
+splash_cover :: (splash: Splash, now: f64 -> f32) #pure {
+    if !splash.shown then return 0
+    if splash.leaving == 0 then return 1
+    return 1 - f32'Math.smoothstep(0, SPLASH_FADE_OUT, now - splash.leaving)
+}
+
+// An art pixel's side, in whole screen pixels, on a screen of a size.
+splash_pixel :: (size: V2 -> f32) #pure {
+    return Math.max(1, Math.round(6 * Math.min(size.x, size.y) / 1080))
+}
+
+// The logo's top left corner, its middle the screen's, on whole pixels.
+splash_corner :: (size: V2, pixel: f32 -> V2) #pure {
+    return Math.floor((size - V2⟨SPLASH_WIDTH, SPLASH_HEIGHT⟩ * pixel) / 2)
+}
+
+// An ink, as far toward it from the paper as the logo shows (0xRRGGBB).
+splash_ink :: (ink: u32, shows: f32 -> u32) #pure {
+    *mixed: u32 = 0
+    for shift: [3] u32⟨0, 8, 16⟩ {
+        paper := f32'((SPLASH_PAPER >> shift) & 0xFF)
+        own := f32'((ink >> shift) & 0xFF)
+        mixed |= u32'Math.round(paper + (own - paper) * Math.clamp(shows, 0, 1)) << shift
+    }
+    return mixed
+}
+
+// Told to stop by the first frame, before the renderer's first present.
+splash_stop: Channel(bool) = ⟨max_count: 1⟩
+
+// The splash painted by GDI onto the window till the first frame's drawn,
+// a thread of its own: the paper over it all, once and again as the window's
+// sized, and the logo each time it's shown further (darker over lighter, so
+// with nothing cleared under it). Nothing, for a splash not shown.
+paint_splash :: (window: OS_Windows.Window_Handle, splash: Splash) {
+    if !splash.shown then return
+    *papered := Wide.i32x2⟨0, 0⟩
+    *shown_last: f32 = -1
+    loop {
+        if _, _ := splash_stop.receive() is not empty then return
+        shows := splash_logo(splash, Time.since_launch().in_seconds())
+        rect := window.client_rect()
+        size := Wide.i32x2⟨rect.right - rect.left, rect.bottom - rect.top⟩
+        if size != papered or shows != shown_last {
+            dc := window.device_context()
+            if size != papered {
+                if paper := OS_Windows.create_solid_brush(SPLASH_PAPER) {
+                    dc.fill_rect(rect, paper)
+                    paper.delete_object()
+                }
+                else if os_error { }
+                papered = size
+            }
+            pixel := splash_pixel(V2⟨f32'size[0], f32'size[1]⟩)
+            corner := splash_corner(V2⟨f32'size[0], f32'size[1]⟩, pixel)
+            if grey := OS_Windows.create_solid_brush(splash_ink(SPLASH_GREY, shows)) {
+                if black := OS_Windows.create_solid_brush(splash_ink(SPLASH_BLACK, shows)) {
+                    for span_of: SPLASH_RUNS {
+                        left := i32'(corner.x + f32'span_of.from * pixel)
+                        top := i32'(corner.y + f32'span_of.row * pixel)
+                        span := OS_Windows.Rect⟨left, top, left + i32'(f32'(span_of.to - span_of.from) * pixel), top + i32'pixel⟩
+                        brush := if span_of.black then black else grey
+                        dc.fill_rect(span, brush)
+                    }
+                    black.delete_object()
+                }
+                else if os_error { }
+                grey.delete_object()
+            }
+            else if os_error { }
+            window.release_device_context(dc)
+            shown_last = shows
+        }
+        System.sleep(15)
+    }
+}
+
+// The splash drawn by Draw over the frame (a canvas of a size), as much as
+// it covers, its logo as far as it shows.
+draw_splash :: (canvas: *Draw.Canvas, size: V2, splash: Splash, now: f64) {
+    cover := splash_cover(splash, now)
+    if cover <= 0 then return
+    shows := splash_logo(splash, now)
+    canvas.fill_rect(V2⟨0, 0⟩, size, Draw.rgba(SPLASH_PAPER, cover))
+    pixel := splash_pixel(size)
+    corner := splash_corner(size, pixel)
+    grey := Draw.rgba(splash_ink(SPLASH_GREY, shows), cover)
+    black := Draw.rgba(splash_ink(SPLASH_BLACK, shows), cover)
+    for span: SPLASH_RUNS {
+        ink := if span.black then black else grey
+        canvas.fill_rect(corner + V2⟨f32'span.from, f32'span.row⟩ * pixel, V2⟨f32'(span.to - span.from), 1⟩ * pixel, ink)
+    }
+}

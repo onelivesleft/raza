@@ -83,6 +83,7 @@ Raza :: program {
 #include "keyboard.rain"
 #include "scenes.rain"
 #include "intro.rain"
+#include "splash.rain"
 
 V2 :: #alias Math.Vector2(f32)
 
@@ -7201,21 +7202,40 @@ main :: (args: [] string) [failed: string] {
     // profiles, the lines or the settings it plays with, nor as it quits;
     // the player's own are as they left them)
     storing := scene == .NONE and !options.busy
-    // (the window first, shown at once in its own background, the intro's
-    // backdrop: the device, the textures and the catalog take seconds more,
-    // and a window's shown only as its messages are first handled; none for
-    // what's saved to files)
+    // (none for a replay, rain -replay:, which goes straight to its frame)
+    *replay_asked := false
+    if _ := System.environment("RAIN_REPLAY") { replay_asked = true } else if absent or os_error { }
+    // (the window first, shown at once, the splash on it: the device, the
+    // textures and the catalog take seconds more, and a window's shown only
+    // as its messages are first handled; none for what's saved to files, and
+    // no splash for what's measured or replayed, only the intro's backdrop)
     *w: ^Window = null
+    *splash: Splash
     if options.attack_frames == "" and options.snapshot == "" and options.intro_frames == "" {
+        splash.shown = storing and !options.adding and !replay_asked
+        paper: u32 = if splash.shown then SPLASH_PAPER else 0x131318
         // (TOUCHES: each finger the table's own, no mouse made of them, nor
         // a right click of a held finger)
-        if made := Window.create_window("", ⟨1280, 800⟩, .DEFAULT | .TOUCHES, background: 0x131318) { w = made } else if os_error {
+        if made := Window.create_window("", ⟨1280, 800⟩, .DEFAULT | .TOUCHES, background: paper) { w = made } else if os_error {
             fail: failed = "can't open a window: «os_error»"
         }
         w.set_fullscreen(true)
         w.show()
         _ := Window.update_windows()
+        splash.started = Time.since_launch().in_seconds()
     }
+    // (painted by GDI till the first frame's drawn: its thread started either
+    // way, ending at once for none)
+    painted_on: OS_Windows.Window_Handle = if w != null then w.handle else null
+    *painter := thread(paint_splash(painted_on, splash))
+    *painting := true
+    stop_painting :: () {
+        if !painting then return
+        if splash_stop.send(true) is full { }
+        painter.join()
+        painting = false
+    }
+    defer stop_painting()
     // (the textures decoding, a thread each, while the window and the
     // device are made; made images once they are, take_textures')
     *decoders: [Texture] Thread
@@ -7300,9 +7320,6 @@ main :: (args: [] string) [failed: string] {
     *intro: Intro
     intro.forced = options.intro
     intro.last = Time.since_launch().in_seconds()
-    // (none for a replay, rain -replay:, which goes straight to its frame)
-    *replay_asked := false
-    if _ := System.environment("RAIN_REPLAY") { replay_asked = true } else if absent or os_error { }
     if scene != .NONE or options.busy or options.adding or replay_asked then intro.phase = .DONE else choose_intro_decks(intro)
     if Defaults.remove("font") is { case absent, os_error: _ }
     if Defaults.remove("era") is { case absent, os_error: _ }
@@ -7386,6 +7403,9 @@ main :: (args: [] string) [failed: string] {
     run_frames :: () [failed: string] {
         while Window.update_windows() {
             frame_start := Time.since_launch().in_seconds()
+            // (the splash's painter stopped before the renderer first presents:
+            // from here, Draw paints the splash)
+            stop_painting()
             if w.close_requested then w.destroy()
             if options.quit_after > 0 and Time.since_launch().in_seconds() - started >= options.quit_after then w.destroy()
             if !w.is_open then break
@@ -7424,11 +7444,15 @@ main :: (args: [] string) [failed: string] {
             // (while the intro plays, or before it, only it's drawn, and nothing's
             // touched; as it fades, the table's drawn under it)
             if intro.phase != .DONE then step_intro(intro, frame_start)
+            // (the splash going once the intro's decks are ready to throw, or
+            // the table, on a warm start)
+            if splash.shown and splash.leaving == 0 and intro.phase != .WAITING then splash.leaving = frame_start
             if intro.phase == .WAITING or intro.phase == .PLAYING {
                 window_size := V2⟨f32'w.size[0], f32'w.size[1]⟩
                 canvas.clear(INTRO_BACKDROP)
                 draw_intro(canvas, window_size, cell_of(layout_for(world, w.size)), intro, 0, 1)
                 if world.screen.brightness < 1 then fill_box(canvas, window_size / 2, 0, window_size / 2, 0, Draw.rgba(0x000000, 1 - Math.max(world.screen.brightness, MIN_BRIGHTNESS)))
+                draw_splash(canvas, window_size, splash, frame_start)
                 canvas.present(w.handle, vsync: true)
                 scratch.reset()
                 last_frame = Time.since_launch().in_seconds()
@@ -7525,6 +7549,7 @@ main :: (args: [] string) [failed: string] {
                 gone := Math.smoothstep(0, 1, intro.fade)
                 draw_intro(canvas, window_size, cell_of(world.layout), intro, 1 - gone, (1 - gone) * Math.max(world.screen.brightness, MIN_BRIGHTNESS))
             }
+            draw_splash(canvas, V2⟨f32'w.size[0], f32'w.size[1]⟩, splash, frame_start)
             // (Record's overlay, over it all, while it's open)
             Record.draw_overlay(canvas, w)
             // (the frame's work, its drawing given to the GPU; then present's
@@ -7553,7 +7578,8 @@ main :: (args: [] string) [failed: string] {
             times.frames += 1
             scratch.reset()
             screen := world.screen
-            still := !dragging(screen) and !picker_moving(screen) and !spin_moving(screen.start_spin) and screen.debug_lit < 0 and screen.moving_end < 0 and !screen.counts.held and !screen.counts.settling and !screen.previewing and !any_shuffling()
+            still := !dragging(screen) and !picker_moving(screen) and !spin_moving(screen.start_spin) and screen.debug_lit < 0 and screen.moving_end < 0 and !screen.counts.held and !screen.counts.settling and !screen.previewing and !any_shuffling() and
+                     splash_cover(splash, Time.since_launch().in_seconds()) <= 0
             // (still, it waits for input, but only for what's left of the frame
             // after its work: it's drawn at IDLE_FPS even so, as the surfaces
             // move, and anything touched is answered at once)
