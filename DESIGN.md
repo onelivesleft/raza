@@ -919,6 +919,19 @@ it's compiled, on a thread of its own: the first frame at 1.9 s cold, the
 surfaces about 7 s later, the kept surfaces drawn again then. Snapshots
 and attack frames wait for it (`plain_until_ready` is the window's alone).
 
+The window's opened and shown first of all, before anything's loaded, with
+the splash on it (splash.rain): One Lives Left's three mushrooms, biplanes'
+splash, pixel art on white, each art pixel a whole number of the screen's
+(six on a screen 1080 high), drawn as squares, never smoothed. Its logo
+fades in from the start; it's held over whatever's still loading, then the
+whole of it fades out, over what's under it, once the intro's decks are
+ready to throw (or the table, on a warm start). Till the renderer's device
+is made it's painted by GDI onto the window from a thread of its own (the
+main thread busy making the device, reading the profiles, making the
+sounds); the first frame stops that thread before the renderer's first
+present, and from then Draw draws the same splash over each frame. None for
+a scene, `-busy`, `-adding` or a replay, which measure or replay.
+
 The four textures' PNGs are decoded on threads of their own while the
 window and the device are made (materials.rain's start_textures and
 take_textures). Text with an outline or a shadow is drawn by Draw_Vulkan
