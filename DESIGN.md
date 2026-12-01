@@ -804,10 +804,22 @@ the widgets' scale slider on the left, and the lines' button, Reset and
 Quit above the brightness slider on the right.
 
 The sound's button goes round Off, C, G and X (a speaker, struck through
-when off, else the set's letter by it, gold for C), kept between runs. Each
+when off, else the set's letter by it in gold), kept between runs. Each
 letter is a set of sound effects: C's are Raza's own, made as it starts
 (sounds.rain: each a few voices, a wave sliding in pitch under an envelope,
-or filtered noise), G's and X's left for others, silent till then. What the
+or filtered noise). X uses embedded, synthesized tabletop percussion: wood
+taps for controls, quiet mechanical notches on the life drum, one firm
+click to accept it, and paired bronze notes for life shortcuts and tax.
+A committed attack gathers at the attack icon and sweeps toward the
+defender. The volley lands with one impact, weighted by the damage. A
+lifelink return sounds lighter, travelling back from the turning point
+and resolving at the attacker's life total as it rises. G
+synthesizes an MTG Arena-inspired stereo foley soundscape at startup
+(sounds_g.rain: carved-stone thuds, sleeved card snaps, parchment whips,
+forged-steel glints, five elemental land textures for W/U/B/R/G, and
+cinematic brass/hall impacts) across combat, life drums, mana colours,
+concede/immortal states, spin bounces, divider snaps, sliders, deck
+shuffles, profile editor actions, QR scans, and help tips. What the
 table does cues a sound, panned toward where on the table it happened: a
 volley landing (a thud; commander damage's rings, poison bubbles, lifelink
 chimes), louder the more it does; a player out; each step of the restart's
