@@ -273,23 +273,31 @@ atlas_path: string
 // sent back with it, till the requests close. Decoded by Windows' own codec
 // (WIC's, a factory each loader, COM begun on its thread): about 20 ms a
 // page in any build, where Image_Files' takes half a second in a debug one;
-// by Image_Files' where WIC can't be had.
+// by Image_Files' where WIC can't be had (Android's, its pages the APK's
+// assets).
 load_pages :: () {
-    *factory: WIC.Imaging_Factory = null
-    if created := WIC.create_factory() { factory = created } else if com_error { }
-    defer {
-        if factory != null { _ := factory.release() }
+    #if #program.os == .WINDOWS {
+        *factory: WIC.Imaging_Factory = null
+        if created := WIC.create_factory() { factory = created } else if com_error { }
+        defer {
+            if factory != null { _ := factory.release() }
+        }
     }
     loop {
         if asked, request := page_requests.wait() {
             *job := arena()
             *made := Decoded_Page⟨page: request.page, bad: true⟩
             `job {
-                if bytes := File.read_file(request.path) {
-                    if factory != null {
-                        if size, pixels := WIC.decode_image(factory, [] u8'bytes) { made = ⟨request.page, size, premultiplied(pixels), false⟩ } else if bad_image or com_error { }
+                if bytes := read_page(request.path) {
+                    #if #program.os == .WINDOWS {
+                        if factory != null {
+                            if size, pixels := WIC.decode_image(factory, [] u8'bytes) { made = ⟨request.page, size, premultiplied(pixels), false⟩ } else if bad_image or com_error { }
+                        }
+                        else {
+                            if size, pixels := Image_Files.decode_image([] u8'bytes) { made = ⟨request.page, size, premultiplied(pixels), false⟩ } else if bad_image { }
+                        }
                     }
-                    else {
+                    #else {
                         if size, pixels := Image_Files.decode_image([] u8'bytes) { made = ⟨request.page, size, premultiplied(pixels), false⟩ } else if bad_image { }
                     }
                 }
@@ -300,6 +308,17 @@ load_pages :: () {
         else if closed {
             break
         }
+    }
+}
+
+// A page's file, by its path (atlas_path's and its name): on Android, its
+// name among the APK's assets.
+read_page :: (path: string -> contents: string) [absent, os_error: System.System_Error] {
+    #if #program.os == .ANDROID {
+        if read := File.read_asset(path) { contents = read } else if absent { fail: absent } else if os_error { fail: os_error }
+    }
+    #else {
+        if read := File.read_file(path) { contents = read } else if absent { fail: absent } else if os_error { fail: os_error }
     }
 }
 
@@ -315,14 +334,20 @@ premultiplied :: (pixels: [] u32 -> out: [] u32) {
 
 // Where the atlas is: atlas/ beside the program (release/, which carries
 // it, wherever it's copied to), else the repository's release/atlas from a
-// build beside it (build/), else under the current folder.
+// build beside it (build/), else under the current folder; on Android, the
+// APK's assets ("": a page's path its name alone).
 atlas_folder :: (program: string -> string) {
-    folder := File.folder_of(program)
-    beside := File.join_path(folder, "atlas")
-    if File.folder_exists(beside) then return beside
-    released := File.join_path(folder, "..", "release", "atlas")
-    if File.folder_exists(released) then return released
-    return File.join_path("release", "atlas")
+    #if #program.os == .ANDROID {
+        return ""
+    }
+    #else {
+        folder := File.folder_of(program)
+        beside := File.join_path(folder, "atlas")
+        if File.folder_exists(beside) then return beside
+        released := File.join_path(folder, "..", "release", "atlas")
+        if File.folder_exists(released) then return released
+        return File.join_path("release", "atlas")
+    }
 }
 
 // A page the loaders have finished made an image (one a frame), and those
