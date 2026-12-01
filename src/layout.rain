@@ -782,38 +782,64 @@ share_through :: (layout: Layout, k: i64, p: V2 -> f32) [absent] {
 // A square line's end moved to the opposite side, dragged across the spine
 // (a share there): the lines in order round again, numbered so the line
 // first (the second, if it's the one moved) keeps its number, so each
-// player's part is the one round from it as it was. Gives the moved line's
-// new number; absent where it would come nearer another than LEAST_SPLIT.
+// player's part is the one round from it as it was. Where it would come
+// nearer another than LEAST_SPLIT (a narrow row, six's in portrait), the
+// row it lands in is split evenly again, as square_splits lays a row, with
+// room for one more. Gives the moved line's new number; absent where even
+// that's too near.
 move_across :: (splits: *Splits, k: i64, share: f32, size: V2 -> i64) [absent] {
     n := splits.count
     side := side_of(size, share)
     if side < 0 then fail: absent
     low, high := side_range(size, side)
-    target := low + Math.clamp(wrapped_share(share - low), LEAST_SPLIT / 2, high - low - LEAST_SPLIT / 2)
-    *sorted: [MAX_PLAYERS] f32
-    for i: 0 < n { sorted[i] = if i == k then target else splits.at[i] }
-    // (in order round, from 0)
-    for i: 1 < n {
-        *j := i
-        while j > 0 and sorted[j - 1] > sorted[j] {
-            held := sorted[j]
-            sorted[j] = sorted[j - 1]
-            sorted[j - 1] = held
-            j -= 1
-        }
-    }
+    *ends: [MAX_PLAYERS] f32
+    for i: 0 < n { ends[i] = splits.at[i] }
+    ends[k] = low + Math.clamp(wrapped_share(share - low), LEAST_SPLIT / 2, high - low - LEAST_SPLIT / 2)
     anchor: i64 = if k == 0 then 1 else 0
-    *at_anchor: i64 = 0
-    for i: 0 < n { if sorted[i] == splits.at[anchor] then at_anchor = i }
     *moved := splits
     *moved_to: i64 = 0
-    for i: 0 < n {
-        moved.at[i] = sorted[(i - anchor + at_anchor + n) % n]
-        if moved.at[i] == target then moved_to = i
+    // (ends' lines in order round from 0, renumbered from the anchor's
+    // place, into moved: whether they're all LEAST_SPLIT apart)
+    renumber :: (-> bool) {
+        *order: [MAX_PLAYERS] i64
+        for i: 0 < n { order[i] = i }
+        for i: 1 < n {
+            *j := i
+            while j > 0 and ends[order[j - 1]] > ends[order[j]] {
+                held := order[j]
+                order[j] = order[j - 1]
+                order[j - 1] = held
+                j -= 1
+            }
+        }
+        *at_anchor: i64 = 0
+        for i: 0 < n { if order[i] == anchor then at_anchor = i }
+        for i: 0 < n {
+            from := order[(i - anchor + at_anchor + n) % n]
+            moved.at[i] = ends[from]
+            if from == k then moved_to = i
+        }
+        if !splits_fit(moved, n) then return false
+        for i: 0 < n {
+            if wrapped_share(moved.at[(i + 1) % n] - moved.at[i]) < LEAST_SPLIT then return false
+        }
+        return true
     }
-    if !splits_fit(moved, n) then fail: absent
-    for i: 0 < n {
-        if wrapped_share(moved.at[(i + 1) % n] - moved.at[i]) < LEAST_SPLIT then fail: absent
+    if !renumber() {
+        // (the row it lands in split evenly, its lines in the order they're in)
+        *rank: [MAX_PLAYERS] i64
+        *on_side: i64 = 0
+        for i: 0 < n {
+            if side_of(size, ends[i]) != side then continue
+            on_side += 1
+            for j: 0 < n {
+                if j != i and side_of(size, ends[j]) == side and wrapped_share(ends[j] - low) < wrapped_share(ends[i] - low) then rank[i] += 1
+            }
+        }
+        for i: 0 < n {
+            if side_of(size, ends[i]) == side then ends[i] = wrapped_share(low + (high - low) * f32'(rank[i] + 1) / f32'(on_side + 1))
+        }
+        if !renumber() then fail: absent
     }
     splits = moved
     return moved_to
