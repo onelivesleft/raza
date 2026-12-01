@@ -99,6 +99,7 @@ Raza :: program {
 #include "scenes.rain"
 #include "intro.rain"
 #include "splash.rain"
+#include "life_font.rain"
 
 V2 :: #alias Math.Vector2(f32)
 
@@ -1567,16 +1568,6 @@ pentagon_middle_at :: (layout: Layout, screen: Screen_State, p: V2 -> i64) [abse
     fail: absent
 }
 
-// A player's own colour, where one stands for them (the commander damage
-// they've done, their damage icon, their drag): their identity's first
-// colour (WUBRG), or an artifact's when they've none.
-accent_of :: (identity: Identity, artifact: Draw.RGBA -> Draw.RGBA) #pure {
-    for ground, colour: MANA_GROUNDS {
-        if has_colour(identity, colour) then return ground
-    }
-    return artifact
-}
-
 // Ink that reads on a colour: dark on a light one.
 ink_on :: (colour: Draw.RGBA -> Draw.RGBA) #pure {
     return if lightness(colour) > 0.6 then DARK_INK else INK
@@ -1587,10 +1578,14 @@ ink_on :: (colour: Draw.RGBA -> Draw.RGBA) #pure {
 // Fonts
 
 Fonts :: struct {
-    life:      Draw.Font         // the life totals
-    life_size: i32               // ...its size
-    life_digit: f32              // ...its widest digit's width
+    life:      Draw.Font         // the life totals: their size's font, or the largest made, scaled (life_font.rain's)
+    life_scale: f32 = 1          // ...what it's drawn at
+    life_size: i32               // ...their size, as drawn
+    life_from: i32               // ...the size of the font drawn
+    life_digit: f32              // ...its widest digit's width, as drawn
     life_minus: f32              // ...and its minus's
+    life_made: Life_Fonts        // ...the fonts made for them
+    change_for: i32              // the life size `change` is made for
     loss:      Draw.Font         // small per-bolt loss labels
     small:     Draw.Font         // commander damage
     tip_bold:  Draw.Font         // ...bold, a tip's *bold* words
@@ -1713,34 +1708,12 @@ spinners_fit :: (layout: Layout, size: f32 -> bool) #pure {
     return true
 }
 
-// The life totals' font made again, if the layout wants another size. While
-// a line's dragged (loose), only once the size it wants is LIFE_RESIZE_SLACK
-// of it or more away: each size is a font whose glyphs, outlines and
-// shadows are made again as they're drawn, which took most of a frame (a
-// line's drag changed the size every frame), so the life keeps its size
-// till it's let go, or it's that far out.
-LIFE_RESIZE_SLACK :: 0.15
-resize_life :: (fonts: *Fonts, family: string, layout: Layout, loose := false) [os_error: Draw.Draw_Error] {
-    size := life_size_of(layout)
-    if size == fonts.life_size then return
-    if loose and f32'Math.abs(size - fonts.life_size) < LIFE_RESIZE_SLACK * f32'fonts.life_size then return
-    fonts.life.destroy()
-    if big := Draw.load_font(family, size, 500) { fonts.life = big } else if os_error { fail: os_error }
-    fonts.life_size = size
-    fonts.change.destroy()
-    if change := Draw.load_font(family, i32'(f32'size * DRUM_CHANGE), 500) { fonts.change = change } else if os_error { fail: os_error }
-}
-
-// The fonts for a layout, the text in a family.
-load_fonts :: (family: string, layout: Layout -> fonts: Fonts) [os_error: Draw.Draw_Error] {
-    fonts = ⟨⟩
+// The fonts for a layout, the text in a family; the life totals' from the
+// life fonts made already, if any (`lives`: resize_life's).
+load_fonts :: (family: string, layout: Layout, lives: Life_Fonts = ⟨⟩ -> fonts: Fonts) [os_error: Draw.Draw_Error] {
+    fonts = ⟨life_made: lives⟩
     cell := cell_of(layout)
-    life := life_size_of(layout)
-    if big := Draw.load_font(family, life, 500) { fonts.life = big } else if os_error { fail: os_error }
-    fonts.life_size = life
-    for d: 0 < 10 { fonts.life_digit = Math.max(fonts.life_digit, f32'fonts.life.text_width("«d»")) }
-    fonts.life_minus = f32'fonts.life.text_width("-")
-    if change := Draw.load_font(family, i32'(f32'life * DRUM_CHANGE), 500) { fonts.change = change } else if os_error { fail: os_error }
+    if fonts.resize_life(family, layout) is os_error then fail: os_error
     if small := Draw.load_font(family, i32'(cell * 0.3), 600) { fonts.small = small } else if os_error { fail: os_error }
     if tip_bold := Draw.load_font(family, i32'(cell * 0.3), 800) { fonts.tip_bold = tip_bold } else if os_error { fail: os_error }
     if loss := Draw.load_font(family, 2 * i32'(cell * 0.27), 600) { fonts.loss = loss } else if os_error { fail: os_error }
@@ -1764,7 +1737,8 @@ CARD_EM :: 0.26
 
 // The fonts made again, for a new layout.
 reload_fonts :: (fonts: *Fonts, family: string, layout: Layout) [os_error: Draw.Draw_Error] {
-    fonts.life.destroy()
+    // (the life totals' kept, scaled till their size is made: resize_life's)
+    lives := fonts.life_made
     fonts.small.destroy()
     fonts.tip_bold.destroy()
     fonts.label.destroy()
@@ -1780,7 +1754,7 @@ reload_fonts :: (fonts: *Fonts, family: string, layout: Layout) [os_error: Draw.
     fonts.card.destroy()
     fonts.loss.destroy()
     destroy_widget_fonts(fonts.widget)
-    if loaded := load_fonts(family, layout) { fonts = loaded } else if os_error { fail: os_error }
+    if loaded := load_fonts(family, layout, lives) { fonts = loaded } else if os_error { fail: os_error }
 }
 
 ////////////////////////////////
@@ -2959,7 +2933,6 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
     seat := layout.seats[k]
     cell := cell_of(layout)
     out := is_out(game, k)
-    artifact := ARTIFACT
     // Its frame: its colours' gradient, across it as its player sees it
     // (left to right), with its surface over it.
     *colours: [Draw.MAX_GRADIENT_COLOURS] Draw.RGBA
@@ -2974,7 +2947,7 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
     // from the screen's centre (falling away from it, toward its player: down
     // as they read it) and a little to their right, as a drop shadow falls,
     // on any part.
-    cap := f32'fonts.life.cap_height
+    cap := life_cap(fonts)
     // (out: dimmed, with the cause beside the number; immortal surviving a
     // lethal total: warm angelic gold tint and subtle halo)
     immortal := is_immortal(game, k) and !has_conceded(game, k)
@@ -2986,13 +2959,12 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
     falls := Math.normalize(away + reader_right * LIFE_SHADOW_RIGHT)
     outline_alpha: f32 = if out then 0.55 else 1
     shadow_alpha: f32 = if out then 0.30 else 0.55
-    life_style := Draw.Text_Style⟨outline: Draw.rgba(0x000000, outline_alpha), outline_width: Math.max(2, cap * LIFE_OUTLINE),
-                                  shadow: Draw.rgba(0x000000, shadow_alpha), shadow_offset: falls * (cap * LIFE_SHADOW * 1.4), shadow_soft: cap * LIFE_SHADOW⟩
+    life_style := life_style_of(fonts.life, outline_alpha, shadow_alpha, falls)
     life_text := "«game.life[k]»"
     // (what's round it placed by its place's width, life_area_width's; the
     // number centred in it)
     life_width := life_area_width(fonts, game.life[k])
-    text_width := f32'fonts.life.text_width(life_text)
+    text_width := life_text_width(fonts, life_text)
     widget := widget_cell(layout)
     // (touched, a drum, over the chips; let go, flat again, with its change
     // beside it a while)
@@ -3001,7 +2973,7 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
             halo_alpha: f32 = if surviving then 0.34 else 0.16
             canvas.fill_glow(seat.middle + recoil, cap * 1.20, faded(IMMORTAL_GOLD, halo_alpha))
         }
-        canvas.draw_text(fonts.life, placed(seat.middle + recoil, seat.angle + recoil_turn, ⟨-text_width / 2, cap / 2⟩), life_text, life_colour, life_style, seat.angle + recoil_turn)
+        canvas.draw_text(fonts.life, placed(seat.middle + recoil, seat.angle + recoil_turn, ⟨-text_width / 2, cap / 2⟩), life_text, life_colour, life_style, seat.angle + recoil_turn, fonts.life_scale)
         if immortal {
             crest := placed(seat.middle + recoil, seat.angle + recoil_turn, ⟨text_width / 2 + 0.18 * widget, -cap * 0.36⟩)
             crest_alpha: f32 = if surviving then 0.50 else 0.30
@@ -3035,24 +3007,26 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
                 canvas.fill_circle(middle, CHIP_RADIUS * widget, Draw.rgba(0x000000, 0.045 * chip_shows))
                 continue
             }
-            // (in the table's materials, not a disc of the commander's colour,
-            // which a green one's was a poison badge's: a bronze rim (lethal
-            // crimson, near-lethal 18..20 warm amber), inside it a ring of
-            // the colour of the commander that did it, and a dark face, the
-            // damage white on it)
+            // (a disc of the surface of the part of the commander that did
+            // it, its features CHIP_FEATURES of their size there, the damage
+            // on it as a life total's on its part: white, a black border, a
+            // drop shadow; in a thin bronze rim, the tax's (lethal crimson,
+            // wider))
             lethal := d >= LETHAL_COMMANDER_DAMAGE
-            near_lethal := !lethal and d >= LETHAL_COMMANDER_DAMAGE - 3
-            source := accent_of(game.identity[from], artifact)
             if lethal {
                 canvas.fill_glow(middle, CHIP_RADIUS * widget * 1.75, Draw.rgba(0xEF4540, 0.5 * chip_shows))
             }
-            rim := if lethal then Draw.rgb(0xEF4540) else if near_lethal then Draw.rgb(0xF0B849) else CHIP_BRONZE
-            rim_width := if lethal or near_lethal then Math.max(2.5, 0.055 * widget) else Math.max(2, 0.04 * widget)
-            band := Math.max(2, CHIP_BAND * widget)
+            rim := if lethal then Draw.rgb(0xEF4540) else CHIP_BRONZE
+            rim_width := if lethal then Math.max(2.5, 0.055 * widget) else Math.max(1, 0.022 * widget)
             canvas.fill_circle(middle, CHIP_RADIUS * widget, faded(rim, chip_shows))
-            canvas.fill_circle(middle, CHIP_RADIUS * widget - rim_width, faded(source, chip_shows))
-            canvas.fill_circle(middle, CHIP_RADIUS * widget - rim_width - band, faded(CHIP_FACE, chip_shows))
-            draw_centred(canvas, fonts.widget.small, middle, seat.angle, "«d»", faded(Draw.rgb(0xFFFFFF), chip_shows))
+            *theirs: [Draw.MAX_GRADIENT_COLOURS] Draw.RGBA
+            their_n, their_pattern, their_surface := part_fill(game.identity[from], cell, from, time, seat.angle, theirs)
+            draw_part_disc(canvas, layout, middle, CHIP_RADIUS * widget - rim_width, seat.angle, theirs[:their_n], their_pattern, their_surface,
+                           game.identity[from], chip_shows, CHIP_FEATURES)
+            damage := "«d»"
+            damage_width := f32'fonts.widget.small.text_width(damage)
+            canvas.draw_text(fonts.widget.small, placed(middle, seat.angle, ⟨-damage_width / 2, f32'fonts.widget.small.cap_height / 2⟩), damage,
+                             faded(Draw.rgb(0xFFFFFF), chip_shows), life_style_of(fonts.widget.small, chip_shows, 0.55 * chip_shows, falls), seat.angle)
             if chip_shows >= 0.5 and !has_conceded(game, k) and !drum.open {
                 button_tip(.COMMANDER_CHIP, middle, CHIP_RADIUS * widget, seat.angle)
             }
@@ -3461,7 +3435,7 @@ life_area_width :: (fonts: Fonts, life: i32 -> f32) #pure {
 // The life total at a point (around its number, a little past it): its
 // player; or absent.
 life_at :: (layout: Layout, fonts: Fonts, game: Game, p: V2 -> i64) [absent] {
-    cap := f32'fonts.life.cap_height
+    cap := life_cap(fonts)
     for seat, k: layout.seats[:layout.count] {
         if !has_room(layout, k) then continue
         half := Math.max(life_area_width(fonts, game.life[k]) / 2, cap * 0.6) + cap * 0.25
@@ -3498,7 +3472,7 @@ change_wheel_position :: (drum: Life_Drum -> f32) #pure {
 }
 
 drum_shape :: (fonts: Fonts, drum: Life_Drum -> shape: Drum_Shape) {
-    cap := f32'fonts.life.cap_height
+    cap := life_cap(fonts)
     base, _ := drum_between(drum)
     widest := fonts.life_digit
     *widest_change: f32 = 0
@@ -3538,7 +3512,7 @@ drum_wheel_at :: (layout: Layout, fonts: Fonts, drum: Life_Drum, p: V2 -> i32) [
 drum_button_half :: (layout: Layout, fonts: Fonts -> half: V2, away: f32) #pure {
     cell := cell_of(layout)
     pad := GLASS_PAD * cell
-    half = ⟨PICK_BUTTON_TALL * cell / 2, DRUM_RADIUS * DRUM_PITCH * f32'fonts.life.cap_height + pad⟩
+    half = ⟨PICK_BUTTON_TALL * cell / 2, DRUM_RADIUS * DRUM_PITCH * life_cap(fonts) + pad⟩
     away = pad + PICK_BUTTON_GAP * cell + half.x
 }
 
@@ -3622,7 +3596,7 @@ under_open_drum :: (layout: Layout, fonts: Fonts, drums: [MAX_PLAYERS] Life_Drum
 wheel_at_point :: (fonts: Fonts, drum: Life_Drum, at: V2 -> place: i32) [absent] {
     place = 1
     shape := drum_shape(fonts, drum)
-    cap := f32'fonts.life.cap_height
+    cap := life_cap(fonts)
     radius := DRUM_RADIUS * DRUM_PITCH * cap
     if Math.abs(at.y) > radius or at.x < shape.left - cap * 0.2 or at.x > shape.change_at + shape.change_half + cap * 0.2
         fail: absent
@@ -3694,7 +3668,7 @@ DRUM :: Drum(Draw.SHADER_TARGET)
 drum_source: Kept_Canvas
 
 draw_drum :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, seat: Seat, fonts: Fonts, drum: Life_Drum, colour: Draw.RGBA, style: Draw.Text_Style, colours: [] Draw.RGBA, cell: f32) {
-    cap := f32'fonts.life.cap_height
+    cap := life_cap(fonts)
     pitch := DRUM_PITCH * cap
     radius := DRUM_RADIUS * pitch
     shape := drum_shape(fonts, drum)
@@ -3738,9 +3712,9 @@ draw_drum :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, seat: Seat, fonts: Font
             if shows <= 0 then continue
             y := (q - f32'd) * pitch
             text := "«digit»"
-            width := f32'fonts.life.text_width(text)
+            width := life_text_width(fonts, text)
             drum_source.canvas.draw_text(fonts.life, source_middle + V2⟨middle_x - width / 2, y + cap / 2⟩, text, Draw.rgba(0xFF0000, shows),
-                            parted(shows), 0)
+                            parted(shows), 0, fonts.life_scale)
         }
     }
     // Consecutive signed values, moving proportionally faster for higher
@@ -3786,9 +3760,9 @@ draw_drum :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, seat: Seat, fonts: Font
     }
     // (a life below nothing: its minus, flat, before its digits' wheels)
     if base < 0 and next <= 0 {
-        minus := f32'fonts.life.text_width("-")
+        minus := life_text_width(fonts, "-")
         digits_left := shape.left + f32'shape.blank * shape.wheel_width
-        canvas.draw_text(fonts.life, placed(seat.middle, seat.angle, ⟨digits_left - minus - cap * 0.1, cap / 2⟩), "-", colour, style, seat.angle)
+        canvas.draw_text(fonts.life, placed(seat.middle, seat.angle, ⟨digits_left - minus - cap * 0.1, cap / 2⟩), "-", colour, style, seat.angle, fonts.life_scale)
     }
 }
 
@@ -3816,7 +3790,7 @@ draw_change :: (canvas: *Draw.Canvas, seat: Seat, fonts: Fonts, drum: Life_Drum,
     change_style := Draw.Text_Style⟨outline: Draw.rgba(0x000000, shows), outline_width: Math.max(1.5, change_cap * LIFE_OUTLINE * 1.5)⟩
     change := change_text(i64'drum.change)
     width := f32'fonts.change.text_width(change)
-    resting := life_width / 2 + f32'fonts.life.cap_height * 0.14 + width / 2
+    resting := life_width / 2 + life_cap(fonts) * 0.14 + width / 2
     at := Math.mix(change_at, Math.min(change_at, resting), change_fall(drum.since))
     canvas.draw_text(fonts.change, placed(seat.middle, seat.angle, ⟨at - width / 2, change_cap / 2⟩), change, faded(colour, shows), change_style, seat.angle)
     if drum.crossed {
@@ -3871,8 +3845,8 @@ draw_poison_badge :: (canvas: *Draw.Canvas, slot: V2, angle: f32, fonts: Fonts, 
 // beside each other (cells).
 CHIP_RADIUS :: 0.28
 CHIP_GAP    :: 0.06
-CHIP_BAND   :: 0.06        // the commander's colour, a ring inside the rim (cells)
 CHIP_BRONZE :: Draw.rgb(0xBA925A)
+CHIP_FEATURES :: 0.25     // a chip's surface's features, against their size on its commander's part
 CHIP_FACE   :: Draw.rgb(0x1A1D22)
 CHIP_SWEEP  :: 0.04       // radians a step, a chip moved round its life total
 CHIP_SWEEP_STEPS :: 79    // ...as far as half a turn each way
@@ -4265,7 +4239,7 @@ life_shortcut_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_St
         k := layout.count - 1 - i
         if is_out(game, k) or screen.drums[k].open then continue
         width := life_area_width(fonts, game.life[k])
-        chips := chip_places(layout, k, width, f32'fonts.life.cap_height, game.poison[k] > 0)
+        chips := chip_places(layout, k, width, life_cap(fonts), game.poison[k] > 0)
         for kind: LIFE_SHORTCUTS {
             if !has_attack(game.attacks[k], kind) then continue
             if Math.length(life_shortcut_place(layout, k, kind, game.attacks[k], chips, width) - p) <= OPTION_PITCH * 0.5 * widget_cell(layout) {
@@ -4282,8 +4256,8 @@ tax_button_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_State
     for k: 0 < layout.count {
         if is_out(game, k) or screen.drums[k].open then continue
         width := life_area_width(fonts, game.life[k])
-        places := chip_places(layout, k, width, f32'fonts.life.cap_height, game.poison[k] > 0)
-        button := sliding_tax_place(layout, k, width, f32'fonts.life.cap_height, places[k], game.poison[k] > 0, screen.tax_slides[k])
+        places := chip_places(layout, k, width, life_cap(fonts), game.poison[k] > 0)
+        button := sliding_tax_place(layout, k, width, life_cap(fonts), places[k], game.poison[k] > 0, screen.tax_slides[k])
         cell := widget_cell(layout)
         if Math.length(at - button) <= 0.42 * cell then return k
         local := local_of(button, layout.seats[k].angle, at)
@@ -4299,7 +4273,7 @@ tax_button_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_State
 // a player can correct or clear it): its player, or absent.
 poison_badge_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_State, at: V2 -> player: i64) [absent] {
     widget := widget_cell(layout)
-    cap := f32'fonts.life.cap_height
+    cap := life_cap(fonts)
     for k: 0 < layout.count {
         if has_conceded(game, k) or screen.drums[k].open or game.poison[k] <= 0 then continue
         width := life_area_width(fonts, game.life[k])
@@ -4318,7 +4292,7 @@ commander_chip_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_S
     victim = -1
     attacker = -1
     widget := widget_cell(layout)
-    cap := f32'fonts.life.cap_height
+    cap := life_cap(fonts)
     reach := (CHIP_RADIUS + 0.08) * widget
     for k: 0 < layout.count {
         if has_conceded(game, k) or screen.drums[k].open then continue
@@ -4419,7 +4393,7 @@ draw_drag_arrow :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fon
     seat := layout.seats[drag.from]
     if to, _ := aim(layout, game, drag.from, drag.finger, drag.kind) is not missed {
         back := layout.seats[to].toward * -1.0
-        life_reach := f32'fonts.life.cap_height * 0.62 + 0.1 * cell
+        life_reach := life_cap(fonts) * 0.62 + 0.1 * cell
         tip := layout.seats[to].middle + back * life_reach
         draw_target_arrow(canvas, layout, game, drag, tip, back, foil_time)
     }
@@ -4436,7 +4410,7 @@ draw_drag_labels :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fo
     cell := cell_of(layout)
     seat := layout.seats[drag.from]
     if to, amount := aim(layout, game, drag.from, drag.finger, drag.kind) is not missed {
-        life_reach := f32'fonts.life.cap_height * 0.62 + 0.1 * cell
+        life_reach := life_cap(fonts) * 0.62 + 0.1 * cell
         text := if amount is { case damage: "«damage»"; case asked: "10+" }
         label := drag_badge_label(fonts, cell, drag.kind, text)
         // (its part's own colours, as its arrow's are)
@@ -4665,7 +4639,7 @@ draw_drum_glass :: (canvas: *Draw.Canvas, seat: Seat, fonts: Fonts, drum: Life_D
     shows := Math.clamp(drum.bend, 0, 1)
     if shows <= 0 then return
     shape := drum_shape(fonts, drum)
-    cap := f32'fonts.life.cap_height
+    cap := life_cap(fonts)
     pad := GLASS_PAD * cell
     left := shape.left - pad
     right := shape.change_at + shape.change_half + pad
@@ -6322,7 +6296,7 @@ save_snapshots :: (folder: string) [failed: string] {
             picking := Count_Picker⟨open: true, held: true, shown: 5.2, laid: 4, toward: 5, progress: 0.5⟩
             moving := lay_out(screen_size, shown_splits(picking, none[:], screen_size))
             preview := game_for(game, moving.count, none[:], screen_size)
-            if fonts.resize_life(TEXT_FAMILY, moving) is os_error then fail: failed = "no font: «os_error»"
+            if fonts.resize_life(TEXT_FAMILY, moving, wait: true) is os_error then fail: failed = "no font: «os_error»"
             draw(canvas, layer, moving, preview, fonts, ⟨counts: picking, counts_shown: 1, previewing: true, can_undo: true⟩)
             if save_shot(canvas, folder, "raza_counts") is failed then fail: failed
             // The colour toggles folded into the five-colour icon, and half way.
@@ -6386,7 +6360,7 @@ save_snapshots :: (folder: string) [failed: string] {
             // down two fifths; then closing, half flattened, and closed, its
             // change flat beside it; and a life of one digit, 3, open, its
             // tens' wheel blank, its units' turned up a fifth.
-            if fonts.resize_life(TEXT_FAMILY, layout) is os_error then fail: failed = "no font: «os_error»"
+            if fonts.resize_life(TEXT_FAMILY, layout, wait: true) is os_error then fail: failed = "no font: «os_error»"
             life := game.life[0]
             drums := [5] Life_Drum⟨⟨open: true, player: 0, start: life, from: life, place: 1, turned: -1.4, bend: 1⟩,
                                    ⟨open: true, player: 0, start: life, from: life, place: 10, turned: 0.4, bend: 1⟩,
@@ -7121,10 +7095,11 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
     }
 
     // The life totals sized for the parts drawn, whatever moved them
-    // (a dragged line, lines settling on a count, a reset); the font's
-    // made again only when the size changes (a dragged line's, only when
-    // it's changed by LIFE_RESIZE_SLACK, till it's let go).
-    if run.fonts.resize_life(TEXT_FAMILY, layout, loose: screen.moving_end >= 0) is os_error {
+    // (a dragged line, lines settling on a count, a reset): scaled from the
+    // largest font made while their size moves, the size they settle on
+    // made on the life maker's thread, and drawn as itself once it's ready.
+    run.fonts.take_lives()
+    if run.fonts.resize_life(TEXT_FAMILY, layout, settled: screen.moving_end < 0) is os_error {
         fail_frame("no font", os_error)
         return
     }
@@ -7282,6 +7257,14 @@ main :: (args: [] string) [failed: string] {
         decoded_pages.close()
         for *l: loaders { l.join() }
         release_pages()
+    }
+    // (the life totals' font made at each size they settle on, on a thread
+    // of its own: life_font.rain's)
+    *life_maker := thread(make_lives())
+    defer {
+        life_requests.close()
+        made_lives.close()
+        life_maker.join()
     }
     if options.attack_frames != "" {
         if take_textures(decoders) is failed then fail: failed
