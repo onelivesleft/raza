@@ -794,8 +794,9 @@ button), lying on the halves and over the channel with a soft shadow of its
 own (drawn apart, over the table drawn without it). In the steel channel that opens, each
 on a chip of the pill's floor: in landscape, the orientation's button left
 of undo, the motion button left of it (cycling pause, ▶ slow, ▶▶ medium,
-▶▶▶ fast, three pips under it for how fast), the sound's button left of
-that and the widgets' scale slider left of them, and right of the menu
+▶▶▶ fast, three pips under it for how fast), the widgets' scale slider left
+of that and the sound's button at the far left (as Quit's at the far
+right), and right of the menu
 button the lines' button, Reset, the brightness slider, the info button and
 Quit; in portrait, a taller two-row channel with the info button, the
 motion button and the orientation's button above the sound's button and
