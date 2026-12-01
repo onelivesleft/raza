@@ -16,29 +16,44 @@
 // A dev build (rain src/raza.rain) is build/raza_debug.exe; for the tablet, `rain
 // -publish src/raza.rain` makes release/Raza.exe, optimized through LLVM,
 // each frame's work about two thirds of a debug build's (`rain -release`
-// builds that code into rain's build folder, to measure it).
+// builds that code into rain's build folder, to measure it). For Android,
+// `rain preset=android -run src/raza.rain` makes build/raza_debug.apk (the
+// atlas its assets), installs it and starts it.
 
 Raza :: program {
-    // (Windows' alone: Vulkan's renderer, the tablet's display and touch)
-    os: .WINDOWS
     version: "0.1.2"
     icon: "../textures/raza.ico"
     subsystem: .WINDOWS
+    identifier: "com.raza.tracker"
     debug {
+        os: .WINDOWS
         mode: .DEBUG
         executable: "raza_debug"
         output_folder: "../build/"
     }
     release {
+        os: .WINDOWS
         mode: .RELEASE
         optimization: .SPEED
         output_folder: "../release/"
+    }
+    // (the art's pages are the APK's assets: on Windows, atlas/ beside
+    // the program, atlas_folder's)
+    android {
+        os: .ANDROID
+        mode: .DEBUG
+        executable: "raza_debug"
+        output_folder: "../build/"
+        assets: "../release/atlas/"
     }
 }
 
 #import Draw(RENDERER: .VULKAN)
 #import Window
-#import OS_Windows
+#if #program.os == .WINDOWS {
+    #import OS_Windows
+    #import WIC
+}
 #import Math
 #import System
 #import Wide
@@ -51,7 +66,6 @@ Raza :: program {
 #import Icons(SETS: .MDI)
 #import Console
 #import Image_Files
-#import WIC
 #import Hash
 #import File
 #import String
@@ -4601,10 +4615,12 @@ Orientation :: enum u8 {
     PORTRAIT
 }
 
-// What Window's asked to keep the display to, for an orientation.
+// What Window's asked to keep the display to, for an orientation: on
+// Android, auto holds it as Raza started (a phone or tablet flat on the
+// table would turn it at a nudge).
 display_orientation :: (orientation: Orientation -> Window.Display_Orientation) #pure {
     return if orientation is {
-        case .AUTO: .ANY
+        case .AUTO: #if #program.os == .ANDROID { .CURRENT } #else { .ANY }
         case .LANDSCAPE: .LANDSCAPE
         case .PORTRAIT: .PORTRAIT
     }
@@ -7226,13 +7242,15 @@ main :: (args: [] string) [failed: string] {
             fail: failed = "can't open a window: «os_error»"
         }
         w.set_fullscreen(true)
+        // (Android's back key steps back as Escape does: step_keys')
+        w.handles_back = true
         w.show()
         _ := Window.update_windows()
         splash.started = Time.since_launch().in_seconds()
     }
     // (painted by GDI till the first frame's drawn: its thread started either
     // way, ending at once for none)
-    painted_on: OS_Windows.Window_Handle = if w != null then w.handle else null
+    painted_on: Window.Window_Handle = if w != null then w.handle else null
     *painter := thread(paint_splash(painted_on, splash))
     *painting := true
     stop_painting :: () {
@@ -7417,10 +7435,12 @@ main :: (args: [] string) [failed: string] {
             if !w.is_open then break
             // Taskbar restoration can precede keyboard focus. Repaint once on
             // restore, then use the current foreground window to resume frames.
-            minimized := w.handle.is_iconic()
+            // (an Android app hidden: update_windows waits till it's back)
+            minimized := #if #program.os == .WINDOWS { w.handle.is_iconic() } #else { false }
             restored := was_minimized and !minimized
             was_minimized = minimized
-            idle_window := minimized or (!restored and OS_Windows.foreground_window() != w.handle)
+            in_front := #if #program.os == .WINDOWS { OS_Windows.foreground_window() == w.handle } #else { true }
+            idle_window := minimized or (!restored and !in_front)
             // Paint once even when Windows starts the window without foreground focus.
             if times.frames > 0 and idle_window and options.quit_after <= 0 {
                 if _ := Window.wait_for_input(milliseconds: 100) is timed_out { }
