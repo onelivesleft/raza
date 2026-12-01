@@ -1,0 +1,1071 @@
+////////////////////////////////
+// Set G: MTG Arena-inspired stereo procedural soundscape (active when Sound_Set == .G).
+// Grounded physical foley first — carved stone slabs, sleeved card snaps,
+// parchment whips, forged-steel glints, elemental land textures (Plains, Island,
+// Swamp, Mountain, Forest), and heavy cinematic sub-bass impacts — sitting in a
+// warm stereo stone-hall space with zero toy/arcade beeps.
+
+G_Sound_Kind :: enum u8 {
+    // Controls, grid & menus
+    TICK
+    KEY_TAP
+    PAGE_FLIP
+    CONFIRM
+    CANCEL
+    // Combat & volleys
+    DRAG_GRAB
+    DRAG_AIM
+    CONFIRM_OPEN
+    LAUNCH
+    STRIKE
+    COMMANDER
+    POISON
+    LIFELINK
+    RETURN_LIFE
+    ELIMINATED
+    // Life, drum & tax
+    GAIN
+    LOSE
+    DRUM_OPEN
+    DRUM_NOTCH
+    TAX_UP
+    TAX_DOWN
+    // Five elemental mana colours (W, U, B, R, G) & status
+    MANA_W
+    MANA_U
+    MANA_B
+    MANA_R
+    MANA_G
+    MANA_OFF
+    TOGGLE_ON
+    TOGGLE_OFF
+    PANEL_OPEN
+    PANEL_CLOSE
+    CONCEDE_ARM
+    CONCEDE
+    REJOIN
+    IMMORTAL_ON
+    IMMORTAL_OFF
+    // Table mechanics & spin
+    OPEN
+    CLOSE
+    COUNT_NOTCH
+    SLIDER_TICK
+    LINE_SNAP
+    UNDO
+    REDO
+    RESTART
+    SPIN_TICK
+    SPIN_BOUNCE
+    SPIN_LAND
+    TIP_SHOW
+    // Profiles, shuffle, editor & share
+    PROFILE_PICK
+    DECK_PICK
+    SHUFFLE_FLICK
+    DECK_ADD
+    DECK_POP
+    TYPE_TICK
+    QR_SCAN
+}
+
+G_Sound_Cue :: struct {
+    kind:          G_Sound_Kind
+    at:            V2 = ⟨-1, -1⟩
+    volume:        f32 = 1
+    pitch:         f32 = 1
+    replaces_tick: bool
+}
+
+MAX_G_SOUND_CUES :: 32
+
+g_sound_cues: struct {
+    list:           [MAX_G_SOUND_CUES] G_Sound_Cue
+    count:          i64
+    replaced_tick:  bool
+}
+
+g_sound_clips: struct {
+    made:        bool
+    clips:       [G_Sound_Kind] Audio.Clip
+    jitter_seed: u32 = 0x51A7E29B
+}
+
+// Queue a Set G sound effect for the current frame. If `replaces_tick` is true,
+// any generic `.TICK` queued for Sets C/X on the same frame is suppressed in G
+// so the tailored sound plays alone without doubling up.
+cue_g_sound :: (kind: G_Sound_Kind, at: V2 = ⟨-1, -1⟩, volume: f32 = 1, pitch: f32 = 1, replaces_tick := false) {
+    if replaces_tick then g_sound_cues.replaced_tick = true
+    if g_sound_cues.count >= MAX_G_SOUND_CUES then return
+    g_sound_cues.list[g_sound_cues.count] = ⟨kind: kind, at: at, volume: volume, pitch: pitch, replaces_tick: replaces_tick⟩
+    g_sound_cues.count += 1
+}
+
+// Clear Set G's queued cues at the end of every frame (even when muted or on C/X).
+clear_g_sound_cues :: () {
+    g_sound_cues.count = 0
+    g_sound_cues.replaced_tick = false
+}
+
+
+// Map a shared Sound_Kind (from C/X call sites) to its Set G counterpart.
+g_kind_of :: (kind: Sound_Kind -> G_Sound_Kind) #pure {
+    return if kind is {
+        case .TICK:        .TICK
+        case .STRIKE:      .STRIKE
+        case .COMMANDER:   .COMMANDER
+        case .POISON:      .POISON
+        case .LIFELINK:    .LIFELINK
+        case .GAIN:        .GAIN
+        case .LOSE:        .LOSE
+        case .ELIMINATED:  .ELIMINATED
+        case .SPIN_TICK:   .SPIN_TICK
+        case .SPIN_LAND:   .SPIN_LAND
+        case .UNDO:        .UNDO
+        case .REDO:        .REDO
+        case .OPEN:        .OPEN
+        case .LAUNCH:      .LAUNCH
+        case .RETURN_LIFE: .RETURN_LIFE
+        case .TAX_UP:      .TAX_UP
+        case .TAX_DOWN:    .TAX_DOWN
+    }
+}
+
+// Elemental sound kind for each Magic mana colour (0=W, 1=U, 2=B, 3=R, 4=G).
+g_mana_sound :: (colour: i64 -> G_Sound_Kind) #pure {
+    kinds := [5] G_Sound_Kind⟨.MANA_W, .MANA_U, .MANA_B, .MANA_R, .MANA_G⟩
+    return kinds[Math.clamp(colour, 0, 4)]
+}
+
+// Subtle organic micro-detune (±amount) so rapid hits and card flips feel physical.
+g_pitch_jitter :: (amount: f32 -> f32) {
+    *s := g_sound_clips.jitter_seed
+    s ~= s << 13
+    s ~= s >> 17
+    s ~= s << 5
+    g_sound_clips.jitter_seed = s
+    u := f32'(s & 0xFFFF) / 32767.5 - 1.0
+    return 1.0 + u * amount
+}
+
+// Play all cues for Set G (called by play_sound_cues when set == .G).
+play_g_sound_cues :: (width: f32) {
+    if !g_sound_clips.made then return
+    for cue: sound_cues.list[:sound_cues.count] {
+        if cue.kind == .TICK and g_sound_cues.replaced_tick then continue
+        gkind := g_kind_of(cue.kind)
+        clip := g_sound_clips.clips[gkind]
+        if clip.id == 0 then continue
+        jitter: f32 = if cue.kind is {
+            case .STRIKE, .COMMANDER, .POISON, .LIFELINK, .LAUNCH, .RETURN_LIFE: 0.04
+            case .TICK, .SPIN_TICK: 0.022
+            case .GAIN, .LOSE, .ELIMINATED, .SPIN_LAND, .UNDO, .REDO, .OPEN, .TAX_UP, .TAX_DOWN: 0.0
+        }
+        pitch := if jitter > 0 then g_pitch_jitter(jitter) else 1.0
+        _ := Audio.play(clip, volume: cue.volume, pan: cue_pan(cue, width), pitch: pitch)
+    }
+    for gcue: g_sound_cues.list[:g_sound_cues.count] {
+        clip := g_sound_clips.clips[gcue.kind]
+        if clip.id == 0 then continue
+        pan: f32 = if gcue.at.x < 0 or width <= 0 then 0 else (Math.clamp(gcue.at.x / width, 0, 1) * 2 - 1) * 0.6
+        jitter: f32 = if gcue.kind is {
+            case .KEY_TAP, .TYPE_TICK, .DRUM_NOTCH, .SHUFFLE_FLICK, .SLIDER_TICK, .DECK_PICK: 0.022
+            case .TICK, .PAGE_FLIP, .CONFIRM, .CANCEL, .DRAG_GRAB, .DRAG_AIM, .CONFIRM_OPEN,
+                 .LAUNCH, .STRIKE, .COMMANDER, .POISON, .LIFELINK, .RETURN_LIFE, .ELIMINATED,
+                 .GAIN, .LOSE, .DRUM_OPEN, .TAX_UP, .TAX_DOWN,
+                 .MANA_W, .MANA_U, .MANA_B, .MANA_R, .MANA_G, .MANA_OFF,
+                 .TOGGLE_ON, .TOGGLE_OFF, .PANEL_OPEN, .PANEL_CLOSE, .CONCEDE_ARM, .CONCEDE,
+                 .REJOIN, .IMMORTAL_ON, .IMMORTAL_OFF, .OPEN, .CLOSE, .COUNT_NOTCH,
+                 .LINE_SNAP, .UNDO, .REDO, .RESTART, .SPIN_TICK, .SPIN_BOUNCE, .SPIN_LAND,
+                 .TIP_SHOW, .PROFILE_PICK, .DECK_ADD, .DECK_POP, .QR_SCAN: 0.0
+        }
+        jitter_mul: f32 = if jitter > 0 then g_pitch_jitter(jitter) else 1.0
+        pitch := Math.clamp(gcue.pitch * jitter_mul, 0.5, 2.0)
+        _ := Audio.play(clip, volume: gcue.volume, pan: pan, pitch: pitch)
+    }
+}
+
+////////////////////////////////
+// Stereo foley & cinematic DSP primitives
+
+G_Filter :: enum u8 { LP; BP; HP }
+
+// Smooth soft-clip saturation (Padé tanh) for warm cinematic punch.
+g_tanh :: (x: f32 -> f32) #pure {
+    c := Math.clamp(x, -3.0, 3.0)
+    x2 := c * c
+    return c * (27.0 + x2) / (27.0 + 9.0 * x2)
+}
+
+// Mix a mono sample into interleaved stereo with equal-power pan (-1..1).
+g_mix_stereo :: (stereo: [] *f32, frame: i64, value: f32, pan: f32) {
+    idx := frame * 2
+    if idx < 0 or idx + 1 >= stereo.count then return
+    p := Math.clamp(pan, -1.0, 1.0)
+    angle := (p + 1.0) * 0.25 * f32'Math.PI
+    stereo[idx] += value * Math.cos(angle)
+    stereo[idx + 1] += value * Math.sin(angle)
+}
+
+// Tonal/FM voice with exponential pitch sweep and decaying harmonic grit.
+g_add_tone :: (stereo: [] *f32, rate: i32, start: f32, length: f32, f0: f32, f1: f32,
+               gain: f32, attack: f32, decay: f32, pan: f32 = 0,
+               fm_ratio: f32 = 0, fm_index: f32 = 0, fm_decay: f32 = 0.05) {
+    first := i64'(start * f32'rate)
+    frames := i64'(length * f32'rate)
+    total := stereo.count / 2
+    *phase: f32 = 0
+    *mod_phase: f32 = 0
+    inv_rate := 1.0 / f32'rate
+    inv_len := 1.0 / Math.max(length, 0.0001)
+    att := Math.max(attack, 0.0002)
+    dec := Math.max(decay, 0.0005)
+    fdec := Math.max(fm_decay, 0.001)
+    ratio := Math.max(f1, 1.0) / Math.max(f0, 1.0)
+    fade_frames := Math.min(i64'(0.008 * f32'rate), frames / 3)
+    for i: 0 < frames {
+        at := first + i
+        if at >= total then break
+        t := f32'i * inv_rate
+        along := Math.clamp(t * inv_len, 0, 1)
+        freq := f0 * Math.pow(ratio, along)
+        *env := (1.0 - Math.exp(0 - t / att)) * Math.exp(0 - t / dec)
+        if fade_frames > 0 and i > frames - fade_frames {
+            env *= f32'(frames - i) / f32'fade_frames
+        }
+        mod := if fm_index > 0 then fm_index * Math.exp(0 - t / fdec) * Math.sin(mod_phase) else 0
+        val := Math.sin(phase + mod) * env * gain
+        g_mix_stereo(stereo, at, val, pan)
+        dp := f32'Math.TAU * freq * inv_rate
+        phase += dp
+        if phase > f32'Math.TAU then phase -= f32'Math.TAU
+        if fm_ratio > 0 {
+            mod_phase += dp * fm_ratio
+            if mod_phase > f32'Math.TAU then mod_phase -= f32'Math.TAU
+        }
+    }
+}
+
+// State-variable resonant filtered noise burst (parchment, steel drag, wind,
+// water, stone grit, caustic sear, cinematic sub-rumble).
+g_add_noise :: (stereo: [] *f32, rate: i32, start: f32, length: f32, c0: f32, c1: f32,
+                q: f32, kind: G_Filter, gain: f32, attack: f32, decay: f32,
+                pan: f32 = 0, seed: u32 = 0x13579BDF) {
+    first := i64'(start * f32'rate)
+    frames := i64'(length * f32'rate)
+    total := stereo.count / 2
+    inv_rate := 1.0 / f32'rate
+    inv_len := 1.0 / Math.max(length, 0.0001)
+    att := Math.max(attack, 0.0002)
+    dec := Math.max(decay, 0.0005)
+    ratio := Math.max(c1, 20.0) / Math.max(c0, 20.0)
+    damp := 1.0 / Math.max(q, 0.5)
+    *rng := seed ~ u32'((first * 2654435761) & 0xFFFFFFFF)
+    if rng == 0 then rng = 0x9E3779B9
+    *lp: f32 = 0
+    *bp: f32 = 0
+    fade_frames := Math.min(i64'(0.010 * f32'rate), frames / 3)
+    for i: 0 < frames {
+        at := first + i
+        if at >= total then break
+        t := f32'i * inv_rate
+        along := Math.clamp(t * inv_len, 0, 1)
+        cutoff := Math.clamp(c0 * Math.pow(ratio, along), 30.0, f32'rate * 0.38)
+        f := Math.min(2.0 * Math.sin(f32'Math.PI * cutoff * inv_rate), 1.4)
+        rng ~= rng << 13
+        rng ~= rng >> 17
+        rng ~= rng << 5
+        white := f32'(rng & 0xFFFFFF) / 8388608.0 - 1.0
+        hp := white - lp - damp * bp
+        bp += f * hp
+        lp += f * bp
+        out := if kind is { case .LP: lp; case .BP: bp; case .HP: hp }
+        *env := (1.0 - Math.exp(0 - t / att)) * Math.exp(0 - t / dec)
+        if fade_frames > 0 and i > frames - fade_frames {
+            env *= f32'(frames - i) / f32'fade_frames
+        }
+        g_mix_stereo(stereo, at, out * env * gain, pan)
+    }
+}
+
+// Sparse stochastic micro-impulse crackle (fire embers, stone/glass shatter
+// debris, viscous acid sparks, dry parchment texture).
+g_add_crackle :: (stereo: [] *f32, rate: i32, start: f32, length: f32, density: f32,
+                  hz: f32, q: f32, gain: f32, decay: f32, pan_spread: f32 = 0.5, seed: u32 = 0x91827364) {
+    first := i64'(start * f32'rate)
+    frames := i64'(length * f32'rate)
+    total := stereo.count / 2
+    inv_rate := 1.0 / f32'rate
+    dec := Math.max(decay, 0.002)
+    damp := 1.0 / Math.max(q, 0.8)
+    f := Math.min(2.0 * Math.sin(f32'Math.PI * Math.clamp(hz, 200.0, f32'rate * 0.38) * inv_rate), 1.4)
+    thresh := Math.clamp(density * inv_rate, 0.0002, 0.15)
+    *rng := seed ~ u32'((first * 2246822519) & 0xFFFF_FFFF)
+    if rng == 0 then rng = 0xA5A5A5A5
+    *lp_l: f32 = 0
+    *bp_l: f32 = 0
+    *lp_r: f32 = 0
+    *bp_r: f32 = 0
+    for i: 0 < frames {
+        at := first + i
+        if at >= total then break
+        t := f32'i * inv_rate
+        env := Math.exp(0 - t / dec)
+        rng ~= rng << 13
+        rng ~= rng >> 17
+        rng ~= rng << 5
+        u := f32'(rng & 0xFFFF) / 65536.0
+        *imp_l: f32 = 0
+        *imp_r: f32 = 0
+        if u < thresh {
+            rng ~= rng << 13
+            rng ~= rng >> 17
+            rng ~= rng << 5
+            amp := (f32'(rng & 0xFFFF) / 32768.0 - 1.0) * 3.2
+            pan := (f32'((rng >> 16) & 0xFF) / 127.5 - 1.0) * pan_spread
+            imp_l = amp * (0.5 - 0.5 * pan)
+            imp_r = amp * (0.5 + 0.5 * pan)
+        }
+        hp_l := imp_l - lp_l - damp * bp_l
+        bp_l += f * hp_l
+        lp_l += f * bp_l
+        hp_r := imp_r - lp_r - damp * bp_r
+        bp_r += f * hp_r
+        lp_r += f * bp_r
+        idx := at * 2
+        stereo[idx] += bp_l * env * gain
+        stereo[idx + 1] += bp_r * env * gain
+    }
+}
+
+// Heavy carved-stone / tabletop thump: chesty sub-drop + stony mid-body knock +
+// crisp dry surface transient.
+g_add_stone_thump :: (stereo: [] *f32, rate: i32, start: f32, sub_f0: f32, sub_f1: f32,
+                      body_hz: f32, gain: f32, decay: f32, grit: f32 = 0.55, pan: f32 = 0) {
+    // Sub-bass weight
+    g_add_tone(stereo, rate, start, Math.min(decay * 4.5 + 0.04, 1.1), sub_f0, sub_f1,
+               gain * 0.88, 0.0012, decay, pan: pan * 0.5)
+    // Stone slab resonance (fast drop)
+    g_add_tone(stereo, rate, start, Math.min(decay * 2.2 + 0.02, 0.4), body_hz, body_hz * 0.42,
+               gain * 0.48, 0.0006, decay * 0.42, pan: pan, fm_ratio: 1.73, fm_index: 1.9, fm_decay: 0.012)
+    // Dry surface contact crack + stony debris
+    g_add_noise(stereo, rate, start, Math.min(decay * 1.8 + 0.02, 0.25), 2400, 340, 1.3, .LP,
+                gain * 0.72 * grit, 0.0004, decay * 0.30, pan: pan - 0.08)
+    g_add_noise(stereo, rate, start, 0.028, 3800, 1200, 1.8, .BP,
+                gain * 0.46 * grit, 0.0003, 0.007, pan: pan + 0.08, seed: 0x6B1F)
+}
+
+// Authentic sleeved Magic card foley: papery air-whip followed by crisp dry slap.
+g_add_card_snap :: (stereo: [] *f32, rate: i32, start: f32, strength: f32, pan: f32 = 0, seed: u32 = 0x51AA) {
+    // Airy card-edge whip
+    g_add_noise(stereo, rate, start, 0.055, 1600, 5200, 1.6, .BP, strength * 0.48, 0.003, 0.014, pan: pan - 0.14, seed: seed)
+    // Crisp cardboard/sleeve slap
+    g_add_noise(stereo, rate, start + 0.018, 0.036, 3600, 1100, 1.5, .BP, strength * 0.62, 0.0005, 0.008, pan: pan + 0.10, seed: seed ~ 0x3377)
+    // Tight woody/paper table knock
+    g_add_tone(stereo, rate, start + 0.018, 0.045, 310, 115, strength * 0.36, 0.0006, 0.011, pan: pan, fm_ratio: 2.3, fm_index: 1.2, fm_decay: 0.006)
+}
+
+// Silky forged-steel sheen (like MTG Arena's "Your Turn" / "Ready!" glint):
+// dominated by airy narrow-bandpass blade shimmer + delicate high steel harmonics
+// (no harsh mid-range clank).
+g_add_steel_sheen :: (stereo: [] *f32, rate: i32, start: f32, base_hz: f32, gain: f32,
+                      decay: f32, brightness: f32 = 1.0, pan: f32 = 0) {
+    // Silky sweeping metallic air-sheen (the signature MTG Arena "SHING")
+    g_add_noise(stereo, rate, start, Math.min(decay * 2.4 + 0.06, 0.55), 2400, 6800, 4.2, .BP,
+                gain * 0.72 * brightness, 0.008, decay * 0.52, pan: Math.clamp(pan - 0.18, -0.8, 0.8), seed: 0x88CC)
+    g_add_noise(stereo, rate, start + 0.012, Math.min(decay * 2.2 + 0.06, 0.50), 5400, 2900, 3.6, .BP,
+                gain * 0.50 * brightness, 0.010, decay * 0.48, pan: Math.clamp(pan + 0.20, -0.8, 0.8), seed: 0x88DD)
+    // Delicate high-register steel harmonics (fast-damped, never harsh)
+    ratios := [4] f32⟨1.0, 2.003, 3.01, 4.48⟩
+    weights := [4] f32⟨0.36, 0.28, 0.16, 0.10⟩
+    spread := [4] f32⟨-0.22, 0.24, -0.32, 0.34⟩
+    for r, k: ratios {
+        freq := base_hz * r
+        if freq > f32'rate * 0.42 then continue
+        part_dec := decay / Math.pow(r, 0.65)
+        scale_b: f32 = if k == 0 then 1.0 else brightness
+        part_gain := gain * weights[k] * scale_b
+        part_len := Math.min(part_dec * 4.2 + 0.04, 1.15)
+        g_add_tone(stereo, rate, start, part_len, freq * 1.004, freq, part_gain, 0.003, part_dec,
+                   pan: Math.clamp(pan + spread[k] * 0.7, -0.85, 0.85))
+    }
+}
+
+// Smooth cinematic orchestral/choral pad swell (detuned warm sines + gentle 2nd
+// harmonic + breathy air bed — zero harsh FM buzz!).
+g_add_horn :: (stereo: [] *f32, rate: i32, start: f32, length: f32, f0: f32, f1: f32,
+               gain: f32, attack: f32, decay: f32, pan: f32 = 0) {
+    // Detuned stereo warm unison (lush orchestral/choral blend)
+    g_add_tone(stereo, rate, start, length, f0 * 0.996, f1 * 0.996, gain * 0.46, attack, decay,
+               pan: Math.clamp(pan - 0.24, -0.85, 0.85))
+    g_add_tone(stereo, rate, start, length, f0 * 1.004, f1 * 1.004, gain * 0.46, attack * 1.1, decay,
+               pan: Math.clamp(pan + 0.24, -0.85, 0.85))
+    // Soft warm octave warmth
+    g_add_tone(stereo, rate, start, length, f0 * 2.0, f1 * 2.0, gain * 0.18, attack * 1.5, decay * 0.78, pan: pan)
+    // Subtle breathy air bed
+    g_add_noise(stereo, rate, start, length, Math.max(f0 * 3.0, 600.0), Math.max(f1 * 4.5, 900.0), 3.0, .BP,
+                gain * 0.14, attack * 1.6, decay * 0.70, pan: pan, seed: 0x44AA)
+}
+
+// Stereo stone-hall atmospheric reflection (6 prime-spaced damped taps).
+g_add_hall :: (stereo: [] *f32, rate: i32, mix: f32) {
+    if mix <= 0 then return
+    frames := stereo.count / 2
+    taps := [6] f32⟨0.013, 0.023, 0.037, 0.053, 0.079, 0.113⟩
+    gains := [6] f32⟨0.42, 0.34, 0.26, 0.19, 0.13, 0.08⟩
+    *delays: [6] i64
+    for sec, k: taps { delays[k] = Math.min(i64'(sec * f32'rate), frames - 1) }
+    if delays[0] <= 0 then return
+    *i := frames - 1
+    while i >= delays[0] {
+        *acc_l: f32 = 0
+        *acc_r: f32 = 0
+        for d, k: delays {
+            if i < d then continue
+            src := (i - d) * 2
+            g := gains[k]
+            if k % 2 == 0 {
+                acc_l += stereo[src + 1] * g
+                acc_r += stereo[src] * g
+            }
+            else {
+                acc_l += stereo[src] * g
+                acc_r += stereo[src + 1] * g
+            }
+        }
+        stereo[i * 2] += acc_l * mix
+        stereo[i * 2 + 1] += acc_r * mix
+        i -= 1
+    }
+}
+
+// Finish a stereo buffer: DC-trim, warm analog saturation, peak normalize, edge fades.
+g_finish :: (stereo: [] *f32, rate: i32, target_peak: f32 = 0.82) {
+    frames := stereo.count / 2
+    if frames <= 0 then return
+    *mean_l: f32 = 0
+    *mean_r: f32 = 0
+    for i: 0 < frames {
+        mean_l += stereo[i * 2]
+        mean_r += stereo[i * 2 + 1]
+    }
+    mean_l /= f32'frames
+    mean_r /= f32'frames
+    *peak: f32 = 0
+    for i: 0 < frames {
+        l := g_tanh((stereo[i * 2] - mean_l) * 1.2)
+        r := g_tanh((stereo[i * 2 + 1] - mean_r) * 1.2)
+        stereo[i * 2] = l
+        stereo[i * 2 + 1] = r
+        peak = Math.max(peak, Math.max(Math.abs(l), Math.abs(r)))
+    }
+    if peak > 0.0001 {
+        scale := Math.min(target_peak / peak, 1.45)
+        for *s: stereo { s = Math.clamp(s * scale, -0.95, 0.95) }
+    }
+    in_n := Math.min(i64'(0.0012 * f32'rate), frames / 4)
+    for i: 0 < in_n {
+        w := f32'i / f32'Math.max(in_n, 1)
+        stereo[i * 2] *= w
+        stereo[i * 2 + 1] *= w
+    }
+    out_n := Math.min(i64'(0.010 * f32'rate), frames / 3)
+    for i: 0 < out_n {
+        w := f32'i / f32'Math.max(out_n, 1)
+        idx := (frames - 1 - i) * 2
+        stereo[idx] *= w
+        stereo[idx + 1] *= w
+    }
+}
+
+// Duration in seconds for each Set G sound.
+g_sound_seconds :: (kind: G_Sound_Kind -> f32) #pure {
+    return if kind is {
+        case .TICK:          0.065
+        case .KEY_TAP:       0.080
+        case .PAGE_FLIP:     0.14
+        case .CONFIRM:       0.24
+        case .CANCEL:        0.15
+        case .DRAG_GRAB:     0.18
+        case .DRAG_AIM:      0.065
+        case .CONFIRM_OPEN:  0.20
+        case .LAUNCH:        0.32
+        case .STRIKE:        0.42
+        case .COMMANDER:     0.95
+        case .POISON:        0.58
+        case .LIFELINK:      0.62
+        case .RETURN_LIFE:   0.64
+        case .ELIMINATED:    1.55
+        case .GAIN:          0.34
+        case .LOSE:          0.28
+        case .DRUM_OPEN:     0.22
+        case .DRUM_NOTCH:    0.055
+        case .TAX_UP:        0.38
+        case .TAX_DOWN:      0.30
+        case .MANA_W:        0.42
+        case .MANA_U:        0.44
+        case .MANA_B:        0.48
+        case .MANA_R:        0.42
+        case .MANA_G:        0.42
+        case .MANA_OFF:      0.18
+        case .TOGGLE_ON:     0.14
+        case .TOGGLE_OFF:    0.12
+        case .PANEL_OPEN:    0.26
+        case .PANEL_CLOSE:   0.18
+        case .CONCEDE_ARM:   0.36
+        case .CONCEDE:       0.92
+        case .REJOIN:        0.72
+        case .IMMORTAL_ON:   0.82
+        case .IMMORTAL_OFF:  0.38
+        case .OPEN:          0.48
+        case .CLOSE:         0.34
+        case .COUNT_NOTCH:   0.095
+        case .SLIDER_TICK:   0.045
+        case .LINE_SNAP:     0.12
+        case .UNDO:          0.30
+        case .REDO:          0.30
+        case .RESTART:       0.52
+        case .SPIN_TICK:     0.085
+        case .SPIN_BOUNCE:   0.34
+        case .SPIN_LAND:     1.40
+        case .TIP_SHOW:      0.28
+        case .PROFILE_PICK:  0.34
+        case .DECK_PICK:     0.38
+        case .SHUFFLE_FLICK: 0.09
+        case .DECK_ADD:      0.32
+        case .DECK_POP:      0.24
+        case .TYPE_TICK:     0.05
+        case .QR_SCAN:       0.36
+    }
+}
+
+// Synthesize one MTG Arena-inspired stereo clip into the current arena.
+synthesize_g :: (kind: G_Sound_Kind, rate: i32 -> Audio_Files.Sound) {
+    seconds := g_sound_seconds(kind)
+    frames := Math.max(i64'(seconds * f32'rate), 16)
+    *stereo: [frames * 2] f32 in #arena
+    *hall: f32 = 0.14
+    *target: f32 = 0.74
+
+    if kind is {
+    // ---- Controls, grid & menus ----
+    case .TICK:
+        // Dry carved-slate / wood tabletop micro-clack (MTG Arena UI button)
+        g_add_stone_thump(stereo[:], rate, 0, 190, 95, 420, 0.52, 0.012, grit: 0.85)
+        g_add_noise(stereo[:], rate, 0, 0.022, 3400, 1400, 2.0, .BP, 0.30, 0.0003, 0.004)
+        hall = 0.05
+        target = 0.56
+
+    case .KEY_TAP:
+        // Heavy carved stone-rune tablet press
+        g_add_stone_thump(stereo[:], rate, 0, 170, 82, 340, 0.58, 0.015, grit: 0.80)
+        g_add_noise(stereo[:], rate, 0, 0.025, 2900, 1100, 1.9, .BP, 0.28, 0.0004, 0.005)
+        hall = 0.07
+        target = 0.58
+
+    case .PAGE_FLIP:
+        // Dry sleeved-card / parchment page whip
+        g_add_card_snap(stereo[:], rate, 0, 0.72, pan: -0.18, seed: 0x3A21)
+        g_add_noise(stereo[:], rate, 0.02, 0.09, 2600, 900, 1.5, .BP, 0.34, 0.006, 0.024, pan: 0.22, seed: 0x9F11)
+        hall = 0.08
+        target = 0.58
+
+    case .CONFIRM:
+        // Decisive MTG Arena "Submit / Resolve": solid stone lock + crisp steel glint
+        g_add_stone_thump(stereo[:], rate, 0, 145, 62, 260, 0.68, 0.026, grit: 0.75)
+        g_add_steel_sheen(stereo[:], rate, 0.008, 620, 0.22, 0.065, brightness: 0.78, pan: 0.12)
+        hall = 0.16
+        target = 0.68
+
+    case .CANCEL:
+        // Soft dry parchment pull-back + muted wood settle
+        g_add_noise(stereo[:], rate, 0, 0.09, 2400, 620, 1.6, .BP, 0.42, 0.004, 0.022, pan: 0.14)
+        g_add_stone_thump(stereo[:], rate, 0.025, 130, 58, 220, 0.48, 0.020, grit: 0.50, pan: -0.10)
+        hall = 0.09
+        target = 0.56
+
+    // ---- Combat & volleys ----
+    case .DRAG_GRAB:
+        // Lifting a card / targeting tether: dry card lift + low rising arcane air-draw
+        g_add_card_snap(stereo[:], rate, 0, 0.55, pan: -0.12, seed: 0x2911)
+        g_add_noise(stereo[:], rate, 0.01, 0.14, 520, 2600, 1.8, .BP, 0.42, 0.018, 0.045, pan: 0.15)
+        g_add_tone(stereo[:], rate, 0.01, 0.13, 140, 240, 0.28, 0.015, 0.042, fm_ratio: 2.0, fm_index: 0.6, fm_decay: 0.03)
+        hall = 0.12
+        target = 0.56
+
+    case .DRAG_AIM:
+        // Crisp dry arcane targeting-reticle lock tick
+        g_add_noise(stereo[:], rate, 0, 0.022, 3600, 1900, 2.6, .BP, 0.34, 0.0004, 0.0045)
+        g_add_tone(stereo[:], rate, 0, 0.045, 580, 420, 0.30, 0.0006, 0.010, fm_ratio: 2.6, fm_index: 1.0, fm_decay: 0.006)
+        hall = 0.06
+        target = 0.44
+
+    case .CONFIRM_OPEN:
+        // "Choose One" / "Order Blockers" modal card-fan reveal
+        g_add_card_snap(stereo[:], rate, 0.0, 0.60, pan: -0.25, seed: 0x4101)
+        g_add_card_snap(stereo[:], rate, 0.035, 0.52, pan: 0.22, seed: 0x4102)
+        g_add_noise(stereo[:], rate, 0.01, 0.15, 1100, 3800, 1.5, .BP, 0.32, 0.010, 0.040)
+        hall = 0.14
+        target = 0.58
+
+    case .LAUNCH:
+        // MTG Arena spell/attack projectile launch: fast air-tearing whoosh + spark crackle
+        g_add_noise(stereo[:], rate, 0, 0.24, 380, 4200, 1.5, .BP, 0.64, 0.015, 0.055, pan: -0.24)
+        g_add_noise(stereo[:], rate, 0.03, 0.25, 2800, 620, 1.4, .BP, 0.44, 0.012, 0.065, pan: 0.26, seed: 0x8761)
+        g_add_tone(stereo[:], rate, 0, 0.18, 125, 260, 0.42, 0.010, 0.050, fm_ratio: 1.5, fm_index: 1.4, fm_decay: 0.035)
+        g_add_crackle(stereo[:], rate, 0.02, 0.20, 180, 4200, 2.5, 0.36, 0.065, seed: 0x55AA)
+        hall = 0.18
+        target = 0.72
+
+    case .STRIKE:
+        // Visceral MTG Arena combat damage slam: crack + chesty boom + stone/debris crunch
+        g_add_stone_thump(stereo[:], rate, 0, 130, 34, 240, 0.96, 0.075, grit: 1.0)
+        g_add_noise(stereo[:], rate, 0, 0.18, 1600, 240, 1.2, .LP, 0.62, 0.0005, 0.045, pan: -0.14, seed: 0x3141)
+        g_add_crackle(stereo[:], rate, 0.004, 0.16, 220, 2800, 2.0, 0.42, 0.045, pan_spread: 0.6, seed: 0x2718)
+        hall = 0.22
+        target = 0.88
+
+    case .COMMANDER:
+        // Heavy commander slam: deep war-drum impact + forged-iron broadsword/shield clash
+        g_add_stone_thump(stereo[:], rate, 0, 118, 30, 210, 0.94, 0.095, grit: 1.0)
+        g_add_steel_sheen(stereo[:], rate, 0.003, 330, 0.42, 0.28, brightness: 0.95, pan: 0.0)
+        g_add_horn(stereo[:], rate, 0.015, 0.68, 146.8, 142.0, 0.28, 0.012, 0.22, pan: 0.0)
+        g_add_crackle(stereo[:], rate, 0.005, 0.22, 190, 3600, 2.4, 0.36, 0.06, seed: 0x9A12)
+        hall = 0.28
+        target = 0.90
+
+    case .POISON:
+        // Dark venomous acid sear: menacing sub-throb + corrosive high-Q hiss + caustic crackle
+        g_add_tone(stereo[:], rate, 0, 0.38, 92, 46, 0.66, 0.008, 0.12, fm_ratio: 1.41, fm_index: 1.8, fm_decay: 0.07)
+        g_add_noise(stereo[:], rate, 0, 0.44, 5400, 1500, 2.4, .BP, 0.56, 0.008, 0.12, pan: -0.22)
+        g_add_noise(stereo[:], rate, 0.04, 0.40, 3200, 820, 2.0, .HP, 0.34, 0.016, 0.11, pan: 0.24, seed: 0x8F23)
+        g_add_crackle(stereo[:], rate, 0.02, 0.42, 260, 4800, 3.0, 0.48, 0.14, pan_spread: 0.7, seed: 0x6C4E)
+        hall = 0.20
+        target = 0.80
+
+    case .LIFELINK:
+        // Heavy combat hit + velvet dark-to-gold energy draw
+        g_add_stone_thump(stereo[:], rate, 0, 128, 38, 220, 0.82, 0.065, grit: 0.85)
+        g_add_noise(stereo[:], rate, 0.03, 0.42, 650, 3400, 2.2, .BP, 0.38, 0.04, 0.14, pan: -0.24)
+        g_add_horn(stereo[:], rate, 0.04, 0.48, 220.0, 293.66, 0.26, 0.035, 0.16, pan: 0.18)
+        hall = 0.24
+        target = 0.82
+
+    case .RETURN_LIFE:
+        // Warm sunlit ethereal life-gain bloom at the attacker's side (subtle, never toy-like)
+        g_add_noise(stereo[:], rate, 0, 0.46, 900, 4200, 2.4, .BP, 0.34, 0.035, 0.14, pan: -0.22)
+        g_add_horn(stereo[:], rate, 0.02, 0.54, 293.66, 293.66, 0.24, 0.045, 0.18, pan: -0.18)
+        g_add_horn(stereo[:], rate, 0.06, 0.52, 440.0, 440.0, 0.22, 0.050, 0.18, pan: 0.22)
+        g_add_steel_sheen(stereo[:], rate, 0.03, 880, 0.12, 0.20, brightness: 0.65, pan: 0.0)
+        hall = 0.30
+        target = 0.70
+
+    case .ELIMINATED:
+        // MTG Arena lethal avatar shatter: explosive crystal/stone burst + deep shockwave + tumbling debris
+        g_add_stone_thump(stereo[:], rate, 0, 96, 26, 165, 1.0, 0.32, grit: 1.0)
+        g_add_steel_sheen(stereo[:], rate, 0.002, 520, 0.48, 0.40, brightness: 1.25, pan: 0.0)
+        g_add_crackle(stereo[:], rate, 0.003, 0.75, 420, 5200, 2.4, 0.78, 0.22, pan_spread: 0.9, seed: 0xDEAD)
+        g_add_crackle(stereo[:], rate, 0.04, 0.80, 220, 2600, 2.0, 0.46, 0.26, pan_spread: 0.8, seed: 0xFACE)
+        g_add_noise(stereo[:], rate, 0.008, 1.25, 1600, 140, 1.2, .LP, 0.64, 0.010, 0.38, pan: 0.0, seed: 0xBEEF)
+        g_add_horn(stereo[:], rate, 0.06, 1.25, 110.0, 82.41, 0.34, 0.08, 0.48, pan: 0.0)
+        hall = 0.38
+        target = 0.92
+
+    // ---- Life, drum & tax ----
+    case .GAIN:
+        // Warm airy sunlit lift + soft stone-and-gold knock
+        g_add_noise(stereo[:], rate, 0, 0.24, 800, 3400, 2.2, .BP, 0.34, 0.018, 0.075, pan: -0.15)
+        g_add_stone_thump(stereo[:], rate, 0.0, 160, 95, 320, 0.42, 0.018, grit: 0.45)
+        g_add_horn(stereo[:], rate, 0.015, 0.28, 293.66, 329.63, 0.28, 0.020, 0.095, pan: 0.16)
+        hall = 0.20
+        target = 0.66
+
+    case .LOSE:
+        // Grounded dark stone-and-wood downward thump
+        g_add_stone_thump(stereo[:], rate, 0, 138, 52, 230, 0.72, 0.042, grit: 0.78)
+        g_add_noise(stereo[:], rate, 0.01, 0.16, 1200, 320, 1.6, .BP, 0.32, 0.008, 0.055, pan: -0.12)
+        hall = 0.16
+        target = 0.68
+
+    case .DRUM_OPEN:
+        // Heavy stone/brass mechanism unlocking open
+        g_add_noise(stereo[:], rate, 0, 0.14, 700, 2600, 1.8, .BP, 0.42, 0.008, 0.036, pan: -0.16)
+        g_add_stone_thump(stereo[:], rate, 0.035, 165, 76, 310, 0.56, 0.022, grit: 0.75, pan: 0.12)
+        g_add_steel_sheen(stereo[:], rate, 0.038, 720, 0.14, 0.05, brightness: 0.7)
+        hall = 0.12
+        target = 0.60
+
+    case .DRUM_NOTCH:
+        // Crisp dry machined brass/stone wheel detent click
+        g_add_stone_thump(stereo[:], rate, 0, 220, 110, 520, 0.46, 0.009, grit: 0.90)
+        g_add_noise(stereo[:], rate, 0, 0.016, 4400, 2200, 2.5, .BP, 0.28, 0.0003, 0.003)
+        hall = 0.04
+        target = 0.48
+
+    case .TAX_UP:
+        // Heavy forged bronze mana-coin clink onto stone (+2 tax)
+        g_add_stone_thump(stereo[:], rate, 0, 180, 88, 360, 0.48, 0.016, grit: 0.7, pan: -0.18)
+        g_add_steel_sheen(stereo[:], rate, 0.0, 980, 0.26, 0.085, brightness: 0.95, pan: -0.20)
+        g_add_steel_sheen(stereo[:], rate, 0.068, 1240, 0.30, 0.11, brightness: 1.0, pan: 0.22)
+        hall = 0.16
+        target = 0.68
+
+    case .TAX_DOWN:
+        // Settling single bronze coin slide-off (-2 tax)
+        g_add_steel_sheen(stereo[:], rate, 0.0, 880, 0.24, 0.08, brightness: 0.78, pan: 0.16)
+        g_add_stone_thump(stereo[:], rate, 0.04, 145, 68, 260, 0.48, 0.022, grit: 0.65, pan: -0.14)
+        hall = 0.14
+        target = 0.62
+
+    // ---- Five Elemental Mana Colours (MTG Arena land-tap foley!) ----
+    case .MANA_W:
+        // Plains / White: clean marble tap + airy sunlit choral shimmer
+        g_add_stone_thump(stereo[:], rate, 0, 185, 96, 380, 0.42, 0.015, grit: 0.58)
+        g_add_noise(stereo[:], rate, 0.008, 0.32, 1600, 5200, 2.2, .BP, 0.34, 0.025, 0.10, pan: -0.22)
+        g_add_horn(stereo[:], rate, 0.01, 0.36, 392.0, 392.0, 0.24, 0.035, 0.12, pan: -0.18)
+        g_add_horn(stereo[:], rate, 0.025, 0.34, 587.33, 587.33, 0.18, 0.040, 0.12, pan: 0.22)
+        hall = 0.28
+        target = 0.64
+
+    case .MANA_U:
+        // Island / Blue: cool rushing water-wave wash + misty glassy crest (no cartoon bloops)
+        g_add_noise(stereo[:], rate, 0, 0.36, 380, 2600, 1.9, .BP, 0.54, 0.022, 0.10, pan: -0.28, seed: 0x00B1)
+        g_add_noise(stereo[:], rate, 0.045, 0.36, 3200, 520, 1.8, .BP, 0.44, 0.020, 0.11, pan: 0.28, seed: 0x00B2)
+        g_add_crackle(stereo[:], rate, 0.02, 0.28, 140, 4600, 3.2, 0.26, 0.09, pan_spread: 0.7, seed: 0x00B3)
+        g_add_horn(stereo[:], rate, 0.03, 0.34, 329.63, 329.63, 0.16, 0.045, 0.11)
+        hall = 0.28
+        target = 0.66
+
+    case .MANA_B:
+        // Swamp / Black: dark smoky shadow wisp + cavernous hollow sub-pulse
+        g_add_tone(stereo[:], rate, 0, 0.42, 96, 44, 0.72, 0.018, 0.16)
+        g_add_noise(stereo[:], rate, 0.01, 0.40, 1400, 260, 1.8, .BP, 0.50, 0.030, 0.14, pan: -0.22, seed: 0xB0B0)
+        g_add_noise(stereo[:], rate, 0.03, 0.36, 480, 140, 1.5, .LP, 0.38, 0.025, 0.14, pan: 0.22, seed: 0xB0B2)
+        g_add_crackle(stereo[:], rate, 0.03, 0.32, 110, 2400, 2.4, 0.24, 0.11, seed: 0xB1B1)
+        hall = 0.28
+        target = 0.70
+
+    case .MANA_R:
+        // Mountain / Red: fiery ember crackle burst + volcanic flame whoosh
+        g_add_stone_thump(stereo[:], rate, 0, 142, 50, 235, 0.64, 0.035, grit: 0.85)
+        g_add_noise(stereo[:], rate, 0.004, 0.32, 460, 3600, 1.5, .BP, 0.56, 0.012, 0.085, pan: 0.20, seed: 0xF1AE)
+        g_add_crackle(stereo[:], rate, 0.004, 0.36, 320, 4400, 2.4, 0.64, 0.11, pan_spread: 0.80, seed: 0xF1AF)
+        hall = 0.22
+        target = 0.72
+
+    case .MANA_G:
+        // Forest / Green: deep earthy wood thump + organic leafy canopy rustle
+        g_add_stone_thump(stereo[:], rate, 0, 128, 54, 230, 0.68, 0.045, grit: 0.60)
+        g_add_noise(stereo[:], rate, 0.008, 0.34, 1200, 3400, 1.4, .BP, 0.46, 0.024, 0.10, pan: -0.24, seed: 0x6A33)
+        g_add_noise(stereo[:], rate, 0.045, 0.30, 2600, 820, 1.6, .BP, 0.36, 0.018, 0.095, pan: 0.24, seed: 0x6A34)
+        g_add_crackle(stereo[:], rate, 0.01, 0.26, 150, 3200, 2.0, 0.26, 0.085, pan_spread: 0.75, seed: 0x6A35)
+        hall = 0.22
+        target = 0.68
+
+    case .MANA_OFF:
+        // Soft dampened ember/stone extinguish puff
+        g_add_noise(stereo[:], rate, 0, 0.13, 1800, 420, 1.6, .BP, 0.36, 0.005, 0.036)
+        g_add_stone_thump(stereo[:], rate, 0, 135, 62, 220, 0.38, 0.018, grit: 0.55)
+        hall = 0.10
+        target = 0.50
+
+    // ---- Options & status ----
+    case .TOGGLE_ON:
+        // Tactile carved-stone / brass rune switch snapping in
+        g_add_stone_thump(stereo[:], rate, 0, 180, 88, 380, 0.54, 0.014, grit: 0.85, pan: 0.10)
+        g_add_steel_sheen(stereo[:], rate, 0.004, 820, 0.16, 0.042, brightness: 0.85, pan: 0.12)
+        hall = 0.08
+        target = 0.58
+
+    case .TOGGLE_OFF:
+        // Soft dampened rune switch releasing
+        g_add_stone_thump(stereo[:], rate, 0, 150, 68, 270, 0.48, 0.014, grit: 0.70, pan: -0.10)
+        g_add_noise(stereo[:], rate, 0, 0.032, 2200, 800, 1.8, .BP, 0.24, 0.001, 0.009)
+        hall = 0.08
+        target = 0.52
+
+    case .PANEL_OPEN:
+        // Airy parchment-and-slate overlay gliding open
+        g_add_noise(stereo[:], rate, 0, 0.19, 650, 3200, 1.6, .BP, 0.46, 0.015, 0.050, pan: -0.20)
+        g_add_card_snap(stereo[:], rate, 0.015, 0.42, pan: 0.18, seed: 0x7123)
+        hall = 0.16
+        target = 0.58
+
+    case .PANEL_CLOSE:
+        // Crisp weighted slate/parchment drawer sliding shut
+        g_add_noise(stereo[:], rate, 0, 0.13, 2400, 560, 1.6, .BP, 0.38, 0.006, 0.034, pan: 0.16)
+        g_add_stone_thump(stereo[:], rate, 0.045, 145, 65, 250, 0.42, 0.018, grit: 0.60, pan: -0.10)
+        hall = 0.12
+        target = 0.54
+
+    case .CONCEDE_ARM:
+        // Tense low ominous stone-and-horn double warning thump
+        g_add_stone_thump(stereo[:], rate, 0.0, 110, 48, 190, 0.62, 0.038, grit: 0.70, pan: -0.14)
+        g_add_stone_thump(stereo[:], rate, 0.12, 102, 44, 175, 0.72, 0.048, grit: 0.75, pan: 0.14)
+        g_add_horn(stereo[:], rate, 0.11, 0.22, 146.8, 138.6, 0.28, 0.012, 0.08)
+        hall = 0.18
+        target = 0.72
+
+    case .CONCEDE:
+        // Solemn cinematic defeat cadence: muted low brass + fading stone rumble
+        g_add_stone_thump(stereo[:], rate, 0, 108, 34, 170, 0.74, 0.11, grit: 0.75)
+        g_add_horn(stereo[:], rate, 0.02, 0.50, 164.81, 155.56, 0.36, 0.025, 0.18, pan: -0.18)
+        g_add_horn(stereo[:], rate, 0.22, 0.66, 123.47, 110.0, 0.42, 0.030, 0.26, pan: 0.18)
+        g_add_noise(stereo[:], rate, 0.05, 0.60, 900, 180, 1.4, .LP, 0.28, 0.03, 0.22)
+        hall = 0.30
+        target = 0.78
+
+    case .REJOIN:
+        // Heroic steel draw + rising warm brass swell ("back in the match!")
+        g_add_steel_sheen(stereo[:], rate, 0.0, 480, 0.28, 0.18, brightness: 0.95, pan: -0.15)
+        g_add_horn(stereo[:], rate, 0.04, 0.58, 196.0, 293.66, 0.34, 0.045, 0.20, pan: -0.18)
+        g_add_horn(stereo[:], rate, 0.12, 0.56, 293.66, 293.66, 0.30, 0.040, 0.20, pan: 0.20)
+        g_add_stone_thump(stereo[:], rate, 0.12, 130, 52, 220, 0.54, 0.045, grit: 0.65)
+        hall = 0.28
+        target = 0.76
+
+    case .IMMORTAL_ON:
+        // Radiant divine Aegis shield: forged metallic ring + sunlit protective barrier wash
+        g_add_steel_sheen(stereo[:], rate, 0.0, 587.33, 0.30, 0.32, brightness: 1.05, pan: 0.0)
+        g_add_noise(stereo[:], rate, 0.01, 0.55, 1200, 4800, 2.2, .BP, 0.34, 0.045, 0.18, pan: -0.22)
+        g_add_horn(stereo[:], rate, 0.03, 0.70, 293.66, 293.66, 0.28, 0.040, 0.26, pan: -0.22)
+        g_add_horn(stereo[:], rate, 0.06, 0.68, 440.0, 440.0, 0.26, 0.045, 0.26, pan: 0.22)
+        hall = 0.32
+        target = 0.76
+
+    case .IMMORTAL_OFF:
+        // Protective barrier dissipating downward
+        g_add_noise(stereo[:], rate, 0, 0.28, 3600, 620, 2.0, .BP, 0.38, 0.012, 0.095)
+        g_add_horn(stereo[:], rate, 0.01, 0.30, 392.0, 261.63, 0.26, 0.015, 0.10)
+        hall = 0.20
+        target = 0.64
+
+    // ---- Table mechanics & spin ----
+    case .OPEN:
+        // Heavy carved-stone & brushed-steel tabletop vault sliding open
+        g_add_stone_thump(stereo[:], rate, 0, 118, 46, 190, 0.62, 0.055, grit: 0.85)
+        g_add_noise(stereo[:], rate, 0.01, 0.40, 320, 2400, 1.8, .BP, 0.62, 0.040, 0.14, pan: -0.26)
+        g_add_noise(stereo[:], rate, 0.04, 0.38, 850, 3200, 2.2, .BP, 0.40, 0.045, 0.12, pan: 0.26, seed: 0xABCD)
+        g_add_steel_sheen(stereo[:], rate, 0.04, 420, 0.14, 0.12, brightness: 0.75)
+        hall = 0.22
+        target = 0.74
+
+    case .CLOSE:
+        // Heavy stone-and-steel tabletop sliding and latching shut with solid thud
+        g_add_noise(stereo[:], rate, 0, 0.22, 2200, 420, 1.7, .BP, 0.48, 0.015, 0.070, pan: 0.22)
+        g_add_stone_thump(stereo[:], rate, 0.115, 132, 44, 210, 0.78, 0.052, grit: 0.90)
+        hall = 0.18
+        target = 0.72
+
+    case .COUNT_NOTCH:
+        // Weighty bronze/stone runner detent click
+        g_add_stone_thump(stereo[:], rate, 0, 175, 76, 360, 0.62, 0.018, grit: 0.85)
+        g_add_steel_sheen(stereo[:], rate, 0.002, 740, 0.12, 0.032, brightness: 0.75)
+        hall = 0.10
+        target = 0.62
+
+    case .SLIDER_TICK:
+        // Ultra-dry knurled-stone/brass micro-click
+        g_add_noise(stereo[:], rate, 0, 0.014, 4800, 2400, 2.8, .BP, 0.32, 0.0003, 0.0025)
+        g_add_tone(stereo[:], rate, 0, 0.025, 1280, 720, 0.22, 0.0003, 0.0045)
+        hall = 0.03
+        target = 0.38
+
+    case .LINE_SNAP:
+        // Forged-steel channel-groove lock snap
+        g_add_stone_thump(stereo[:], rate, 0, 170, 74, 340, 0.56, 0.018, grit: 0.80)
+        g_add_steel_sheen(stereo[:], rate, 0.002, 680, 0.18, 0.045, brightness: 0.88)
+        hall = 0.12
+        target = 0.60
+
+    case .UNDO:
+        // Airy reverse-suction time-rewind swoosh + crisp stone settle
+        g_add_noise(stereo[:], rate, 0, 0.22, 3400, 520, 2.0, .BP, 0.48, 0.025, 0.065, pan: 0.22)
+        g_add_tone(stereo[:], rate, 0.01, 0.18, 520, 260, 0.32, 0.010, 0.055, pan: -0.18, fm_ratio: 2.0, fm_index: 0.6, fm_decay: 0.03)
+        g_add_stone_thump(stereo[:], rate, 0.08, 150, 72, 280, 0.36, 0.018, grit: 0.55)
+        hall = 0.18
+        target = 0.64
+
+    case .REDO:
+        // Matching crisp forward-snap time-step whoosh
+        g_add_noise(stereo[:], rate, 0, 0.22, 520, 3400, 2.0, .BP, 0.48, 0.020, 0.065, pan: -0.22)
+        g_add_tone(stereo[:], rate, 0.01, 0.18, 260, 520, 0.32, 0.010, 0.055, pan: 0.18, fm_ratio: 2.0, fm_index: 0.6, fm_decay: 0.03)
+        g_add_stone_thump(stereo[:], rate, 0.08, 165, 82, 320, 0.36, 0.018, grit: 0.55)
+        hall = 0.18
+        target = 0.64
+
+    case .RESTART:
+        // Authentic MTG Arena opening-hand sleeved-card riffle & deal cascade!
+        for k: 0 < 6 {
+            t := f32'k * 0.048
+            p := (f32'k - 2.5) * 0.18
+            g_add_card_snap(stereo[:], rate, t, 0.62 + 0.05 * f32'k, pan: p, seed: 0x3300 + u32'k * 773)
+        }
+        g_add_stone_thump(stereo[:], rate, 0.26, 130, 52, 220, 0.58, 0.045, grit: 0.72)
+        hall = 0.20
+        target = 0.74
+
+    case .SPIN_TICK:
+        // Crisp forged-steel / arcane-peg tick
+        g_add_stone_thump(stereo[:], rate, 0, 210, 105, 480, 0.46, 0.012, grit: 0.75)
+        g_add_steel_sheen(stereo[:], rate, 0.001, 960, 0.18, 0.035, brightness: 0.90)
+        hall = 0.12
+        target = 0.58
+
+    case .SPIN_BOUNCE:
+        // Crisp MTG Arena steel-rail shimmer ricochet ping on settle bounce
+        g_add_steel_sheen(stereo[:], rate, 0.0, 740, 0.26, 0.11, brightness: 1.05, pan: 0.0)
+        g_add_noise(stereo[:], rate, 0.0, 0.09, 2800, 6200, 2.8, .BP, 0.26, 0.004, 0.025)
+        hall = 0.24
+        target = 0.58
+
+    case .SPIN_LAND:
+        // MTG Arena "Your Turn / Ready!" heroic reveal: silky forged-steel SHING + deep timpani boom + lush orchestral swell
+        g_add_stone_thump(stereo[:], rate, 0.0, 108, 34, 185, 0.90, 0.16, grit: 0.82)
+        g_add_steel_sheen(stereo[:], rate, 0.004, 587.33, 0.55, 0.42, brightness: 1.15, pan: 0.0)
+        g_add_noise(stereo[:], rate, 0.0, 0.46, 650, 5200, 1.6, .BP, 0.48, 0.022, 0.15, pan: -0.22)
+        g_add_horn(stereo[:], rate, 0.04, 1.15, 146.83, 146.83, 0.36, 0.065, 0.46, pan: -0.22)
+        g_add_horn(stereo[:], rate, 0.07, 1.10, 220.0, 220.0, 0.30, 0.075, 0.44, pan: 0.22)
+        g_add_horn(stereo[:], rate, 0.11, 1.05, 293.66, 293.66, 0.24, 0.085, 0.42, pan: 0.0)
+        hall = 0.36
+        target = 0.86
+
+    case .TIP_SHOW:
+        // Soft airy parchment whisper + warm subtle glow
+        g_add_noise(stereo[:], rate, 0, 0.18, 1200, 3600, 2.2, .BP, 0.34, 0.025, 0.060, pan: -0.16)
+        g_add_horn(stereo[:], rate, 0.02, 0.22, 392.0, 392.0, 0.16, 0.035, 0.080, pan: 0.16)
+        hall = 0.20
+        target = 0.44
+
+    // ---- Profiles, shuffle, editor & share ----
+    case .PROFILE_PICK:
+        // Heavy leather-bound tome / wax-seal stamp onto stone table
+        g_add_stone_thump(stereo[:], rate, 0, 150, 62, 260, 0.68, 0.032, grit: 0.78)
+        g_add_steel_sheen(stereo[:], rate, 0.014, 520, 0.16, 0.09, brightness: 0.75, pan: 0.14)
+        hall = 0.18
+        target = 0.66
+
+    case .DECK_PICK:
+        // Authentic MTG Arena card slam onto battlefield (whip + stone thump + arcane spark)
+        g_add_card_snap(stereo[:], rate, 0, 0.78, pan: -0.10, seed: 0x6211)
+        g_add_stone_thump(stereo[:], rate, 0.018, 140, 52, 240, 0.76, 0.042, grit: 0.82)
+        g_add_steel_sheen(stereo[:], rate, 0.022, 660, 0.16, 0.11, brightness: 0.82, pan: 0.16)
+        hall = 0.20
+        target = 0.74
+
+    case .SHUFFLE_FLICK:
+        // Crisp dry sleeved Magic card snap-flip
+        g_add_card_snap(stereo[:], rate, 0, 0.84, pan: 0.0, seed: 0x51AA)
+        hall = 0.08
+        target = 0.60
+
+    case .DECK_ADD:
+        // Crisp card slide into deckbox + solid bronze lock
+        g_add_card_snap(stereo[:], rate, 0, 0.66, pan: -0.18, seed: 0x9101)
+        g_add_stone_thump(stereo[:], rate, 0.038, 165, 76, 320, 0.56, 0.024, grit: 0.70, pan: 0.14)
+        g_add_steel_sheen(stereo[:], rate, 0.042, 780, 0.18, 0.10, brightness: 0.88, pan: 0.18)
+        hall = 0.18
+        target = 0.66
+
+    case .DECK_POP:
+        // Snappy papery card vanish / arcane burst poof
+        g_add_card_snap(stereo[:], rate, 0, 0.64, pan: -0.12, seed: 0x8123)
+        g_add_noise(stereo[:], rate, 0.015, 0.16, 3800, 900, 1.8, .BP, 0.48, 0.002, 0.038, pan: 0.14)
+        g_add_crackle(stereo[:], rate, 0.012, 0.14, 210, 4200, 2.4, 0.36, 0.042, seed: 0x8124)
+        hall = 0.16
+        target = 0.68
+
+    case .TYPE_TICK:
+        // Tight dry tactile slate/wood key click
+        g_add_stone_thump(stereo[:], rate, 0, 230, 120, 520, 0.44, 0.008, grit: 0.85)
+        g_add_noise(stereo[:], rate, 0, 0.014, 3400, 1600, 2.0, .BP, 0.24, 0.0003, 0.0028)
+        hall = 0.04
+        target = 0.44
+
+    case .QR_SCAN:
+        // Crisp arcane focus lock + clean forged-steel shimmer
+        g_add_stone_thump(stereo[:], rate, 0, 180, 90, 380, 0.46, 0.016, grit: 0.65, pan: -0.15)
+        g_add_steel_sheen(stereo[:], rate, 0.02, 880, 0.24, 0.13, brightness: 0.95, pan: 0.18)
+        hall = 0.22
+        target = 0.66
+    }
+
+    g_add_hall(stereo[:], rate, hall)
+    g_finish(stereo[:], rate, target)
+    return ⟨rate: rate, channels: 2, samples: stereo[:]⟩
+}
+
+////////////////////////////////
+// Tests
+
+// Every Set G sound synthesizes as valid stereo with audible level and headroom.
+g_sounds_are_made :: () #test {
+    for k: 0 < #values_of(G_Sound_Kind).count {
+        with scratch.rewind()
+        kind := G_Sound_Kind'k
+        sound := `scratch synthesize_g(kind, 48000)
+        *loudest: f32 = 0
+        for s: sound.samples {
+            assert(s == s, "«kind» finite")
+            loudest = Math.max(loudest, Math.abs(s))
+        }
+        assert(sound.rate == 48000 and sound.channels == 2 and sound.samples.count > 0, "«kind» stereo made")
+        assert(loudest > 0.05 and loudest <= 0.96, "«kind» heard with headroom: «loudest»")
+    }
+}
+
+// Set G plays live through the mixer, stays silent when OFF/C/X or replaying,
+// and suppresses duplicate generic .TICK cues when a tailored G cue replaced them.
+g_sounds_play_live :: () #test {
+    saved_clips := sound_clips
+    saved_g_clips := g_sound_clips
+    saved_cues := sound_cues
+    saved_g_cues := g_sound_cues
+    defer {
+        sound_clips = saved_clips
+        g_sound_clips = saved_g_clips
+        sound_cues = saved_cues
+        g_sound_cues = saved_g_cues
+    }
+    sound_cues = ⟨⟩
+    clear_g_sound_cues()
+    with Audio.start_offline(BAKED_RATE) {
+        make_sounds()
+        *block: [4096] f32
+        // G-only cues must stay completely silent on OFF, C, X, and replay.
+        for silent_set: [3] Sound_Set⟨.OFF, .C, .X⟩ {
+            cue_g_sound(g_mana_sound(0), ⟨400, 300⟩)
+            play_sound_cues(silent_set, true, 1000)
+            assert(g_sound_cues.count == 0, "G cues drained on «silent_set»")
+            Audio.render(block[:])
+            for sample: block { assert(sample == 0, "G cue silent on «silent_set»") }
+        }
+        cue_g_sound(.SPIN_LAND)
+        play_sound_cues(.G, false, 1000)
+        Audio.render(block[:])
+        for sample: block { assert(sample == 0, "G silent during replay") }
+
+        // Every G_Sound_Kind clip is registered and plays with headroom on .G.
+        for clip, kind: g_sound_clips.clips {
+            assert(clip.id != 0, "G has «kind»")
+            cue_g_sound(kind, ⟨750, 300⟩)
+            play_sound_cues(.G, true, 1000)
+            Audio.render(block[:])
+            *peak: f32 = 0
+            for sample: block { peak = Math.max(peak, Math.abs(sample)) }
+            assert(peak > 0.02 and peak < 1, "G plays «kind» with headroom: «peak»")
+            for _: 0 < 16 { Audio.render(block[:]) }
+        }
+
+        // Shared non-tick cues map into Set G, and replaces_tick suppresses duplicate .TICK.
+        cue_sound(.TICK, ⟨500, 300⟩)
+        cue_g_sound(g_mana_sound(3), ⟨500, 300⟩, replaces_tick: true)
+        assert(g_sound_cues.replaced_tick, "replaces_tick set")
+        play_sound_cues(.G, true, 1000)
+        assert(sound_cues.count == 0 and g_sound_cues.count == 0 and !g_sound_cues.replaced_tick, "both queues cleared")
+        Audio.render(block[:])
+        *mana_peak: f32 = 0
+        for sample: block { mana_peak = Math.max(mana_peak, Math.abs(sample)) }
+        assert(mana_peak > 0.02 and mana_peak < 1, "replaced tick plays tailored G cue")
+    }
+}

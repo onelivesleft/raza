@@ -29,6 +29,7 @@ Volley :: struct {
     to:     i64
     start:  V2
     end:    V2
+    home:   V2     // the life total a lifelink return resolves at
     amount: i32
     elimination: Elimination
     life_before: i32  // digit span at impact, for the loss coins
@@ -202,9 +203,10 @@ strike :: (game: *Game, volleys: *Volleys, layout: Layout, from: i64, to: i64, a
     // (the path ends at their life total whatever the finger's over now)
     start := attack_icon(layout, game, from, kind)
     end := layout.seats[to].middle
+    cue_sound(.LAUNCH, start, toward: end)
     id := volleys.next_id
     volleys.next_id = if volleys.next_id >= 0xFFFF then 1 else volleys.next_id + 1
-    `global volleys.list.add(⟨id: id, from: from, to: to, start: start, end: end, amount: amount, kind: kind, elimination: reason, life_before: life_before, final_count: count, commander_id: commander⟩)
+    `global volleys.list.add(⟨id: id, from: from, to: to, start: start, end: end, home: layout.seats[from].middle, amount: amount, kind: kind, elimination: reason, life_before: life_before, final_count: count, commander_id: commander⟩)
 }
 
 // The volleys moved on a frame: each as it lands has its points come off
@@ -219,6 +221,7 @@ steer_volleys :: (volleys: *Volleys, seconds: f32) {
     }
     for *volley: volleys.list {
         landing := volley_landing(volley)
+        before := volley.age
         volley.age += Math.max(seconds, 0)
         if volley.age >= landing {
             bolts := bolt_count(volley)
@@ -242,9 +245,14 @@ steer_volleys :: (volleys: *Volleys, seconds: f32) {
             }
         }
         if has_lifelink(volley.kind) {
+            if before < landing + LIFELINK_TURN and volley.age >= landing + LIFELINK_TURN and volley.age < landing + LIFELINK_ARRIVAL {
+                cue_sound(.RETURN_LIFE, volley.end, toward: volley.home, x_voice: .RETURN_FLIGHT, only_x: true)
+            }
+            before_return := volley.returned
             while volley.returned < volley.landed and volley.age >= bolt_impact(volley, i64'volley.returned) + LIFELINK_ARRIVAL {
                 volley.returned += 1
             }
+            if volley.returned > before_return then cue_sound(.RETURN_LIFE, volley.home)
         }
         if volley.age >= landing + volley_land(volley) + LOSS_DURATION then remove volley
     }
@@ -272,6 +280,33 @@ call_off_volleys :: (volleys: *Volleys) {
     volleys.list.clear()
     volleys.last_lethal = ⟨⟩
     volleys.pending = ⟨⟩
+}
+
+lifelink_sound_follows_the_shown_life :: () #test {
+    with scratch.rewind()
+    saved := sound_cues
+    extras := x_only_cues
+    defer sound_cues = saved
+    defer x_only_cues = extras
+    sound_cues = ⟨⟩
+    x_only_cues = ⟨⟩
+    layout := laid_out(4, LANDSCAPE)
+    *game := new_game(4)
+    *hits: Volleys
+    strike(game, hits, layout, 1, 0, 8, .LIFELINK)
+    assert(sound_cues.count == 1 and sound_cues.list[0].toward == layout.seats[0].middle)
+    steer_volleys(hits, volley_landing(hits.list[0]) + 0.001)
+    assert(sound_cues.count == 2 and sound_cues.list[1].kind == .LIFELINK)
+    assert(shown_game(game, hits).life[0] == 32 and shown_game(game, hits).life[1] == 40)
+    assert(x_only_cues.count == 0)
+    steer_volleys(hits, LIFELINK_TURN)
+    steer_volleys(hits, 0.01)
+    assert(x_only_cues.count == 1 and x_only_cues.list[0].x_voice == .RETURN_FLIGHT)
+    assert(x_only_cues.list[0].at == layout.seats[0].middle and x_only_cues.list[0].toward == layout.seats[1].middle)
+    assert(sound_cues.count == 2 and shown_game(game, hits).life[1] == 40)
+    steer_volleys(hits, LIFELINK_FLIGHT)
+    assert(sound_cues.count == 3 and sound_cues.list[2].kind == .RETURN_LIFE and sound_cues.list[2].at == layout.seats[1].middle)
+    assert(shown_game(game, hits).life[1] == 48 and x_only_cues.count == 1)
 }
 
 elimination_starts_as_the_volley_lands :: () #test {

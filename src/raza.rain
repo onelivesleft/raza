@@ -81,11 +81,14 @@ Raza :: program {
 #include "profile_share.rain"
 #include "tips.rain"
 #include "sounds.rain"
+#include "sounds_g.rain"
 #include "keyboard.rain"
 #include "scenes.rain"
 #include "intro.rain"
 #include "splash.rain"
 #include "life_font.rain"
+#include "sound_bake.rain"
+#include "sounds/baked.rain"
 
 V2 :: #alias Math.Vector2(f32)
 
@@ -153,7 +156,10 @@ widget_cell :: (layout: Layout -> f32) #pure {
 
 // A colour toward white.
 lighter :: (colour: Draw.RGBA, by: f32 -> Draw.RGBA) #pure {
-    return Math.mix(colour, INK, by)
+    return ⟨colour.r + (INK.r - colour.r) * by,
+            colour.g + (INK.g - colour.g) * by,
+            colour.b + (INK.b - colour.b) * by,
+            colour.a + (INK.a - colour.a) * by⟩
 }
 
 // A canvas drawn off the screen, made when it's first wanted and kept,
@@ -1577,6 +1583,7 @@ Fonts :: struct {
     tip_bold:  Draw.Font         // ...bold, a tip's *bold* words
     label:     Draw.Font         // the number grid's buttons
     output:    Draw.Font         // the number grid's number
+    tens:      Draw.Font         // the number grid's two-digit tens row
     confirming: Draw.Font        // a damage being confirmed: twice the number grid's number
     attack:    Draw.Font         // Mana power symbol
     commander_badge: Draw.Font   // lower-right commander overlay
@@ -1705,6 +1712,7 @@ load_fonts :: (family: string, layout: Layout, lives: Life_Fonts = ⟨⟩ -> fon
     if loss := Draw.load_font(family, 2 * i32'(cell * 0.27), 600) { fonts.loss = loss } else if os_error { fail: os_error }
     if label := Draw.load_font(family, i32'(cell * 0.45), 500) { fonts.label = label } else if os_error { fail: os_error }
     if output := Draw.load_font(family, i32'(cell * 0.8), 500) { fonts.output = output } else if os_error { fail: os_error }
+    if tens := Draw.load_font(family, i32'(cell * 0.66), 500) { fonts.tens = tens } else if os_error { fail: os_error }
     if confirming := Draw.load_font(family, i32'(cell * 1.6), 500) { fonts.confirming = confirming } else if os_error { fail: os_error }
     if mana := Draw.load_font(ICON_FAMILY, i32'(cell * MANA_EM)) { fonts.mana = mana } else if os_error { fail: os_error }
     if option_badge := Draw.load_font(ICON_FAMILY, i32'(cell * MANA_EM * MANA_EM / ATTACK_EM)) { fonts.option_badge = option_badge } else if os_error { fail: os_error }
@@ -1729,6 +1737,7 @@ reload_fonts :: (fonts: *Fonts, family: string, layout: Layout) [os_error: Draw.
     fonts.tip_bold.destroy()
     fonts.label.destroy()
     fonts.output.destroy()
+    fonts.tens.destroy()
     fonts.confirming.destroy()
     fonts.mana.destroy()
     fonts.option_badge.destroy()
@@ -1955,6 +1964,7 @@ debug_light_state :: (elapsed: f32 -> sweep: f32, strength: f32) #pure {
 
 step_start_spin :: (spin: *Start_Spin, seconds: f32) {
     if !spin.active then return
+    *before_elapsed := spin.elapsed
     spin.elapsed += Math.max(seconds, 0)
     while spin.step < spin.steps {
         duration := spin_step_duration(spin.step, spin.steps)
@@ -1964,6 +1974,16 @@ step_start_spin :: (spin: *Start_Spin, seconds: f32) {
         // (each step heard; the last, its landing)
         stepped := if spin.step == spin.steps then Sound_Kind.SPIN_LAND else Sound_Kind.SPIN_TICK
         cue_sound(stepped, volume: 0.7)
+        if spin.step == spin.steps then before_elapsed = 0
+    }
+    // (Set G: crystalline channel ricochet ping on each settle bounce)
+    if spin.step >= spin.steps and before_elapsed < SPIN_SETTLE {
+        for k: 1 <= SPIN_BOUNCES {
+            bt := spin_bounce_time(k)
+            if before_elapsed < bt and spin.elapsed >= bt {
+                cue_g_sound(.SPIN_BOUNCE, volume: 0.72 - 0.12 * f32'(k - 1), pitch: 1.0 + 0.07 * f32'(k - 1))
+            }
+        }
     }
     // (in its last part, from the moment the light enters it: its channels
     // raised, kept so until a game action, then lowered; over once they're
@@ -3192,7 +3212,7 @@ close_drum :: (drum: *Life_Drum, game: Game) {
 // A drum's own turn made the game's life (a spin stopped where it is, a
 // turn a finger's still making as far as it's gone), a step to undo if it
 // changes it, and the drum closed: its tick (only it and the cross end it).
-commit_drum :: (drum: *Life_Drum, game: *Game, timeline: *Timeline, lines: Lines) {
+commit_drum :: (drum: *Life_Drum, game: *Game, timeline: *Timeline, lines: Lines, firm_click := false) {
     if drum.player < 0 or drum.player >= game.players {
         drum.pressed = false
         close_drum(drum, game)
@@ -3210,7 +3230,8 @@ commit_drum :: (drum: *Life_Drum, game: *Game, timeline: *Timeline, lines: Lines
     if life != game.life[drum.player] {
         timeline.remember(game, lines)
         turned := if life > game.life[drum.player] then Sound_Kind.GAIN else Sound_Kind.LOSE
-        cue_sound(turned)
+        voice := if firm_click then X_Voice.SILENT else X_Voice.STANDARD
+        cue_sound(turned, x_voice: voice)
         game.life[drum.player] = life
     }
     close_drum(drum, game)
@@ -3358,12 +3379,18 @@ step_drum :: (drum: *Life_Drum, game: Game, seconds: f32) {
         drum.last = drum.turned
     }
     else if drum.spinning {
+        was_row := Math.round(drum.turned)
         drum.turned += drum.speed * seconds
         drum.speed *= Math.exp(0 - DRUM_FRICTION * seconds)
         // (a spin back stops at 0: settling there)
         if drum.turned <= drum_lowest(drum) {
             drum.turned = drum_lowest(drum)
             drum.speed = 0
+        }
+        if Math.round(drum.turned) != was_row {
+            notch_pitch: f32 = if drum.place >= 10 then 1.18 else 1.0
+            cue_sound(.TICK, volume: 0.78, x_voice: .NOTCH, only_x: true)
+            cue_g_sound(.DRUM_NOTCH, volume: 0.78, pitch: notch_pitch)
         }
         if Math.abs(drum.speed) < DRUM_SETTLE {
             drum.spinning = false
@@ -4669,6 +4696,7 @@ draw_picker :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, picker: Pick
     right_edge: f32 = 3.0
     fade_span: f32 = 0.60
     tens_y := 0 - (2.5 + PICK_TENS_GAP) * pitch
+    tens_cap := f32'fonts.tens.cap_height
     for ten_idx: 0 < 10 {
         col := f32'ten_idx - shown_page * 3.0
         left_a := Math.smoothstep(left_edge - fade_span, left_edge, col)
@@ -4679,10 +4707,10 @@ draw_picker :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, picker: Pick
         middle := V2⟨(col - f32'(PICK_COLUMNS - 1) / 2) * pitch, tens_y⟩
         if tens == picker.tens then draw_chosen_key(canvas, origin, angle, middle, pitch, alpha)
         label := if tens == 0 then "00" else "«tens»"
-        width := f32'fonts.output.text_width(label)
+        width := f32'fonts.tens.text_width(label)
         key_style := Draw.Text_Style⟨outline: faded(Draw.rgb(0x000000), alpha), outline_width: style.outline_width,
                                      shadow: faded(Draw.rgba(0x000000, 0.65), alpha), shadow_offset: style.shadow_offset, shadow_soft: style.shadow_soft⟩
-        canvas.draw_text(fonts.output, placed(origin, angle, middle + V2⟨0 - width / 2, cap / 2⟩), label, faded(Draw.rgb(0xFFFFFF), alpha), key_style, angle)
+        canvas.draw_text(fonts.tens, placed(origin, angle, middle + V2⟨0 - width / 2, tens_cap / 2⟩), label, faded(Draw.rgb(0xFFFFFF), alpha), key_style, angle)
     }
     prev_alpha := Math.smoothstep(0.15, 0.85, shown_page)
     if prev_alpha > 0.005 {
@@ -5472,7 +5500,7 @@ draw_settings :: (canvas: *Draw.Canvas, layout: Layout, motion: Motion, shown: f
         }
         else {
             draw_icon_at(canvas, SOUND_ON_ICON, at - V2⟨0.09, 0⟩ * cell, 0.5 * cell, ink)
-            letter_ink := if sound_set == .C then faded(ADD_GOLD, shown) else ink
+            letter_ink := faded(ADD_GOLD, shown)
             draw_icon_at(canvas, SOUND_SET_ICONS[i64'u8'sound_set - 1], at + V2⟨0.21, 0.15⟩ * cell, 0.38 * cell, letter_ink)
         }
     }
@@ -6714,6 +6742,7 @@ Options :: struct {
     adding: bool ⟦help: "open on the profile page, adding decks to the first profile, to measure it (with -quit_after)"⟧
     intro: bool ⟦help: "play the intro the decks are thrown in while the shaders are made, though they're made already"⟧
     intro_frames: string ⟦help: "render the intro as PNG frames in this folder, without opening a window"⟧
+    bake_sounds: string ⟦help: "write every set's sounds into this folder as WAVs, and its baked.rain, which the program carries (-bake_sounds:src/sounds, after changing a sound), and quit"⟧
     scene: string ⟦help: "play a scene, to measure it (with -quit_after; nothing's stored): table, colours, options, profiles, decks, panels, shuffle, names, settings, counts, spin, drums, volleys, grids, large, info, turned, resize, editor, editor_decks, adding, typing, scrolling, lines"⟧
 }
 
@@ -7142,10 +7171,11 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
     screen.foil_time = Math.fract((screen.foil_time + seconds) / 600) * 600
 }
 
-// Whether the sound effects play: off for now (making them as Raza starts
-// holds the splash for seconds, set X's most of all), the sound's button
-// going round as ever but heard nowhere.
-SOUND_EFFECTS :: false
+// Whether the sound effects play (each set's read from what's baked,
+// sound_bake.rain's, once the chips are on the screen: nothing made as Raza
+// starts); false leaves the device unopened and the sound's button going
+// round, heard nowhere.
+SOUND_EFFECTS :: true
 
 main :: (args: [] string) [failed: string] {
     // (the screen kept on while it runs: it's watched, not typed into)
@@ -7183,6 +7213,11 @@ main :: (args: [] string) [failed: string] {
     // profiles, the lines or the settings it plays with, nor as it quits;
     // the player's own are as they left them)
     storing := scene == .NONE and !options.busy
+    // (every set's sounds made ahead into files, and nothing else)
+    if options.bake_sounds != "" {
+        if bake_sounds(options.bake_sounds) is failed then fail: failed
+        return
+    }
     // (none for a replay, rain -replay:, which goes straight to its frame)
     *replay_asked := false
     if _ := System.environment("RAIN_REPLAY") { replay_asked = true } else if absent or os_error { }
@@ -7389,6 +7424,7 @@ main :: (args: [] string) [failed: string] {
     *was_minimized := false
     // The frames, till the window's closed (run_frames, below: inside Audio's
     // with, where there's a device, so the sounds play; else silent).
+    *audio_on := false
     run_frames :: () [failed: string] {
         while Window.update_windows() {
             frame_start := Time.since_launch().in_seconds()
@@ -7436,6 +7472,10 @@ main :: (args: [] string) [failed: string] {
             // (the splash going once the intro's decks are ready to throw, or
             // the table, on a warm start)
             if splash.shown and splash.leaving == 0 and intro.phase != .WAITING then splash.leaving = frame_start
+            // (the sounds read once the chips are on the screen (or the table,
+            // on a warm start), a few a frame, so none's read as it starts
+            // and no frame waits long for them)
+            if audio_on and !sound_clips.made and intro.phase != .WAITING then make_sounds_step(4)
             if intro.phase == .WAITING or intro.phase == .PLAYING {
                 window_size := V2⟨f32'w.size[0], f32'w.size[1]⟩
                 canvas.clear(INTRO_BACKDROP)
@@ -7587,7 +7627,7 @@ main :: (args: [] string) [failed: string] {
     // made as it starts, nothing played, as with no device)
     if SOUND_EFFECTS {
         with Audio.start() {
-            make_sounds()
+            audio_on = true
             if run_frames() is failed { fail: failed }
             sound_clips.made = false
         }
