@@ -1,0 +1,168 @@
+////////////////////////////////
+// The life totals' font, at any size without a wait
+
+// Each size of life totals is a font whose glyphs, outlines and shadows take
+// frames to make (most of a frame each time a dragged line changed it). So a
+// size they're only passing through is drawn scaled (Draw's scale) from the
+// largest font made yet, kept for that; and a size they settle on (held a
+// frame, with no line moving) is made on a thread of its own, the life
+// maker's (Draw's make_text), and drawn as itself once it's ready.
+
+// What a life total is drawn with (and its drum's digits).
+LIFE_CHARACTERS :: "0123456789-"
+
+// The life fonts made: the one of the size they're drawn at (exact), the
+// largest made yet (which may be it), and one being made (making_size 0:
+// none). Each is destroyed when it's none of these.
+Life_Fonts :: struct {
+    exact:        Draw.Font
+    exact_size:   i32
+    largest:      Draw.Font
+    largest_size: i32
+    making:       Draw.Font
+    making_size:  i32
+}
+
+Life_Request :: struct {
+    size: i32
+    text: Draw.Text_Request
+}
+
+Made_Life :: struct {
+    size:   i32
+    text:   Draw.Made_Text
+    failed: bool
+}
+
+// (one at a time each way; each closed as Raza ends, so the maker stops)
+life_requests: Channel(Life_Request, closes: true) = ⟨max_count: 1⟩
+made_lives: Channel(Made_Life, closes: true) = ⟨max_count: 1⟩
+
+// The life maker: each size asked for made, in an arena of its own sent back
+// with it, till the requests close.
+make_lives :: () {
+    loop {
+        if asked, request := life_requests.wait() {
+            *job := arena()
+            *made := Made_Life⟨size: request.size, failed: true⟩
+            `job {
+                if text := Draw.make_text(request.text) { made = ⟨request.size, text, false⟩ } else if bad_font { }
+            }
+            if made_lives.send_waiting(job, made) is closed then break
+        }
+        else if closed {
+            break
+        }
+    }
+}
+
+// The life totals' style (white, with a black outline and a drop shadow
+// falling as `falls` points), in the `font`'s own pixels: drawn at a scale,
+// it's scaled with it, so a size made on the life maker's thread finds its
+// outlines and shadows made.
+life_style_of :: (font: Draw.Font, outline_alpha: f32, shadow_alpha: f32, falls: V2 -> Draw.Text_Style) {
+    cap := f32'font.cap_height
+    return ⟨outline: Draw.rgba(0x000000, outline_alpha), outline_width: Math.max(2, cap * LIFE_OUTLINE),
+            shadow: Draw.rgba(0x000000, shadow_alpha), shadow_offset: falls * (cap * LIFE_SHADOW * 1.4), shadow_soft: cap * LIFE_SHADOW⟩
+}
+
+// The life totals' cap height as they're drawn (their font's, scaled).
+life_cap :: (fonts: Fonts -> f32) #pure {
+    return f32'fonts.life.cap_height * fonts.life_scale
+}
+
+// How far a life total's `text` reaches as it's drawn.
+life_text_width :: (fonts: Fonts, text: string -> f32) {
+    return f32'fonts.life.text_width(text) * fonts.life_scale
+}
+
+// The life totals' font for the layout's size: the font of that size where
+// it's made, else the largest made, scaled. A size held since the last frame
+// (`settled`: no line moving) is asked of the life maker; with `wait` (or no
+// font made yet), it's made here and now, its glyphs as they're drawn.
+resize_life :: (fonts: *Fonts, family: string, layout: Layout, settled := true, wait := false) [os_error: Draw.Draw_Error] {
+    size := life_size_of(layout)
+    steady := size == fonts.life_size
+    fonts.life_size = size
+    if size != fonts.life_made.exact_size {
+        if size == fonts.life_made.largest_size {
+            // (the largest is that size: drawn as itself)
+            if fonts.life_made.exact_size != fonts.life_made.largest_size then fonts.life_made.exact.destroy()
+            fonts.life_made.exact = fonts.life_made.largest
+            fonts.life_made.exact_size = size
+        }
+        else if wait or fonts.life_made.largest_size == 0 {
+            if font := Draw.load_font(family, size, 500) { adopt_life(fonts, font, size) } else if os_error { fail: os_error }
+        }
+        else if settled and steady and fonts.life_made.making_size == 0 {
+            if font := Draw.load_font(family, size, 500) {
+                *job := arena()
+                text := `job Draw.request_text(font, LIFE_CHARACTERS, life_style_of(font, 1, 1, ⟨0, 1⟩))
+                if life_requests.send(job, ⟨size, text⟩) is full or closed {
+                    *dropped := font
+                    dropped.destroy()
+                }
+                else {
+                    fonts.life_made.making = font
+                    fonts.life_made.making_size = size
+                }
+            }
+            else if os_error {
+                fail: os_error
+            }
+        }
+    }
+    // (drawn: as itself, or the largest scaled; its widths again if that's changed)
+    *from := fonts.life_made.largest_size
+    *scale := f32'size / f32'from
+    if size == fonts.life_made.exact_size {
+        fonts.life = fonts.life_made.exact
+        from = size
+        scale = 1
+    }
+    else {
+        fonts.life = fonts.life_made.largest
+    }
+    if from != fonts.life_from or scale != fonts.life_scale {
+        fonts.life_from = from
+        fonts.life_scale = scale
+        fonts.life_digit = 0
+        for d: 0 < 10 { fonts.life_digit = Math.max(fonts.life_digit, life_text_width(fonts, "«d»")) }
+        fonts.life_minus = life_text_width(fonts, "-")
+    }
+    // (a drum's change, at the size made: it's only drawn once they're settled)
+    exact := fonts.life_made.exact_size
+    if fonts.change_for != exact {
+        fonts.change.destroy()
+        if change := Draw.load_font(family, i32'(f32'exact * DRUM_CHANGE), 500) { fonts.change = change } else if os_error { fail: os_error }
+        fonts.change_for = exact
+    }
+}
+
+// A life font made at a `size`: the one of that size from now, and the
+// largest if it's bigger; what it replaces destroyed (unless it's still the
+// largest).
+adopt_life :: (fonts: *Fonts, font: Draw.Font, size: i32) {
+    if size > fonts.life_made.largest_size {
+        if fonts.life_made.largest_size != 0 and fonts.life_made.largest_size != fonts.life_made.exact_size then fonts.life_made.largest.destroy()
+        fonts.life_made.largest = font
+        fonts.life_made.largest_size = size
+    }
+    if fonts.life_made.exact_size != 0 and fonts.life_made.exact_size != fonts.life_made.largest_size then fonts.life_made.exact.destroy()
+    fonts.life_made.exact = font
+    fonts.life_made.exact_size = size
+}
+
+// A size the life maker's made, kept and used (one a frame); one made for
+// fonts since let go (a new layout's) dropped.
+take_lives :: (fonts: *Fonts) {
+    if job, made := made_lives.receive() {
+        if made.size == fonts.life_made.making_size {
+            if !made.failed then Draw.keep_text(made.text)
+            adopt_life(fonts, fonts.life_made.making, made.size)
+            fonts.life_made.making_size = 0
+        }
+    }
+    else if empty or closed {
+    }
+}

@@ -178,6 +178,7 @@ Part_Params :: struct {
     gold: Gold_Look
     state:  V4
     raise:  V4                   // its first and closing channels raised (0 grooves, 1 piping)
+    clip:   V4                   // a disc it's cut to (a commander damage chip's face): its middle, radius (0: none), and opacity
 }
 
 // The seat whose channels are raised into piping (a landed start spin's),
@@ -260,7 +261,9 @@ part_shade :: (from: Draw.Quad_Between, part: Shader.Uniforms(Part_Params), atla
         }
     }
     signed := if crossings % 2 == 1 then 0 - closest else closest
-    coverage := Math.clamp(0.5 - signed, 0, 1)
+    *coverage := Math.clamp(0.5 - signed, 0, 1)
+    // (cut to a disc, and faded: a commander damage chip's face)
+    if part.clip.z > 0 then coverage = Math.min(coverage, Math.clamp(part.clip.z - Math.length(p - part.clip.xy) + 0.5, 0, 1)) * part.clip.w
     if coverage <= 0 then return ⟨0, 0, 0, 0⟩
     // (its colours across it)
     angle := part.frame.x
@@ -494,7 +497,7 @@ draw_part :: (canvas: *Draw.Canvas, layout: Layout, k: i64, colours: [] Draw.RGB
         return
     }
     *params: Part_Params
-    params.gold = GOLD
+    look_params(params, colours, pattern, identity)
     *low := points[0]
     *high := points[0]
     *perimeter: f32 = 0
@@ -513,9 +516,27 @@ draw_part :: (canvas: *Draw.Canvas, layout: Layout, k: i64, colours: [] Draw.RGB
         left = Math.min(left, l.x)
         right = Math.max(right, l.x)
     }
+    params.middle = V4⟨seat.middle.x, seat.middle.y, layout.centre.x, layout.centre.y⟩
+    params.toward = V4⟨seat.toward.x, seat.toward.y, Math.max(seat.reach, 1), f32'u8'surface⟩
+    params.frame = V4⟨seat.angle, left, right, f32'seat.count⟩
+    dimmed: f32 = if out then 1 else 0
+    // Each divider is drawn in halves by the two seats that share it.
+    first_lit: f32 = if targeted == k or targeted == (k + layout.count - 1) % layout.count then 1 else 0
+    last_lit: f32 = if targeted == k or targeted == (k + 1) % layout.count then 1 else 0
+    params.state = V4⟨dimmed, first_lit, BEVEL_CELLS * cell, cell⟩
+    tile := material_tile(identity)
+    params.material = V4⟨f32'tile, 0, perimeter, last_lit⟩
+    first_raise, last_raise := channel_raises(k, layout.count)
+    params.raise = V4⟨first_raise, last_raise, f32'(seat.first_edge + 1), f32'(seat.last_edge + 1)⟩
+    canvas.draw_shader_image(low, high - low, PART_SURFACE.code, PART_SURFACE.bindings.part, params, material_image, PART_SURFACE.bindings.atlas, PART_SURFACE.bindings.filtering)
+}
+
+// What a part's look gives its shader: its colours (two, each half's own
+// look; three or more, gold, lit by a perimeter strip of each colour, which
+// the shader reads only then), and its pattern.
+look_params :: (params: *Part_Params, colours: [] Draw.RGBA, pattern: Draw.Pattern, identity: Identity) {
+    params.gold = GOLD
     for c, i: colours[:Math.min(colours.count, 5)] { params.stops[i] = V4⟨c.r, c.g, c.b, 1⟩ }
-    // (two colours: each half's own look; three or more: gold, lit by a
-    // perimeter strip of each colour, which the shader reads only then)
     if colours.count > 1 {
         *lamp: i64 = 0
         for mana: [5] Mana⟨.WHITE, .BLUE, .BLACK, .RED, .GREEN⟩ {
@@ -532,21 +553,45 @@ draw_part :: (canvas: *Draw.Canvas, layout: Layout, k: i64, colours: [] Draw.RGB
             lamp += 1
         }
     }
-    params.middle = V4⟨seat.middle.x, seat.middle.y, layout.centre.x, layout.centre.y⟩
-    params.toward = V4⟨seat.toward.x, seat.toward.y, Math.max(seat.reach, 1), f32'u8'surface⟩
-    params.frame = V4⟨seat.angle, left, right, f32'seat.count⟩
     params.look = V4⟨f32'i32'pattern.kind, pattern.scale, pattern.strength, pattern.seed⟩
     params.more = V4⟨pattern.time, pattern.broad, pattern.grain, f32'Math.min(colours.count, 5)⟩
-    dimmed: f32 = if out then 1 else 0
-    // Each divider is drawn in halves by the two seats that share it.
-    first_lit: f32 = if targeted == k or targeted == (k + layout.count - 1) % layout.count then 1 else 0
-    last_lit: f32 = if targeted == k or targeted == (k + 1) % layout.count then 1 else 0
-    params.state = V4⟨dimmed, first_lit, BEVEL_CELLS * cell, cell⟩
-    tile := material_tile(identity)
-    params.material = V4⟨f32'tile, 0, perimeter, last_lit⟩
-    first_raise, last_raise := channel_raises(k, layout.count)
-    params.raise = V4⟨first_raise, last_raise, f32'(seat.first_edge + 1), f32'(seat.last_edge + 1)⟩
-    canvas.draw_shader_image(low, high - low, PART_SURFACE.code, PART_SURFACE.bindings.part, params, material_image, PART_SURFACE.bindings.atlas, PART_SURFACE.bindings.filtering)
+}
+
+// A disc of a part's surface (another player's, a commander damage chip's
+// face), its colours across it as its reader sees it (`angle`), its
+// features `features` of their size on the part, faded to `shows`: the
+// part's shader over a square round it, cut to the disc, with no bevel or
+// channel (its square's edges are outside the disc).
+draw_part_disc :: (canvas: *Draw.Canvas, layout: Layout, middle: V2, radius: f32, angle: f32, colours: [] Draw.RGBA, pattern: Draw.Pattern, surface: Surface,
+                   identity: Identity, shows: f32, features: f32 = 1) {
+    if radius <= 0 or shows <= 0 then return
+    if plain_until_ready and !Draw.shader_ready(PART_SURFACE.code) {
+        canvas.fill_circle(middle, radius, faded(colours[0], shows))
+        return
+    }
+    *params: Part_Params
+    *smaller := pattern
+    smaller.scale = pattern.scale * features
+    look_params(params, colours, smaller, identity)
+    // (the square a little past the disc: what's inside it is the disc)
+    reach := radius + 2
+    corners := [4] V2⟨middle + V2⟨-reach, -reach⟩, middle + V2⟨reach, -reach⟩, middle + V2⟨reach, reach⟩, middle + V2⟨-reach, reach⟩⟩
+    *perimeter: f32 = 0
+    for q, i: corners {
+        length := Math.length(corners[(i + 1) % 4] - q)
+        params.points[i] = V4⟨q.x, q.y, perimeter, length⟩
+        perimeter += length
+    }
+    // (no vignette toward an edge: its middle's own, a reach past it)
+    toward := V2⟨Math.sin(angle), Math.cos(angle)⟩
+    params.middle = V4⟨middle.x, middle.y, middle.x, middle.y⟩
+    params.toward = V4⟨toward.x, toward.y, 1e6, f32'u8'surface⟩
+    params.frame = V4⟨angle, 0 - radius, radius, 4⟩
+    params.state = V4⟨0, 0, 0, cell_of(layout) * features⟩
+    params.material = V4⟨f32'material_tile(identity), 0, perimeter, 0⟩
+    params.clip = V4⟨middle.x, middle.y, radius, Math.min(shows, 1)⟩
+    low := middle - V2⟨radius + 1, radius + 1⟩
+    canvas.draw_shader_image(low, V2⟨2, 2⟩ * (radius + 1), PART_SURFACE.code, PART_SURFACE.bindings.part, params, material_image, PART_SURFACE.bindings.atlas, PART_SURFACE.bindings.filtering)
 }
 
 // A part in its colours alone, across it as its player sees it (left to
