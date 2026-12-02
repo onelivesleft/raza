@@ -3477,9 +3477,8 @@ life_wheel_at :: (layout: Layout, fonts: Fonts, game: Game, drums: [MAX_PLAYERS]
 // before them while the life's below 0; their row's middle (wheels_y: the
 // life's place itself), their prisms' radius (to their corners), and how far
 // up and down the slot shows them (shown); the change's odometer hung below
-// them, its drums (counter_wheels, counter_width apart, the first at
-// counter_left, its sign's cell before them at sign_at), its row's middle
-// (counter_y), its drums' radius, rows' pitch and how far its window shows
+// them, a single roller (counter_cylinder wide, centred), its row's middle
+// (counter_y), its radius, rows' pitch and how far its window shows
 // them; the half size round the wheels' slot, and how far down the
 // odometer's reaches (foot). (The other themes still put their change
 // beside the digits, at change_at.)
@@ -3495,16 +3494,11 @@ Drum_Shape :: struct {
     minus_left:  f32
     left:        f32
     right:       f32
-    counter_wheels: i64
-    counter_width:  f32
     counter_cylinder: f32
     counter_radius: f32
     counter_pitch:  f32
     counter_shown:  f32
-    counter_left:   f32
     counter_y:      f32
-    sign_at:        f32
-    sign_half:      f32
     change_at:   f32
     change_half: f32
     half:        V2
@@ -3549,8 +3543,8 @@ CHANGE_GAP    :: 0.2
 // The change's odometer's measures, in its own capitals' heights, as a
 // car's: a drum's width past its widest digit, the hairline between drums,
 // its rows' pitch, and its drums' radius.
-COUNTER_SPARE  :: 0.22
-COUNTER_SPLIT  :: 0.04
+COUNTER_SPARE  :: 0.36
+COUNTER_REACH  :: 99           // the roller's numbers: +99 at its top, down through a blank 0, to -99
 COUNTER_PITCH  :: 1.15
 COUNTER_RADIUS :: 0.95
 
@@ -3558,8 +3552,7 @@ COUNTER_RADIUS :: 0.95
 // change's widest ("-88"), the capitals' height, the change odometer's
 // capitals' height; how many wheels, blank, whether there's a minus plate,
 // and how many drums the odometer has.
-drum_shape_of :: (digit: f32, minus_width: f32, change_width: f32, cap: f32, counter_cap: f32, wheels: i64, blank: i64, minus: bool,
-                  counter_wheels: i64 = DRUM_LEAST_WHEELS -> shape: Drum_Shape) #pure {
+drum_shape_of :: (digit: f32, minus_width: f32, change_width: f32, cap: f32, counter_cap: f32, wheels: i64, blank: i64, minus: bool -> shape: Drum_Shape) #pure {
     shape.wheels = wheels
     shape.blank = blank
     shape.minus = minus
@@ -3579,17 +3572,11 @@ drum_shape_of :: (digit: f32, minus_width: f32, change_width: f32, cap: f32, cou
     shape.right = shape.left + f32'wheels * shape.wheel_width - cap * WHEEL_SPLIT
     // (the change's odometer: round drums, as a car's, at its own capitals'
     // scale, in a window of its own, its sign's cell first)
-    shape.counter_wheels = counter_wheels
-    counter_digit := digit * counter_cap / Math.max(cap, 1)
-    shape.counter_cylinder = counter_digit + counter_cap * COUNTER_SPARE
-    shape.counter_width = shape.counter_cylinder + counter_cap * COUNTER_SPLIT
+    shape.counter_cylinder = change_width + counter_cap * COUNTER_SPARE
     shape.counter_radius = COUNTER_RADIUS * counter_cap
     shape.counter_pitch = COUNTER_PITCH * counter_cap
     shape.counter_shown = shape.counter_radius * Math.sin(Math.min(f32'((0.5 + NEIGHBOUR_SHOWN) * COUNTER_PITCH / COUNTER_RADIUS), 1.5))
-    shape.sign_half = shape.counter_cylinder / 2
-    counter_across := f32'(counter_wheels + 1) * shape.counter_width - counter_cap * COUNTER_SPLIT
-    shape.sign_at = 0 - counter_across / 2 + shape.sign_half
-    shape.counter_left = shape.sign_at + shape.sign_half + counter_cap * COUNTER_SPLIT
+    counter_across := shape.counter_cylinder
     // (the wheels on the life's place, the odometer hung below them)
     row := shape.shown + cap * (SLOT_GAP + GROOVE_LIP)
     counter_row := shape.counter_shown + counter_cap * (SLOT_GAP + GROOVE_LIP)
@@ -3609,11 +3596,8 @@ drum_shape :: (fonts: Fonts, drum: Life_Drum -> shape: Drum_Shape) {
     digits := Math.max(digits_in(base), digits_in(next))
     wheels := Math.max(digits, DRUM_LEAST_WHEELS)
     change_width := Math.max(f32'fonts.change.text_width("+88"), f32'fonts.change.text_width("-88"))
-    // (the odometer: two drums, three while the change is a hundred or more)
-    change := change_wheel_position(drum)
-    counter := Math.max(Math.max(digits_in(i32'Math.floor(change)), digits_in(i32'Math.floor(change) + 1)), DRUM_LEAST_WHEELS)
     shape = drum_shape_of(fonts.life_digit, fonts.life_minus, change_width, life_cap(fonts), f32'fonts.change.cap_height, wheels, wheels - digits,
-                          base < 0 or next < 0, counter)
+                          base < 0 or next < 0)
 }
 
 // The life area for life totals of a size (pixels), two wheels and no
@@ -3840,7 +3824,7 @@ draw_groove :: (canvas: *Draw.Canvas, middle: V2, angle: f32, half: V2, radius: 
 // digit row engraved flat into the layer, then wrapped round the wheels.
 draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2, angle: f32, fonts: Fonts, life: bool,
                    base: i32, next: i32, frac: f32, wheels: i64, left: f32, pitch: f32, width: f32, radius: f32, shown: f32,
-                   row_pitch: f32, step: f32, cap: f32, material: V4, ink: V4, blank_zero: bool, face: V4 = ⟨⟩) {
+                   row_pitch: f32, step: f32, cap: f32, material: V4, ink: V4, blank_zero: bool, face: V4 = ⟨⟩, signed := false) {
     // (each part in the channels: fill red, edge green, the lip below blue)
     engraved :: (size: f32 -> Draw.Text_Style) {
         return ⟨outline: Draw.rgb(0x00FF00), outline_width: Math.max(1, size * 0.03),
@@ -3862,7 +3846,23 @@ draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2
     // of a wheel whose higher wheels are all 0 (a turn stops there: the
     // leading wheel's, and a number below 10's units', its tens blank)
     // unless it's below 0.
-    for i: 0 < wheels {
+    // (signed: a single roller of signed numbers, frac where it's turned to:
+    // +COUNTER_REACH at its top, a blank 0, -COUNTER_REACH at its foot)
+    if signed {
+        turns[0] = frac
+        nearest := i64'Math.round(frac)
+        for k: -DRUM_ROWS <= DRUM_ROWS {
+            v := nearest + k
+            if v == 0 or Math.abs(v) > COUNTER_REACH then continue
+            y := (frac - f32'v) * row_pitch
+            text := change_text(v)
+            text_width := f32'fonts.change.text_width(text)
+            source.canvas.draw_text(font, source_middle + V2⟨left + width / 2 - text_width / 2, y + cap / 2⟩, text, Draw.rgb(0xFF0000),
+                                    engraved(cap), 0, font_scale)
+        }
+    }
+    digit_wheels := if signed then 0 else wheels
+    for i: 0 < digit_wheels {
         wheel := wheels - 1 - i
         middle_x := left + f32'i * pitch + width / 2
         q := wheel_at(base, next, wheel, frac)
@@ -3964,29 +3964,23 @@ draw_life_wheels :: (canvas: *Draw.Canvas, source: *Kept_Canvas, middle: V2, ang
         draw_sign_plate(canvas, placed(row, angle, V2⟨plate_x, 0⟩), angle, half, cap, fonts.life, fonts.life_scale, "-", material, ENAMEL_INK)
         draw_bronze_strip(canvas, placed(row, angle, V2⟨shape.left - cap * WHEEL_SPLIT / 2, 0⟩), angle, strip)
     }
-    // The change's odometer: its window, its magnitude on its drums, its
-    // sign in its cell.
+    // The change's odometer: its window, and in it its single roller, the
+    // change on it (+99 at its top, a blank 0, -99 at its foot), turned to
+    // the change, no further than either end.
     counter_cap := f32'fonts.change.cap_height
     counter_lip := counter_cap * GROOVE_LIP
     counter_gap := counter_cap * SLOT_GAP
     counter_row := placed(middle, angle, V2⟨0, shape.counter_y⟩)
-    counter_from := shape.sign_at - shape.sign_half - counter_cap * SLOT_END
-    counter_to := shape.counter_left + f32'shape.counter_wheels * shape.counter_width - counter_cap * COUNTER_SPLIT + counter_cap * SLOT_END
-    draw_groove(canvas, placed(counter_row, angle, V2⟨(counter_from + counter_to) / 2, 0⟩), angle,
-                V2⟨(counter_to - counter_from) / 2 + counter_gap + counter_lip, shape.counter_shown + counter_gap + counter_lip⟩,
+    roller := shape.counter_cylinder
+    draw_groove(canvas, counter_row, angle,
+                V2⟨roller / 2 + counter_cap * SLOT_END + counter_gap + counter_lip, shape.counter_shown + counter_gap + counter_lip⟩,
                 counter_cap * 0.12, counter_lip, AXLE_HALF * counter_cap)
-    change := change_wheel_position(drum)
-    whole := Math.floor(change)
+    change := Math.clamp(change_wheel_position(drum), f32'(0 - COUNTER_REACH), f32'COUNTER_REACH)
     k := drum.player
     if k >= 0 and k < counter_sources.count {
-        draw_wheel_row(canvas, counter_sources[k], counter_row, counter_row, angle, fonts, false, i32'whole, i32'whole + 1, change - whole,
-                       shape.counter_wheels, shape.counter_left, shape.counter_width, shape.counter_cylinder, shape.counter_radius,
-                       shape.counter_shown, shape.counter_pitch, 0, counter_cap, COUNTER_DRUM, COUNTER_INK, false)
+        draw_wheel_row(canvas, counter_sources[k], counter_row, counter_row, angle, fonts, false, 0, 0, change, 1, 0 - roller / 2, roller, roller,
+                       shape.counter_radius, shape.counter_shown, shape.counter_pitch, 0, counter_cap, COUNTER_DRUM, COUNTER_INK, false, ⟨⟩, true)
     }
-    shown := i64'Math.round(change)
-    sign := if shown > 0 then "+" else if shown < 0 then "-" else ""
-    draw_sign_plate(canvas, placed(counter_row, angle, V2⟨shape.sign_at, 0⟩), angle, V2⟨shape.sign_half, shape.counter_shown⟩, counter_cap,
-                    fonts.change, 1, sign, COUNTER_DRUM, COUNTER_INK)
 }
 
 // Accelerate into the resting place, rebound twice, and settle before fading away.
