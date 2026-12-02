@@ -3202,17 +3202,26 @@ digits_in :: (n: i32 -> i64) #pure {
     return count
 }
 
-// Where a wheel is between two numbers, as a digit (between whole ones as
-// it turns): its digit of a, turned frac of the way to b's, the short way
-// round (9 to 0 forward, 0 to 9 back); a wheel whose digit doesn't change
-// stays.
+// A wheel's row for a number: the units' the number itself, the tens' its
+// tens (12 and 19 the tens' row 1, -12 and -19 its row -1, and all of -9
+// to 9 its row 0), the hundreds' its hundreds, counted out from 0 either
+// way; its row shows that row's size's digit. So across 0 a wheel's rows
+// run ... 2 1 0 1 2 ... as the numbers do, ... 11 10 9 ... 1 0 -1 ... -10
+// -11 ..., the bigger numbers above (the user's "below 0 the life counter
+// rows should increase").
+wheel_row :: (n: i32, wheel: i64 -> i64) #pure {
+    *size := i64'Math.abs(n)
+    for _: 0 < wheel { size /= 10 }
+    return if n < 0 then 0 - size else size
+}
+
+// Where a wheel is between two numbers, in its rows (between whole ones as
+// it turns): a's row, turned frac of the way to b's; a wheel whose digit
+// doesn't change stays.
 wheel_at :: (a: i32, b: i32, wheel: i64, frac: f32 -> f32) #pure {
-    da := digit_of(a, wheel)
-    db := digit_of(b, wheel)
-    if da == db then return f32'da
-    if db == (da + 1) % 10 then return f32'da + frac
-    if db == (da + 9) % 10 then return f32'da - frac
-    return f32'da + frac * f32'(db - da)
+    ra := wheel_row(a, wheel)
+    if digit_of(a, wheel) == digit_of(b, wheel) then return f32'ra
+    return f32'ra + frac * f32'(wheel_row(b, wheel) - ra)
 }
 
 // The life the wheels show, between whole ones as they turn or roll.
@@ -3637,7 +3646,7 @@ drum_shape :: (fonts: Fonts, drum: Life_Drum -> shape: Drum_Shape) {
     wheels := Math.max(digits, DRUM_LEAST_WHEELS)
     change_width := Math.max(f32'fonts.change.text_width("+88"), f32'fonts.change.text_width("-88"))
     shape = drum_shape_of(fonts.life_digit, fonts.life_minus, change_width, life_cap(fonts), f32'fonts.change.cap_height, wheels, wheels - digits,
-                          base < 0 or next < 0)
+                          base < 0 or next < 0 or (drum.below_zero and drum.handled))
 }
 
 // The life area for life totals of a size (pixels), two wheels and no
@@ -3899,7 +3908,7 @@ draw_groove :: (canvas: *Draw.Canvas, middle: V2, angle: f32, half: V2, radius: 
 draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2, angle: f32, fonts: Fonts, life: bool,
                    base: i32, next: i32, frac: f32, wheels: i64, left: f32, pitch: f32, width: f32, radius: f32, shown: f32,
                    row_pitch: f32, step: f32, cap: f32, material: V4, ink: V4, blank_zero: bool, face: V4 = ⟨⟩, signed := false, minus := false,
-                   minus_tens: i32 = 0) {
+                   below := false) {
     // (each part in the channels: fill red, edge green, the lip below blue)
     engraved :: (size: f32 -> Draw.Text_Style) {
         return ⟨outline: Draw.rgb(0x00FF00), outline_width: Math.max(1, size * 0.015),
@@ -3953,10 +3962,10 @@ draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2
         }
     }
     // (minus: the life's minus wheel, one, turned with its units' wheel (frac
-    // its units' digit, between whole ones as it turns); a row of it a minus
-    // where the life beside it's below 0, the units' row's digit plus
-    // minus_tens (the life's size less its units), so none against 0: the
-    // user's "when 0 is in sight, it should not have a - against it")
+    // its units' row, wheel_at's, between whole ones as it turns: a row the
+    // number beside it); a row of it a minus where that's below 0, so none
+    // against 0: the user's "when 0 is in sight, it should not have a -
+    // against it")
     if minus {
         turns[0] = frac
         nearest := i64'Math.round(frac)
@@ -3964,7 +3973,7 @@ draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2
         text_width := life_text_width(fonts, "-")
         for k: -DRUM_ROWS <= DRUM_ROWS {
             d := nearest + k
-            if i64'minus_tens + d <= 0 then continue
+            if d >= 0 then continue
             y := (frac - f32'd) * row_pitch
             source.canvas.draw_text(font, snapped(source_middle + V2⟨left + width / 2 - text_width / 2, y + cap / 2⟩, resting), "-", Draw.rgb(0xFF0000),
                                     engraved(cap), 0, font_scale)
@@ -3974,19 +3983,18 @@ draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2
     for i: 0 < digit_wheels {
         wheel := wheels - 1 - i
         middle_x := left + f32'i * pitch + width / 2
+        // (its rows, wheel_row's: each its size's digit; none below 0 unless
+        // the life can go there (below), and a higher wheel's row 0 blank,
+        // all the wheels above it 0 too)
         q := wheel_at(base, next, wheel, frac)
         nearest := i64'Math.round(q)
-        *above: i64 = 10
-        for _: 0 < wheel { above *= 10 }
-        small := i64'Math.abs(base) < above and i64'Math.abs(next) < above
-        floored := base >= 0 and next >= 0 and small
         if i < 4 then turns[i] = q
         for k: -DRUM_ROWS <= DRUM_ROWS {
             d := nearest + k
-            digit := ((d % 10) + 10) % 10
-            if floored and d < 0 then continue
-            if digit == 0 and wheel == wheels - 1 and wheels > 1 then continue
-            if blank_zero and d == 0 and small then continue
+            digit := Math.abs(d) % 10
+            if !below and d < 0 then continue
+            if wheel > 0 and d == 0 then continue
+            if blank_zero and d == 0 then continue
             y := (q - f32'd) * row_pitch
             text := "«digit»"
             text_width := if life then life_text_width(fonts, text) else f32'fonts.change.text_width(text)
@@ -4045,7 +4053,7 @@ draw_life_wheels :: (canvas: *Draw.Canvas, source: *Kept_Canvas, middle: V2, ang
                 cap * 0.16, lip, AXLE_HALF * cap)
     face := V4⟨FACE_RIDGE * cap, FACE_RIM * cap, cap * 0.18, FACE_HOLLOW⟩
     draw_wheel_row(canvas, source, row, row + jolt, angle, fonts, true, base, next, frac, shape.wheels, shape.left, shape.wheel_width,
-                   shape.cylinder, shape.radius, shape.shown, FACE_TALL * cap, FACE_ANGLE, cap, material, ENAMEL_INK, false, face)
+                   shape.cylinder, shape.radius, shape.shown, FACE_TALL * cap, FACE_ANGLE, cap, material, ENAMEL_INK, false, face, below: shape.minus)
     // (a thin bronze strip between each two wheels, across the slot)
     strip := V2⟨cap * WHEEL_STRIP / 2, shape.shown + gap + lip * 0.5⟩
     for i: 1 < shape.wheels {
@@ -4059,11 +4067,8 @@ draw_life_wheels :: (canvas: *Draw.Canvas, source: *Kept_Canvas, middle: V2, ang
     if shape.minus and drum.player >= 0 and drum.player < minus_sources.count {
         minus_width := shape.left - cap * WHEEL_SPLIT - shape.minus_left
         units := wheel_at(base, next, 0, frac)
-        below := if base < 0 then base else next
-        tens := (Math.abs(below) / 10) * 10
         draw_wheel_row(canvas, minus_sources[drum.player], row, row + jolt, angle, fonts, true, 0, 0, units, 1, shape.minus_left, shape.wheel_width,
-                       minus_width, shape.radius, shape.shown, FACE_TALL * cap, FACE_ANGLE, cap, material, ENAMEL_INK, false, face, minus: true,
-                       minus_tens: tens)
+                       minus_width, shape.radius, shape.shown, FACE_TALL * cap, FACE_ANGLE, cap, material, ENAMEL_INK, false, face, minus: true)
         draw_bronze_strip(canvas, placed(row, angle, V2⟨shape.left - cap * WHEEL_SPLIT / 2, 0⟩), angle, strip)
     }
     // The change's odometer: its window, and in it its single roller, the
