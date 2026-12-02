@@ -92,14 +92,10 @@ stays behind what's on it.
   total moves down toward its player instead, as far as still keeps it in
   its part, and where that isn't far enough, the count's totals are made
   smaller till it is.
-- **F2 cycles the table’s life theme.** Bronze wheels are the initial face.
-  The edge dial has a blackened-brass arc facing each player, ivory digits,
-  and a signed change underneath for the same three-second interval. Touch
-  a digit to bring its engraved strip forward. Flick, carry, undo, and redo
-  use the same wheels in either theme. Commander chips follow the rim where
-  there is room. A hit sends a highlight along the lip, gaining life lights
-  the dial from below, and poison lands at the poison badge. The theme is a
-  display preference saved separately from the game.
+- **One life display: the ivory wheels.** The other themes (an edge dial,
+  carved stone, split-flap, foil) and F1 and F2, which cycled them, were
+  taken out (2026-12-02, the user's "remov the f1 and f2 fubctions, and the
+  excess themes").
 - **Readable.** The colour toggles sit on soft shadows; commander damage
   chips sit in a row below the life total, or where they fit clear of the
   toggles and inside the part. Text a player reads across the table (a
