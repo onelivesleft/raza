@@ -51,6 +51,7 @@ stays behind what's on it.
   surface, a slot cut into the part, a dark well edged with raised bronze
   trim (the recess's piping, turned with its player's text), and in it a
   wheel a digit, as an odometer's, and at their right the change's wheel.
+  A broad, soft reflection sits above the reading line.
   Pewter once the player's out, gold while they're immortal and surviving
   a lethal total. Its slot is one width whatever its digits: two wheels at
   least (a minus plate before them below 0), so its chips, shortcuts and
@@ -62,6 +63,14 @@ stays behind what's on it.
   moves down toward its player instead, as far as still keeps it in its
   part, and where that isn't far enough, every total is made smaller till
   it is.
+- **F2 cycles the table’s life theme.** Bronze wheels are the initial face.
+  The edge dial has a blackened-brass arc facing each player, ivory digits,
+  and a signed change underneath for the same three-second interval. Touch
+  a digit to bring its engraved strip forward. Flick, carry, undo, and redo
+  use the same wheels in either theme. Commander chips follow the rim where
+  there is room. A hit sends a highlight along the lip, gaining life lights
+  the dial from below, and poison lands at the poison badge. The theme is a
+  display preference saved separately from the game.
 - **Readable.** The colour toggles sit on soft shadows; commander damage
   chips sit in a row below the life total, or where they fit clear of the
   toggles and inside the part. Text a player reads across the table (a
@@ -100,15 +109,16 @@ stays behind what's on it.
   turned by hand: each wheel a bronze cylinder with its digits engraved
   round it, filled with black enamel, one more each row up and one less
   down; the slot shows the middle row. At their right, in the same slot,
-  the change's wheel: 0 at the middle, +1 up, -1 down, the whole change
-  since the player's touches began (touches let go 3 s apart or less are
+  the change wheel has a darker finish. Its zero face is blank, with +1
+  above and -1 below. It shows the whole change since the touches began (touches let go 3 s apart or less are
   one operation: the tens' then the units', say). A wheel dragged turns with
   the finger (down brings the bigger digits to the middle), the life
   changing by its place, the units' by one and the tens' by ten, a row at
   a time; the others turn only as it carries into them, and the change's
   wheel counts with it. Let go, the number at the middle is the life, a
-  step to undo; let go turning fast, the wheel spins on, slowing, and the
-  life is where it settles. A tap does nothing; a touch more than 3 s after
+  step to undo. An ordinary flick coasts one or two more notches. A fast
+  flick travels further, and the higher places brake more firmly. The life
+  is where the wheel settles. A tap does nothing. A touch more than 3 s after
   the last was let go (or a spin settled) turns the change's wheel quickly
   back to 0 (0.1 to 0.3 s), ready to count the drag, and one sooner leaves
   it counting on from where it is (DRUM_CARRY); 3 s after the wheels last
@@ -624,13 +634,12 @@ coin all take twice as long, along the same paths).
   into the light layer too, for the bloom), and sheds ten sparkles where it
   passes, which drift out and fade over a second.
 - **Landing at once.** Every orb arrives together, 1.54 s after the
-  attack's made: a white-gold flare with the attacker's colour round it,
-  and short rays bursting out and gone in half a second, the
-  bigger for more points. The life shown drops by the whole attack in one
-  step (and a combat attack's commander damage chip grows by it), the life
-  total recoils once, the harder for more points (a damped spring, moved
-  but not turned), and one coin flies off it in a fan from the edge of the
-  digits, following the impact toward open space on the display: "-27",
+  attack's made. A brief flash marks contact on the digits. The incoming
+  bronze lip lights up and sparks fan outward for 0.32 s, stronger for
+  more points. The life shown drops by the whole attack and the wheels
+  roll to it. A combat attack also increases the commander damage chip.
+  The wheels recoil inside their fixed opening and settle on a damped
+  spring. One coin flies from the slot edge toward open space on the display: "-27",
   white on black with a brushed silver edge, as wide as its number needs.
   A lifelink coin turns back to its attacker, flipping to its white "+27"
   (showing its edge as it turns). The coin's out and faded 2.7 s after it
