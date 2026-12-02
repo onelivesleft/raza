@@ -111,7 +111,9 @@ stays behind what's on it.
   life is where it settles. A tap does nothing; a touch more than 3 s after
   the last was let go (or a spin settled) turns the change's wheel quickly
   back to 0 (0.1 to 0.3 s), ready to count the drag, and one sooner leaves
-  it counting on from where it is (DRUM_CARRY). A press
+  it counting on from where it is (DRUM_CARRY); 3 s after the last, with no
+  touch since, it turns back to 0 by itself (the user's "reset the +- wheel
+  when the timer runs out"). A press
   that moves less than 0.15 of the life's capitals is a tap. A turn takes
   the life no lower than 0 (a wheel stops at the last whole row above it, a
   spin back settles on it); damage can take it lower, the leading wheel
