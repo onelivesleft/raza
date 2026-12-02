@@ -1,6 +1,6 @@
 # Commander portraits
 
-Raza's compact card catalog is [art/atlas/index.json](../art/atlas/index.json). Keep it beside its JPEG pages. The atlas lives in `art/atlas/`; `rain -publish` packs its pages into `release/atlas.pack` (its `before_publish` hook, [tools/pack.rain](../tools/pack.rain)), beside `Raza.exe`, so a copy of the release folder carries the art it reads. Each record has four fields.
+Raza's compact card catalog is [art/atlas/index.json](../art/atlas/index.json). Keep it beside its JPEG pages. The atlas lives in `art/atlas/`; `rain -publish` packs its pages into `release/atlas.pack` (its `before_publish` hook, [tools/pack.rain](../tools/pack.rain)), beside `Raza.exe`, so a copy of the release folder carries the art it reads (the folder's not tracked: it goes to a GitHub release, zipped, for each version). Each record has four fields.
 
 | Field | Meaning |
 | --- | --- |
