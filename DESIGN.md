@@ -981,7 +981,9 @@ commanders' art), `notices/` and `Raza.published` (its version and its
 code's hash), so the folder copied anywhere runs. Only `Raza.published` is
 tracked; the rest goes to a GitHub release for each version, zipped
 (`v0.1.7` on: atlas.pack's near GitHub's 100 MB limit for a file in the
-repository, and a release's files may be 2 GiB each). `rain
+repository, and a release's files may be 2 GiB each), made by publishing
+itself (tools/github_release.rain, the `after_publish` hook: the user's
+"make publishing create the github release automatically"). `rain
 -release` builds the same code into rain's build folder, leaving `release/`
 be, for measuring it (`-profile -release`). The version, `0.1.0`, is the
 declaration's, shown on the credits; publishing other code under it is an
