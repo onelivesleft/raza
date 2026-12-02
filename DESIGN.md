@@ -578,8 +578,9 @@ throws**, each colour as its own element, as damage or commander damage.
   commander damage ringed in warm amber). It and their
   commander tax (a parchment commander shield with `+tax` in white at its
   lower right on a dark bronze-rimmed lozenge. Its upper-left curve starts
-  at the shield's centre and its right end extends to fit the count. The
-  number dims slightly at `+0`), tapped to add 2 and held 0.45 s to
+  at the shield's centre and its right end extends to fit the count; as
+  strong at `+0` as after it's cast, the user's "dont fade the commander
+  tax icon when its at 0"), tapped to add 2 and held 0.45 s to
   step back by 2; or a coral surrender flag when the player has conceded)
   sit either side of their centre line (the line through
   their life total, straight toward them), the poison on their left and
