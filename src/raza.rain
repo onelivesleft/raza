@@ -3109,7 +3109,7 @@ Life_Drum :: struct {
     player:  i64 = -1
     start:   i32           // the life as the player's touches began: the change's wheel counts from it
     idle:    f32 = 1e9     // seconds since a finger last let go of its wheels, or a spin settled
-    handled: bool          // the player's turned them, and they're still moving (a turn, a spin, settling): they're caught further above and below
+    handled: bool          // the player's turned them, and they're still moving (a turn, a spin, settling) or stopped less than DRUM_GRACE ago: they're caught further above and below
     quiet:   f32 = 1e9     // seconds since its wheels last moved, by a finger, a spin or a roll
     finished: bool         // the change its touches made is done (its wheel reset, or a touch began another): its run of steps to undo ends
     offset:  f32           // the change's wheel's own turn, back to 0 after a touch (rows)
@@ -3436,8 +3436,9 @@ step_drum :: (drum: *Life_Drum, game: Game, seconds: f32) {
             drum.turned += way
         }
     }
-    // (come to rest, no finger on them: caught where they lie again)
-    if !drum.pressed and !drum.spinning and Math.abs(drum.turned - drum.goal) < 0.001 then drum.handled = false
+    // (come to rest, no finger on them, and still for DRUM_GRACE: caught
+    // where they lie again)
+    if !drum.pressed and !drum.spinning and Math.abs(drum.turned - drum.goal) < 0.001 and drum.quiet >= DRUM_GRACE then drum.handled = false
     drum.since += seconds
 }
 
@@ -3476,9 +3477,17 @@ life_wheel_at :: (layout: Layout, fonts: Fonts, game: Game, drums: [MAX_PLAYERS]
         shape := drum_shape(fonts, drum)
         l := local_of(seat.middle, seat.angle, p)
         // (while the player's turned them and they're still moving, caught
-        // further above and below: DRUM_CATCH their slot's height more)
-        reach: f32 = if drum.handled then DRUM_CATCH * 2 * shape.half.y else 0
-        if Math.abs(l.x) > shape.half.x or l.y < 0 - shape.half.y - reach or l.y > shape.foot + reach then continue
+        // all the way above and below them, to their part's edges, stopping
+        // before the settings bar: the user's "the extended hitboxes on the
+        // life spinners shoud extend all the way", "stopping before the
+        // settings bar")
+        if Math.abs(l.x) > shape.half.x then continue
+        if drum.handled {
+            if !inside(p, seat.outline[:seat.count]) or in_controls(layout, p) then continue
+        }
+        else if l.y < 0 - shape.half.y or l.y > shape.foot {
+            continue
+        }
         player = k
         i := Math.clamp(i64'Math.floor((l.x - shape.left) / shape.wheel_width), 0, shape.wheels - 1)
         for _: 0 < shape.wheels - 1 - i { place *= 10 }
@@ -3562,9 +3571,11 @@ REGISTER_ENGRAVING :: false    // hide the signed numbers while matching the bro
 COUNTER_REACH  :: 99           // the roller's numbers: +99 at its top, down through a blank 0, to -99
 COUNTER_BLANK  :: 0.6          // the blank 0 face's extra height either way, so at rest +1 and -1 are out of the window
 
-// How much further above and below a player's wheels catch a finger while
-// they're moving from the player's turn, in their slot's heights.
-DRUM_CATCH     :: 1.0
+// How long the wheels still catch a finger all the way up and down their
+// column after they've stopped (seconds): the user's "extend the hitbox
+// grace period a half second after the digits stop moving".
+DRUM_GRACE     :: 0.5
+
 COUNTER_PITCH  :: 1.15
 COUNTER_RADIUS :: 0.95
 
@@ -3651,7 +3662,7 @@ Drum_Params :: struct {
     turn:     V4    // the cosine and sine of its player's text's turn, the layer's size (pixels)
     source:   V4    // the layer's middle (pixels), the first wheel's left (from the row's middle), a wheel's width
     row:      V4    // the wheels' pitch apart, the digits' rows' pitch, how many wheels, a face's angle (0: round drums)
-    still:    V4    // the row's middle as its window is (pixels, unjolted), unused
+    still:    V4    // the row's middle as its window is (pixels, unjolted), whether its part's at an angle (1: sampled four times), unused
     faces:    V4    // where each wheel's turned to, in rows, left to right
     material: V4    // the wheels' colour (straight), and how much they gleam
     ink:      V4    // the digits' colour (straight; etched: what the metal's darkened by), and whether they're engraved and enamelled (1), etched (2) or printed (0)
@@ -3739,7 +3750,16 @@ drum_shade :: (from: Draw.Quad_Between, drum: Shader.Uniforms(Drum_Params), laye
         seam = Math.exp(0 - (edge / lip) * (edge / lip)) * 0.22
     }
     at_layer := (drum.source.xy + V2⟨local.x, source_y⟩) / drum.turn.zw
-    parts := Shader.sample_level(layer, filtering, at_layer, 0)
+    *parts := Shader.sample_level(layer, filtering, at_layer, 0)
+    // (a part at an angle: four samples a third of a pixel apart, averaged,
+    // so a digit's edges turned across the pixels don't alias; square on,
+    // the one sample, texel for texel)
+    if drum.still.z > 0.5 {
+        nudge := V2⟨0.33, 0.33⟩ / drum.turn.zw
+        side := V2⟨0.33, -0.33⟩ / drum.turn.zw
+        parts = (Shader.sample_level(layer, filtering, at_layer + nudge, 0) + Shader.sample_level(layer, filtering, at_layer - nudge, 0) +
+                 Shader.sample_level(layer, filtering, at_layer + side, 0) + Shader.sample_level(layer, filtering, at_layer - side, 0)) * 0.25
+    }
     from_end := Math.min(within, width - within)
     ends := Math.smoothstep(0, width * 0.07, from_end)
     // (lit from above, and a little from its player's left: a hollow's right
@@ -3769,7 +3789,7 @@ drum_shade :: (from: Draw.Quad_Between, drum: Shader.Uniforms(Drum_Params), laye
     else if drum.ink.w > 0.5 {
         // (engraved, filled with enamel: the cut's lip below lit, its walls dark)
         rgb = Math.mix(rgb, Math.clamp(body * 1.15, 0, 1), parts.z * 0.5)
-        rgb = Math.mix(rgb, body * 0.45, parts.y)
+        rgb = Math.mix(rgb, body * 0.3, parts.y)
         rgb = Math.mix(rgb, drum.ink.xyz + V3⟨1, 0.97, 0.9⟩ * (gleam * 0.15), parts.x)
     }
     else {
@@ -3868,7 +3888,7 @@ draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2
                    row_pitch: f32, step: f32, cap: f32, material: V4, ink: V4, blank_zero: bool, face: V4 = ⟨⟩, signed := false) {
     // (each part in the channels: fill red, edge green, the lip below blue)
     engraved :: (size: f32 -> Draw.Text_Style) {
-        return ⟨outline: Draw.rgb(0x00FF00), outline_width: Math.max(1, size * 0.03),
+        return ⟨outline: Draw.rgb(0x00FF00), outline_width: Math.max(1, size * 0.015),
                 shadow: Draw.rgb(0x0000FF), shadow_offset: V2⟨0, size * 0.045⟩, shadow_soft: size * 0.02⟩
     }
     font := if life then fonts.life else fonts.change
@@ -3879,7 +3899,20 @@ draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2
     // grown to the largest, each drawing taking what it needs)
     if !source.prepare_at_least(⟨i32'source_width, i32'source_height⟩) then return
     layer_size := V2⟨f32'source.canvas.size[0], f32'source.canvas.size[1]⟩
-    source_middle := V2⟨cap - left, source_height / 2⟩
+    // (on whole pixels: the layer, the row's middle on the screen and each
+    // digit's place in the layer, so a wheel facing its player square on is
+    // sampled texel for texel, its digits as sharp as their glyphs; only a
+    // turning wheel's rows, and a part at an angle, fall between pixels)
+    source_middle := V2⟨Math.round(cap - left), Math.round(source_height / 2)⟩
+    at_px := V2⟨Math.round(at.x), Math.round(at.y)⟩
+    still_px := V2⟨Math.round(still.x), Math.round(still.y)⟩
+    // (square on: the part's turned a whole quarter turn, give or take)
+    quarters := angle / (f32'Math.PI / 2)
+    angled: f32 = if Math.abs(quarters - Math.round(quarters)) < 0.001 then 0 else 1
+    snapped :: (p: V2, resting: bool -> V2) {
+        y := if resting then Math.round(p.y) else p.y
+        return V2⟨Math.round(p.x), y⟩
+    }
     source.canvas.clear(Draw.rgb(0x000000))
     *turns: [4] f32
     // Each wheel: its digit where it's turned to, the digits round it above
@@ -3900,7 +3933,8 @@ draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2
             y := register_travel(frac, row_pitch, cap) - register_travel(f32'v, row_pitch, cap)
             text := change_text(v)
             text_width := f32'fonts.change.text_width(text)
-            source.canvas.draw_text(font, source_middle + V2⟨left + width / 2 - text_width / 2, y + cap / 2⟩, text, Draw.rgb(0xFF0000),
+            resting := Math.abs(frac - Math.round(frac)) < 0.001
+            source.canvas.draw_text(font, snapped(source_middle + V2⟨left + width / 2 - text_width / 2, y + cap / 2⟩, resting), text, Draw.rgb(0xFF0000),
                                     engraved(cap), 0, font_scale)
         }
     }
@@ -3924,22 +3958,23 @@ draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2
             y := (q - f32'd) * row_pitch
             text := "«digit»"
             text_width := if life then life_text_width(fonts, text) else f32'fonts.change.text_width(text)
-            source.canvas.draw_text(font, source_middle + V2⟨middle_x - text_width / 2, y + cap / 2⟩, text, Draw.rgb(0xFF0000),
+            resting := Math.abs(q - Math.round(q)) < 0.001
+            source.canvas.draw_text(font, snapped(source_middle + V2⟨middle_x - text_width / 2, y + cap / 2⟩, resting), text, Draw.rgb(0xFF0000),
                                     engraved(cap), 0, font_scale)
         }
     }
     // (the quad: the screen's box round the row's window, to whole pixels
     // and 2 more)
     reach := V2⟨2, 2⟩
-    box_low, box_high := turned_bounds(still, angle, box_corners(V2⟨left, 0 - shown⟩ - reach, V2⟨left + f32'wheels * pitch, shown⟩ + reach)[:])
+    box_low, box_high := turned_bounds(still_px, angle, box_corners(V2⟨left, 0 - shown⟩ - reach, V2⟨left + f32'wheels * pitch, shown⟩ + reach)[:])
     low := Math.floor(box_low)
     high := Math.ceil(box_high)
     turn := V2⟨Math.cos(angle), Math.sin(angle)⟩
-    params := Drum_Params⟨V4⟨at.x, at.y, radius, shown⟩,
+    params := Drum_Params⟨V4⟨at_px.x, at_px.y, radius, shown⟩,
                           V4⟨turn.x, turn.y, layer_size.x, layer_size.y⟩,
                           V4⟨source_middle.x, source_middle.y, left, width⟩,
                           V4⟨pitch, row_pitch, f32'wheels, step⟩,
-                          V4⟨still.x, still.y, 0, 0⟩,
+                          V4⟨still_px.x, still_px.y, angled, 0⟩,
                           V4⟨turns[0], turns[1], turns[2], turns[3]⟩, material, ink, face⟩
     canvas.draw_shader_canvas(low, high - low, DRUM.code, DRUM.bindings.drum, params, source.canvas, DRUM.bindings.layer, DRUM.bindings.filtering)
 }

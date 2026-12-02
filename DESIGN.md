@@ -165,10 +165,15 @@ stays behind what's on it.
   readings too). A press
   that moves less than 0.15 of the life's capitals is a tap. Once the
   player's turned their wheels, while they're still moving (a turn, a spin,
-  settling), they catch a finger a slot's height further above and below
-  (DRUM_CATCH), so a spin's easily caught again; at rest, only on the slot
-  (the user's "extend its hitboxes above and below for as long as the life
-  total digits are moving"). A turn takes
+  settling) and for half a second after they stop (DRUM_GRACE, the user's
+  "extend the hitbox grace period a half second after the digits stop
+  moving"), they catch a finger anywhere above and below them, as wide as
+  they are, to their part's edges but not on the settings bar, so a spin's
+  easily caught again; at
+  rest, only on the slot (the user's "extend its hitboxes above and below
+  for as long as the life total digits are moving" and "the extended
+  hitboxes on the life spinners shoud extend all the way", "stopping before
+  the settings bar"). A turn takes
   the life no lower than 0 (a wheel stops at the last whole row above it, a
   spin back settles on it), nor higher than 999 (MAX_LIFE: the user's "cap
   life at +999"; nor do a shortcut, the number grid or a lifelink); damage
@@ -971,9 +976,12 @@ as a tap anywhere else, or Escape, does.
 The repository: `src/` the code (and `src/icons/`, what the icons tool
 writes), `fonts/` and `textures/` the art it carries; `rain src/raza.rain`
 builds a dev build into `build/` (ignored by git), and `rain -publish
-src/raza.rain` the tablet's into `release/`, which is tracked: `Raza.exe`,
-`atlas/` (the commanders' art), `notices/` and `Raza.published` (its
-version and its code's hash), so the folder copied anywhere runs. `rain
+src/raza.rain` the tablet's into `release/`: `Raza.exe`, `atlas.pack` (the
+commanders' art), `notices/` and `Raza.published` (its version and its
+code's hash), so the folder copied anywhere runs. Only `Raza.published` is
+tracked; the rest goes to a GitHub release for each version, zipped
+(`v0.1.7` on: atlas.pack's near GitHub's 100 MB limit for a file in the
+repository, and a release's files may be 2 GiB each). `rain
 -release` builds the same code into rain's build folder, leaving `release/`
 be, for measuring it (`-profile -release`). The version, `0.1.0`, is the
 declaration's, shown on the credits; publishing other code under it is an

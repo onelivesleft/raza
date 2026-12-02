@@ -24,7 +24,7 @@ compiler's path: Bash and PowerShell aren't used here).
 
 ```
 rain src/raza.rain                 a dev build: build/raza_debug.exe (not tracked)
-rain -publish src/raza.rain        the tablet's: release/Raza.exe (tracked), optimized through LLVM
+rain -publish src/raza.rain        the tablet's: release/Raza.exe (not tracked: a GitHub release), optimized through LLVM
 rain -release src/raza.rain        the same release code, into rain's build folder (release/ left be): to measure it
 rain -bump:patch src/raza.rain     raise the version (or minor, or major) before publishing other code
 rain -test:src/raza.rain           the tests (raza.tests.rain, and the #tests beside the code)
@@ -40,15 +40,22 @@ build/raza_debug.exe -quit_after:8 -busy           a busy table, its frames' wor
 - Look at what you change: build, snapshot, and read the PNGs (landscape
   and portrait, more than one player count). The tests check placement
   and arithmetic, not looks.
-- The release exe is tracked so it's on GitHub for the tablet: rebuild it
-  before committing a change meant for the tablet, and commit it with the
-  change, not apart from it. The release folder runs on its own, copied
-  anywhere: beside the exe are `atlas.pack` (the commanders' art, which it
-  reads as it runs: art/atlas's pages, packed by tools/pack.rain, the
-  `before_publish` hook, as -publish runs) and `notices/` (the licences a
-  release carries, which -publish writes), all tracked, with `Raza.published` (the version
-  published, and its code's hash: publishing other code under that version
-  is an error until it's raised).
+- The release folder runs on its own, copied anywhere: beside the exe are
+  `atlas.pack` (the commanders' art, which it reads as it runs: art/atlas's
+  pages, packed by tools/pack.rain, the `before_publish` hook, as -publish
+  runs) and `notices/` (the licences a release carries, which -publish
+  writes). None of them is tracked (atlas.pack is near GitHub's 100 MB
+  limit for a file in the repository): each version published goes to a
+  GitHub release instead, zipped, its tag the version's, on the commit that
+  published it. Only `Raza.published` is tracked (the version published,
+  and its code's hash: publishing other code under that version is an
+  error until it's raised), committed with the bump. To release a version
+  once it's published and that commit's pushed (through buckram's `run`):
+
+  ```
+  C:/Windows/System32/tar.exe -a -c -f <scratch>/Raza-0.1.7.zip -C release Raza.exe atlas.pack notices
+  gh release create v0.1.7 <scratch>/Raza-0.1.7.zip --repo onelivesleft/raza --target <the commit's full hash> --title "Raza 0.1.7" --notes "..."
+  ```
 - After naming a new icon (`icon(Mdi.NAME)`), run `rain -run
   C:/rain/tools/icons/icons.rain update C:/repos/raza/src/raza.rain`,
   which writes `src/icons/` (generated: never edit it).
