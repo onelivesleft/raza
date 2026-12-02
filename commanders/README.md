@@ -1,6 +1,6 @@
 # Commander portraits
 
-Raza's compact card catalog is [release/atlas/index.json](../release/atlas/index.json). Keep it beside its JPEG pages. The atlas lives in `release/atlas/`, beside `Raza.exe`, so a copy of the release folder carries the art it reads. Each record has four fields.
+Raza's compact card catalog is [art/atlas/index.json](../art/atlas/index.json). Keep it beside its JPEG pages. The atlas lives in `art/atlas/`; `rain -publish` packs its pages into `release/atlas.pack` (its `before_publish` hook, [tools/pack.rain](../tools/pack.rain)), beside `Raza.exe`, so a copy of the release folder carries the art it reads. Each record has four fields.
 
 | Field | Meaning |
 | --- | --- |
@@ -11,7 +11,7 @@ Raza's compact card catalog is [release/atlas/index.json](../release/atlas/index
 
 Load the named page once and draw the indicated rectangle. For normalized texture coordinates, divide by that JPEG's actual width and height. The packer trims unused space at the right and bottom of each page.
 
-Raza itself carries [index.bin](../release/atlas/index.bin), the same catalog in a compact binary form (`compact_index` in [build_atlas.rain](build_atlas.rain) describes it), embedded in the program; it reads the pages from `atlas/` beside its exe as it runs, as they're needed (a dev build in `build/` reads `release/atlas/`).
+Raza itself carries [index.bin](../art/atlas/index.bin), the same catalog in a compact binary form (`compact_index` in [build_atlas.rain](build_atlas.rain) describes it), embedded in the program; it reads the pages from `atlas.pack` beside its exe as it runs, as they're needed, in place (the pack mapped: [atlas_pack.rain](../src/atlas_pack.rain) says its layout). A dev build in `build/` reads `art/atlas/`'s files.
 
 ## Circular avatar framing
 
