@@ -1,14 +1,17 @@
 ////////////////////////////////
 // Commanders: every card that can be one (Scryfall's), each with its colour
 // identity and its art, from commanders/ (build_atlas.rain makes it, into
-// release/atlas/, so a copy of release/ runs on its own). The catalog is
-// carried in the program (index.bin, read as it starts); the art is on
-// pages, JPEGs read from atlas/ beside the program as they're first
-// wanted, decoded on a thread of their own, and kept while they're used
+// art/atlas/). The catalog is carried in the program (index.bin, read as it
+// starts); the art is on pages, JPEGs read as they're first wanted (from
+// atlas.pack beside a published Raza, mapped, which tools/pack.rain packs
+// as it's published: atlas_pack.rain; a dev build's from art/atlas),
+// decoded on a thread of their own, and kept while they're used
 // (ATLAS_PAGES_KEPT at most: the least lately drawn let go past it; those
 // of the profiles' decks, asked for each frame, are never let go).
 
-CATALOG_BYTES :: #data "../release/atlas/index.bin"
+#include "atlas_pack.rain"
+
+CATALOG_BYTES :: #data "../art/atlas/index.bin"
 
 // A commander: its name, its colour identity (as a part's colours are), and
 // its portraits (one a face: its art's place on a page, and its avatar
@@ -248,10 +251,14 @@ atlas_pages: [..] Atlas_Page
 atlas_frame: i64 = 0
 
 // What the loader's asked for (a page, and its file's path, in an arena
-// handed over with it), and what it gives back.
+// handed over with it; or, from the pack, where its bytes are in the mapped
+// file, which lasts as long as Raza runs), and what it gives back.
 Page_Request :: struct {
     page: i64
     path: string
+    pack: ^u8         // the pack's start (null: read the file at path)
+    at:   i64
+    size: i64
 }
 
 Decoded_Page :: struct {
@@ -266,8 +273,12 @@ page_requests: Channel(Page_Request, closes: true) = ⟨max_count: 256⟩
 // hand a page over that nothing will take)
 decoded_pages: Channel(Decoded_Page, closes: true) = ⟨max_count: 4⟩
 
-// Where the pages are read from (atlas_folder's, as Raza starts).
+// Where the pages are read from (atlas_folder's, as Raza starts), and the
+// pack beside a published Raza, mapped (open_atlas_pack's: empty where
+// there's none, and the pages are read from atlas_path). Only the main
+// thread reads them: a page's request carries where its bytes are.
 atlas_path: string
+atlas_pack: [] u8
 
 // The loader: each page asked for read and decoded, in an arena of its own
 // sent back with it, till the requests close. Decoded by Windows' own codec
@@ -288,20 +299,31 @@ load_pages :: () {
             *job := arena()
             *made := Decoded_Page⟨page: request.page, bad: true⟩
             `job {
-                if bytes := read_page(request.path) {
+                // (the pack's bytes read in place; else the page's file)
+                *bytes: [] u8 = ⟨⟩
+                *found := false
+                if request.pack != null {
+                    bytes = view_from(request.pack ++ request.at, request.size)
+                    found = true
+                }
+                else if contents := read_page(request.path) {
+                    bytes = [] u8'contents
+                    found = true
+                }
+                else if absent or os_error { }
+                if found {
                     #if #program.os == .WINDOWS {
                         if factory != null {
-                            if size, pixels := WIC.decode_image(factory, [] u8'bytes) { made = ⟨request.page, size, premultiplied(pixels), false⟩ } else if bad_image or com_error { }
+                            if size, pixels := WIC.decode_image(factory, bytes) { made = ⟨request.page, size, premultiplied(pixels), false⟩ } else if bad_image or com_error { }
                         }
                         else {
-                            if size, pixels := Image_Files.decode_image([] u8'bytes) { made = ⟨request.page, size, premultiplied(pixels), false⟩ } else if bad_image { }
+                            if size, pixels := Image_Files.decode_image(bytes) { made = ⟨request.page, size, premultiplied(pixels), false⟩ } else if bad_image { }
                         }
                     }
                     #else {
-                        if size, pixels := Image_Files.decode_image([] u8'bytes) { made = ⟨request.page, size, premultiplied(pixels), false⟩ } else if bad_image { }
+                        if size, pixels := Image_Files.decode_image(bytes) { made = ⟨request.page, size, premultiplied(pixels), false⟩ } else if bad_image { }
                     }
                 }
-                else if absent or os_error { }
             }
             if decoded_pages.send_waiting(job, made) is closed then break
         }
@@ -332,21 +354,34 @@ premultiplied :: (pixels: [] u32 -> out: [] u32) {
     out = made
 }
 
-// Where the atlas is: atlas/ beside the program (release/, which carries
-// it, wherever it's copied to), else the repository's release/atlas from a
-// build beside it (build/), else under the current folder; on Android, the
-// APK's assets ("": a page's path its name alone).
+// Where the atlas's files are, for a build with no pack beside it: the
+// repository's art/atlas from a build beside it (build/), else under the
+// current folder; on Android, the APK's assets ("": a page's path its name
+// alone).
 atlas_folder :: (program: string -> string) {
     #if #program.os == .ANDROID {
         return ""
     }
     #else {
-        folder := File.folder_of(program)
-        beside := File.join_path(folder, "atlas")
+        beside := File.join_path(File.folder_of(program), "..", "art", "atlas")
         if File.folder_exists(beside) then return beside
-        released := File.join_path(folder, "..", "release", "atlas")
-        if File.folder_exists(released) then return released
-        return File.join_path("release", "atlas")
+        return File.join_path("art", "atlas")
+    }
+}
+
+// The pack beside a published Raza (PACK_FILE), mapped: its pages are read
+// in place, each as it's first wanted, with no file opened for each. Empty
+// where there's none (a dev build, which reads atlas_folder's files) or it
+// isn't a pack; on Android, the pages are the APK's assets. There's no
+// loose page beside it that's read in its place (1654).
+open_atlas_pack :: (program: string -> pack: [] u8) {
+    pack = ⟨⟩
+    #if #program.os != .ANDROID {
+        path := `scratch File.join_path(File.folder_of(program), PACK_FILE)
+        if mapped := File.map_file(path) {
+            if is_pack(mapped) then pack = mapped else File.unmap_file(mapped)
+        }
+        else if absent or os_error { }
     }
 }
 
@@ -410,8 +445,22 @@ page_ready :: (page: i64 -> bool) {
     p.used = atlas_frame
     if p.state == .NONE {
         *job := arena(reserve_size: 64 * 1024)
-        path := `job File.join_path(atlas_path, catalog.pages[page])
-        if page_requests.send(job, ⟨page, path⟩) is { case full, closed: return false }
+        *request := Page_Request⟨page: page⟩
+        if atlas_pack.count != 0 {
+            if at, size := pack_entry(atlas_pack, catalog.pages[page]) {
+                request.pack = atlas_pack.data
+                request.at = at
+                request.size = size
+            }
+            else if absent {
+                p.state = .MISSING
+                return false
+            }
+        }
+        else {
+            request.path = `job File.join_path(atlas_path, catalog.pages[page])
+        }
+        if page_requests.send(job, request) is { case full, closed: return false }
         p.state = .LOADING
     }
     return p.state == .READY

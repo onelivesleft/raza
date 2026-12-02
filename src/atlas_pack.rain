@@ -1,0 +1,117 @@
+////////////////////////////////
+// The atlas's pack: every page of art/atlas (the JPEGs) in one file,
+// atlas.pack beside the published Raza, which reads its pages in place,
+// mapped (open_atlas_pack, commanders.rain). One file, not 94, as opening
+// many small files on a player's machine is slow (Windows' and its
+// antivirus's work on each); a dev build reads art/atlas's files as they
+// are. tools/pack.rain, Raza's before_publish hook, writes it with
+// pack_table.
+//
+// Its layout, little-endian: a header of PACK_HEADER bytes ("RZAP", the
+// version, how many files, 0), then a table of PACK_ENTRY bytes a file (its
+// name, zero-padded to PACK_NAME bytes, then where its bytes start in the
+// pack and how many there are, each a u64), then each file's bytes, each at
+// a multiple of PACK_ALIGN.
+
+PACK_FILE    :: "atlas.pack"
+PACK_MAGIC   :: "RZAP"
+PACK_VERSION :: 1
+PACK_HEADER  :: 16
+PACK_NAME    :: 48
+PACK_ENTRY   :: PACK_NAME + 16
+PACK_ALIGN   :: 4096
+
+// A u64 (or u32) of the pack's, little-endian, at a place in it.
+pack_u64 :: (bytes: [] u8, at: i64 -> u64) {
+    *value: u64 = 0
+    for k: 0 < 8 { value |= u64'bytes[at + k] << u64'(8 * k) }
+    return value
+}
+
+pack_u32 :: (bytes: [] u8, at: i64 -> u32) {
+    *value: u32 = 0
+    for k: 0 < 4 { value |= u32'bytes[at + k] << u32'(8 * k) }
+    return value
+}
+
+put_u64 :: (bytes: [] *u8, at: i64, value: u64) {
+    for k: 0 < 8 { bytes[at + k] = u8'((value >> u64'(8 * k)) & 0xFF) }
+}
+
+// Where each file goes in a pack of files of these sizes (in order): each
+// at a multiple of PACK_ALIGN after the table, in the current arena.
+pack_offsets :: (sizes: [] i64 -> offsets: [] i64) {
+    *made: [sizes.count] i64 in #arena
+    *at := (PACK_HEADER + sizes.count * PACK_ENTRY + PACK_ALIGN - 1) / PACK_ALIGN * PACK_ALIGN
+    for size, i: sizes {
+        made[i] = at
+        at = (at + size + PACK_ALIGN - 1) / PACK_ALIGN * PACK_ALIGN
+    }
+    offsets = made
+}
+
+// The pack's header and table, for files of these names (each at most
+// PACK_NAME bytes) at these offsets, of these sizes: in the current arena.
+// What follows it is each file's bytes at its offset, zeros between.
+pack_table :: (names: [] string, offsets: [] i64, sizes: [] i64 -> table: [] u8) {
+    *made: [PACK_HEADER + names.count * PACK_ENTRY] u8 in #arena
+    for c, k: PACK_MAGIC { made[k] = c }
+    put_u64(made, 4, u64'PACK_VERSION | u64'names.count << 32)
+    for name, i: names {
+        entry := PACK_HEADER + i * PACK_ENTRY
+        for c, k: name { made[entry + k] = c }
+        put_u64(made, entry + PACK_NAME, u64'offsets[i])
+        put_u64(made, entry + PACK_NAME + 8, u64'sizes[i])
+    }
+    table = made
+}
+
+// Is this a pack, of this version, its table whole?
+is_pack :: (pack: [] u8 -> bool) {
+    if pack.count < PACK_HEADER or string'pack[0:4] != PACK_MAGIC then return false
+    if pack_u32(pack, 4) != PACK_VERSION then return false
+    return PACK_HEADER + i64'pack_u32(pack, 8) * PACK_ENTRY <= pack.count
+}
+
+// A file's place in the pack, by its name: where its bytes start, and how
+// many. absent where the pack hasn't it (or isn't a pack).
+pack_entry :: (pack: [] u8, name: string -> at: i64, size: i64) [absent] {
+    at = 0
+    size = 0
+    if !is_pack(pack) then fail: absent
+    count := i64'pack_u32(pack, 8)
+    for i: 0 < count {
+        entry := PACK_HEADER + i * PACK_ENTRY
+        field := pack[entry:entry + PACK_NAME]
+        *length: i64 = 0
+        while length < PACK_NAME and field[length] != 0 { length += 1 }
+        if string'field[:length] != name then continue
+        start := i64'pack_u64(pack, entry + PACK_NAME)
+        count_of := i64'pack_u64(pack, entry + PACK_NAME + 8)
+        if start < 0 or count_of < 0 or start + count_of > pack.count then fail: absent
+        at = start
+        size = count_of
+        return
+    }
+    fail: absent
+}
+
+packs_and_finds_files :: () #test {
+    names := [] string⟨"atlas-a.jpg", "thumb-b.jpg"⟩
+    sizes := [] i64⟨3, 5000⟩
+    offsets := pack_offsets(sizes)
+    assert(offsets[0] == PACK_ALIGN and offsets[1] == 2 * PACK_ALIGN, "offsets «offsets[0]», «offsets[1]»")
+    table := pack_table(names, offsets, sizes)
+    *pack: [offsets[1] + sizes[1]] u8 in #arena
+    for b, k: table { pack[k] = b }
+    for b, k: "abc" { pack[offsets[0] + k] = b }
+    if at, size := pack_entry(pack, "atlas-a.jpg") {
+        assert(at == offsets[0] and size == 3 and string'pack[at:at + size] == "abc", "atlas-a.jpg at «at», «size» bytes")
+    }
+    else if absent {
+        assert(false, "atlas-a.jpg isn't found")
+    }
+    if at_b, size_b := pack_entry(pack, "thumb-b.jpg") { assert(at_b == offsets[1] and size_b == 5000) } else if absent { assert(false, "thumb-b.jpg isn't found") }
+    if _, _ := pack_entry(pack, "atlas-c.jpg") is not absent then assert(false, "a file the pack hasn't is found")
+    if _, _ := pack_entry(pack[:10], "atlas-a.jpg") is not absent then assert(false, "a pack cut short is read")
+}
