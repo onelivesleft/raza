@@ -182,9 +182,12 @@ stays behind what's on it.
   the touches carried on from it (the user's "if life is on 0 when a manual
   spin starts, allow it to go negative"), nor higher than 999 (MAX_LIFE: the user's "cap
   life at +999"; nor do a shortcut, the number grid or a lifelink); damage
-  can take it lower, the leading wheel
-  showing no digits below its 0 (nor, below 10, the units'), a minus wheel
-  before the wheels. There are always at least the
+  can take it lower. Each wheel's rows run through 0 as the numbers do, the
+  bigger above (... 11 10 9 ... 1 0 -1 ... -10 -11 ...: the user's "below
+  0 the life counter rows should increase"), so below 0 the wheels turn
+  the same way as above it, the units' rows reading 2 1 0 1 2 across it and
+  the tens resting on their blank 0 from 9 down to -9; rows below 0 show
+  only while the life can go there, with a minus wheel before the wheels. There are always at least the
   units' and the tens' wheels: a life below 10 has its tens' wheel, blank
   at 0, so it can be turned by ten too. The wheels show the life as it's
   shown, an attack's points taken off as they land, not as it's made (the
