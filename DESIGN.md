@@ -46,23 +46,30 @@ stays behind what's on it.
 - **Facing its player.** Each surface is turned as its player's text is.
 - **Moving, slowly by default.** Motion (settings): paused, Slow (the
   default, and what Reset sets back), Medium or Fast.
-- **The life total is a row of bronze wheels set in the table** (2026-12-02,
-  in place of white digits with a black border and a drop shadow): on any
-  surface, a slot cut into the part, a dark well edged with raised bronze
-  trim (the recess's piping, turned with its player's text), and in it a
-  wheel a digit, as an odometer's, and at their right the change's wheel.
-  A broad, soft reflection sits above the reading line.
-  Pewter once the player's out, gold while they're immortal and surviving
-  a lethal total. Its slot is one width whatever its digits: two wheels at
-  least (a minus plate before them below 0), so its chips, shortcuts and
-  tax don't move as it goes from 40 to 39 or 9, only past 99 or below 0
-  (life_area_width). Every life total is one size: as big as the smallest
-  part's room allows (so each fits its part), from a cell up to six. Each
-  attack spot is far enough above its slot for a commander chip between
-  them; where the controls in the middle hold it back, the life total
-  moves down toward its player instead, as far as still keeps it in its
-  part, and where that isn't far enough, every total is made smaller till
-  it is.
+- **The life total is a row of ivory wheels set in the table** (2026-12-02,
+  in place of white digits with a black border and a drop shadow; ivory, not
+  bronze, and a groove each, the user's "make the wheels ivory instead of
+  brass. have each wheel be in its own groove in the table. Make the top and
+  bottom of the wheels visible. Remove the +- wheel, have a separate smaller
+  odometer below the life totals track +-"): on any surface, a wheel a
+  digit, as an odometer's, each in its own groove cut into the part (a dark
+  floor, its walls the part's surface shaded down into it, lit where they
+  face the light), the whole of each cylinder showing, its top and bottom
+  turning away into the groove; and hung below them, a smaller odometer of
+  the change, in grooves of its own, its sign on a flat plate before its
+  wheels (nothing at 0). Aged grey once the player's out, gold while
+  they're immortal and surviving a lethal total. The wheels are one width
+  whatever their digits: two wheels at least (a minus plate in its own
+  groove before them below 0), so its chips, shortcuts and tax don't move
+  as it goes from 40 to 39 or 9, only past 99 or below 0
+  (life_area_width); the chips, poison and tax go round the wheels and the
+  odometer together. Every life total is one size: as big as the smallest
+  part's room allows (so each fits its part, the odometer too), from a
+  cell up to six. Each attack spot is far enough above its wheels for a
+  commander chip between them; where the controls in the middle hold it
+  back, the life total moves down toward its player instead, as far as
+  still keeps it in its part, and where that isn't far enough, every total
+  is made smaller till it is.
 - **F2 cycles the table’s life theme.** Bronze wheels are the initial face.
   The edge dial has a blackened-brass arc facing each player, ivory digits,
   and a signed change underneath for the same three-second interval. Touch
@@ -106,11 +113,11 @@ stays behind what's on it.
   the drums with a digit is slightly concave"; and "the user will
   typically touch the life wheels multiple times during one operation: the
   +- wheel shouldnt reset for these interim touches"). Always there, always
-  turned by hand: each wheel a bronze cylinder with its digits engraved
+  turned by hand: each wheel an ivory cylinder with its digits engraved
   round it, filled with black enamel, one more each row up and one less
-  down; the slot shows the middle row. At their right, in the same slot,
-  the change wheel has a darker finish. Its zero face is blank, with +1
-  above and -1 below. It shows the whole change since the touches began (touches let go 3 s apart or less are
+  down, the middle row facing the player. Below them, the change's
+  odometer: blank at 0, else its sign and its size, rolling with the
+  wheels. It shows the whole change since the touches began (touches let go 3 s apart or less are
   one operation: the tens' then the units', say). A wheel dragged turns with
   the finger (down brings the bigger digits to the middle), the life
   changing by its place, the units' by one and the tens' by ten, a row at
