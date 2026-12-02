@@ -141,7 +141,11 @@ stays behind what's on it.
   changing by its place, the units' by one and the tens' by ten, a row at
   a time; the others turn only as it carries into them, and the change's
   wheel counts with it. Let go, the number at the middle is the life, a
-  step to undo. An ordinary flick coasts one or two more notches. A fast
+  step to undo. A player out of life is drawn back in as soon as their
+  wheels read more than 0, while they're still turning (the user's "when a
+  dead player moves the life spinner, show them as alive as soon as the
+  spinner is non-zero"); one turned down to 0 is out only once it's let
+  go. An ordinary flick coasts one or two more notches. A fast
   flick travels further, and the higher places brake more firmly. The life
   is where the wheel settles. A tap does nothing. A touch more than 3 s after
   the last was let go (or a spin settled) turns the change's wheel quickly
