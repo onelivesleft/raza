@@ -104,6 +104,7 @@ Raza :: program {
 #include "intro.rain"
 #include "splash.rain"
 #include "life_font.rain"
+#include "life_themes.rain"
 #include "sounds_x.rain"
 #include "sounds_x_bake.rain"
 #include "sound_bake.rain"
@@ -2932,7 +2933,8 @@ fill_turned_box :: (canvas: *Draw.Canvas, origin: V2, angle: f32, at: V2, size: 
 }
 
 draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, k: i64, targeted: i64, time: f32,
-              drum: Life_Drum = ⟨⟩, surface_kept := false, recoil: V2 = ⟨0, 0⟩, recoil_turn: f32 = 0, poison_bump: f32 = 0, tax_slide: Tax_Slide = ⟨⟩) {
+              drum: Life_Drum = ⟨⟩, surface_kept := false, recoil: V2 = ⟨0, 0⟩, recoil_turn: f32 = 0, poison_bump: f32 = 0, tax_slide: Tax_Slide = ⟨⟩,
+              life_theme: Life_Theme = .WHEELS) {
     seat := layout.seats[k]
     cell := cell_of(layout)
     out := is_out(game, k)
@@ -2967,7 +2969,10 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
         }
         material := if out then DRUM_PEWTER else if surviving then DRUM_GOLD else DRUM_BRONZE
         wheels := if drum.player == k then drum else resting_drum(k, game.life[k])
-        if k < drum_sources.count then draw_life_wheels(canvas, drum_sources[k], seat.middle, seat.angle, fonts, wheels, material, recoil)
+        if k < drum_sources.count {
+            draw_seat_life(canvas, drum_sources[k], seat.middle, seat.angle, fonts, wheels, material,
+                           life_theme, game.identity[k], game.life[k], game.poison[k], out, immortal, surviving, time, recoil)
+        }
         if immortal {
             crest := placed(seat.middle + recoil, seat.angle + recoil_turn, ⟨slot.x + 0.18 * widget, -cap * 0.36⟩)
             crest_alpha: f32 = if surviving then 0.50 else 0.30
@@ -4959,6 +4964,8 @@ Screen_State :: struct {
     surface_time:  f32           // how far they've moved, in features
     fps:           f32           // frames a second, over the last half second (0: none yet, not shown)
     show_fps:      bool = #program.mode == .DEBUG   // shown: a debug build's from the start, a release build's not; F12 toggles
+    life_theme:    Life_Theme    // active life display visual theme; F1 cycles
+    life_theme_toast: f32        // seconds left to show the life-theme toast pill
 }
 
 // When -quit_after's report counts a run as settled, past starting (pages
@@ -5859,7 +5866,7 @@ draw_player_ui :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, ga
         // recoil, which filled the glyph atlas over and over; moved, it's the
         // same glyphs)
         recoil, _ := life_recoil(volleys, k, cell)
-        draw_seat(canvas, layer, layout, game, fonts, k, targeted, screen.surface_time, screen.drums[k], true, recoil, 0, poison_hit_bump(volleys, k), screen.tax_slides[k])
+        draw_seat(canvas, layer, layout, game, fonts, k, targeted, screen.surface_time, screen.drums[k], true, recoil, 0, poison_hit_bump(volleys, k), screen.tax_slides[k], screen.life_theme)
     }
     // The surfaces form the grooves; a thin light marks the one being moved.
     for end, k: layout.ends[:layout.count] {
@@ -6677,6 +6684,7 @@ Options :: struct {
     adding: bool ⟦help: "open on the profile page, adding decks to the first profile, to measure it (with -quit_after)"⟧
     intro: bool ⟦help: "play the intro the decks are thrown in while the shaders are made, though they're made already"⟧
     intro_frames: string ⟦help: "render the intro as PNG frames in this folder, without opening a window"⟧
+    theme_shots: string ⟦help: "render PNG snapshots of all four life themes into this folder, and quit"⟧
     bake_sounds: string ⟦help: "write every set's sounds into this folder as WAVs, and its baked.rain, which the program carries (-bake_sounds:src/sounds, after changing a sound), and quit"⟧
     scene: string ⟦help: "play a scene, to measure it (with -quit_after; nothing's stored): table, colours, options, profiles, decks, panels, shuffle, names, settings, counts, spin, drums, volleys, grids, large, info, turned, resize, editor, editor_decks, adding, typing, scrolling, lines"⟧
 }
@@ -7123,6 +7131,7 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
     screen.surface_time += seconds * MOTION_RATES[screen.motion]
     screen.foil_phase = Math.fract(screen.foil_phase + seconds * 0.65)
     screen.foil_time = Math.fract((screen.foil_time + seconds) / 600) * 600
+    if screen.life_theme_toast > 0 then screen.life_theme_toast = Math.max(screen.life_theme_toast - seconds, 0)
 }
 
 // Whether the sound effects play (each set's read from what's baked,
@@ -7181,7 +7190,7 @@ main :: (args: [] string) [failed: string] {
     // no splash for what's measured or replayed, only the intro's backdrop)
     *w: ^Window = null
     *splash: Splash
-    if options.attack_frames == "" and options.snapshot == "" and options.intro_frames == "" {
+    if options.attack_frames == "" and options.snapshot == "" and options.intro_frames == "" and options.theme_shots == "" {
         splash.shown = storing and !options.adding and !replay_asked
         paper: u32 = if splash.shown then SPLASH_PAPER else 0x131318
         // (TOUCHES: each finger the table's own, no mouse made of them, nor
@@ -7253,6 +7262,11 @@ main :: (args: [] string) [failed: string] {
     if options.intro_frames != "" {
         if take_textures(decoders) is failed then fail: failed
         if save_intro_frames(options.intro_frames) is failed then fail: failed
+        return
+    }
+    if options.theme_shots != "" {
+        if take_textures(decoders) is failed then fail: failed
+        if save_theme_shots(options.theme_shots) is failed then fail: failed
         return
     }
     // (the table's state, all a frame changes: what Record keeps)
