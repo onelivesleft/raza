@@ -72,7 +72,8 @@ stays behind what's on it.
   smaller odometer of the change, as a car's: a single round black roller
   in a window of its own, lined as the slot is, the signed change printed
   white round it from +99 at its top down to -99 at its foot, blank on the
-  centre line at 0, the numbers above and below showing part way; it turns
+  centre line at 0 (a taller face, so at rest neither +1 nor -1 shows), the
+  numbers above and below showing part way; it turns
   no further than either end (the user's "make the odometer a single
   roller, blank on the center line, extending from +99 at the top to -99 at
   the bottom"). Aged grey once the player's out, gold while they're immortal and
@@ -153,7 +154,12 @@ stays behind what's on it.
   moved (a touch, a spin, or a roll to damage), it turns back to 0 by
   itself (the user's "reset the +- wheel when the timer runs out", damage's
   readings too). A press
-  that moves less than 0.15 of the life's capitals is a tap. A turn takes
+  that moves less than 0.15 of the life's capitals is a tap. Once the
+  player's turned their wheels, while they're still moving (a turn, a spin,
+  settling), they catch a finger a slot's height further above and below
+  (DRUM_CATCH), so a spin's easily caught again; at rest, only on the slot
+  (the user's "extend its hitboxes above and below for as long as the life
+  total digits are moving"). A turn takes
   the life no lower than 0 (a wheel stops at the last whole row above it, a
   spin back settles on it), nor higher than 999 (MAX_LIFE: the user's "cap
   life at +999"; nor do a shortcut, the number grid or a lifelink); damage
