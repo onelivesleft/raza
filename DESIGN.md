@@ -55,29 +55,39 @@ stays behind what's on it.
   combination counter, ten-sided wheels with the black enamel kept, "split
   the wheels with a thin bronze strip. the odometer should look more like a
   car odometer" and "the table slot should cut off the numbers above and
-  below between a third and a half of the way"): on any surface, a wheel a
-  digit, as an odometer's, each a ten-sided ivory prism, a digit on each
-  flat face, chamfered between faces and at its ends, side by side in one
-  slot cut into the part (a dark floor, its walls the part's surface shaded
-  down into it, lit where they face the light), a thin bronze strip between
-  each two; the slot shows the face in front and a third of the faces above
-  and below as they turn away. Hung below them, a smaller odometer of the
-  change, as a car's: round black drums with white digits in a window of
-  their own, a hairline between drums, the digits above and below showing
-  part way, its sign in a black cell before them (none at 0, which shows its
-  0). Aged grey once the player's out, gold while they're immortal and
+  below between a third and a half of the way"; and "make each face be
+  slightly concave and rounded, with the entire digit and a gap above and
+  below. have a flat ridge between the digits on the wheel. Have the slots
+  in the table be lined with bronze, and a slight gap between the bronze and
+  the wheel. Have a bronze axel subtly visible down inside the table. Lock
+  the size of the spinners", locked per count, 1664): on any surface, a
+  wheel a digit, as an odometer's, each a ten-sided ivory prism, each face a
+  shallow rounded hollow holding its whole digit with room above and below,
+  a flat ridge between faces, side by side in one slot cut into the part,
+  lined with bronze (a dark floor, the lining rolled over at its top and lit
+  where it faces the light), a slight dark gap between the lining and the
+  wheels, a thin bronze strip between each two, and the wheels' bronze axle
+  dim down in the slot past their ends; the slot shows the face in front and
+  a third of the faces above and below as they turn away. Hung below them, a
+  smaller odometer of the change, as a car's: round black drums with white
+  digits in a window of their own, lined as the slot is, a hairline between
+  drums, the digits above and below showing part way, its sign in a black
+  cell before them (none at 0, which shows its 0). Aged grey once the player's out, gold while they're immortal and
   surviving a lethal total. The wheels are one width whatever their digits:
   two wheels at least (a minus plate before them below 0), so its chips,
   shortcuts and tax don't move as it goes from 40 to 39 or 9, only past 99
   or below 0 (life_area_width); the chips, poison and tax go round the
-  wheels and the odometer together. Every life total is one size: as big as
-  the smallest part's room allows (so each fits its part, the odometer
-  too), from 0.8 of a cell (where a part's too shallow for a cell's) up to
-  six cells. Each attack spot is far enough above its wheels for a
-  commander chip between them; where the controls in the middle hold it
-  back, the life total moves down toward its player instead, as far as
-  still keeps it in its part, and where that isn't far enough, every total
-  is made smaller till it is.
+  wheels and the odometer together. Every life total is one size, locked
+  for its count, its way up and its lines' style (table_layout's): what
+  that count's standard lines fit, as big as their smallest part's room
+  allows (so each fits its part, the odometer too), from 0.7 of a cell
+  (where a part's too shallow for a cell's) up to six cells; dragging a
+  line or turning the lines never changes it. Each attack spot is far
+  enough above its wheels for a commander chip between them (in the
+  standard lines); where the controls in the middle hold it back, the life
+  total moves down toward its player instead, as far as still keeps it in
+  its part, and where that isn't far enough, the count's totals are made
+  smaller till it is.
 - **F2 cycles the table’s life theme.** Bronze wheels are the initial face.
   The edge dial has a blackened-brass arc facing each player, ivory digits,
   and a signed change underneath for the same three-second interval. Touch
