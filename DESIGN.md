@@ -1038,7 +1038,10 @@ fonts, its glyphs' outlines and shadows, its kept surfaces made then, a
 quarter of a second in a debug build) and the intro's decks mid-throw. Only
 once all that's done, and the intro's decks are ready to throw (or the
 table, on a warm start), does the whole of it fade out, over what's under
-it; and while the start's animations play (that fade, the decks thrown,
+it: straight onto the table when every shader's made by then (the usual
+start: the user's "skip the coins when shaders are ready"), onto the coins
+only while the driver's still compiling (after an update, or with
+`-intro`); and while the start's animations play (that fade, the decks thrown,
 their fade to the table, the table's first 3 s) no page is made an image,
 each a big copy and a frame missed: the user's "all the animations during
 startup should look smooth and good: throttle the loading speed if you
