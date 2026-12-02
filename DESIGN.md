@@ -157,10 +157,13 @@ stays behind what's on it.
   readings too). A press
   that moves less than 0.15 of the life's capitals is a tap. Once the
   player's turned their wheels, while they're still moving (a turn, a spin,
-  settling), they catch a finger a slot's height further above and below
-  (DRUM_CATCH), so a spin's easily caught again; at rest, only on the slot
-  (the user's "extend its hitboxes above and below for as long as the life
-  total digits are moving"). A turn takes
+  settling), they catch a finger anywhere above and below them, as wide as
+  they are, to their part's edges but not on the settings bar, so a spin's
+  easily caught again; at
+  rest, only on the slot (the user's "extend its hitboxes above and below
+  for as long as the life total digits are moving" and "the extended
+  hitboxes on the life spinners shoud extend all the way", "stopping before
+  the settings bar"). A turn takes
   the life no lower than 0 (a wheel stops at the last whole row above it, a
   spin back settles on it), nor higher than 999 (MAX_LIFE: the user's "cap
   life at +999"; nor do a shortcut, the number grid or a lifelink); damage
