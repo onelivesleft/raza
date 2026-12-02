@@ -192,8 +192,10 @@ touch_settings :: (input: *Input, screen: *Screen_State, layout: Layout, pointer
     if part is {
     case motion_cycle:
         screen.motion = next_motion(screen.motion)
+        cue_g_sound(.TICK, pointer.at, pitch: 0.90 + 0.08 * f32'u8'screen.motion, replaces_tick: true)
     case sound:
         screen.sound_set = next_sound_set(screen.sound_set)
+        if screen.sound_set == .G or screen.sound_set == .X then cue_g_sound(.SOUND_PREVIEW, pointer.at, replaces_tick: true)
     case brightness:
         screen.brightness = brightness
         input.brightness.take(pointer)
@@ -204,6 +206,7 @@ touch_settings :: (input: *Input, screen: *Screen_State, layout: Layout, pointer
         screen.orientation = next_orientation(screen.orientation)
     case lines:
         input.lines_pending = true
+        cue_g_sound(.LINE_SNAP, pointer.at, 0.78, replaces_tick: true)
     case reset:
         screen.settings_open = false
         input.reset_pending = true
@@ -347,9 +350,13 @@ touch_grid :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits: 
             screen.pickers[k].pick(key)
             cue_g_sound(.KEY_TAP, at, pitch: 0.96 + 0.022 * f32'units, replaces_tick: true)
             return true
-        case previous, next:
+        case previous:
             screen.pickers[k].pick(key)
-            cue_g_sound(.PAGE_FLIP, at, replaces_tick: true)
+            cue_g_sound(.PAGE_FLIP, at, pitch: 0.94, replaces_tick: true)
+            return true
+        case next:
+            screen.pickers[k].pick(key)
+            cue_g_sound(.PAGE_FLIP, at, pitch: 1.06, replaces_tick: true)
             return true
         case blank:
             screen.pickers[k].pick(key)
@@ -358,21 +365,33 @@ touch_grid :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits: 
             picker := screen.pickers[k]
             value := picker.tens + picker.units
             screen.pickers[k].open = false
-            cue_g_sound(.CONFIRM, at, 0.72, replaces_tick: true)
             if picker.mode == .SET_POISON {
                 if value != game.poison[picker.to] {
+                    raised := value > game.poison[picker.to]
                     timeline.remember(game, splits)
                     game.poison[picker.to] = value
+                    if raised then cue_g_sound(.POISON, at, 0.56, replaces_tick: true)
+                    else cue_g_sound(.CONFIRM, at, 0.72, replaces_tick: true)
+                }
+                else {
+                    cue_g_sound(.CONFIRM, at, 0.72, replaces_tick: true)
                 }
             }
             else if picker.mode == .SET_COMMANDER {
                 attacker := picker.subject
                 if attacker >= 0 and attacker < MAX_PLAYERS and value != game.commander[picker.to][attacker] {
+                    raised := value > game.commander[picker.to][attacker]
                     timeline.remember(game, splits)
                     game.commander[picker.to][attacker] = value
+                    if raised then cue_g_sound(.COMMANDER_ONLY, at, 0.56, replaces_tick: true)
+                    else cue_g_sound(.CONFIRM, at, 0.72, replaces_tick: true)
+                }
+                else {
+                    cue_g_sound(.CONFIRM, at, 0.72, replaces_tick: true)
                 }
             }
             else if value > 0 {
+                cue_g_sound(.CONFIRM, at, 0.72, replaces_tick: true)
                 if picker.kind == .LIFE_UP or picker.kind == .LIFE_DOWN {
                     apply_life_shortcut(timeline, game, splits, screen, picker.from, value * self_life_delta(picker.kind))
                 }
@@ -380,6 +399,9 @@ touch_grid :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits: 
                     timeline.remember(game, splits, ⟨from: picker.from, to: picker.to, amount: value, attack: picker.kind⟩)
                     strike(game, volleys, layout, picker.from, picker.to, value, picker.kind)
                 }
+            }
+            else {
+                cue_g_sound(.CONFIRM, at, 0.72, replaces_tick: true)
             }
             return true
         case cancel:
@@ -715,7 +737,10 @@ release_lines :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
     if !locked and !let_go(pointers, input.line_pointer) and !(screen.turning and let_go(pointers, input.turn_pointer)) then return
     screen.moving_end = -1
     screen.turning = false
-    if splits[game.players] != input.lines_before[game.players] then timeline.remember(game, input.lines_before)
+    if splits[game.players] != input.lines_before[game.players] {
+        timeline.remember(game, input.lines_before)
+        cue_g_sound(.LINE_SNAP, screen.line_finger, 0.56, pitch: 0.94, x_sample: .LINE_DROP)
+    }
     input.store_count_lines = true
 }
 
@@ -730,9 +755,9 @@ follow_drums :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits
             was_row := Math.round(drum.turned)
             drum.move_drum(local_of(turning.middle, turning.angle, drum_held.at), life_cap(fonts))
             if drum.moved and Math.round(drum.turned) != was_row {
-                notch_pitch: f32 = if drum.place >= 10 then 1.18 else 1.0
-                cue_sound(.TICK, turning.middle, x_voice: .NOTCH, only_x: true)
-                cue_g_sound(.DRUM_NOTCH, turning.middle, pitch: notch_pitch)
+                notch_pitch: f32 = if drum.place >= 100 then 1.30 else if drum.place >= 10 then 1.16 else 1.0
+                cue_sound(.TICK, turning.middle, x_voice: .NOTCH, only_x: true, seat: k)
+                cue_g_sound(.DRUM_NOTCH, turning.middle, pitch: notch_pitch, seat: k)
             }
         }
         if let_go(pointers, drum.pointer) {
@@ -761,8 +786,17 @@ follow_drags :: (input: *Input, screen: *Screen_State, game: Game, layout: Layou
                 aim_key = i32'(to + 1) * 16 + step
             }
             if aim_key != input.drag_aim_key[slot] {
+                prev_key := input.drag_aim_key[slot]
                 input.drag_aim_key[slot] = aim_key
-                if aim_key > 0 then cue_g_sound(.DRAG_AIM, d.finger, 0.72, pitch: 0.84 + 0.045 * f32'Math.clamp(step, 1, 10))
+                if aim_key > 0 {
+                    if prev_key == 0 or aim_key / 16 != prev_key / 16 {
+                        cue_g_sound(.DRAG_LOCK, d.finger)
+                    }
+                    else {
+                        aim_pitch: f32 = if step >= 10 then 1.28 else 0.86 + 0.04 * f32'Math.clamp(step - 1, 0, 8)
+                        cue_g_sound(.DRAG_AIM, d.finger, pitch: aim_pitch)
+                    }
+                }
             }
             continue
         }
@@ -776,6 +810,9 @@ follow_drags :: (input: *Input, screen: *Screen_State, game: Game, layout: Layou
                 screen.pickers[d.from] = ⟨open: true, from: d.from, to: to, kind: d.kind, at: d.finger⟩
                 cue_g_sound(.PANEL_OPEN, d.finger)
             }
+        }
+        else {
+            cue_g_sound(.DRAG_CANCEL, d.finger)
         }
         d.active = false
     }
@@ -791,6 +828,7 @@ follow_counts :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
         count := i64'Math.round(screen.counts.shown)
         if count != game.players {
             timeline.remember(game, splits)
+            x_detail(.COUNT_SET)
             game = game_for(game, count, splits[:], size)
             call_off_volleys(volleys)
             call_off_spin(screen)
@@ -915,6 +953,7 @@ follow_undo :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game:
                     if held and screen.undo_text.count == 0 {
                         with scratch.rewind()
                         screen.undo_text.set(`scratch undo_description(timeline.past[timeline.past.count - 1], game))
+                        cue_g_sound(.UNDO_PREVIEW)
                     }
                     return
                 }
@@ -963,7 +1002,10 @@ follow_tax :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
                     before := game
                     if raise_commander_tax(game, screen.tax_ready_at[k], k, now) {
                         timeline.remember(before, splits)
-                        cue_sound(.TAX_UP, p.at)
+                        cue_sound(.TAX_UP, p.at, magnitude: game.tax[k])
+                        suppress_g_shared(.TAX_UP)
+                        tax_pitch := Math.min(1.0 + 0.055 * f32'Math.max(game.tax[k] - 2, 0) / 2.0, 1.22)
+                        cue_g_sound(.TAX_UP, p.at, pitch: tax_pitch)
                     }
                 }
             }

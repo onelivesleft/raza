@@ -808,16 +808,45 @@ Quit above the brightness slider on the right.
 
 The sound's button goes round Off, C, G and X (a speaker, struck through
 when off, else the set's letter by it in gold), kept between runs. Each
-letter is a set of sound effects: C's are Raza's own, made as it starts
-(sounds.rain: each a few voices, a wave sliding in pitch under an envelope,
-or filtered noise). X uses embedded, synthesized tabletop percussion: wood
-taps for controls, quiet mechanical notches on the life drum, one firm
-click to accept it, and paired bronze notes for life shortcuts and tax.
-A committed attack gathers at the attack icon and sweeps toward the
-defender. The volley lands with one impact, weighted by the damage. A
-lifelink return sounds lighter, travelling back from the turning point
-and resolving at the attacker's life total as it rises. G
-synthesizes an MTG Arena-inspired stereo foley soundscape at startup
+letter selects a bank of embedded 48 kHz PCM sounds. C uses short pitch
+sweeps and filtered noise baked from its recipes in sounds.rain. X is the guildhall table. Short dry oak, slate, sleeve and bronze
+sounds mark touches. Repeated notches are gated per seat, with three
+rotating grains for frequent taps. A volley sweeps from its attack icon
+to the defender. Hits of 1–3, 4–7, 8–14 and 15 or more points have
+different bodies. Two-colour hits sound each colour once. Poison hits put the
+hiss ahead of a lighter contact sound. On lethal poison the stone collapse
+follows 140 ms later. Steel, venom and lifelink accents identify the attack;
+sun, water, oil, fire, wind and brass follow the attacker's colours.
+Lifelink travels home at the turn and resolves on the life gain. Life,
+commander and poison eliminations have distinct endings. The 48 kHz WAVs
+are made by the normal sound bake, with short dry cues in mono and
+larger events in stereo sharing the same filtered stone-room reflections.
+
+The table is quiet between actions. Typing and drum detents last 45–61 ms
+and peak near −20 to −21 dBFS. Three pre-rendered variations of each, with
+up to 2.3% playback-rate variation, keep long runs from rattling at a
+single pitch. A 38 ms gate is local to each player's drum. A damage
+impact steps from a 180 Hz, 240 ms knock at −7 dBFS to a 114 Hz, 780 ms
+crash at −1.5 dBFS before mixing. Room reflections start at 14 ms and
+are filtered between 180 Hz and 3.6 kHz. Input takes place close to the
+listener. Major impacts get more of that same room. The 24-voice mixer
+reserves headroom for simultaneous layers. Playback reads embedded PCM
+for every bank. The explicit developer bake and tests run the synthesis.
+
+Blizzard's sound team times Hearthstone's card drag and drop to the pace
+of the gesture. Raza likewise gives an attack a pickup, target latch,
+flight and impact. [Hearthstone audio team](https://hearthstone.blizzard.com/en-gb/news/23964694/inside-battle-net-meet-the-sound-team-behind-hearthstone-s-harmonic-design/)
+
+Arena gives planeswalkers their own voices, and Marvel Snap's sound team
+designs for individual characters and locations. On Raza's shared tablet,
+short elemental sounds give the attacker an identity while leaving
+conversation audible. [Arena developer diary](https://magic.wizards.com/en/news/mtg-arena/dev-diary-creating-arena-powered-cube) · [Snap sound designers](https://cleancutsinteractive.com/work/marvel-snap/)
+
+Master Duel pairs attack attributes with light and heavy variants. In X,
+the pitch and weight tell the table how much damage landed, and a separate
+colour accent identifies the source. [Recorded Master Duel attack comparison](https://www.reddit.com/r/masterduel/comments/1ugcy15/heres_every_visual_and_sound_for_monster_attacks/)
+
+G plays a bank of pre-rendered MTG Arena-inspired foley
 (sounds_g.rain: carved-stone thuds, sleeved card snaps, parchment whips,
 forged-steel glints, five elemental land textures for W/U/B/R/G, and
 cinematic brass/hall impacts) across combat, life drums, mana colours,
