@@ -21,7 +21,7 @@
 // atlas its assets), installs it and starts it.
 
 Raza :: program {
-    version: "0.1.6"
+    version: "0.1.7"
     icon: "../textures/raza.ico"
     subsystem: .WINDOWS
     identifier: "com.raza.tracker"
@@ -87,6 +87,7 @@ Raza :: program {
 #include "frames.rain"
 #include "count-table.rain"
 #include "target-arrow.rain"
+#include "guiding_threads.rain"
 #include "materials.rain"
 #include "motes.rain"
 #include "elements.rain"
@@ -2462,22 +2463,20 @@ confirm_button_at :: (layout: Layout, confirm: Confirm, wide: f32, p: V2 -> Conf
     fail: absent
 }
 
-// A confirm's buttons, on the number grid's glass (scene: the table as it's
-// drawn, blurred where it holds it), the amount's tinted green as the
-// grid's tick is and the cross red as its cross is; each's damage white,
-// outlined in black, with a drop shadow, as the grid's keys are, and the +
-// and the cross outlined icons.
-draw_confirm :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, confirm: Confirm, scene: *Draw.Canvas, holds_table: bool) {
+// Threads fan from the targeting arrow to the decisions in the attacker's frame.
+draw_confirm :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, confirm: Confirm) {
     cell := cell_of(layout)
     buttons, count, origin, angle := confirm_buttons(layout, confirm, confirm_width(fonts, confirm, cell))
     icon_shadow := V2⟨0.04, 0.055⟩ * cell
     for button, i: buttons[:count] {
-        tint := if button.kind is {
-            case .DEAL: if i == 0 then PICK_TICK_TINT else V4⟨0, 0, 0, 0⟩
-            case .MORE: V4⟨0, 0, 0, 0⟩
-            case .CANCEL: PICK_CROSS_TINT
-        }
-        draw_pane(canvas, origin, angle, button.middle, button.half, 0.2 * cell, tint, scene, holds_table, cell)
+        path := confirm_thread(layout, fonts, confirm, origin, angle, button)
+        light := if i == 0 then THREAD_MINT else if button.kind == .CANCEL then THREAD_RED else THREAD_GOLD
+        weight: f32 = if i == 0 then 1 else 0.70
+        size: f32 = if i == 0 then 0.115 else 0.065
+        thread_light(canvas, path.a, path.b, path.bend, cell, light, weight)
+        thread_mark(canvas, path.b, angle, size * cell, light)
+    }
+    for button, i: buttons[:count] {
         at := placed(origin, angle, button.middle)
         reach := Math.min(button.half.x, button.half.y)
         font := if i == 0 then fonts.confirming else fonts.output
@@ -4616,15 +4615,17 @@ foil_shade :: (from: Draw.Quad_Between, foil: Shader.Uniforms(Foil_Params) -> co
 Attack_Foil :: shader { vertex: Draw.quad_place; fragment: foil_shade }
 ATTACK_FOIL :: Attack_Foil(Draw.SHADER_TARGET)
 
+target_tip :: (layout: Layout, fonts: Fonts, to: i64 -> V2) #pure {
+    return layout.seats[to].middle - layout.seats[to].toward * (life_cap(fonts) * 0.62 + 0.1 * cell_of(layout))
+}
+
 // Draw just a drag's targeting arrow (called before drag badges so arrows never
 // slice across any player's damage count).
 draw_drag_arrow :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, drag: Drag, foil_time: f32) {
-    cell := cell_of(layout)
     seat := layout.seats[drag.from]
     if to, _ := aim(layout, game, drag.from, drag.finger, drag.kind) is not missed {
         back := layout.seats[to].toward * -1.0
-        life_reach := life_cap(fonts) * 0.62 + 0.1 * cell
-        tip := layout.seats[to].middle + back * life_reach
+        tip := target_tip(layout, fonts, to)
         draw_target_arrow(canvas, layout, game, drag, tip, back, foil_time)
     }
     else {
@@ -4865,15 +4866,18 @@ surfaces_kept_now: bool
 draw_picker :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, picker: Picker, scene: *Draw.Canvas, holds_table: bool) {
     cell := cell_of(layout)
     origin, angle, pitch := picker_frame(layout, picker)
-    // The glass: the grid's keys, and GLASS_PAD round them.
-    pad := GLASS_PAD * cell
-    tall := PICK_KEYS_TALL * pitch
-    draw_pane(canvas, origin, angle, V2⟨0, 0 - tall / 2⟩, V2⟨f32'PICK_COLUMNS / 2 * pitch + pad, tall / 2 + pad⟩, 0.3 * cell, V4⟨0, 0, 0, 0⟩,
-              scene, holds_table, cell)
-    // Each key's number straight over the table: white, outlined in black,
-    // with a drop shadow down and to the right, as the life totals have; the
-    // tens and units chosen on an emerald pill (green text alone is lost on
-    // a green part).
+    lit := picker.mode == .DEAL and self_life_delta(picker.kind) == 0
+    if lit {
+        for row: 0 < 3 {
+            y := pick_key_middle(row, 0, pitch).y + 0.32 * pitch
+            thread_light(canvas, placed(origin, angle, ⟨-2.47 * pitch, y⟩), placed(origin, angle, ⟨2.47 * pitch, y⟩), 0, cell, THREAD_MINT, 0.84)
+        }
+    } else {
+        pad := GLASS_PAD * cell
+        tall := PICK_KEYS_TALL * pitch
+        draw_pane(canvas, origin, angle, V2⟨0, 0 - tall / 2⟩, V2⟨f32'PICK_COLUMNS / 2 * pitch + pad, tall / 2 + pad⟩, 0.3 * cell, V4⟨0, 0, 0, 0⟩,
+                  scene, holds_table, cell)
+    }
     cap := f32'fonts.output.cap_height
     style := Draw.Text_Style⟨outline: Draw.rgb(0x000000), outline_width: Math.max(1.5, cell * 0.03),
                               shadow: Draw.rgba(0x000000, 0.65), shadow_offset: V2⟨0.1, 0.14⟩ * cap, shadow_soft: 0.07 * cap⟩
@@ -4883,7 +4887,8 @@ draw_picker :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, picker: Pick
             middle := pick_key_middle(row, column, pitch)
             if pick_key(row, column, picker.tens_page) is units {
                 label := "«units»"
-                if units == picker.units then draw_chosen_key(canvas, origin, angle, middle, pitch)
+                if lit { thread_key(canvas, origin, angle, middle, pitch, units == picker.units) }
+                else if units == picker.units then draw_chosen_key(canvas, origin, angle, middle, pitch)
                 width := f32'fonts.output.text_width(label)
                 canvas.draw_text(fonts.output, placed(origin, angle, middle + V2⟨0 - width / 2, cap / 2⟩), label, Draw.rgb(0xFFFFFF), style, angle)
             }
@@ -4906,7 +4911,8 @@ draw_picker :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, picker: Pick
         if alpha <= 0.005 then continue
         tens := i32'(ten_idx * 10)
         middle := V2⟨(col - f32'(PICK_COLUMNS - 1) / 2) * pitch, tens_y⟩
-        if tens == picker.tens then draw_chosen_key(canvas, origin, angle, middle, pitch, alpha)
+        if lit { thread_key(canvas, origin, angle, middle, pitch, tens == picker.tens, alpha) }
+        else if tens == picker.tens then draw_chosen_key(canvas, origin, angle, middle, pitch, alpha)
         label := if tens == 0 then "00" else "«tens»"
         width := f32'fonts.tens.text_width(label)
         key_style := Draw.Text_Style⟨outline: faded(Draw.rgb(0x000000), alpha), outline_width: style.outline_width,
@@ -4928,7 +4934,12 @@ draw_picker :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, picker: Pick
     for tick: [2] bool⟨false, true⟩ {
         middle, half := picker_button(layout, tick)
         tint := if tick then PICK_TICK_TINT else PICK_CROSS_TINT
-        draw_pane(canvas, origin, angle, middle, half, 0.2 * cell, tint, scene, holds_table, cell)
+        if lit {
+            foot := middle + V2⟨0, half.y * 0.73⟩
+            light := if tick then THREAD_MINT else THREAD_RED
+            thread_light(canvas, placed(origin, angle, foot - V2⟨half.x * 0.85, 0⟩), placed(origin, angle, foot + V2⟨half.x * 0.85, 0⟩), cell * 0.055, cell, light, 1)
+            thread_mark(canvas, placed(origin, angle, foot + V2⟨0, cell * 0.055⟩), angle, 0.08 * cell, light)
+        } else { draw_pane(canvas, origin, angle, middle, half, 0.2 * cell, tint, scene, holds_table, cell) }
         at := placed(origin, angle, middle)
         if tick {
             draw_confirm_amount(canvas, fonts, fonts.output, at, angle, cell, picker.kind, picker.tens + picker.units, icon_style)
@@ -5209,6 +5220,7 @@ Screen_State :: struct {
     hint_faded_at: f64 = -100    // ...when that touch came (it fades HINT_FADE seconds)
     profile_panels: Toggles = FOLDED_TOGGLES   // each part's profile panel: open or folded into its profile button
     deck_panels:    Toggles = FOLDED_TOGGLES   // each part's deck panel: open or folded into its commander button
+    thread_flash:  Confirm_Thread
     confirms:      [MAX_PLAYERS] Confirm   // each player's damage being confirmed (confirms[k].from is k)
     start_spin:    Start_Spin    // Restart's anticlockwise spin choosing the starting player
     spin_waits:    bool          // ...waiting for the decks Restart shuffled (their toggles on) to land
@@ -7480,6 +7492,7 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
     }
     screen.surface_time += seconds * MOTION_RATES[screen.motion]
     screen.foil_phase = Math.fract(screen.foil_phase + seconds * 0.65)
+    screen.thread_flash.left = Math.max(0, screen.thread_flash.left - seconds)
     screen.foil_time = Math.fract((screen.foil_time + seconds) / 600) * 600
 }
 
