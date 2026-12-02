@@ -45,17 +45,17 @@ build/raza_debug.exe -quit_after:8 -busy           a busy table, its frames' wor
   pages, packed by tools/pack.rain, the `before_publish` hook, as -publish
   runs) and `notices/` (the licences a release carries, which -publish
   writes). None of them is tracked (atlas.pack is near GitHub's 100 MB
-  limit for a file in the repository): each version published goes to a
-  GitHub release instead, zipped, its tag the version's, on the commit that
-  published it. Only `Raza.published` is tracked (the version published,
-  and its code's hash: publishing other code under that version is an
-  error until it's raised), committed with the bump. To release a version
-  once it's published and that commit's pushed (through buckram's `run`):
-
-  ```
-  C:/Windows/System32/tar.exe -a -c -f <scratch>/Raza-0.1.7.zip -C release Raza.exe atlas.pack notices
-  gh release create v0.1.7 <scratch>/Raza-0.1.7.zip --repo onelivesleft/raza --target <the commit's full hash> --title "Raza 0.1.7" --notes "..."
-  ```
+  limit for a file in the repository): `rain -publish` makes a GitHub
+  release of each version by itself, its `after_publish` hook
+  (tools/github_release.rain): the folder zipped (build/Raza-<version>.zip)
+  onto release `v<version>`, its tag on a commit of exactly the code
+  published (`git stash create`'s: the bump needn't be committed first; the
+  tag alone is pushed, never main), and the same version published again
+  replaces its zip. So a publish is public: bump first, and publish only
+  what's meant for the tablet. It needs git and gh (signed in). Only
+  `Raza.published` is tracked (the version published, and its code's hash:
+  publishing other code under that version is an error until it's raised),
+  committed with the bump.
 - After naming a new icon (`icon(Mdi.NAME)`), run `rain -run
   C:/rain/tools/icons/icons.rain update C:/repos/raza/src/raza.rain`,
   which writes `src/icons/` (generated: never edit it).
@@ -75,6 +75,7 @@ build/raza_debug.exe -quit_after:8 -busy           a busy table, its frames' wor
 | `src/target-arrow.rain` | The drag's arrow (a shader) |
 | `src/commanders.rain` | The commanders' catalog (`art/atlas/index.bin`, carried in the program) and their art's pages (from `atlas.pack` beside a published exe, mapped, or a dev build's `art/atlas/`), read on a thread as they're wanted; portraits (art or avatar circle) drawn |
 | `src/atlas_pack.rain`, `tools/pack.rain` | The pack of the art's pages, `release/atlas.pack`: its layout, and the `before_publish` hook that writes it as `rain -publish` runs |
+| `tools/github_release.rain` | The `after_publish` hook: the version just published made a GitHub release, the release folder zipped onto it |
 | `src/profiles.rain` | Player profiles: their data, sessions and the shuffle, storing them, each seat's profile and commander buttons and panels |
 | `src/profile_editor.rain` | The profile editor: name, initials, decks (add, remove, star, enable), drawn turned to its player |
 | `commanders/` | The catalog and art: `build_atlas.rain` packs Scryfall's download into `art/atlas/` (see its README) |
