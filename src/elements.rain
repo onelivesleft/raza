@@ -43,13 +43,21 @@ BLOOM_STRENGTH :: 1.0
 // The volleys in flight and landing, then the light they give added with
 // its bloom. (At rest, a player's damage spot is its two icons,
 // draw_damage_icons'.)
-draw_elements :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, volleys: Volleys) {
+draw_elements :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, volleys: Volleys, theme: Life_Theme = .BRONZE) {
     // (no volley, nothing lit: no light to add)
     if volleys.list.count == 0 then return
     cell := cell_of(layout)
     layer.clear(Draw.rgb(0x000000))
     for v: volleys.list {
-        if v.kind == .POISON { draw_poison_volley(canvas, layer, layout, fonts, v) } else { draw_volley(canvas, layer, layout, game, v) }
+        if v.kind == .POISON {
+            *poison := v
+            if theme == .EDGE_DIAL {
+                chips := chip_places(layout, v.to, life_area_width(fonts, game.life[v.to]), life_cap(fonts), true, theme)
+                badge, _ := poison_tax_places(layout.seats[v.to], chips[v.to], widget_cell(layout), true)
+                poison.end = badge
+            }
+            draw_poison_volley(canvas, layer, layout, fonts, poison, theme)
+        } else { draw_volley(canvas, layer, layout, game, fonts, v, theme) }
     }
     canvas.add_light(layer, BLOOM_CELLS * cell, BLOOM_STRENGTH)
 }
@@ -80,10 +88,8 @@ RIBBON_GLOWS :: 48
 SPARKS :: 22
 SPARK_LIFE :: 0.6
 
-// The pace of what a volley sheds and makes as it lands (its sparkles,
-// its flare, a poison token's flash): half real time, as its flight's
-// times (motes.rain's) are twice what they were, so the whole attack plays
-// at half the speed it did. SPARK_LIFE and FLARE_TIME are in its time.
+// Sparkles and outbound coins follow the slowed flight's pace. The contact
+// flash and rim sparks are timed in real seconds.
 EFFECT_PACE :: 0.5
 
 // A number from 0 up to 1 for these (the same each time: replays and
@@ -104,7 +110,7 @@ across_path :: (start: V2, end: V2 -> V2) #pure {
 // the attacker's icon, swings back and out its own way, then sweeps in on
 // its wide curve trailing a long ribbon of its light and shedding sparkles,
 // every orb meeting the others on the life total at once in a flare.
-draw_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: Game, v: Volley) {
+draw_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, v: Volley, theme: Life_Theme) {
     cell := cell_of(layout)
     *list: [6] Element
     n := elements_of(game.identity[v.from], list)
@@ -197,7 +203,7 @@ draw_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game:
         layer.fill_glow(at, cell * 0.45 * head, faded(colour, light), 1, axis)
         canvas.fill_glow(at, cell * 0.15 * head, heart, add, axis)
     }
-    draw_flare(canvas, layer, layout, v, list[0])
+    if theme == .BRONZE then draw_flare(canvas, layer, layout, fonts, v, list[0])
 }
 
 // Each element's colour: white's pale gold, blue's water, black's black (its
@@ -208,34 +214,40 @@ ELEMENT_COLOURS :: [Element] Draw.RGBA⟨SUN: Draw.rgb(0xFFE8A3), WATER: Draw.rg
 OIL_CORE  :: Draw.rgb(0x000000)
 OIL_SHEEN :: Draw.rgb(0x8E98AC)
 
-// Where a volley's orbs meet on the life total: a white-gold flash, the
-// attacker's colour round it (black's a dark burst), and rays bursting out,
-// the bigger for more points (hit_scale's), gone in under half a second.
-FLARE_TIME :: 0.45
+// Light the incoming lip of the slot; throw the sparks away from its digits.
+FLARE_TIME :: 0.32
 FLARE_RAYS :: 10
 
-draw_flare :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, v: Volley, element: Element) {
-    since := (v.age - volley_landing(v)) * EFFECT_PACE
-    if since < 0 or since >= FLARE_TIME then return
+draw_flare :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, fonts: Fonts, v: Volley, element: Element) {
+    age := v.age - volley_landing(v)
+    if age < 0 or age >= FLARE_TIME then return
     cell := cell_of(layout)
-    big := hit_scale(v.amount)
-    left := 1 - since / FLARE_TIME
-    add: f32 = if element == .OIL then 0 else 1
-    canvas.fill_glow(v.end, cell * (0.9 + since * 4) * big, faded(ELEMENT_COLOURS[element], left * 0.7), add)
-    canvas.fill_glow(v.end, cell * (0.45 + since * 1.8) * big, Draw.rgba(0xFFF1C8, left * left), 1)
-    layer.fill_glow(v.end, cell * (0.5 + since * 1.6) * big, Draw.rgba(0xFFFFF4, left * left), 1)
-    gold := Draw.rgb(0xFFD77A)
-    // (its rays short and quick: out a little, thinning and gone in the first
-    // half of the flare)
-    rays := 1 - Math.clamp(since / (FLARE_TIME * 0.55), 0, 1)
-    if rays <= 0 then return
+    scale := Math.sqrt(hit_scale(v.amount))
+    left := 1 - age / FLARE_TIME
+    seat := layout.seats[v.to]
+    half := drum_shape(fonts, resting_drum(v.to, v.life_before)).half
+    outward := V2⟨0, 0⟩ - volley_direction(v, cell)
+    local := Math.abs(local_of(seat.middle, seat.angle, seat.middle + outward))
+    reach := Math.min(half.x / Math.max(local.x, 0.0001), half.y / Math.max(local.y, 0.0001))
+    lip := seat.middle + outward * reach
+    tangent := V2⟨0 - outward.y, outward.x⟩
+    poison := v.kind == .POISON
+    dark := element == .OIL and !poison
+    colour := if poison then POISON_GREEN else ELEMENT_COLOURS[element]
+    spark := if dark then OIL_SHEEN else Math.mix(colour, Draw.rgb(0xFFF1C8), 0.48)
+    add: f32 = if dark then 0 else 1
+    contact := 1 - Math.smoothstep(0, 0.065, age)
+    canvas.fill_glow(v.end, cell * 0.18, faded(spark, contact * 0.65), add)
+    canvas.fill_glow(lip, cell * 0.32 * scale, faded(colour, left * left), add)
+    canvas.fill_glow(lip, cell * 0.15 * scale, faded(spark, left), 1)
+    if !dark then layer.fill_glow(lip, cell * 0.21 * scale, faded(colour, left * left * 0.7), 1)
     for r: 0 < FLARE_RAYS {
-        angle := (f32'r + scatter(f32'v.id, f32'r) * 0.6) / f32'FLARE_RAYS * f32'Math.TAU
-        way := V2⟨Math.cos(angle), Math.sin(angle)⟩
-        reach := cell * Math.sqrt(big) * (0.45 + since * 2.2) * (0.7 + scatter(f32'r, f32'v.id + 5) * 0.6)
-        width := cell * 0.04 * Math.sqrt(big) * rays
-        canvas.draw_line(v.end + way * (reach * 0.3), v.end + way * reach, width, faded(gold, rays * rays * 0.9))
-        layer.draw_line(v.end + way * (reach * 0.3), v.end + way * reach, width * 0.6, faded(gold, rays * rays))
+        angle := ((f32'r + scatter(f32'v.id, f32'r)) / f32'FLARE_RAYS - 0.5) * 2.45
+        way := outward * Math.cos(angle) + tangent * Math.sin(angle)
+        speed := cell * scale * (2.6 + scatter(f32'r, f32'v.id + 5) * 2.4)
+        tip := lip + way * (cell * 0.12 + speed * age)
+        tail := tip - way * (cell * 0.18 * scale * left)
+        canvas.draw_line(tail, tip, Math.max(1, cell * 0.035 * scale * left), faded(spark, left * left))
     }
 }
 
@@ -246,18 +258,13 @@ POISON_INK   :: Draw.rgb(0x10200A)
 // A poison volley: a poison token a point (a green counter with poison's
 // symbol, facing its attacker), each flying its curve as a damage orb
 // does, all landing at once with a green flash.
-draw_poison_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, fonts: Fonts, v: Volley) {
+draw_poison_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, fonts: Fonts, v: Volley, theme: Life_Theme) {
     cell := cell_of(layout)
     r := 0.2 * cell
     angle := layout.seats[v.from].angle
     bolts := bolt_count(v)
     for j: 0 < bolts {
         p := bolt_along(v.age, j, bolts)
-        hit_age := (v.age - bolt_impact(v, j)) * EFFECT_PACE
-        if hit_age >= 0 and hit_age < 0.12 {
-            flash := 1 - hit_age / 0.12
-            canvas.fill_glow(v.end, cell * (0.15 + hit_age * 1.4), faded(POISON_GREEN, flash * flash), 0.7)
-        }
         if p < 0 or p >= 1 then continue
         at := bolt_at(v, j, cell, bolt_eased(Math.max(p, 0)))
         canvas.fill_glow(at + V2⟨0.06, 0.09⟩ * cell, r * 1.5, Draw.rgba(0x000000, 0.35))
@@ -265,6 +272,11 @@ draw_poison_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout
         canvas.fill_circle(at, r, POISON_GREEN)
         layer.fill_glow(at, r * 1.2, faded(POISON_GREEN, 0.5), 1)
         draw_centred(canvas, fonts.commander_badge, at, angle, POISON_GLYPH, POISON_INK)
+    }
+    if theme == .BRONZE { draw_flare(canvas, layer, layout, fonts, v, .WIND) }
+    else {
+        age := v.age - volley_landing(v)
+        if age >= 0 and age < 0.24 then canvas.fill_glow(v.end, cell * 0.52, faded(POISON_GREEN, 0.72 * (1 - age / 0.24)), 1)
     }
 }
 
@@ -397,7 +409,7 @@ draw_bolt_losses :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, volleys
         if !takes_life(v.kind) or v.landed == 0 then continue
         link := has_lifelink(v.kind)
         seat := layout.seats[v.to]
-        digits := V2⟨life_area_width(fonts, v.life_before), life_cap(fonts)⟩ / 2
+        digits := drum_shape(fonts, resting_drum(v.to, v.life_before)).half
         age := v.age - volley_landing(v)
         duration: f32 = if link then LIFELINK_ARRIVAL else LOSS_DURATION
         if age < 0 or age >= duration then continue
@@ -411,7 +423,7 @@ draw_bolt_losses :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, volleys
         local := Math.abs(local_of(v.end, seat.angle, v.end + way))
         rim := Math.min(digits.x / Math.max(local.x, 0.0001), digits.y / Math.max(local.y, 0.0001))
         room := loss_room(v.end, way, layout.size, radius)
-        origin := v.end + way * Math.min(rim + radius * 0.12, room)
+        origin := v.end + way * Math.min(rim + radius, room)
         pivot := v.end + way * Math.min(rim + radius + flight, room)
         remaining := 1 - Math.clamp(age / brake, 0, 1)
         outbound := Math.mix(origin, pivot, 1 - remaining * remaining * remaining)
