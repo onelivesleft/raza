@@ -554,7 +554,10 @@ text_angle :: (toward: V2 -> f32) #pure {
 
 // The players' parts of a screen of a size, split as splits says, their
 // widgets at a scale (widget_cell's).
-lay_out :: (size: V2, splits: Splits, widget_scale: f32 = 1 -> layout: Layout) #pure {
+// The parts, their life totals of a size (life, pixels: the size locked for
+// their count, table_layout's), or of the size these lines fit (life 0: a
+// count's standard lines', which is what's locked for it).
+lay_out :: (size: V2, splits: Splits, widget_scale: f32 = 1, life: f32 = 0 -> layout: Layout) #pure {
     n := splits.count
     centre := size / 2
     layout = ⟨size: size, centre: centre, count: n, splits: splits, widget_scale: widget_scale⟩
@@ -723,36 +726,76 @@ lay_out :: (size: V2, splits: Splits, widget_scale: f32 = 1 -> layout: Layout) #
         }
         return clear
     }
-    *life := f32'fitted_life_size(layout)
-    if !place_totals(life) {
+    // (a size given, locked: placed for it as it is)
+    if life > 0 {
+        _ := place_totals(life)
+        layout.life_size = i32'life
+        return
+    }
+    *fitted := f32'fitted_life_size(layout)
+    if !place_totals(fitted) {
         // (as small as LEAST_LIFE_CELLS, where a part's too shallow for a cell's)
         *low := LEAST_LIFE_CELLS * cell_of(layout)
-        *high := life
+        *high := fitted
         for _: 0 < 16 {
             middle := (low + high) / 2
             if place_totals(middle) then low = middle else high = middle
         }
-        life = Math.floor(low)
-        _ := place_totals(life)
+        fitted = Math.floor(low)
+        _ := place_totals(fitted)
     }
-    // (no bigger than lets each total's slot lie inside its part where it's
+    // (no bigger than lets each total's area lie inside its part where it's
     // drawn: a part narrowing toward its player's edge may want it a little
     // smaller)
-    if !totals_inside(layout, life) {
-        *low := cell_of(layout)
-        *high := life
+    if !totals_inside(layout, fitted) {
+        *low := LEAST_LIFE_CELLS * cell_of(layout)
+        *high := fitted
         for _: 0 < 16 {
             middle := (low + high) / 2
             if totals_inside(layout, middle) then low = middle else high = middle
         }
-        life = Math.floor(low)
+        fitted = Math.floor(low)
+        _ := place_totals(fitted)
     }
-    layout.life_size = i32'life
+    layout.life_size = i32'fitted
 }
 
-// The smallest the life totals are made, in cells, where the parts' room
-// allows no more.
-LEAST_LIFE_CELLS :: 0.8
+// The smallest the life totals are fitted, in cells, where a part's too
+// shallow for a cell's.
+LEAST_LIFE_CELLS :: 0.7
+
+// The life totals' size for a count's table, locked (the user's "Lock the
+// size of the spinners"): what its standard lines fit (style_splits', in
+// its lines' style), on that screen at that widget scale, whatever its lines
+// are now; so dragging a line or turning them never changes it. Kept as
+// they're found (finding one lays the standard lines out afresh).
+Life_Lock :: struct {
+    size:   V2
+    count:  i64
+    square: bool
+    scale:  f32
+    life:   f32
+}
+life_locks: [16] Life_Lock
+life_locks_next: i64
+
+locked_life_size :: (size: V2, count: i64, square: bool, widget_scale: f32 -> f32) {
+    for lock: life_locks {
+        if lock.life > 0 and lock.size == size and lock.count == count and lock.square == square and lock.scale == widget_scale then return lock.life
+    }
+    style := if square then Lines_Style.SQUARE else Lines_Style.ANGLED
+    standard := lay_out(size, style_splits(style, count, size), widget_scale)
+    life := f32'standard.life_size
+    life_locks[life_locks_next % life_locks.count] = ⟨size, count, square, widget_scale, life⟩
+    life_locks_next += 1
+    return life
+}
+
+// The parts as the table lays them out: their life totals the size locked
+// for their count (locked_life_size's).
+table_layout :: (size: V2, splits: Splits, widget_scale: f32 = 1 -> Layout) {
+    return lay_out(size, splits, widget_scale, locked_life_size(size, splits.count, splits.square, widget_scale))
+}
 
 // Whether each life total's area (its two wheels, and the change's odometer
 // below them), at a `size`, lies inside its part where it's drawn.

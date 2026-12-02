@@ -929,7 +929,7 @@ move_split_with_clearance :: (splits: *Splits, k: i64, share: f32, size: V2, wid
     original := splits
     *wanted := original
     wanted.move_split(k, share, size)
-    if attack_buttons_clear(lay_out(size, wanted, widget_scale)) {
+    if attack_buttons_clear(table_layout(size, wanted, widget_scale)) {
         splits = wanted
         return
     }
@@ -941,7 +941,7 @@ move_split_with_clearance :: (splits: *Splits, k: i64, share: f32, size: V2, wid
         fraction := f32'step / 32
         *candidate := original
         candidate.at[k] = wrapped_share(previous + Math.mix(start, finish, fraction))
-        if attack_buttons_clear(lay_out(size, candidate, widget_scale)) {
+        if attack_buttons_clear(table_layout(size, candidate, widget_scale)) {
             safe = fraction
             splits = candidate
         } else {
@@ -949,7 +949,7 @@ move_split_with_clearance :: (splits: *Splits, k: i64, share: f32, size: V2, wid
             for _: 0 < 16 {
                 halfway := (safe + blocked) / 2
                 candidate.at[k] = wrapped_share(previous + Math.mix(start, finish, halfway))
-                if attack_buttons_clear(lay_out(size, candidate, widget_scale)) {
+                if attack_buttons_clear(table_layout(size, candidate, widget_scale)) {
                     safe = halfway
                     splits = candidate
                 } else {
@@ -3516,21 +3516,31 @@ Drum_Shape :: struct {
 DRUM_LEAST_WHEELS :: 2
 
 // The wheels' measures, in the life's capitals' heights: a face's width past
-// its widest digit, and its height; the angle a face turns through (ten
-// faces round a wheel); the bronze strip between two wheels; the minus
-// plate's width past the minus; how much of the faces above and below the
-// slot shows (the user's "the table slot should cut off the numbers above
-// and below between a third and a half of the way"); the slot's room past
-// the wheels' ends, and its walls; the gap between the life's slot and the
+// its widest digit; the room above and below a digit on its face, and the
+// flat ridge between two faces (each face's share of it), which with the
+// digit make a face's height; how far a face's hollow turns at its edges
+// (radians), and its side rims; the angle a face turns through (ten faces
+// round a wheel); the bronze strip between two wheels; the minus plate's
+// width past the minus; how much of the faces above and below the slot
+// shows (the user's "the table slot should cut off the numbers above and
+// below between a third and a half of the way"); the slot's room past the
+// wheels' ends (where its axle shows), the gap between its bronze lining
+// and the wheels, and the lining; the gap between the life's slot and the
 // change's odometer; and the change beside the digits for the other themes.
 WHEEL_SPARE   :: 0.30
-FACE_TALL     :: 1.05
+DIGIT_ROOM    :: 0.12
+FACE_RIDGE    :: 0.06
+FACE_TALL     :: 1 + 2 * DIGIT_ROOM + 2 * FACE_RIDGE
+FACE_HOLLOW   :: 0.30
+FACE_RIM      :: 0.06
 FACE_ANGLE    :: 0.6283185     // a tenth of a turn
 WHEEL_STRIP   :: 0.06
 MINUS_SPARE   :: 0.30
 NEIGHBOUR_SHOWN :: 0.34
-SLOT_END      :: 0.08
-GROOVE_LIP    :: 0.045
+SLOT_END      :: 0.16
+SLOT_GAP      :: 0.035
+GROOVE_LIP    :: 0.05
+AXLE_HALF     :: 0.07
 COUNTER_GAP   :: 0.06
 CHANGE_GAP    :: 0.2
 
@@ -3579,16 +3589,16 @@ drum_shape_of :: (digit: f32, minus_width: f32, change_width: f32, cap: f32, cou
     shape.sign_at = 0 - counter_across / 2 + shape.sign_half
     shape.counter_left = shape.sign_at + shape.sign_half + counter_cap * COUNTER_SPLIT
     // (the wheels on the life's place, the odometer hung below them)
-    row := shape.shown + cap * GROOVE_LIP
-    counter_row := shape.counter_shown + counter_cap * GROOVE_LIP
+    row := shape.shown + cap * (SLOT_GAP + GROOVE_LIP)
+    counter_row := shape.counter_shown + counter_cap * (SLOT_GAP + GROOVE_LIP)
     shape.wheels_y = 0
     shape.counter_y = row + cap * COUNTER_GAP + counter_row
     shape.foot = shape.counter_y + counter_row
     // (for the other themes: the change beside the digits)
     shape.change_half = change_width / 2 + cap * 0.12
     shape.change_at = shape.right + cap * CHANGE_GAP + shape.change_half
-    edge := cap * (SLOT_END + GROOVE_LIP)
-    shape.half = V2⟨Math.max(across / 2 + edge, counter_across / 2 + counter_cap * (SLOT_END + GROOVE_LIP)), row⟩
+    edge := cap * (SLOT_END + SLOT_GAP + GROOVE_LIP)
+    shape.half = V2⟨Math.max(across / 2 + edge, counter_across / 2 + counter_cap * (SLOT_END + SLOT_GAP + GROOVE_LIP)), row⟩
 }
 
 drum_shape :: (fonts: Fonts, drum: Life_Drum -> shape: Drum_Shape) {
@@ -3642,6 +3652,7 @@ Drum_Params :: struct {
     faces:    V4    // where each wheel's turned to, in rows, left to right
     material: V4    // the wheels' colour (straight), and how much they gleam
     ink:      V4    // the digits' colour (straight), and whether they're engraved and enamelled (1) or printed (0)
+    face:     V4    // a face's share of the ridge between faces, its side rims, its hollow's corners' radius (pixels), how far its hollow turns (radians)
 }
 
 // The wheels' ivory, by what the player is: ivory, aged and greyed once
@@ -3687,6 +3698,8 @@ drum_shade :: (from: Draw.Quad_Between, drum: Shader.Uniforms(Drum_Params), laye
     angle := Math.asin(Math.clamp(local.y / radius, -1, 1))
     *source_y := angle * radius
     *facing := angle
+    *across: f32 = 0
+    *seam: f32 = 0
     if step > 0 {
         // (a prism: the face the point's on, between two corners on the
         // circle through them; where along it, 0 to 1; its digit's row)
@@ -3697,15 +3710,31 @@ drum_shade :: (from: Draw.Quad_Between, drum: Shader.Uniforms(Drum_Params), laye
         y1 := radius * Math.sin(corner + step)
         u := Math.clamp((local.y - y0) / Math.max(y1 - y0, 0.001), 0, 1)
         source_y = (j + c + u) * drum.row.y
-        facing = corner + step / 2
-        // (chamfered at its top and bottom: turned half way to the next)
-        if u < 0.07 then facing = corner
-        if u > 0.93 then facing = corner + step
+        middle := corner + step / 2
+        // (its hollow: a rounded dish, the whole digit in it, turned toward
+        // its middle more the further out; round it, flat land: the ridge
+        // between faces, square to its corner, or the face's side rims)
+        face_length := 2 * radius * Math.sin(step / 2)
+        along_face := (u - 0.5) * face_length
+        out := within - width / 2
+        dish := V2⟨width / 2 - drum.face.y, face_length / 2 - drum.face.x⟩
+        edge := round_box_distance(V2⟨out, along_face⟩, dish, drum.face.z)
+        lean := Math.clamp(along_face / Math.max(dish.y, 1), -1, 1)
+        hollow := middle - lean * drum.face.w
+        land := if Math.abs(along_face) - dish.y > Math.abs(out) - dish.x { if along_face < 0 then corner else corner + step } else middle
+        lip := Math.max(drum.face.x * 0.5, 1)
+        flat := Math.smoothstep(0 - lip, lip * 0.3, edge)
+        facing = Math.mix(hollow, land, flat)
+        across = Math.clamp(out / Math.max(dish.x, 1), -1, 1) * (1 - flat)
+        // (a fine shadow where the dish rounds up into its land)
+        seam = Math.exp(0 - (edge / lip) * (edge / lip)) * 0.22
     }
     parts := Shader.sample_level(layer, filtering, (drum.source.xy + V2⟨local.x, source_y⟩) / drum.turn.zw, 0)
     from_end := Math.min(within, width - within)
     ends := Math.smoothstep(0, width * 0.07, from_end)
-    diffuse := Math.max(Math.cos(facing + 0.5), 0)
+    // (lit from above, and a little from its player's left: a hollow's right
+    // side faces that way)
+    diffuse := Math.max(Math.cos(facing + 0.5), 0) * (1 + 0.16 * across) * (1 - seam)
     gleam_at := (facing + 0.45) / 0.35
     gleam := Math.exp(0 - gleam_at * gleam_at) * drum.material.w * 0.45
     body := Math.clamp(drum.material.xyz * (0.28 + 0.78 * diffuse) + V3⟨1, 0.97, 0.90⟩ * gleam, 0, 0.97)
@@ -3726,7 +3755,8 @@ drum_shade :: (from: Draw.Quad_Between, drum: Shader.Uniforms(Drum_Params), laye
 
 Groove_Params :: struct {
     middle: V4    // the slot's middle (pixels), the cosine and sine of its player's text's turn
-    size:   V4    // its half width and half height (pixels), its corners' radius, its walls' width
+    size:   V4    // its half width and half height (pixels), its corners' radius, its bronze lining's width
+    axle:   V4    // the axle's half thickness down in it (pixels; 0 none), unused
 }
 
 // How far a point is outside a slot (negative inside).
@@ -3736,11 +3766,13 @@ slot_distance :: (p: V2, middle: V4, size: V4 -> f32) #pure {
     return round_box_distance(local, size.xy, size.z)
 }
 
-// A slot cut into the part: a dark floor, and its walls the part's own
-// surface shaded down into it, lit where a wall faces the light (PART_LIGHT,
-// at the top left) and darker where it faces away; the floor shadowed under
-// the wall the light comes over. Given as what to lay over the surface
-// (premultiplied).
+// A slot cut into the part, lined with bronze: its lining a band round its
+// edge, rolled over at the top (a bright line along it where it turns
+// toward the light), the sheet going down lit where it faces the light
+// (PART_LIGHT, at the top left) and darker where it faces away; inside it,
+// a dark floor, shadowed under the lining the light comes over; and down
+// on the floor along the slot's middle, the wheels' axle, a dim bronze rod
+// (seen past the wheels' ends).
 groove_shade :: (from: Draw.Quad_Between, groove: Shader.Uniforms(Groove_Params) -> colour: V4) {
     d := slot_distance(from.pixel, groove.middle, groove.size)
     if d > 1 then return ⟨0, 0, 0, 0⟩
@@ -3748,19 +3780,29 @@ groove_shade :: (from: Draw.Quad_Between, groove: Shader.Uniforms(Groove_Params)
     gx := slot_distance(from.pixel + V2⟨0.5, 0⟩, groove.middle, groove.size) - slot_distance(from.pixel - V2⟨0.5, 0⟩, groove.middle, groove.size)
     gy := slot_distance(from.pixel + V2⟨0, 0.5⟩, groove.middle, groove.size) - slot_distance(from.pixel - V2⟨0, 0.5⟩, groove.middle, groove.size)
     outward := Math.normalize(V2⟨gx, gy⟩ + V2⟨0.00001, 0⟩)
-    // (a wall faces into the slot: the light's on it where the slot's edge
-    // is away from the light)
+    // (the lining faces into the slot: the light's on it where the slot's
+    // edge is away from the light)
     facing := Math.dot(V2⟨0, 0⟩ - outward, PART_LIGHT)
-    wall := Math.clamp(1 + d / lip, 0, 1)
-    shade := Math.clamp(0.62 - 0.42 * facing, 0.15, 0.9)
-    lit := Math.max(facing, 0) * 0.18 * wall
-    // (the floor: dark, darker still under the wall the light comes over)
+    lining := Math.clamp(1 + d / lip, 0, 1)
+    sheet := V3⟨0.62, 0.45, 0.26⟩ * (0.22 + 0.7 * Math.max(facing + 0.25, 0)) * (0.55 + 0.45 * lining)
+    rolled := Math.exp(0 - ((d + lip * 0.2) / (lip * 0.3)) * ((d + lip * 0.2) / (lip * 0.3)))
+    bronze := sheet + V3⟨1, 0.88, 0.66⟩ * (rolled * (0.25 + 0.4 * Math.max(0 - Math.dot(outward, PART_LIGHT), 0)))
+    // (the floor: dark, darker still under the lining the light comes over;
+    // the axle along it)
     under := Math.max(0 - facing, 0) * (1 - Math.smoothstep(0, lip * 2.5, 0 - d - lip)) * 0.5
-    floor := V4⟨0.035, 0.03, 0.025, 1⟩ * (1 - under) + V4⟨0, 0, 0, under⟩
-    sides := V4⟨lit, lit * 0.95, lit * 0.85, shade⟩
-    cut := Math.mix(floor, sides, wall)
+    *floor := V3⟨0.035, 0.03, 0.025⟩ * (1 - under)
+    if groove.axle.x > 0 {
+        p := from.pixel - groove.middle.xy
+        across := (p.y * groove.middle.z - p.x * groove.middle.w) / groove.axle.x
+        if Math.abs(across) < 1 {
+            round := Math.sqrt(1 - across * across)
+            rod := V3⟨0.62, 0.45, 0.26⟩ * (0.12 + 0.28 * round) + V3⟨1, 0.88, 0.66⟩ * (Math.exp(0 - (across + 0.35) * (across + 0.35) * 18) * 0.12)
+            floor = Math.mix(floor, rod * (1 - under), Math.clamp((1 - Math.abs(across)) * groove.axle.x, 0, 1))
+        }
+    }
+    rgb := Math.mix(floor, bronze, Math.clamp(d + lip + 0.5, 0, 1))
     coverage := Math.clamp(0.5 - d, 0, 1)
-    colour = cut * coverage
+    colour = V4⟨rgb.x, rgb.y, rgb.z, 1⟩ * coverage
 }
 
 Groove :: shader { vertex: Draw.quad_place; fragment: groove_shade }
@@ -3776,11 +3818,12 @@ drum_sources: [MAX_PLAYERS] Kept_Canvas
 counter_sources: [MAX_PLAYERS] Kept_Canvas
 
 // A slot cut into the part about a point (its frame turned by angle): half
-// its size, its corners rounded to radius, its walls lip wide.
-draw_groove :: (canvas: *Draw.Canvas, middle: V2, angle: f32, half: V2, radius: f32, lip: f32) {
+// its size, its corners rounded to radius, its bronze lining lip wide, and
+// half the thickness of the axle down in it (0: none).
+draw_groove :: (canvas: *Draw.Canvas, middle: V2, angle: f32, half: V2, radius: f32, lip: f32, axle: f32 = 0) {
     out := half + V2⟨2, 2⟩
     low, high := turned_bounds(middle, angle, box_corners(V2⟨0, 0⟩ - out, out)[:])
-    params := Groove_Params⟨V4⟨middle.x, middle.y, Math.cos(angle), Math.sin(angle)⟩, V4⟨half.x, half.y, radius, lip⟩⟩
+    params := Groove_Params⟨V4⟨middle.x, middle.y, Math.cos(angle), Math.sin(angle)⟩, V4⟨half.x, half.y, radius, lip⟩, V4⟨axle, 0, 0, 0⟩⟩
     canvas.draw_shader(Math.floor(low), Math.ceil(high) - Math.floor(low), GROOVE.code, GROOVE.bindings.groove, params)
 }
 
@@ -3795,7 +3838,7 @@ draw_groove :: (canvas: *Draw.Canvas, middle: V2, angle: f32, half: V2, radius: 
 // digit row engraved flat into the layer, then wrapped round the wheels.
 draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2, angle: f32, fonts: Fonts, life: bool,
                    base: i32, next: i32, frac: f32, wheels: i64, left: f32, pitch: f32, width: f32, radius: f32, shown: f32,
-                   row_pitch: f32, step: f32, cap: f32, material: V4, ink: V4, blank_zero: bool) {
+                   row_pitch: f32, step: f32, cap: f32, material: V4, ink: V4, blank_zero: bool, face: V4 = ⟨⟩) {
     // (each part in the channels: fill red, edge green, the lip below blue)
     engraved :: (size: f32 -> Draw.Text_Style) {
         return ⟨outline: Draw.rgb(0x00FF00), outline_width: Math.max(1, size * 0.03),
@@ -3852,7 +3895,7 @@ draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2
                           V4⟨source_middle.x, source_middle.y, left, width⟩,
                           V4⟨pitch, row_pitch, f32'wheels, step⟩,
                           V4⟨still.x, still.y, 0, 0⟩,
-                          V4⟨turns[0], turns[1], turns[2], turns[3]⟩, material, ink⟩
+                          V4⟨turns[0], turns[1], turns[2], turns[3]⟩, material, ink, face⟩
     canvas.draw_shader_canvas(low, high - low, DRUM.code, DRUM.bindings.drum, params, source.canvas, DRUM.bindings.layer, DRUM.bindings.filtering)
 }
 
@@ -3878,14 +3921,17 @@ draw_sign_plate :: (canvas: *Draw.Canvas, middle: V2, angle: f32, half: V2, cap:
     canvas.draw_text(font, placed(middle, angle, ⟨0 - width / 2, cap / 2⟩), sign, Draw.RGBA⟨ink.x, ink.y, ink.z, 1⟩, ⟨⟩, angle, font_scale)
 }
 
-// A player's life as its ivory wheels, ten-sided, each digit on a flat
-// face, side by side in a slot cut into the part, a thin bronze strip
-// between each two, the slot showing the faces above and below a little
-// way; centred on middle (the life's place), with the change's odometer
-// below them, turned as their text is. The wheels jolt as bolts land, the
-// slot still; before them, a life below 0, a plate with its minus. The
-// odometer is a car's: black drums, white digits, in a window of its own,
-// its sign in a cell before them (none at 0, which shows its 0).
+// A player's life as its ivory wheels, ten-sided, each digit in a shallow
+// rounded hollow on its face, a flat ridge between faces, side by side in
+// a bronze-lined slot cut into the part, a little gap between the lining
+// and the wheels, a thin bronze strip between each two, the slot showing
+// the faces above and below a little way and the wheels' axle down past
+// their ends; centred on middle (the life's place), with the change's
+// odometer below them, turned as their text is. The wheels jolt as bolts
+// land, the slot still; before them, a life below 0, a plate with its
+// minus. The odometer is a car's: black drums, white digits, in a window
+// of its own, lined as the slot is, its sign in a cell before them (none at
+// 0, which shows its 0).
 draw_life_wheels :: (canvas: *Draw.Canvas, source: *Kept_Canvas, middle: V2, angle: f32, fonts: Fonts, drum: Life_Drum, material: V4, recoil: V2 = ⟨0, 0⟩) {
     cap := life_cap(fonts)
     shape := drum_shape(fonts, drum)
@@ -3893,15 +3939,18 @@ draw_life_wheels :: (canvas: *Draw.Canvas, source: *Kept_Canvas, middle: V2, ang
     next := base + drum.place
     jolt := recoil * Math.min(1.0, cap * 0.06 / Math.max(0.001, Math.length(recoil)))
     row := placed(middle, angle, V2⟨0, shape.wheels_y⟩)
-    // The slot, round the wheels and their minus.
+    // The slot, round the wheels and their minus, its lining a gap from them.
     lip := cap * GROOVE_LIP
+    gap := cap * SLOT_GAP
     from := shape.minus_left - cap * SLOT_END
     to := shape.right + cap * SLOT_END
-    draw_groove(canvas, placed(row, angle, V2⟨(from + to) / 2, 0⟩), angle, V2⟨(to - from) / 2 + lip, shape.shown + lip⟩, cap * 0.16, lip)
+    draw_groove(canvas, placed(row, angle, V2⟨(from + to) / 2, 0⟩), angle, V2⟨(to - from) / 2 + gap + lip, shape.shown + gap + lip⟩,
+                cap * 0.16, lip, AXLE_HALF * cap)
+    face := V4⟨FACE_RIDGE * cap, FACE_RIM * cap, cap * 0.18, FACE_HOLLOW⟩
     draw_wheel_row(canvas, source, row, row + jolt, angle, fonts, true, base, next, frac, shape.wheels, shape.left, shape.wheel_width,
-                   shape.cylinder, shape.radius, shape.shown, FACE_TALL * cap, FACE_ANGLE, cap, material, ENAMEL_INK, false)
+                   shape.cylinder, shape.radius, shape.shown, FACE_TALL * cap, FACE_ANGLE, cap, material, ENAMEL_INK, false, face)
     // (a thin bronze strip between each two wheels, across the slot)
-    strip := V2⟨cap * WHEEL_STRIP / 2, shape.shown + lip * 0.5⟩
+    strip := V2⟨cap * WHEEL_STRIP / 2, shape.shown + gap + lip * 0.5⟩
     for i: 1 < shape.wheels {
         x := shape.left + f32'i * shape.wheel_width - cap * WHEEL_STRIP / 2
         draw_bronze_strip(canvas, placed(row, angle, V2⟨x, 0⟩), angle, strip)
@@ -3917,11 +3966,13 @@ draw_life_wheels :: (canvas: *Draw.Canvas, source: *Kept_Canvas, middle: V2, ang
     // sign in its cell.
     counter_cap := f32'fonts.change.cap_height
     counter_lip := counter_cap * GROOVE_LIP
+    counter_gap := counter_cap * SLOT_GAP
     counter_row := placed(middle, angle, V2⟨0, shape.counter_y⟩)
     counter_from := shape.sign_at - shape.sign_half - counter_cap * SLOT_END
     counter_to := shape.counter_left + f32'shape.counter_wheels * shape.counter_width - counter_cap * COUNTER_SPLIT + counter_cap * SLOT_END
     draw_groove(canvas, placed(counter_row, angle, V2⟨(counter_from + counter_to) / 2, 0⟩), angle,
-                V2⟨(counter_to - counter_from) / 2 + counter_lip, shape.counter_shown + counter_lip⟩, counter_cap * 0.12, counter_lip)
+                V2⟨(counter_to - counter_from) / 2 + counter_gap + counter_lip, shape.counter_shown + counter_gap + counter_lip⟩,
+                counter_cap * 0.12, counter_lip, AXLE_HALF * counter_cap)
     change := change_wheel_position(drum)
     whole := Math.floor(change)
     k := drum.player
@@ -6989,7 +7040,7 @@ reset_table :: (timeline: *Timeline, game: *Game, splits: *Lines, other_lines: *
     }
     // (laid as the lines' style lays them)
     lay_style_lines(screen.lines_style, splits, other_lines, game.players, size)
-    layout = lay_out(size, splits[game.players], screen.widget_scale)
+    layout = table_layout(size, splits[game.players], screen.widget_scale)
     unseat_everyone(game.players, unix_seconds())
     game = new_game(game.players, starting_colours(size, game.players))
     call_off_volleys(volleys)
@@ -7130,7 +7181,7 @@ layout_for :: (world: World, window: Wide.i32x2 -> Layout) {
     players := world.game.players
     *lines := world.splits[players]
     if !splits_fit(lines, players) then lines = equal_splits(players, size)
-    return lay_out(size, lines, world.screen.widget_scale)
+    return table_layout(size, lines, world.screen.widget_scale)
 }
 
 step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pending: *bool, screen: *Screen_State, timeline: *Timeline,
@@ -7173,7 +7224,7 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
         }
     }
     if !splits_fit(splits[game.players], game.players) then splits[game.players] = equal_splits(game.players, size)
-    layout = lay_out(size, splits[game.players], screen.widget_scale)
+    layout = table_layout(size, splits[game.players], screen.widget_scale)
     if size != run.fonts_for or game.players != run.fonts_players {
         if run.fonts.reload_fonts(TEXT_FAMILY, layout) is os_error {
             fail_frame("no font", os_error)
@@ -7229,7 +7280,7 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
     shown = game
     screen.previewing = lines_moving(screen.counts, game.players)
     if screen.previewing {
-        layout = lay_out(size, shown_splits(screen.counts, splits[:], size), screen.widget_scale)
+        layout = table_layout(size, shown_splits(screen.counts, splits[:], size), screen.widget_scale)
         if layout.count != game.players then shown = game_for(game, layout.count, splits[:], size)
     }
 
@@ -7299,7 +7350,7 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
             }
         }
         if !splits_fit(splits[game.players], game.players) then splits[game.players] = style_splits(screen.lines_style, game.players, size)
-        layout = lay_out(size, splits[game.players], screen.widget_scale)
+        layout = table_layout(size, splits[game.players], screen.widget_scale)
         input.store_all_lines = true
     }
 
