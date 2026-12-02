@@ -292,7 +292,8 @@ throws**, each colour as its own element, as damage or commander damage.
   likewise only while it's at one seat; a deck it no longer has its first;
   one another of its seats plays, the first of its decks none plays, the
   enabled first), and that deck's colours, and its deck panel's shuffle
-  toggle (the seat's own; stored only while it's at one seat). A shuffle at
+  toggle (the profile's, stored with it wherever it's seated: on as a new
+  profile starts). A shuffle at
   one of its seats never lands on a deck another plays or is shuffling to
   (of the seats in play: one past the player count takes none). Poison,
   lifelink and commander damage with lifelink are each deck's own (kept
