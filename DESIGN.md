@@ -157,7 +157,9 @@ stays behind what's on it.
   readings too). A press
   that moves less than 0.15 of the life's capitals is a tap. Once the
   player's turned their wheels, while they're still moving (a turn, a spin,
-  settling), they catch a finger anywhere above and below them, as wide as
+  settling) and for half a second after they stop (DRUM_GRACE, the user's
+  "extend the hitbox grace period a half second after the digits stop
+  moving"), they catch a finger anywhere above and below them, as wide as
   they are, to their part's edges but not on the settings bar, so a spin's
   easily caught again; at
   rest, only on the slot (the user's "extend its hitboxes above and below
