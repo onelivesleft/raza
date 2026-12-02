@@ -1,0 +1,75 @@
+// A filament projected on the table: a narrow pale core, coloured spill and a
+// dark contact line that keeps it readable even on ivory marble.
+Filament_Params :: struct { ends: V4; light: V4; measure: V4 }
+
+filament_shade :: (from: Draw.Quad_Between, filament: Shader.Uniforms(Filament_Params) -> colour: V4) {
+    span := filament.ends.zw - filament.ends.xy
+    length_px := Math.max(1, Math.length(span))
+    along := span / length_px
+    p := from.pixel - filament.ends.xy
+    t := Math.dot(p, along) / length_px
+    if t < 0 or t > 1 then return ⟨0, 0, 0, 0⟩
+    wave := Math.sin(t * f32'Math.PI)
+    cross_px := p.y * along.x - p.x * along.y
+    d := Math.abs(cross_px - filament.measure.y * wave)
+    pixel_width := filament.measure.x
+    strength := filament.light.w * (0.20 + 0.80 * Math.smoothstep(0, 0.20, wave))
+    gleam := Math.max(0, 1 - Math.abs(t - filament.measure.z) * 7)
+    core := (1 - Math.smoothstep(0.22 * pixel_width, pixel_width + 0.35, d)) * strength
+    bloom := Math.exp(0 - d / (2.9 * pixel_width)) * strength * (0.46 + 0.46 * gleam)
+    dark := (1 - Math.smoothstep(pixel_width, pixel_width * 2.4 + 0.4, d)) * strength * 0.56
+    alpha := Math.max(dark, Math.max(core, bloom))
+    rgb := filament.light.xyz * bloom + Math.mix(filament.light.xyz, V3⟨1, 0.99, 0.86⟩, 0.55 + 0.45 * gleam) * core * (1 - bloom)
+    return V4⟨rgb.x, rgb.y, rgb.z, alpha⟩
+}
+
+Filament :: shader { vertex: Draw.quad_place; fragment: filament_shade }
+FILAMENT :: Filament(Draw.SHADER_TARGET)
+
+thread_light :: (canvas: *Draw.Canvas, a: V2, b: V2, bend: f32, cell: f32, light: Draw.RGBA, strength: f32, gleam: f32 = -1) {
+    if Math.length(b - a) < 1 then return
+    width := Math.max(0.85, 0.014 * cell)
+    margin := Math.abs(bend) + width * 12
+    pad := V2⟨margin, margin⟩
+    low := Math.min(a, b) - pad
+    params := Filament_Params⟨⟨a.x, a.y, b.x, b.y⟩, ⟨light.r, light.g, light.b, strength⟩, ⟨width, bend, gleam, 0⟩⟩
+    canvas.draw_shader(low, Math.max(a, b) + pad - low, FILAMENT.code, FILAMENT.bindings.filament, params)
+}
+
+THREAD_MINT :: Draw.rgb(0x6BFFB8)
+THREAD_GOLD :: Draw.rgb(0xFFC266)
+THREAD_RED  :: Draw.rgb(0xFF664A)
+
+// A fork and reconnection at a chosen value. Its silhouette survives on a bright part.
+thread_mark :: (canvas: *Draw.Canvas, at: V2, angle: f32, size: f32, light: Draw.RGBA, alpha: f32 = 1) {
+    corners := [4] V2⟨⟨-1, 0⟩, ⟨0, -0.62⟩, ⟨1, 0⟩, ⟨0, 0.62⟩⟩
+    canvas.fill_glow(at, size * 2.1, faded(light, 0.45 * alpha), 0.35)
+    for p, i: corners {
+        a := placed(at, angle, p * size)
+        b := placed(at, angle, corners[(i + 1) % 4] * size)
+        canvas.draw_line(a, b, Math.max(2, size * 0.33), Draw.rgba(0x293022, alpha * 0.82))
+        canvas.draw_line(a, b, Math.max(1, size * 0.16), faded(light, alpha))
+    }
+}
+
+thread_key :: (canvas: *Draw.Canvas, origin: V2, angle: f32, middle: V2, pitch: f32, selected: bool, alpha: f32 = 1) {
+    at := placed(origin, angle, middle + V2⟨0, pitch * 0.32⟩)
+    if selected { thread_mark(canvas, at, angle, pitch * 0.115, THREAD_MINT, alpha) }
+    else {
+        tip := placed(at, angle, ⟨0, 0.045 * pitch⟩) - at
+        canvas.draw_line(at - tip, at + tip, Math.max(1, 0.014 * pitch), faded(THREAD_GOLD, 0.90 * alpha))
+    }
+}
+
+Confirm_Thread :: struct { a: V2; b: V2; bend: f32; left: f32 }
+
+confirm_thread :: (layout: Layout, fonts: Fonts, confirm: Confirm, origin: V2, angle: f32, button: Confirm_Button -> Confirm_Thread) {
+    cell := cell_of(layout)
+    start := target_tip(layout, fonts, confirm.to)
+    finish := placed(origin, angle, button.middle + V2⟨0, button.half.y * 0.75⟩)
+    sideways := Math.dot(finish - start, V2⟨0 - Math.sin(angle), Math.cos(angle)⟩)
+    bend := Math.clamp(sideways * 0.20, 0 - cell, cell)
+    return ⟨start, finish, bend, 0⟩
+}
+
+THREAD_FLASH :: 0.20

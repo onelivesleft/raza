@@ -616,13 +616,12 @@ Nothing else is drawn while selecting.
 ## Confirming: the buttons on release
 
 Let go over a player, a drag doesn't strike at once: where the finger let
-go (moved onto the screen if it must be), facing the attacker, are glass
-buttons of the number grid's, a hair apart: the amount's, tinted green as
-the grid's tick, a square as wide as the drag's amount label (which is one
-width whatever the amount: room for two digits), its number twice the
-grid's; above it (as the attacker sees it) one more's and below one
-less's, as wide and half as tall; and beyond those two more's and two
-less's, also full width and half height (none below 1). Every button pairs the attack’s symbol with its damage.
+go (moved onto the screen if it must be), facing the attacker, each available amount shows its attack icon and value.
+Fine projected filaments fan from the arrowhead to each choice. A larger
+mint diamond marks the release amount, small amber diamonds the alternatives,
+and a red diamond the cross. Touching an amount sends a brief pulse down
+its strand as the volley launches. The center target is a square, each
+alternative half its height. The + choice opens the grid for a larger amount.
 The arrow stays aimed at the victim. A button touched strikes with its
 damage (a step to undo); a touch anywhere else calls it off and does
 nothing more. While it's open something's under way, so undo waits. A
@@ -1173,18 +1172,13 @@ for (where the finger let go, or the life+, life- or drum's + or - was
 touched), moved onto the screen if it must be; the player's damage icons,
 shortcuts and tax stay as they are, and work as they do without it. It's
 drawn over the corner controls (the colour toggles, the options), as the
-damage confirm strip is, so an open pentagon never covers it. Below its keys are two glass buttons, each half the grid's
-width: the cross on their left, its glass tinted red, and on their right one
-tinted green showing the attack icon beside the selected total. Choosing
-20 and 3 shows the icon and 23 together on that button. It opens at 10 (10 and 0 chosen, each
-on an emerald pill rimmed in lighter green: green text alone was lost on a
-green part). A tens or a units touched is chosen; the green button deals the two
-together (00 and 0, nothing) and the cross cancels. Only those two end it:
-a touch anywhere else does whatever it would without the grid. Behind the grid
-is a pane of frosted glass (the table under it blurred, seven by seven
-samples 0.05 cells apart, a little paler and darker, a fine rim lit from
-the top left: `glass_shade`, reading the table's own canvas); the screen
-isn't darkened. The numbers are Crimson Pro, white, outlined in black with
+damage confirm strip is, so an open pentagon never covers it. For a damage picker, a fine mint line under each row connects the
+key positions. Small ticks mark the digits and open diamonds pick out the chosen
+tens and units. The red cancel and mint apply strands sit below. Apply pairs
+the attack icon with its amount, so choosing 20 and 3 shows the icon and 23.
+The hit areas and tens paging are the same for all number pickers. Life and
+counter editors retain their frosted pane and emerald selections. A tap outside
+the grid continues to the table. The numbers are Crimson Pro, white, outlined in black with
 a drop shadow, as the life totals are.
 
 The snapshot command writes raza_materials_0.png and raza_materials_2.png:
