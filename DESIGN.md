@@ -70,7 +70,11 @@ stays behind what's on it.
   dim down in the slot past their ends; the slot shows the face in front and
   a third of the faces above and below as they turn away. Hung below them, a
   smaller odometer of the change: a single round bronze roller in a window
-  of its own, lined as the slot is, the signed change etched into it,
+  of its own, lined as the slot is, the signed change etched into it in Raza Register.
+  Its ten tabular digits have open counters and its two signs share a width.
+  The horizontal brush marks turn with the roller, while its highlight stays
+  with the light. Other bronze pieces can sample the same brushed finish in
+  their own surface coordinates. The cut lettering is
   darkened (the user's "make the odometer bronze, with etched digits"),
   from +99 at its top down to -99 at its foot, blank on the
   centre line at 0 (a taller face, so at rest neither +1 nor -1 shows), the
