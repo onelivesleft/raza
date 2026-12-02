@@ -3463,14 +3463,14 @@ change_text :: (change: i64 -> string) {
 // How wide a life total's slot is, its trim's outer edges: its wheels (its
 // digits, two at least, so it's one width whatever the digits, and what's
 // round it stays where it is as the life goes from 40 to 39, or 9), its
-// minus plate below 0, and its change's wheel.
+// minus wheel below 0, and its change's wheel.
 life_area_width :: (fonts: Fonts, life: i32 -> f32) {
     return 2 * drum_shape(fonts, resting_drum(0, life)).half.x
 }
 
 // A player's wheels at a point (in their slot): the player, and the place
-// of the wheel there (the change's wheel and the minus plate turn the
-// nearest of the life's); or absent.
+// of the wheel there (the minus wheel's the units'; the change's wheel
+// turns the nearest of the life's); or absent.
 life_wheel_at :: (layout: Layout, fonts: Fonts, game: Game, drums: [MAX_PLAYERS] Life_Drum, p: V2 -> player: i64, place: i32) [absent] {
     player = -1
     place = 1
@@ -3492,6 +3492,9 @@ life_wheel_at :: (layout: Layout, fonts: Fonts, game: Game, drums: [MAX_PLAYERS]
             continue
         }
         player = k
+        // (the minus wheel, before the others, turns the units: the user's
+        // "dragging it should move by units")
+        if shape.minus and l.x < shape.left - (shape.wheel_width - shape.cylinder) / 2 then return
         i := Math.clamp(i64'Math.floor((l.x - shape.left) / shape.wheel_width), 0, shape.wheels - 1)
         for _: 0 < shape.wheels - 1 - i { place *= 10 }
         return
@@ -3503,7 +3506,7 @@ life_wheel_at :: (layout: Layout, fonts: Fonts, game: Game, drums: [MAX_PLAYERS]
 // the life's wheels (as many as the life turning has digits, two at least:
 // a life below 10 has its tens' wheel, blank at 0), left to right, each
 // wheel_width apart (its face, cylinder wide, and the bronze strip between
-// it and the next), with how many leading ones are blank; a minus plate
+// it and the next), with how many leading ones are blank; a minus wheel
 // before them while the life's below 0; their row's middle (wheels_y: the
 // life's place itself), their prisms' radius (to their corners), and how far
 // up and down the slot shows them (shown); the change's odometer hung below
@@ -3541,7 +3544,7 @@ DRUM_LEAST_WHEELS :: 2
 // flat ridge between two faces (each face's share of it), which with the
 // digit make a face's height; how far a face's hollow turns at its edges
 // (radians), and its side rims; the angle a face turns through (ten faces
-// round a wheel); the bronze strip between two wheels; the minus plate's
+// round a wheel); the bronze strip between two wheels; the minus wheel's
 // width past the minus; how much of the faces above and below the slot
 // shows (the user's "the table slot should cut off the numbers above and
 // below between a third and a half of the way"); the slot's room past the
@@ -3583,7 +3586,7 @@ COUNTER_RADIUS :: 0.95
 
 // The shape from its measures (pixels): a digit's width, the minus's, the
 // change's widest ("-88"), the capitals' height, the change odometer's
-// capitals' height; how many wheels, blank, whether there's a minus plate,
+// capitals' height; how many wheels, blank, whether there's a minus wheel,
 // and how many drums the odometer has.
 drum_shape_of :: (digit: f32, minus_width: f32, change_width: f32, cap: f32, counter_cap: f32, wheels: i64, blank: i64, minus: bool -> shape: Drum_Shape) #pure {
     shape.wheels = wheels
@@ -3865,6 +3868,7 @@ DRUM :: Drum(Draw.SHADER_TARGET)
 // its odometer's.
 drum_sources: [MAX_PLAYERS] Kept_Canvas
 counter_sources: [MAX_PLAYERS] Kept_Canvas
+minus_sources: [MAX_PLAYERS] Kept_Canvas
 
 // A slot cut into the part about a point (its frame turned by angle): half
 // its size, its corners rounded to radius, its bronze lining lip wide, and
@@ -3887,7 +3891,8 @@ draw_groove :: (canvas: *Draw.Canvas, middle: V2, angle: f32, half: V2, radius: 
 // digit row engraved flat into the layer, then wrapped round the wheels.
 draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2, angle: f32, fonts: Fonts, life: bool,
                    base: i32, next: i32, frac: f32, wheels: i64, left: f32, pitch: f32, width: f32, radius: f32, shown: f32,
-                   row_pitch: f32, step: f32, cap: f32, material: V4, ink: V4, blank_zero: bool, face: V4 = ⟨⟩, signed := false) {
+                   row_pitch: f32, step: f32, cap: f32, material: V4, ink: V4, blank_zero: bool, face: V4 = ⟨⟩, signed := false, minus := false,
+                   minus_tens: i32 = 0) {
     // (each part in the channels: fill red, edge green, the lip below blue)
     engraved :: (size: f32 -> Draw.Text_Style) {
         return ⟨outline: Draw.rgb(0x00FF00), outline_width: Math.max(1, size * 0.015),
@@ -3940,7 +3945,25 @@ draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2
                                     engraved(cap), 0, font_scale)
         }
     }
-    digit_wheels := if signed then 0 else wheels
+    // (minus: the life's minus wheel, one, turned with its units' wheel (frac
+    // its units' digit, between whole ones as it turns); a row of it a minus
+    // where the life beside it's below 0, the units' row's digit plus
+    // minus_tens (the life's size less its units), so none against 0: the
+    // user's "when 0 is in sight, it should not have a - against it")
+    if minus {
+        turns[0] = frac
+        nearest := i64'Math.round(frac)
+        resting := Math.abs(frac - Math.round(frac)) < 0.001
+        text_width := life_text_width(fonts, "-")
+        for k: -DRUM_ROWS <= DRUM_ROWS {
+            d := nearest + k
+            if i64'minus_tens + d <= 0 then continue
+            y := (frac - f32'd) * row_pitch
+            source.canvas.draw_text(font, snapped(source_middle + V2⟨left + width / 2 - text_width / 2, y + cap / 2⟩, resting), "-", Draw.rgb(0xFF0000),
+                                    engraved(cap), 0, font_scale)
+        }
+    }
+    digit_wheels := if signed or minus then 0 else wheels
     for i: 0 < digit_wheels {
         wheel := wheels - 1 - i
         middle_x := left + f32'i * pitch + width / 2
@@ -3988,20 +4011,6 @@ draw_bronze_strip :: (canvas: *Draw.Canvas, middle: V2, angle: f32, half: V2) {
     fill_box(canvas, placed(middle, angle, V2⟨0 - half.x * 0.3, 0⟩), angle, V2⟨half.x * 0.35, half.y * 0.96⟩, half.x * 0.3, Draw.rgb(0xE0BD84))
 }
 
-// A fixed face in a slot, about a point, a sign on it ("-" or "+", or
-// none): the life's minus plate, ivory, its minus enamelled.
-draw_sign_plate :: (canvas: *Draw.Canvas, middle: V2, angle: f32, half: V2, cap: f32, font: Draw.Font, font_scale: f32, sign: string,
-                    material: V4, ink: V4) {
-    fill_box(canvas, middle, angle, half, cap * 0.06, Draw.RGBA⟨material.x * 0.95, material.y * 0.95, material.z * 0.95, 1⟩)
-    // (a soft light along its top, a shade along its foot)
-    band := V2⟨half.x, half.y * 0.18⟩
-    fill_box(canvas, placed(middle, angle, V2⟨0, 0 - half.y + band.y⟩), angle, band, 0, Draw.rgba(0xFFFFFF, 0.10))
-    fill_box(canvas, placed(middle, angle, V2⟨0, half.y - band.y⟩), angle, band, 0, Draw.rgba(0x000000, 0.22))
-    if sign == "" then return
-    width := f32'font.text_width(sign) * font_scale
-    canvas.draw_text(font, placed(middle, angle, ⟨0 - width / 2, cap / 2⟩), sign, Draw.RGBA⟨ink.x, ink.y, ink.z, 1⟩, ⟨⟩, angle, font_scale)
-}
-
 // A player's life as its ivory wheels, ten-sided, each digit in a shallow
 // rounded hollow on its face, a flat ridge between faces, side by side in
 // a bronze-lined slot cut into the part, a little gap between the lining
@@ -4009,10 +4018,10 @@ draw_sign_plate :: (canvas: *Draw.Canvas, middle: V2, angle: f32, half: V2, cap:
 // the faces above and below a little way and the wheels' axle down past
 // their ends; centred on middle (the life's place), with the change's
 // odometer below them, turned as their text is. The wheels jolt as bolts
-// land, the slot still; before them, a life below 0, a plate with its
-// minus. The odometer is a car's: black drums, white digits, in a window
-// of its own, lined as the slot is, its sign in a cell before them (none at
-// 0, which shows its 0).
+// land, the slot still; before them, a life below 0, a wheel as tall with
+// its minus, turning with the units' wheel. The odometer's a bronze roller,
+// its change on it, in a window of its own, lined as the slot is (blank at
+// 0).
 draw_life_wheels :: (canvas: *Draw.Canvas, source: *Kept_Canvas, middle: V2, angle: f32, fonts: Fonts, drum: Life_Drum, material: V4, recoil: V2 = ⟨0, 0⟩) {
     cap := life_cap(fonts)
     shape := drum_shape(fonts, drum)
@@ -4036,11 +4045,18 @@ draw_life_wheels :: (canvas: *Draw.Canvas, source: *Kept_Canvas, middle: V2, ang
         x := shape.left + f32'i * shape.wheel_width - cap * WHEEL_SPLIT / 2
         draw_bronze_strip(canvas, placed(row, angle, V2⟨x, 0⟩), angle, strip)
     }
-    // (a life below nothing: a plate before the wheels, a strip between)
-    if shape.minus {
-        plate_x := (shape.minus_left + shape.left - cap * WHEEL_SPLIT) / 2
-        half := V2⟨(shape.left - cap * WHEEL_SPLIT - shape.minus_left) / 2, FACE_TALL * cap * 0.5⟩
-        draw_sign_plate(canvas, placed(row, angle, V2⟨plate_x, 0⟩), angle, half, cap, fonts.life, fonts.life_scale, "-", material, ENAMEL_INK)
+    // (a life below nothing: a wheel before the others, as tall, its minus
+    // on each face whose row's life is below 0, turning with the units'
+    // wheel (the user's "make the - wheel on the life total full height,
+    // dragging it should move by units"); a strip between)
+    if shape.minus and drum.player >= 0 and drum.player < minus_sources.count {
+        minus_width := shape.left - cap * WHEEL_SPLIT - shape.minus_left
+        units := wheel_at(base, next, 0, frac)
+        below := if base < 0 then base else next
+        tens := (Math.abs(below) / 10) * 10
+        draw_wheel_row(canvas, minus_sources[drum.player], row, row + jolt, angle, fonts, true, 0, 0, units, 1, shape.minus_left, shape.wheel_width,
+                       minus_width, shape.radius, shape.shown, FACE_TALL * cap, FACE_ANGLE, cap, material, ENAMEL_INK, false, face, minus: true,
+                       minus_tens: tens)
         draw_bronze_strip(canvas, placed(row, angle, V2⟨shape.left - cap * WHEEL_SPLIT / 2, 0⟩), angle, strip)
     }
     // The change's odometer: its window, and in it its single roller, the
@@ -7561,6 +7577,7 @@ main :: (args: [] string) [failed: string] {
         pill_layer.release()
         for *source: drum_sources { source.release() }
         for *source: counter_sources { source.release() }
+        for *source: minus_sources { source.release() }
         loss_faces.release()
         kept_surfaces.kept.release()
     }

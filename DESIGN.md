@@ -87,7 +87,10 @@ stays behind what's on it.
   roller, blank on the center line, extending from +99 at the top to -99 at
   the bottom"). Aged grey once the player's out, gold while they're immortal and
   surviving a lethal total. The wheels are one width whatever their digits:
-  two wheels at least (a minus plate before them below 0), so its chips,
+  two wheels at least (below 0, a minus wheel before them, as tall, a
+  minus on every face, turning with the units' wheel, and dragged it turns
+  the units: the user's "make the - wheel on the life total full height,
+  dragging it should move by units"), so its chips,
   shortcuts and tax don't move as it goes from 40 to 39 or 9, only past 99
   or below 0 (life_area_width); the chips, poison and tax go round the
   wheels and the odometer together. Every life total is one size, locked
