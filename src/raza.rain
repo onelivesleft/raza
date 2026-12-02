@@ -104,6 +104,8 @@ Raza :: program {
 #include "intro.rain"
 #include "splash.rain"
 #include "life_font.rain"
+#include "sounds_x.rain"
+#include "sounds_x_bake.rain"
 #include "sound_bake.rain"
 #include "sounds/baked.rain"
 
@@ -1840,7 +1842,10 @@ follow_start_spin :: (spin: *Start_Spin, moments: i64) {
         spin.moments = moments
         return
     }
-    if moments != spin.moments then spin.released = true
+    if moments != spin.moments {
+        spin.released = true
+        cue_g_sound(.PIPING_LOWER)
+    }
 }
 
 // Whether a spin is moving (stepping, settling, its light fading, its
@@ -1944,7 +1949,7 @@ debug_light_state :: (elapsed: f32 -> sweep: f32, strength: f32) #pure {
     strength = Math.smoothstep(0.0, 0.08, phase) * (1 - Math.smoothstep(day_span - 0.08, day_span, phase))
 }
 
-step_start_spin :: (spin: *Start_Spin, seconds: f32) {
+step_start_spin :: (spin: *Start_Spin, seconds: f32, layout: Layout = ⟨⟩) {
     if !spin.active then return
     *before_elapsed := spin.elapsed
     spin.elapsed += Math.max(seconds, 0)
@@ -1956,14 +1961,27 @@ step_start_spin :: (spin: *Start_Spin, seconds: f32) {
         // (each step heard; the last, its landing)
         stepped := if spin.step == spin.steps then Sound_Kind.SPIN_LAND else Sound_Kind.SPIN_TICK
         cue_sound(stepped, volume: 0.7)
-        if spin.step == spin.steps then before_elapsed = 0
+        if stepped == .SPIN_LAND {
+            suppress_g_shared(.SPIN_LAND)
+            win_at := if layout.count > spin.winner and spin.winner >= 0 then layout.seats[spin.winner].middle else V2⟨-1, -1⟩
+            cue_g_sound(.SPIN_LAND, win_at, volume: 0.86)
+            before_elapsed = 0
+        }
+        else {
+            suppress_g_shared(.SPIN_TICK)
+            lit, _ := spin_light(spin, layout.count)
+            lit_at := if lit >= 0 and lit < layout.count then layout.seats[lit].middle else V2⟨-1, -1⟩
+            progress := f32'spin.step / f32'Math.max(spin.steps - 1, 1)
+            cue_g_sound(.SPIN_TICK, lit_at, volume: 0.72, pitch: 0.94 + 0.20 * progress)
+        }
     }
     // (Set G: crystalline channel ricochet ping on each settle bounce)
     if spin.step >= spin.steps and before_elapsed < SPIN_SETTLE {
+        win_at := if layout.count > spin.winner and spin.winner >= 0 then layout.seats[spin.winner].middle else V2⟨-1, -1⟩
         for k: 1 <= SPIN_BOUNCES {
             bt := spin_bounce_time(k)
             if before_elapsed < bt and spin.elapsed >= bt {
-                cue_g_sound(.SPIN_BOUNCE, volume: 0.72 - 0.12 * f32'(k - 1), pitch: 1.0 + 0.07 * f32'(k - 1))
+                cue_g_sound(.SPIN_BOUNCE, win_at, volume: 0.76 - 0.14 * f32'(k - 1), pitch: 1.0 + 0.07 * f32'(k - 1))
             }
         }
     }
@@ -3223,10 +3241,12 @@ move_drum :: (drum: *Life_Drum, at: V2, cap: f32) {
     if !drum.moved then return
     pitch := Math.max(DRUM_PITCH * cap, 1)
     lowest := drum_lowest(drum)
+    was_above := drum.turned > lowest + 0.001
     drum.turned = drum.grabbed + (at.y - drum.touched.y) / pitch
     if drum.turned < lowest {
         drum.touched.y = at.y - (lowest - drum.grabbed) * pitch
         drum.turned = lowest
+        if was_above then cue_g_sound(.DRUM_FLOOR)
     }
 }
 
@@ -3284,17 +3304,20 @@ step_drum :: (drum: *Life_Drum, game: Game, seconds: f32) {
     }
     else if drum.spinning {
         was_row := Math.round(drum.turned)
+        lowest := drum_lowest(drum)
+        was_above := drum.turned > lowest + 0.001
         drum.turned += drum.speed * seconds
         drum.speed *= Math.exp(0 - DRUM_FRICTION * seconds)
         // (a spin back stops at 0: settling there)
-        if drum.turned <= drum_lowest(drum) {
-            drum.turned = drum_lowest(drum)
+        if drum.turned <= lowest {
+            drum.turned = lowest
             drum.speed = 0
+            if was_above then cue_g_sound(.DRUM_FLOOR)
         }
         if Math.round(drum.turned) != was_row {
-            notch_pitch: f32 = if drum.place >= 10 then 1.18 else 1.0
-            cue_sound(.TICK, volume: 0.78, x_voice: .NOTCH, only_x: true)
-            cue_g_sound(.DRUM_NOTCH, volume: 0.78, pitch: notch_pitch)
+            notch_pitch: f32 = if drum.place >= 100 then 1.30 else if drum.place >= 10 then 1.16 else 1.0
+            cue_sound(.TICK, volume: 0.78, x_voice: .NOTCH, only_x: true, seat: drum.player)
+            cue_g_sound(.DRUM_NOTCH, volume: 0.78, pitch: notch_pitch, seat: drum.player)
         }
         if Math.abs(drum.speed) < DRUM_SETTLE {
             drum.spinning = false
@@ -6602,7 +6625,11 @@ Options :: struct {
 apply_life_shortcut :: (timeline: *Timeline, game: *Game, lines: Lines, screen: *Screen_State, player: i64, delta: i32) {
     timeline.remember(game, lines)
     changed := if delta > 0 then Sound_Kind.GAIN else Sound_Kind.LOSE
-    cue_sound(changed)
+    cue_sound(changed, magnitude: Math.abs(delta))
+    suppress_g_shared(changed)
+    g_life := if delta > 0 then G_Sound_Kind.GAIN else G_Sound_Kind.LOSE
+    g_vol: f32 = if Math.abs(delta) >= 2 then 0.96 else 0.78
+    cue_g_sound(g_life, volume: g_vol)
     game.life[player] += delta
     total := game.life[player]
     screen.history_changes[player] = ⟨player: player, from: total, start: total, change: delta, since: 0⟩
@@ -7016,7 +7043,7 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
     // they've all landed)
     step_restart_wait(screen, random, game.players)
     follow_start_spin(screen.start_spin, timeline.past.count)
-    step_start_spin(screen.start_spin, seconds)
+    step_start_spin(screen.start_spin, seconds, layout)
     if screen.debug_lit >= 0 {
         screen.debug_light_time = Math.fract((screen.debug_light_time + seconds) / DEBUG_LIGHT_PERIOD) * DEBUG_LIGHT_PERIOD
     }
@@ -7338,6 +7365,7 @@ main :: (args: [] string) [failed: string] {
             if intro.phase == .WAITING or intro.phase == .PLAYING {
                 window_size := V2⟨f32'w.size[0], f32'w.size[1]⟩
                 canvas.clear(INTRO_BACKDROP)
+                play_sound_cues(world.screen.sound_set, !Record.replaying(), window_size.x, frame_start)
                 draw_intro(canvas, window_size, cell_of(layout_for(world, w.size)), intro, 0, 1)
                 if world.screen.brightness < 1 then fill_box(canvas, window_size / 2, 0, window_size / 2, 0, Draw.rgba(0x000000, 1 - Math.max(world.screen.brightness, MIN_BRIGHTNESS)))
                 draw_splash(canvas, window_size, splash, frame_start)

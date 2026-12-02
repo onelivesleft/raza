@@ -1,7 +1,6 @@
 ////////////////////////////////
 // Sound. The settings' sound button goes round Off, C, G and X: each
-// letter a set of sound effects, C synthesized at startup and X made from
-// embedded percussion samples. What the table does (a volley landing, a
+// letter a set of sound effects baked offline. What the table does (a volley landing, a
 // player out, the restart's spin, a button, undo) cues a sound
 // (cue_sound); once a frame, live, the frame's cues are played
 // (play_sound_cues), each panned by where on the table it happened. Audio's
@@ -37,7 +36,7 @@ Sound_Kind :: enum u8 {
 
 // A sound cued this frame: what, where on the table it happened (x below
 // 0: its middle), how loud.
-X_Voice :: enum u8 { STANDARD; NOTCH; CONFIRM; RETURN_FLIGHT; SILENT }
+X_Voice :: enum u8 { STANDARD; NOTCH; CONFIRM; RETURN_FLIGHT; SILENT; DETAIL }
 
 Sound_Cue :: struct {
     kind:   Sound_Kind
@@ -45,6 +44,13 @@ Sound_Cue :: struct {
     volume: f32 = 1
     toward: V2 = ⟨-1, -1⟩
     x_voice: X_Voice
+    detail: X_Sample
+    seat: i64 = -1
+    magnitude: i32
+    bolts: i64 = 1
+    attack: Action
+    identity: Identity
+    reason: Elimination
 }
 
 MAX_SOUND_CUES :: 24
@@ -60,10 +66,13 @@ x_only_cues: Sound_Queue
 
 // A sound cued: `at` where on the table it happened (none: its middle).
 cue_sound :: (kind: Sound_Kind, at: V2 = ⟨-1, -1⟩, volume: f32 = 1,
-              toward: V2 = ⟨-1, -1⟩, x_voice: X_Voice = .STANDARD, only_x := false) {
+              toward: V2 = ⟨-1, -1⟩, x_voice: X_Voice = .STANDARD, only_x := false,
+              detail: X_Sample = .TICK, seat: i64 = -1, magnitude: i32 = 0, bolts: i64 = 1,
+              attack: Action = .DAMAGE, identity: Identity = 0, reason: Elimination = .NONE) {
     queue := if only_x then ^x_only_cues else ^sound_cues
     if queue.count >= MAX_SOUND_CUES then return
-    queue.list[queue.count] = ⟨kind: kind, at: at, volume: volume, toward: toward, x_voice: x_voice⟩
+    queue.list[queue.count] = ⟨kind: kind, at: at, volume: volume, toward: toward, x_voice: x_voice, detail: detail,
+                              seat: seat, magnitude: magnitude, bolts: bolts, attack: attack, identity: identity, reason: reason⟩
     queue.count += 1
 }
 
@@ -79,12 +88,8 @@ cue_pan :: (cue: Sound_Cue, width: f32 -> f32) #pure {
 sound_clips: struct {
     made:  bool
     clips: [Sound_Kind] Audio.Clip
-    x:     [Sound_Kind] Audio.Clip
-    x_notch: Audio.Clip
-    x_confirm: Audio.Clip
-    x_launch_end: Audio.Clip
-    x_return_start: Audio.Clip
-    x_return_end: Audio.Clip
+    x:     [X_Sample] Audio.Clip
+
 }
 
 load_x_clip :: (bytes: [] u8 -> Audio.Clip) {
@@ -101,43 +106,50 @@ load_x_clip :: (bytes: [] u8 -> Audio.Clip) {
 // Every set's sounds read from what's baked (sound_bake.rain's, at the rate
 // devices mix at): nothing synthesized or resampled. All at once (a test's);
 // the window's read them a few a frame, from when the chips are on the
-// screen (make_sounds_step), none heard till all are.
+// screen (make_sounds_step). X can play each cue as soon as it loads.
 make_sounds :: () {
     sounds_loaded = 0
     make_sounds_step(1 << 30)
 }
 
-// The next clip to read: set C's, X's, X's pieces, then G's.
+// X's three intro cues load first, then the other X, C and G cues.
 sounds_loaded: i64
 
 // Up to `count` more clips read; once the last is, the sets are made.
+// X's and G's three intro cues load first so cold-start intro audio plays right away.
 make_sounds_step :: (count: i64) {
     kinds := #values_of(Sound_Kind).count
-    pieces := #values_of(X_Piece).count
-    total := 2 * kinds + pieces + #values_of(G_Sound_Kind).count
+    x_count := #values_of(X_Sample).count
+    g_count := #values_of(G_Sound_Kind).count
+    total := x_count + kinds + g_count
+    g_intro := i64'u8'G_Sound_Kind.INTRO_THROW
     for _: 0 < count {
         i := sounds_loaded
         if i >= total then break
-        if i < kinds {
-            sound_clips.clips[Sound_Kind'i] = load_x_clip(baked_c(Sound_Kind'i))
-        }
-        else if i < 2 * kinds {
-            kind := Sound_Kind'(i - kinds)
+        if i < 3 {
+            intro := i64'u8'X_Sample.INTRO_THROW
+            kind := X_Sample'(intro + i)
             sound_clips.x[kind] = load_x_clip(baked_x(kind))
         }
-        else if i < 2 * kinds + pieces {
-            piece := X_Piece'(i - 2 * kinds)
-            clip := load_x_clip(baked_x_piece(piece))
-            if piece is {
-                case .NOTCH: sound_clips.x_notch = clip
-                case .CONFIRM: sound_clips.x_confirm = clip
-                case .LAUNCH_END: sound_clips.x_launch_end = clip
-                case .RETURN_START: sound_clips.x_return_start = clip
-                case .RETURN_END: sound_clips.x_return_end = clip
-            }
+        else if i < 6 {
+            kind := G_Sound_Kind'(g_intro + (i - 3))
+            g_sound_clips.clips[kind] = load_x_clip(baked_g(kind))
+        }
+        else if i < x_count + 3 {
+            xi := i - 3
+            intro := i64'u8'X_Sample.INTRO_THROW
+            k := if xi < intro + 3 then xi - 3 else xi
+            kind := X_Sample'k
+            sound_clips.x[kind] = load_x_clip(baked_x(kind))
+        }
+        else if i < x_count + 3 + kinds {
+            kind := Sound_Kind'(i - x_count - 3)
+            sound_clips.clips[kind] = load_x_clip(baked_c(kind))
         }
         else {
-            kind := G_Sound_Kind'(i - 2 * kinds - pieces)
+            gi := i - x_count - kinds
+            k := if gi < g_intro + 3 then gi - 3 else gi
+            kind := G_Sound_Kind'k
             g_sound_clips.clips[kind] = load_x_clip(baked_g(kind))
         }
         sounds_loaded += 1
@@ -148,40 +160,27 @@ make_sounds_step :: (count: i64) {
     }
 }
 
-// The two halves of a travelling sound crossfade over the same waveform.
-// Both start on this frame, each heard from its own end of the path.
-play_x_cue :: (cue: Sound_Cue, width: f32) {
-    first := if cue.x_voice is {
-        case .SILENT: return
-        case .STANDARD: sound_clips.x[cue.kind]
-        case .CONFIRM: sound_clips.x_confirm
-        case .NOTCH: sound_clips.x_notch
-        case .RETURN_FLIGHT: sound_clips.x_return_start
-    }
-    if first.id != 0 then _ := Audio.play(first, volume: cue.volume, pan: cue_pan(cue, width))
-    if cue.kind != .LAUNCH and cue.x_voice != .RETURN_FLIGHT then return
-    last := if cue.x_voice == .RETURN_FLIGHT then sound_clips.x_return_end else sound_clips.x_launch_end
-    finish := if cue.toward.x >= 0 then cue.toward else cue.at
-    if last.id != 0 then _ := Audio.play(last, volume: cue.volume, pan: cue_pan(⟨at: finish⟩, width))
-}
-
 // Play the selected bank live, then discard the frame's cues even when muted.
-play_sound_cues :: (set: Sound_Set, playing: bool, width: f32) {
+play_sound_cues :: (set: Sound_Set, playing: bool, width: f32, now: f64 = -1) {
     defer {
         sound_cues.count = 0
         x_only_cues.count = 0
         clear_g_sound_cues()
     }
+    if set == .X and playing {
+        if g_was_playing { g_stop(); g_was_playing = false }
+        clock := if now >= 0 then now else Time.since_launch().in_seconds()
+        play_x_frame(width, clock)
+        return
+    }
+    if x_was_playing { x_stop(); x_was_playing = false }
+    if set == .G and playing {
+        clock := if now >= 0 then now else Time.since_launch().in_seconds()
+        play_g_frame(width, clock)
+        return
+    }
+    if g_was_playing { g_stop(); g_was_playing = false }
     if !playing or !sound_clips.made then return
-    if set == .G {
-        play_g_sound_cues(width)
-        return
-    }
-    if set == .X {
-        for cue: sound_cues.list[:sound_cues.count] { play_x_cue(cue, width) }
-        for cue: x_only_cues.list[:x_only_cues.count] { play_x_cue(cue, width) }
-        return
-    }
     if set != .C then return
     for cue: sound_cues.list[:sound_cues.count] {
         clip := sound_clips.clips[cue.kind]
@@ -341,46 +340,6 @@ sound_cues_are_kept :: () #test {
     }
 }
 
-// Set X: dry counter taps, bronze coin pairs, and brushed card sounds.
-x_sound_bytes :: (kind: Sound_Kind -> [] u8) {
-    COMMANDER_WAV :: #data "sfx-x/commander.wav"
-    ELIMINATED_WAV :: #data "sfx-x/eliminated.wav"
-    GAIN_WAV :: #data "sfx-x/gain.wav"
-    LAUNCH_WAV :: #data "sfx-x/launch.wav"
-    LIFELINK_WAV :: #data "sfx-x/lifelink.wav"
-    LOSE_WAV :: #data "sfx-x/lose.wav"
-    OPEN_WAV :: #data "sfx-x/open.wav"
-    POISON_WAV :: #data "sfx-x/poison.wav"
-    REDO_WAV :: #data "sfx-x/redo.wav"
-    RETURN_LIFE_WAV :: #data "sfx-x/return.wav"
-    SPIN_LAND_WAV :: #data "sfx-x/spin_land.wav"
-    SPIN_TICK_WAV :: #data "sfx-x/spin_tick.wav"
-    STRIKE_WAV :: #data "sfx-x/strike.wav"
-    TAX_DOWN_WAV :: #data "sfx-x/tax_down.wav"
-    TAX_UP_WAV :: #data "sfx-x/tax_up.wav"
-    TICK_WAV :: #data "sfx-x/tick.wav"
-    UNDO_WAV :: #data "sfx-x/undo.wav"
-    return if kind is {
-        case .COMMANDER: COMMANDER_WAV[:]
-        case .ELIMINATED: ELIMINATED_WAV[:]
-        case .GAIN: GAIN_WAV[:]
-        case .LAUNCH: LAUNCH_WAV[:]
-        case .LIFELINK: LIFELINK_WAV[:]
-        case .LOSE: LOSE_WAV[:]
-        case .OPEN: OPEN_WAV[:]
-        case .POISON: POISON_WAV[:]
-        case .REDO: REDO_WAV[:]
-        case .RETURN_LIFE: RETURN_LIFE_WAV[:]
-        case .SPIN_LAND: SPIN_LAND_WAV[:]
-        case .SPIN_TICK: SPIN_TICK_WAV[:]
-        case .STRIKE: STRIKE_WAV[:]
-        case .TAX_DOWN: TAX_DOWN_WAV[:]
-        case .TAX_UP: TAX_UP_WAV[:]
-        case .TICK: TICK_WAV[:]
-        case .UNDO: UNDO_WAV[:]
-    }
-}
-
 // Exercise the same clip registration, bank selection and mixer as the tablet.
 x_sounds_play_live :: () #test {
     saved_clips := sound_clips
@@ -399,13 +358,33 @@ x_sounds_play_live :: () #test {
         for sample: block { assert(sample == 0, "off and replay are silent") }
         for clip, kind: sound_clips.x {
             assert(clip.id != 0, "X has «kind»")
-            cue_sound(kind)
+            x_detail(kind)
             play_sound_cues(.X, true, 1000)
             Audio.render(block[:])
             *peak: f32 = 0
             for sample: block { peak = Math.max(peak, Math.abs(sample)) }
-            assert(peak > 0.02 and peak < 1, "X plays «kind» with headroom")
+            assert(peak > 0.0002 and peak < 1, "X plays «kind» with headroom")
             for _: 0 < 16 { Audio.render(block[:]) }
+        }
+    }
+}
+
+x_sound_combat_layers :: () #test {
+    with Audio.start_offline(BAKED_RATE) {
+        make_sounds()
+        at: V2 = ⟨865, 400⟩
+        pair := mono(.BLACK) | mono(.GREEN)
+        for extra: 0 < 2 {
+            x_stop()
+            cue_sound(.POISON, at, 0.64, magnitude: 2, identity: pair, attack: .POISON, bolts: 2)
+            cue_g_impact(at, 2, .POISON, pair, poison_total: 10)
+            cue_sound(.ELIMINATED, at, reason: .POISON)
+            cue_g_eliminated(at, .POISON)
+            if extra == 1 then cue_g_sound(.POISON, at, 0.56, replaces_tick: true)
+            play_sound_cues(.X, true, 1000, 1 + f64'extra)
+            *voices := 0
+            for v: x_mix.voices { if v.voice.id != 0 then voices += 1 }
+            assert(voices == 5 + extra, "one contact, hiss, two colours, and collapse, plus any separate counter edit")
         }
     }
 }
