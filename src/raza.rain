@@ -104,8 +104,6 @@ Raza :: program {
 #include "intro.rain"
 #include "splash.rain"
 #include "life_font.rain"
-#include "edge_dial.rain"
-#include "life_themes.rain"
 #include "sounds_x.rain"
 #include "sounds_x_bake.rain"
 #include "sound_bake.rain"
@@ -2934,7 +2932,7 @@ fill_turned_box :: (canvas: *Draw.Canvas, origin: V2, angle: f32, at: V2, size: 
 }
 
 draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, k: i64, targeted: i64, time: f32,
-              drum: Life_Drum = ⟨⟩, surface_kept := false, recoil: V2 = ⟨0, 0⟩, recoil_turn: f32 = 0, poison_bump: f32 = 0, tax_slide: Tax_Slide = ⟨⟩, theme: Life_Theme = .BRONZE, volleys: Volleys = ⟨⟩) {
+              drum: Life_Drum = ⟨⟩, surface_kept := false, recoil: V2 = ⟨0, 0⟩, recoil_turn: f32 = 0, poison_bump: f32 = 0, tax_slide: Tax_Slide = ⟨⟩) {
     seat := layout.seats[k]
     cell := cell_of(layout)
     out := is_out(game, k)
@@ -2969,16 +2967,7 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
         }
         material := if out then DRUM_PEWTER else if surviving then DRUM_GOLD else DRUM_IVORY
         wheels := if drum.player == k then drum else resting_drum(k, game.life[k])
-        if k < drum_sources.count {
-            if theme == .EDGE_DIAL {
-                finish: f32 = if out then -1 else if surviving then 1 else 0
-                draw_edge_dial(canvas, drum_sources[k], seat, fonts, wheels, life_width, finish, volleys, k, cell)
-            }
-            else {
-                draw_seat_life(canvas, drum_sources[k], seat.middle, seat.angle, fonts, wheels, material,
-                               theme, game.identity[k], game.life[k], game.poison[k], out, immortal, surviving, time, recoil)
-            }
-        }
+        if k < drum_sources.count then draw_life_wheels(canvas, drum_sources[k], seat.middle, seat.angle, fonts, wheels, material, recoil)
         if immortal {
             crest := placed(seat.middle + recoil, seat.angle + recoil_turn, ⟨slot.x + 0.18 * widget, -cap * 0.36⟩)
             crest_alpha: f32 = if surviving then 0.50 else 0.30
@@ -2997,7 +2986,7 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
     // (the chips, poison and tax at the widgets' scale, as the rest round
     // the life total is)
     area_drop := life_area_drop(fonts)
-    chips := chip_places(layout, k, life_width, life_area_height(fonts), game.poison[k] > 0, theme, area_drop)
+    chips := chip_places(layout, k, life_width, life_area_height(fonts), game.poison[k] > 0, area_drop)
     if out then draw_out_label(canvas, layout, game, fonts, k, slot, chips)
     chip_shows: f32 = 1
     if chip_shows > 0 {
@@ -3130,8 +3119,6 @@ Life_Drum :: struct {
     place:   i32 = 1       // the wheel being turned: its digit's place (1, 10, 100)
     from:    i32           // the life as that turn began
     turned:  f32           // how far that wheel's turned, in rows (toward its player: the bigger digits coming down)
-    dial_reveal: f32       // how far the touched column has emerged
-    dial_heal: f32         // light from below, released when the displayed life stops rising
     grabbed: f32           // ...as the finger touched it (a spinning wheel's caught where it is)
     last:    f32           // ...last frame, while it's pressed (for its speed)
     speed:   f32           // how fast it's turning, rows a second
@@ -3315,9 +3302,6 @@ step_drum :: (drum: *Life_Drum, game: Game, seconds: f32) {
         drum.change = 0
         return
     }
-    dial_before := if drum.pressed then f32'drum.from + f32'drum.place * drum.last else drum_shown(drum)
-    reveal: f32 = if drum.pressed or drum.spinning then 1 else 0
-    drum.dial_reveal = Math.mix(drum.dial_reveal, reveal, 1 - Math.exp(0 - seconds * 18))
     // (the life changed by something else while a finger's on it or it
     // spins, damage or an undo: its turn moves on with it, so what it
     // settles on keeps that change, which the change's wheel counts)
@@ -3417,7 +3401,6 @@ step_drum :: (drum: *Life_Drum, game: Game, seconds: f32) {
             drum.turned += way
         }
     }
-    drum.dial_heal = if drum_shown(drum) > dial_before then 1 else drum.dial_heal * Math.exp(0 - seconds * 8)
     // (come to rest, no finger on them: caught where they lie again)
     if !drum.pressed and !drum.spinning and Math.abs(drum.turned - drum.goal) < 0.001 then drum.handled = false
     drum.since += seconds
@@ -3449,7 +3432,7 @@ life_area_width :: (fonts: Fonts, life: i32 -> f32) {
 // A player's wheels at a point (in their slot): the player, and the place
 // of the wheel there (the change's wheel and the minus plate turn the
 // nearest of the life's); or absent.
-life_wheel_at :: (layout: Layout, fonts: Fonts, game: Game, drums: [MAX_PLAYERS] Life_Drum, p: V2, theme: Life_Theme = .BRONZE -> player: i64, place: i32) [absent] {
+life_wheel_at :: (layout: Layout, fonts: Fonts, game: Game, drums: [MAX_PLAYERS] Life_Drum, p: V2 -> player: i64, place: i32) [absent] {
     player = -1
     place = 1
     for seat, k: layout.seats[:layout.count] {
@@ -3462,15 +3445,8 @@ life_wheel_at :: (layout: Layout, fonts: Fonts, game: Game, drums: [MAX_PLAYERS]
         reach: f32 = if drum.handled then DRUM_CATCH * 2 * shape.half.y else 0
         if Math.abs(l.x) > shape.half.x or l.y < 0 - shape.half.y - reach or l.y > shape.foot + reach then continue
         player = k
-        if theme == .EDGE_DIAL {
-            dial := dial_type(fonts, drum)
-            // Below ten, the unprinted tens place can still be turned on the left.
-            index := Math.clamp(i64'Math.floor((l.x - dial.left) / dial.step), dial.columns - Math.max(dial.columns, 2), dial.columns - 1)
-            for _: 0 < dial.columns - 1 - index { place *= 10 }
-        } else {
-            i := Math.clamp(i64'Math.floor((l.x - shape.left) / shape.wheel_width), 0, shape.wheels - 1)
-            for _: 0 < shape.wheels - 1 - i { place *= 10 }
-        }
+        i := Math.clamp(i64'Math.floor((l.x - shape.left) / shape.wheel_width), 0, shape.wheels - 1)
+        for _: 0 < shape.wheels - 1 - i { place *= 10 }
         return
     }
     fail: absent
@@ -3487,8 +3463,7 @@ life_wheel_at :: (layout: Layout, fonts: Fonts, game: Game, drums: [MAX_PLAYERS]
 // them, a single roller (counter_cylinder wide, centred), its row's middle
 // (counter_y), its radius, rows' pitch and how far its window shows
 // them; the half size round the wheels' slot, and how far down the
-// odometer's reaches (foot). (The other themes still put their change
-// beside the digits, at change_at.)
+// odometer's reaches (foot).
 Drum_Shape :: struct {
     wheels:      i64
     blank:       i64
@@ -3506,8 +3481,6 @@ Drum_Shape :: struct {
     counter_pitch:  f32
     counter_shown:  f32
     counter_y:      f32
-    change_at:   f32
-    change_half: f32
     half:        V2
     foot:        f32
 }
@@ -3527,7 +3500,7 @@ DRUM_LEAST_WHEELS :: 2
 // below between a third and a half of the way"); the slot's room past the
 // wheels' ends (where its axle shows), the gap between its bronze lining
 // and the wheels, and the lining; the gap between the life's slot and the
-// change's odometer; and the change beside the digits for the other themes.
+// change's odometer.
 WHEEL_SPARE   :: 0.30
 DIGIT_ROOM    :: 0.12
 FACE_RIDGE    :: 0.06
@@ -3545,7 +3518,6 @@ SLOT_GAP      :: 0.035
 GROOVE_LIP    :: 0.05
 AXLE_HALF     :: 0.07
 COUNTER_GAP   :: 0.06
-CHANGE_GAP    :: 0.2
 
 // The change's odometer's measures, in its own capitals' heights, as a
 // car's: a drum's width past its widest digit, the hairline between drums,
@@ -3595,9 +3567,6 @@ drum_shape_of :: (digit: f32, minus_width: f32, change_width: f32, cap: f32, cou
     shape.wheels_y = 0
     shape.counter_y = row + cap * COUNTER_GAP + counter_row
     shape.foot = shape.counter_y + counter_row
-    // (for the other themes: the change beside the digits)
-    shape.change_half = change_width / 2 + cap * 0.12
-    shape.change_at = shape.right + cap * CHANGE_GAP + shape.change_half
     edge := cap * (SLOT_END + SLOT_GAP + GROOVE_LIP)
     shape.half = V2⟨Math.max(across / 2 + edge, counter_across / 2 + counter_cap * (SLOT_END + SLOT_GAP + GROOVE_LIP)), row⟩
 }
@@ -3998,41 +3967,6 @@ draw_life_wheels :: (canvas: *Draw.Canvas, source: *Kept_Canvas, middle: V2, ang
     }
 }
 
-// Accelerate into the resting place, rebound twice, and settle before fading away.
-change_fall :: (since: f32 -> f32) #pure {
-    t := Math.clamp(since / (DRUM_FADE * 0.8), 0, 1)
-    if t < 1 / 2.75 then return 7.5625 * t * t
-    if t < 2 / 2.75 {
-        u := t - 1.5 / 2.75
-        return 7.5625 * u * u + 0.75
-    }
-    if t < 2.5 / 2.75 {
-        u := t - 2.25 / 2.75
-        return 7.5625 * u * u + 0.9375
-    }
-    u := t - 2.625 / 2.75
-    return 7.5625 * u * u + 0.984375
-}
-
-// A closed drum's signed change falls toward the actual text edge, not the
-// wider spinner columns; local coordinates keep the bounce facing its player.
-draw_change :: (canvas: *Draw.Canvas, seat: Seat, fonts: Fonts, drum: Life_Drum, colour: Draw.RGBA, shows: f32, life_width: f32) {
-    change_at := drum_shape(fonts, drum).change_at
-    change_cap := f32'fonts.change.cap_height
-    change_style := Draw.Text_Style⟨outline: Draw.rgba(0x000000, shows), outline_width: Math.max(1.5, change_cap * LIFE_OUTLINE * 1.5)⟩
-    change := change_text(i64'drum.change)
-    width := f32'fonts.change.text_width(change)
-    resting := life_width / 2 + life_cap(fonts) * 0.14 + width / 2
-    at := Math.mix(change_at, Math.min(change_at, resting), change_fall(drum.since))
-    canvas.draw_text(fonts.change, placed(seat.middle, seat.angle, ⟨at - width / 2, change_cap / 2⟩), change, faded(colour, shows), change_style, seat.angle)
-    if drum.crossed {
-        a := placed(seat.middle, seat.angle, ⟨at - width / 2 - change_cap * 0.06, 0⟩)
-        b := placed(seat.middle, seat.angle, ⟨at + width / 2 + change_cap * 0.06, 0⟩)
-        canvas.draw_line(a, b, Math.max(3, change_cap * 0.11), Draw.rgba(0x000000, shows))
-        canvas.draw_line(a, b, Math.max(1.5, change_cap * 0.045), Draw.rgba(0xF03932, shows))
-    }
-}
-
 // The last poison impact kicks the badge up briefly in the player's frame.
 poison_hit_bump :: (volleys: Volleys, player: i64 -> f32) #pure {
     *bump: f32 = 0
@@ -4094,7 +4028,6 @@ Chip_Key :: struct {
     life_width:  f32
     life_height: f32
     has_poison:  bool
-    theme:       Life_Theme
     widget_scale: f32            // (the toggles and attack icons they keep clear of)
     drop:        f32
 }
@@ -4110,10 +4043,10 @@ chip_cache: Chip_Cache
 // A part's chips (placed_chips'), from the cache: round a life area
 // life_width by life_height, its middle drop below the life's place (the
 // wheels', the change's odometer below them).
-chip_places :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_poison := true, theme: Life_Theme = .BRONZE, drop: f32 = 0 -> [MAX_PLAYERS] V2) {
-    key := Chip_Key⟨layout.size, layout.splits, life_width, life_height, has_poison, theme, layout.widget_scale, drop⟩
+chip_places :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_poison := true, drop: f32 = 0 -> [MAX_PLAYERS] V2) {
+    key := Chip_Key⟨layout.size, layout.splits, life_width, life_height, has_poison, layout.widget_scale, drop⟩
     if chip_cache.made[k] and chip_cache.keys[k] == key then return chip_cache.places[k]
-    places := placed_chips(layout, k, life_width, life_height, has_poison, theme, drop)
+    places := placed_chips(layout, k, life_width, life_height, has_poison, drop)
     chip_cache.made[k] = true
     chip_cache.keys[k] = key
     chip_cache.places[k] = places
@@ -4122,7 +4055,7 @@ chip_places :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_p
 
 // Commander circles surround the life total. Their directions match the
 // commanders' places around the table; tight regions use the nearest free spot.
-placed_chips :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_poison: bool, theme: Life_Theme = .BRONZE, drop: f32 = 0 -> places: [MAX_PLAYERS] V2) {
+placed_chips :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_poison: bool, drop: f32 = 0 -> places: [MAX_PLAYERS] V2) {
     with scratch.rewind()
     places = ⟨⟩
     // (the chips, poison and tax at the widgets' scale, round the life
@@ -4161,17 +4094,8 @@ placed_chips :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_
         edge_y := (life_height / 2 + r + gap) / Math.max(Math.abs(local.y), 0.001)
         radius := Math.min(edge_x, edge_y)
         places[j] = seat.middle + direction * radius
-        if theme == .EDGE_DIAL {
-            // In seat order across the exposed arc. The normal fitting pass
-            // handles any position obstructed by a control or a narrow wedge.
-            rank := (j - k + n) % n
-            a: f32 = if n == 2 then 0 else (2 * f32'(rank - 1) / f32'(n - 2) - 1) * 0.98
-            rx := dial_radius_x(life_width, life_height)
-            places[j] = placed(seat.middle, seat.angle, ⟨Math.sin(a) * (rx + r), life_height * DIAL_CENTRE_Y - Math.cos(a) * (DIAL_RADIUS_Y * life_height + r * 0.4)⟩)
-        }
         fits[j] = chip_fits(places[j], points, r) and off_buttons(places[j])
         if Math.length(places[j] - poison) < clear or Math.length(places[j] - tax) < clear then fits[j] = false
-        if theme == .EDGE_DIAL and Math.length(places[j] - seat.icon) < r + 0.65 * widget then fits[j] = false
         for m: 0 < j { if m != k and Math.length(places[j] - places[m]) < apart then fits[j] = false }
     }
     // (one that doesn't fit: moved as little as it can be. Round the life
@@ -4494,7 +4418,7 @@ life_shortcut_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_St
         k := layout.count - 1 - i
         if is_out(game, k) then continue
         width := life_area_width(fonts, game.life[k])
-        chips := chip_places(layout, k, width, life_area_height(fonts), game.poison[k] > 0, screen.life_theme, life_area_drop(fonts))
+        chips := chip_places(layout, k, width, life_area_height(fonts), game.poison[k] > 0, life_area_drop(fonts))
         for kind: LIFE_SHORTCUTS {
             if !has_attack(game.attacks[k], kind) then continue
             if Math.length(life_shortcut_place(layout, k, kind, game.attacks[k], chips, width) - p) <= OPTION_PITCH * 0.5 * widget_cell(layout) {
@@ -4511,7 +4435,7 @@ tax_button_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_State
     for k: 0 < layout.count {
         if is_out(game, k) then continue
         width := life_area_width(fonts, game.life[k])
-        places := chip_places(layout, k, width, life_area_height(fonts), game.poison[k] > 0, screen.life_theme, life_area_drop(fonts))
+        places := chip_places(layout, k, width, life_area_height(fonts), game.poison[k] > 0, life_area_drop(fonts))
         button := sliding_tax_place(layout, k, width, life_area_height(fonts), places[k], game.poison[k] > 0, screen.tax_slides[k], life_area_drop(fonts))
         cell := widget_cell(layout)
         if Math.length(at - button) <= 0.42 * cell then return k
@@ -4531,7 +4455,7 @@ poison_badge_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_Sta
     for k: 0 < layout.count {
         if has_conceded(game, k) or game.poison[k] <= 0 then continue
         width := life_area_width(fonts, game.life[k])
-        chips := chip_places(layout, k, width, life_area_height(fonts), true, screen.life_theme, life_area_drop(fonts))
+        chips := chip_places(layout, k, width, life_area_height(fonts), true, life_area_drop(fonts))
         seat := layout.seats[k]
         poison_at, _ := poison_tax_places(seat, chips[k], widget, true)
         local := local_of(poison_at, seat.angle, at)
@@ -4550,7 +4474,7 @@ commander_chip_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_S
     for k: 0 < layout.count {
         if has_conceded(game, k) then continue
         width := life_area_width(fonts, game.life[k])
-        chips := chip_places(layout, k, width, life_area_height(fonts), game.poison[k] > 0, screen.life_theme, life_area_drop(fonts))
+        chips := chip_places(layout, k, width, life_area_height(fonts), game.poison[k] > 0, life_area_drop(fonts))
         for from: 0 < layout.count {
             if from == k or from >= game.players or game.commander[k][from] <= 0 then continue
             if Math.length(at - chips[from]) <= reach {
@@ -5210,7 +5134,6 @@ Screen_State :: struct {
     custom_lines:  Lines         // the lines last moved by hand, kept as the lines' button went on from them
     custom_other:  Lines         // ...the other orientation's
     custom_kept:   bool          // ...and whether there are: the button comes back round to them
-    life_theme:    Life_Theme
     sound_set:     Sound_Set     // which sound effects play (the settings' choice)
     previewing:    bool          // the lines are another count's, or moving to one
     settings_open: bool
@@ -5243,7 +5166,6 @@ Screen_State :: struct {
     surface_time:  f32           // how far they've moved, in features
     fps:           f32           // frames a second, over the last half second (0: none yet, not shown)
     show_fps:      bool = #program.mode == .DEBUG   // shown: a debug build's from the start, a release build's not; F12 toggles
-    life_theme_toast: f32        // seconds left to show the life-theme toast pill
 }
 
 // When -quit_after's report counts a run as settled, past starting (pages
@@ -6144,7 +6066,7 @@ draw_player_ui :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, ga
         // recoil, which filled the glyph atlas over and over; moved, it's the
         // same glyphs)
         recoil, _ := life_recoil(volleys, k, cell)
-        draw_seat(canvas, layer, layout, game, fonts, k, targeted, screen.surface_time, screen.drums[k], true, recoil, 0, poison_hit_bump(volleys, k), screen.tax_slides[k], screen.life_theme, volleys)
+        draw_seat(canvas, layer, layout, game, fonts, k, targeted, screen.surface_time, screen.drums[k], true, recoil, 0, poison_hit_bump(volleys, k), screen.tax_slides[k])
     }
     // The surfaces form the grooves; a thin light marks the one being moved.
     for end, k: layout.ends[:layout.count] {
@@ -6265,7 +6187,7 @@ save_shot :: (canvas: *Draw.Canvas, folder: string, name: string) [failed: strin
 // portrait too), a drag from the second player's icon half way into the
 // first's part, into folder as raza_2.png and the like; and the number
 // grid, facing the second, as raza_grid.png.
-save_attack_frames :: (folder: string, theme: Life_Theme = .BRONZE) [failed: string] {
+save_attack_frames :: (folder: string) [failed: string] {
     with scratch.rewind()
     `scratch {
     size := Wide.i32x2⟨960, 640⟩
@@ -6284,7 +6206,7 @@ save_attack_frames :: (folder: string, theme: Life_Theme = .BRONZE) [failed: str
     *volleys: Volleys
     // (27: two ones, a five, two tens; then a spell's five)
     strike(game, volleys, layout, 1, 0, 27)
-    *screen: Screen_State = ⟨surface_time: 2, life_theme: theme⟩
+    *screen: Screen_State = ⟨surface_time: 2⟩
     for frame: 0 < 72 {
         if frame == 12 then strike(game, volleys, layout, 2, 0, 5, .DAMAGE)
         shown := shown_game(game, volleys)
@@ -6298,6 +6220,45 @@ save_attack_frames :: (folder: string, theme: Life_Theme = .BRONZE) [failed: str
         steer_volleys(volleys, 1.0 / 24)
     }
     }
+}
+
+// The life wheels on a busy six-player table, into folder as
+// life_wheels.png: W, U, B, R, G and colourless; 68 just gained (+8), 34
+// rolling down from 40, 12 with poison, 4, 0 and out, and -3 immortal and
+// surviving.
+save_life_shots :: (folder: string) [failed: string] {
+    size := Wide.i32x2⟨2160, 1440⟩
+    *canvas: Draw.Canvas
+    if c := Draw.create_canvas(size) { canvas = c } else if os_error { fail: failed = "no canvas: «os_error»" }
+    defer canvas.destroy()
+    *layer: Draw.Canvas
+    if l := Draw.create_canvas(size) { layer = l } else if os_error { fail: failed = "no layer: «os_error»" }
+    defer layer.destroy()
+    *game := new_game(6)
+    game.identity[0] = mono(.WHITE)
+    game.identity[1] = mono(.BLUE)
+    game.identity[2] = mono(.BLACK)
+    game.identity[3] = mono(.RED)
+    game.identity[4] = mono(.GREEN)
+    game.identity[5] = 0
+    game.life[0] = 68
+    game.life[1] = 34
+    game.life[2] = 12
+    game.life[3] = 4
+    game.life[4] = 0
+    game.life[5] = -3
+    game.poison[2] = 6
+    set_immortal(game, 5, true)
+    screen_size := V2⟨f32'size[0], f32'size[1]⟩
+    layout := lay_out(screen_size, equal_splits(game.players, screen_size))
+    *fonts: Fonts
+    if fonts.reload_fonts(TEXT_FAMILY, layout) is os_error then fail: failed = "no font: «os_error»"
+    *screen: Screen_State = ⟨can_undo: true, surface_time: 4.2, foil_time: 2.3⟩
+    // (seat 1 mid-roll from 40, its change's roller turning; seat 0 just gained 8)
+    screen.drums[1] = ⟨player: 1, start: 40, seen: 34, from: 34, turned: 0.38, place: 1, idle: 0.2, quiet: 0.0⟩
+    screen.drums[0] = ⟨player: 0, start: 60, seen: 68, from: 68, turned: 0, place: 1, idle: 0.4, quiet: 0.4⟩
+    draw(canvas, layer, layout, game, fonts, screen)
+    if save_shot(canvas, folder, "life_wheels") is failed then fail: failed
 }
 
 save_snapshots :: (folder: string) [failed: string] {
@@ -6327,17 +6288,6 @@ save_snapshots :: (folder: string) [failed: string] {
         dragged.drags[1] = ⟨active: true, from: 1, finger: finger⟩
         draw(canvas, layer, layout, game, fonts, dragged)
         if save_shot(canvas, folder, names[i]) is failed then fail: failed
-        if counts[i] == 4 or counts[i] == 6 {
-            *dial_screen := dragged
-            dial_screen.life_theme = .EDGE_DIAL
-            dial_screen.drags[1].active = false
-            *dial_game := game
-            dial_game.life[0] = 8
-            dial_game.life[1] = 40
-            dial_game.life[2] = 999
-            draw(canvas, layer, layout, dial_game, fonts, dial_screen)
-            if save_shot(canvas, folder, `scratch "«names[i]»_edge_dial") is failed then fail: failed
-        }
         if counts[i] == 6 {
             // Poison eliminated a diagonal seat, with commander damage still visible.
             *poisoned := game
@@ -6601,12 +6551,6 @@ save_snapshots :: (folder: string) [failed: string] {
                 drummed.drums[0] = drum
                 draw(canvas, layer, layout, game, fonts, drummed)
                 if save_shot(canvas, folder, `scratch "raza_drum_«d»") is failed then fail: failed
-                if d == 1 {
-                    drummed.life_theme = .EDGE_DIAL
-                    drummed.drums[0].dial_reveal = 1
-                    draw(canvas, layer, layout, game, fonts, drummed)
-                    if save_shot(canvas, folder, "raza_edge_dial_turn") is failed then fail: failed
-                }
             }
             for step, morph_index: [3] f32⟨0, 0.35, 0.7⟩ {
                 draw(canvas, layer, moving, preview, fonts, ⟨counts: picking, counts_shown: step, previewing: true, can_undo: true⟩)
@@ -6978,7 +6922,6 @@ store_lines :: (lines: Lines, portrait: bool) {
 }
 
 Options :: struct {
-    dial_frames: string ⟦help: "render the attack sequence with the edge dial"⟧
     attack_frames: string ⟦help: "render a three-second attack sequence as PNG frames, without opening a window"⟧
     snapshot: string ⟦help: "draw each count of players into PNGs in this folder (raza_2.png to raza_6.png, and raza_grid.png), and quit"⟧
     quit_after: f64 = 0 ⟦help: "quit after this many seconds, as if Quit were pressed (to profile it: rain -profile raza.rain -quit_after:15)"⟧
@@ -6986,7 +6929,7 @@ Options :: struct {
     adding: bool ⟦help: "open on the profile page, adding decks to the first profile, to measure it (with -quit_after)"⟧
     intro: bool ⟦help: "play the intro the decks are thrown in while the shaders are made, though they're made already"⟧
     intro_frames: string ⟦help: "render the intro as PNG frames in this folder, without opening a window"⟧
-    theme_shots: string ⟦help: "render PNG snapshots of all four life themes into this folder, and quit"⟧
+    life_shots: string ⟦help: "render the life wheels on a busy six-player table (rolling, gains, losses, poison, out, immortal) into this folder as life_wheels.png, and quit"⟧
     bake_sounds: string ⟦help: "write every set's sounds into this folder as WAVs, and its baked.rain, which the program carries (-bake_sounds:src/sounds, after changing a sound), and quit"⟧
     scene: string ⟦help: "play a scene, to measure it (with -quit_after; nothing's stored): table, colours, options, profiles, decks, panels, shuffle, names, settings, counts, spin, drums, volleys, grids, large, info, turned, resize, editor, editor_decks, adding, typing, scrolling, lines"⟧
 }
@@ -7433,7 +7376,6 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
     screen.surface_time += seconds * MOTION_RATES[screen.motion]
     screen.foil_phase = Math.fract(screen.foil_phase + seconds * 0.65)
     screen.foil_time = Math.fract((screen.foil_time + seconds) / 600) * 600
-    if screen.life_theme_toast > 0 then screen.life_theme_toast = Math.max(screen.life_theme_toast - seconds, 0)
 }
 
 // Whether the sound effects play (each set's read from what's baked,
@@ -7493,7 +7435,7 @@ main :: (args: [] string) [failed: string] {
     // no splash for what's measured or replayed, only the intro's backdrop)
     *w: ^Window = null
     *splash: Splash
-    if options.attack_frames == "" and options.dial_frames == "" and options.snapshot == "" and options.intro_frames == "" and options.theme_shots == "" {
+    if options.attack_frames == "" and options.snapshot == "" and options.intro_frames == "" and options.life_shots == "" {
         splash.shown = storing and !options.adding and !replay_asked
         paper: u32 = if splash.shown then SPLASH_PAPER else 0x131318
         // (TOUCHES: each finger the table's own, no mouse made of them, nor
@@ -7552,11 +7494,9 @@ main :: (args: [] string) [failed: string] {
         made_lives.close()
         life_maker.join()
     }
-    if options.attack_frames != "" or options.dial_frames != "" {
+    if options.attack_frames != "" {
         if take_textures(decoders) is failed then fail: failed
-        if options.dial_frames != "" {
-            if save_attack_frames(options.dial_frames, .EDGE_DIAL) is failed then fail: failed
-        } else if save_attack_frames(options.attack_frames) is failed then fail: failed
+        if save_attack_frames(options.attack_frames) is failed then fail: failed
         return
     }
     if options.snapshot != "" {
@@ -7569,9 +7509,9 @@ main :: (args: [] string) [failed: string] {
         if save_intro_frames(options.intro_frames) is failed then fail: failed
         return
     }
-    if options.theme_shots != "" {
+    if options.life_shots != "" {
         if take_textures(decoders) is failed then fail: failed
-        if save_theme_shots(options.theme_shots) is failed then fail: failed
+        if save_life_shots(options.life_shots) is failed then fail: failed
         return
     }
     // (the table's state, all a frame changes: what Record keeps)
@@ -7581,7 +7521,6 @@ main :: (args: [] string) [failed: string] {
     world.screen.orientation = Storage.get("orientation", Orientation.AUTO)
     world.screen.motion = Storage.get("motion", Motion.SLOW)
     world.screen.lines_style = Storage.get("lines_style", Lines_Style.ANGLED)
-    world.screen.life_theme = Storage.get("life_theme", Life_Theme.BRONZE)
     world.screen.sound_set = Storage.get("sound", Sound_Set.OFF)
     world.screen.brightness = Math.clamp(Storage.get("brightness", f32'1), MIN_BRIGHTNESS, 1)
     world.screen.widget_scale = Math.clamp(Storage.get("widget_scale", f32'DEFAULT_WIDGET_SCALE), MIN_WIDGET_SCALE, MAX_WIDGET_SCALE)
@@ -7640,12 +7579,11 @@ main :: (args: [] string) [failed: string] {
         game:         Game
         motion:       Motion
         lines_style:  Lines_Style
-        life_theme:   Life_Theme
         sound_set:    Sound_Set
         brightness:   f32
         widget_scale: f32
         orientation:  Orientation
-    } = ⟨world.game, world.screen.motion, world.screen.lines_style, world.screen.life_theme, world.screen.sound_set, world.screen.brightness, world.screen.widget_scale,
+    } = ⟨world.game, world.screen.motion, world.screen.lines_style, world.screen.sound_set, world.screen.brightness, world.screen.widget_scale,
         world.screen.orientation⟩
     *last_frame := Time.since_launch().in_seconds()
     // (the game carried on from the last run: its colours set, so each
@@ -7828,10 +7766,6 @@ main :: (args: [] string) [failed: string] {
                 if world.screen.lines_style != stored.lines_style {
                     if Storage.set("lines_style", world.screen.lines_style) is os_error { }
                     stored.lines_style = world.screen.lines_style
-                }
-                if world.screen.life_theme != stored.life_theme {
-                    if Storage.set("life_theme", world.screen.life_theme) is os_error { }
-                    stored.life_theme = world.screen.life_theme
                 }
                 if world.screen.sound_set != stored.sound_set {
                     if Storage.set("sound", world.screen.sound_set) is os_error { }
