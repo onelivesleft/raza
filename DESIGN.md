@@ -763,9 +763,12 @@ lays every count's lines in the style, both ways round, and is a step undo
 takes back (the style then as the lines it brings back are). The style's
 kept between runs; Reset keeps it, laying its lines.
 
-A short tap on Undo goes back on release. Holding for 0.45 seconds shows the latest action above the pill, and releasing it dismisses the preview.
+A short tap on Undo goes back on release. Holding for 0.45 seconds shows the latest action above the pill, and releasing it dismisses the preview. Redo is the same (2026-12-02, the user's "make long press on redo work"): a tap goes forward on release; held 0.45 s, it shows what it would redo, and releasing it dismisses the preview.
 
-Undo goes back a step, and redo forward: damage dealt, a life drum's turn,
+Undo goes back a step, and redo forward: damage dealt, a player's change
+to their life by their wheels (every turn they make till their change's
+wheel resets, one step: the user's "the point where the +- resets after the
+player manually set the life is the undo point"),
 a player's colours (their taps one after another, while their toggles stay
 open, one step), a line dragged or the lines turned, a new count, a new game and a reset (the
 colours, the players off the table and the lines it forgot). Each step keeps

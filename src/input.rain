@@ -88,8 +88,9 @@ Input :: struct {
     brightness:         Hold     // the finger on the brightness slider
     scale:              Hold     // the finger on the widgets' scale slider
     settings_close:     Hold     // the settings touched off their buttons: closing as that finger's let go
-    undo:               Hold
-    undo_depth:         i64      // the history's length as undo was touched
+    undo:               Hold     // the finger on undo, or on redo (undo_again)
+    undo_depth:         i64      // the history's length that way (past's, or future's) as it was touched
+    undo_again:         bool     // the held button is redo
     tax:                [MAX_PLAYERS] Hold
     tax_dropped:        [MAX_PLAYERS] bool   // the hold has lowered the tax: its release doesn't raise it
     reset_pending:      bool     // Reset touched: done once the table's closed
@@ -429,11 +430,15 @@ touch_capsule :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
             if !input.undo.held and timeline.past.count > 0 and !under_way(screen) {
                 input.undo.take(pointer, pressed_at)
                 input.undo_depth = timeline.past.count
+                input.undo_again = false
             }
         case .REDO:
-            if step_history(screen, timeline, game, splits, true) {
-                call_off_volleys(volleys)
-                input.store_all_lines = true
+            // (as undo: a tap redoes as it's let go, a hold shows what it
+            // would redo)
+            if !input.undo.held and timeline.future.count > 0 and !under_way(screen) {
+                input.undo.take(pointer, pressed_at)
+                input.undo_depth = timeline.future.count
+                input.undo_again = true
             }
         case .PLAYERS:
             // (refused while anything's under way, as undo is: a drag, a
@@ -762,8 +767,11 @@ follow_drums :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits
         }
         if let_go(pointers, drum.pointer) {
             life, changes := drum.release_drum(game)
+            // (the whole change the player's touches make, till the change's
+            // wheel resets, one step to undo)
+            life_run_ends(timeline, drum, k)
             if changes {
-                timeline.remember(game, splits)
+                timeline.remember_life(game, splits, k)
                 game.life[k] = life
                 drum.seen = life
             }
@@ -945,19 +953,30 @@ follow_undo :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game:
                 volleys: *Volleys,
                 layout: Layout, pointers: [] Pointer, now: f64) {
     if !input.undo.held then return
+    again := input.undo_again
+    button := if again then Capsule_Part.REDO else Capsule_Part.UNDO
+    depth := if again then timeline.future.count else timeline.past.count
     if p := pointer_with(pointers, input.undo.pointer) is not absent {
         if part := capsule_part_at(layout, p.at) is not absent {
-            if part == .UNDO and input.undo_depth == timeline.past.count and !under_way(screen) and !editor.open and !screen.settings_open {
+            if part == button and input.undo_depth == depth and !under_way(screen) and !editor.open and !screen.settings_open {
                 held := now - input.undo.since >= 0.45
                 if !p.released {
                     if held and screen.undo_text.count == 0 {
                         with scratch.rewind()
-                        screen.undo_text.set(`scratch undo_description(timeline.past[timeline.past.count - 1], game))
+                        // (a redo's moment is the game it brings back: what
+                        // it would do is from this game to that one)
+                        if again {
+                            next := timeline.future[timeline.future.count - 1]
+                            screen.undo_text.set(`scratch undo_description(Moment⟨action: next.action, game: game⟩, next.game))
+                        }
+                        else {
+                            screen.undo_text.set(`scratch undo_description(timeline.past[timeline.past.count - 1], game))
+                        }
                         cue_g_sound(.UNDO_PREVIEW)
                     }
                     return
                 }
-                if !held and step_history(screen, timeline, game, splits, false) {
+                if !held and step_history(screen, timeline, game, splits, again) {
                     call_off_volleys(volleys)
                     input.store_all_lines = true
                 }
