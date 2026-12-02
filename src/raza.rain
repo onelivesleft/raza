@@ -3118,6 +3118,7 @@ Life_Drum :: struct {
     player:  i64 = -1
     start:   i32           // the life as the player's touches began: the change's wheel counts from it
     idle:    f32 = 1e9     // seconds since a finger last let go of its wheels, or a spin settled
+    handled: bool          // the player's turned them, and they're still moving (a turn, a spin, settling): they're caught further above and below
     quiet:   f32 = 1e9     // seconds since its wheels last moved, by a finger, a spin or a roll
     finished: bool         // the change its touches made is done (its wheel reset, or a touch began another): its run of steps to undo ends
     offset:  f32           // the change's wheel's own turn, back to 0 after a touch (rows)
@@ -3215,6 +3216,7 @@ press_drum :: (drum: *Life_Drum, game: Game, player: i64, at: V2, place: i32) {
     // (the change's wheel where it is, then turned back to 0 from there)
     before := change_wheel_position(drum)
     drum.pressed = true
+    drum.handled = true
     drum.moved = false
     drum.touched = at
     if drum.spinning {
@@ -3416,6 +3418,8 @@ step_drum :: (drum: *Life_Drum, game: Game, seconds: f32) {
         }
     }
     drum.dial_heal = if drum_shown(drum) > dial_before then 1 else drum.dial_heal * Math.exp(0 - seconds * 8)
+    // (come to rest, no finger on them: caught where they lie again)
+    if !drum.pressed and !drum.spinning and Math.abs(drum.turned - drum.goal) < 0.001 then drum.handled = false
     drum.since += seconds
 }
 
@@ -3453,7 +3457,10 @@ life_wheel_at :: (layout: Layout, fonts: Fonts, game: Game, drums: [MAX_PLAYERS]
         drum := if drums[k].player == k then drums[k] else resting_drum(k, game.life[k])
         shape := drum_shape(fonts, drum)
         l := local_of(seat.middle, seat.angle, p)
-        if Math.abs(l.x) > shape.half.x or l.y < 0 - shape.half.y or l.y > shape.foot then continue
+        // (while the player's turned them and they're still moving, caught
+        // further above and below: DRUM_CATCH their slot's height more)
+        reach: f32 = if drum.handled then DRUM_CATCH * 2 * shape.half.y else 0
+        if Math.abs(l.x) > shape.half.x or l.y < 0 - shape.half.y - reach or l.y > shape.foot + reach then continue
         player = k
         if theme == .EDGE_DIAL {
             dial := dial_type(fonts, drum)
@@ -3545,6 +3552,11 @@ CHANGE_GAP    :: 0.2
 // its rows' pitch, and its drums' radius.
 COUNTER_SPARE  :: 0.36
 COUNTER_REACH  :: 99           // the roller's numbers: +99 at its top, down through a blank 0, to -99
+COUNTER_BLANK  :: 0.6          // the blank 0 face's extra height either way, so at rest +1 and -1 are out of the window
+
+// How much further above and below a player's wheels catch a finger while
+// they're moving from the player's turn, in their slot's heights.
+DRUM_CATCH     :: 1.0
 COUNTER_PITCH  :: 1.15
 COUNTER_RADIUS :: 0.95
 
@@ -3847,14 +3859,17 @@ draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2
     // leading wheel's, and a number below 10's units', its tens blank)
     // unless it's below 0.
     // (signed: a single roller of signed numbers, frac where it's turned to:
-    // +COUNTER_REACH at its top, a blank 0, -COUNTER_REACH at its foot)
+    // +COUNTER_REACH at its top, a blank 0, -COUNTER_REACH at its foot; the
+    // blank face COUNTER_BLANK taller either way, so the rows round it lie
+    // further round, by where_on's measure)
     if signed {
         turns[0] = frac
+        where_on :: (p: f32 -> f32) { return p * row_pitch + COUNTER_BLANK * cap * Math.clamp(p, -1, 1) }
         nearest := i64'Math.round(frac)
         for k: -DRUM_ROWS <= DRUM_ROWS {
             v := nearest + k
             if v == 0 or Math.abs(v) > COUNTER_REACH then continue
-            y := (frac - f32'v) * row_pitch
+            y := where_on(frac) - where_on(f32'v)
             text := change_text(v)
             text_width := f32'fonts.change.text_width(text)
             source.canvas.draw_text(font, source_middle + V2⟨left + width / 2 - text_width / 2, y + cap / 2⟩, text, Draw.rgb(0xFF0000),
