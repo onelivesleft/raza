@@ -43,9 +43,10 @@ build/raza_debug.exe -quit_after:8 -busy           a busy table, its frames' wor
 - The release exe is tracked so it's on GitHub for the tablet: rebuild it
   before committing a change meant for the tablet, and commit it with the
   change, not apart from it. The release folder runs on its own, copied
-  anywhere: beside the exe are `atlas/` (the commanders' art, which it
-  reads as it runs) and `notices/` (the licences a release carries, which
-  -publish writes), all tracked, with `Raza.published` (the version
+  anywhere: beside the exe are `atlas.pack` (the commanders' art, which it
+  reads as it runs: art/atlas's pages, packed by tools/pack.rain, the
+  `before_publish` hook, as -publish runs) and `notices/` (the licences a
+  release carries, which -publish writes), all tracked, with `Raza.published` (the version
   published, and its code's hash: publishing other code under that version
   is an error until it's raised).
 - After naming a new icon (`icon(Mdi.NAME)`), run `rain -run
@@ -65,10 +66,11 @@ build/raza_debug.exe -quit_after:8 -busy           a busy table, its frames' wor
 | `src/elements.rain`, `src/motes.rain` | A volley: how it's drawn (each colour's dots, the loss tokens), its path and timing |
 | `src/count-table.rain` | The table splitting open for the count runner and for the settings, and the canvases drawn apart for it |
 | `src/target-arrow.rain` | The drag's arrow (a shader) |
-| `src/commanders.rain` | The commanders' catalog (`release/atlas/index.bin`, carried in the program) and their art's pages (`atlas/` beside the exe), read on a thread as they're wanted; portraits (art or avatar circle) drawn |
+| `src/commanders.rain` | The commanders' catalog (`art/atlas/index.bin`, carried in the program) and their art's pages (from `atlas.pack` beside a published exe, mapped, or a dev build's `art/atlas/`), read on a thread as they're wanted; portraits (art or avatar circle) drawn |
+| `src/atlas_pack.rain`, `tools/pack.rain` | The pack of the art's pages, `release/atlas.pack`: its layout, and the `before_publish` hook that writes it as `rain -publish` runs |
 | `src/profiles.rain` | Player profiles: their data, sessions and the shuffle, storing them, each seat's profile and commander buttons and panels |
 | `src/profile_editor.rain` | The profile editor: name, initials, decks (add, remove, star, enable), drawn turned to its player |
-| `commanders/` | The catalog and art: `build_atlas.rain` packs Scryfall's download into `release/atlas/` (see its README) |
+| `commanders/` | The catalog and art: `build_atlas.rain` packs Scryfall's download into `art/atlas/` (see its README) |
 | `src/raza.tests.rain` | The tests |
 
 ## What must stay true
