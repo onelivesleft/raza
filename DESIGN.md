@@ -51,21 +51,29 @@ stays behind what's on it.
   bronze, and a groove each, the user's "make the wheels ivory instead of
   brass. have each wheel be in its own groove in the table. Make the top and
   bottom of the wheels visible. Remove the +- wheel, have a separate smaller
-  odometer below the life totals track +-"): on any surface, a wheel a
-  digit, as an odometer's, each in its own groove cut into the part (a dark
-  floor, its walls the part's surface shaded down into it, lit where they
-  face the light), the whole of each cylinder showing, its top and bottom
-  turning away into the groove; and hung below them, a smaller odometer of
-  the change, in grooves of its own, its sign on a flat plate before its
-  wheels (nothing at 0). Aged grey once the player's out, gold while
-  they're immortal and surviving a lethal total. The wheels are one width
-  whatever their digits: two wheels at least (a minus plate in its own
-  groove before them below 0), so its chips, shortcuts and tax don't move
-  as it goes from 40 to 39 or 9, only past 99 or below 0
-  (life_area_width); the chips, poison and tax go round the wheels and the
-  odometer together. Every life total is one size: as big as the smallest
-  part's room allows (so each fits its part, the odometer too), from a
-  cell up to six. Each attack spot is far enough above its wheels for a
+  odometer below the life totals track +-"; then, from a photo of a printed
+  combination counter, ten-sided wheels with the black enamel kept, "split
+  the wheels with a thin bronze strip. the odometer should look more like a
+  car odometer" and "the table slot should cut off the numbers above and
+  below between a third and a half of the way"): on any surface, a wheel a
+  digit, as an odometer's, each a ten-sided ivory prism, a digit on each
+  flat face, chamfered between faces and at its ends, side by side in one
+  slot cut into the part (a dark floor, its walls the part's surface shaded
+  down into it, lit where they face the light), a thin bronze strip between
+  each two; the slot shows the face in front and a third of the faces above
+  and below as they turn away. Hung below them, a smaller odometer of the
+  change, as a car's: round black drums with white digits in a window of
+  their own, a hairline between drums, the digits above and below showing
+  part way, its sign in a black cell before them (none at 0, which shows its
+  0). Aged grey once the player's out, gold while they're immortal and
+  surviving a lethal total. The wheels are one width whatever their digits:
+  two wheels at least (a minus plate before them below 0), so its chips,
+  shortcuts and tax don't move as it goes from 40 to 39 or 9, only past 99
+  or below 0 (life_area_width); the chips, poison and tax go round the
+  wheels and the odometer together. Every life total is one size: as big as
+  the smallest part's room allows (so each fits its part, the odometer
+  too), from 0.8 of a cell (where a part's too shallow for a cell's) up to
+  six cells. Each attack spot is far enough above its wheels for a
   commander chip between them; where the controls in the middle hold it
   back, the life total moves down toward its player instead, as far as
   still keeps it in its part, and where that isn't far enough, every total
