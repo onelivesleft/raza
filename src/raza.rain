@@ -1086,8 +1086,7 @@ draw_damage_icons :: (canvas: *Draw.Canvas, layout: Layout, game: Game, screen: 
         for kind: kinds[:count] {
             if self_life_delta(kind) != 0 then continue
             at := attack_icon(layout, game, k, kind)
-            shows := player_controls_visibility(screen.drums[k], k)
-            if shows <= 0 then continue
+            shows: f32 = 1
             style := Draw.Text_Style⟨outline: Draw.rgba(0x000000, shows), outline_width: Math.max(1.5, cell * 0.025),
                                      shadow: Draw.rgba(0x000000, 0.55 * shows), shadow_offset: V2⟨0.04, 0.055⟩ * cell,
                                      shadow_soft: 0.04 * cell⟩
@@ -1326,7 +1325,7 @@ draw_colours :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts,
     seat := layout.seats[k]
     cell := widget_cell(layout)
     if !has_room(layout, k) then return
-    shows := player_controls_visibility(screen.drums[k], k) * screen.count_ui_visible
+    shows := screen.count_ui_visible
     if shows <= 0 then return
     places := toggles_of(layout, k)
     // (they open where they always have, coming out of the five-colour
@@ -1376,7 +1375,7 @@ draw_options :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts,
     seat := layout.seats[k]
     cell := widget_cell(layout)
     if !has_room(layout, k) then return
-    shows := player_controls_visibility(screen.drums[k], k) * screen.count_ui_visible
+    shows := screen.count_ui_visible
     if shows <= 0 then return
     spots := options_of(layout, k)
     opened := Math.clamp(screen.options.shown[k], 0, 1)
@@ -1468,7 +1467,7 @@ draw_options_button :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, scre
     if !has_room(layout, k) then return
     // (hidden, as while the count column's open, its place isn't looked for:
     // that's a search, done again whenever the lines move)
-    shows := player_controls_visibility(screen.drums[k], k) * screen.count_ui_visible
+    shows := screen.count_ui_visible
     if shows <= 0 then return
     hub := options_folded(layout, k)
     button_shows := Math.mix(0.5, 0.8, screen.options.shown[k]) * shows
@@ -1561,7 +1560,7 @@ colour_button_place :: (layout: Layout, k: i64 -> V2) {
 // touch, as draw_colours and draw_options leave them out: the part too thin
 // for them, its drum open, or the count column taking the table.
 controls_hidden :: (layout: Layout, screen: Screen_State, k: i64 -> bool) #pure {
-    return screen.drums[k].open or !has_room(layout, k) or screen.count_ui_visible <= 0
+    return !has_room(layout, k) or screen.count_ui_visible <= 0
 }
 
 // The open pentagon's middle at a point (the space inside its five toggles),
@@ -1666,54 +1665,20 @@ life_size_of :: (layout: Layout -> i32) #pure {
 }
 
 // The life totals' size (one for all): as big as the smallest part's room
-// allows (1.15 of it, from a cell to 6 cells), so a total fits its part;
-// and no bigger than lets every part's spinner, open, fit on the screen
-// whole, its cross and tick too (a cell at least, whatever fits). The
-// spinner's moved onto the screen as it opens (drum_middle), its glass
-// lying over the table, so it may reach into another's part.
+// allows (LIFE_ROOM_SHARE of it, from a cell to 6 cells), so a total's slot
+// fits its part clear of its corners' controls (lay_out makes it smaller
+// where a slot would reach out of its part).
+LIFE_ROOM_SHARE :: 0.92
 fitted_life_size :: (layout: Layout -> i32) #pure {
     cell := cell_of(layout)
     *room: f32 = 1e30
     for seat: layout.seats[:layout.count] { room = Math.min(room, seat.room) }
-    *high := Math.clamp(room * 1.15, cell, 6 * cell)
-    if spinners_fit(layout, high) then return i32'Math.round(high)
-    *low := cell
-    for _: 0 < 16 {
-        middle := (low + high) / 2
-        if spinners_fit(layout, middle) then low = middle else high = middle
-    }
-    return i32'Math.floor(low)
+    return i32'Math.round(Math.clamp(room * LIFE_ROOM_SHARE, cell, 6 * cell))
 }
 
-// How far an open spinner reaches from its life total's middle, across its
-// player's text and up and down, for life totals of a size (pixels): two
-// wheels (a digit each, LIFE_DIGIT_SHARE of the size wide) and the
-// change's (three characters at DRUM_CHANGE of it), the glass round them,
-// and the cross and tick either side, as tall as the glass.
+// A digit's width, as a share of the life font's size (lay_out's, before
+// the fonts are made).
 LIFE_DIGIT_SHARE :: 0.5
-spinner_half :: (size: f32, cell: f32 -> V2) #pure {
-    cap := size * LIFE_CAP_SHARE
-    wheel := size * LIFE_DIGIT_SHARE + cap * 0.18
-    change := 3 * size * DRUM_CHANGE * LIFE_DIGIT_SHARE + cap * 0.3
-    across := f32'DRUM_LEAST_WHEELS * wheel + cap * 0.3 + change
-    buttons: f32 = GLASS_PAD + PICK_BUTTON_GAP + PICK_BUTTON_TALL
-    return V2⟨across / 2 + buttons * cell, DRUM_RADIUS * DRUM_PITCH * cap + GLASS_PAD * cell⟩
-}
-
-// Whether every part's spinner, for life totals of a size, turned as its
-// player's text is, would fit on the screen somewhere (it's moved onto it
-// as it opens), DRUM_SCREEN_MARGIN inside each edge.
-spinners_fit :: (layout: Layout, size: f32 -> bool) #pure {
-    half := spinner_half(size, cell_of(layout))
-    room := layout.size - V2⟨2, 2⟩ * (DRUM_SCREEN_MARGIN * cell_of(layout))
-    for seat: layout.seats[:layout.count] {
-        c := Math.abs(Math.cos(seat.angle))
-        s := Math.abs(Math.sin(seat.angle))
-        across := V2⟨c * half.x + s * half.y, s * half.x + c * half.y⟩ * 2
-        if across.x > room.x or across.y > room.y then return false
-    }
-    return true
-}
 
 // The fonts for a layout, the text in a family; the life totals' from the
 // life fonts made already, if any (`lives`: resize_life's).
@@ -1807,7 +1772,7 @@ end_gestures :: (screen: *Screen_State) {
 under_way :: (screen: Screen_State -> bool) #pure {
     if dragging(screen) or any_grid_open(screen) or any_confirming(screen) or screen.moving_end >= 0 or screen.counts.open or screen.settings_open then return true
     for drum: screen.drums {
-        if drum.open or drum.pressed or drum.spinning then return true
+        if drum.pressed or drum.spinning then return true
     }
     return false
 }
@@ -2107,12 +2072,9 @@ aim :: (layout: Layout, game: Game, from: i64, at: V2, kind: Action = .DAMAGE ->
 // them).
 on_own_life :: (layout: Layout, game: Game, k: i64, at: V2 -> bool) #pure {
     seat := layout.seats[k]
-    size := f32'layout.life_size
-    cap := size * LIFE_CAP_SHARE
-    digits := f32'Math.max(digits_in(game.life[k]), 2)
-    half := Math.max(digits * size * LIFE_DIGIT_SHARE / 2, cap * 0.6) + cap * 0.25
+    half := slot_half_for(f32'layout.life_size)
     l := local_of(seat.middle, seat.angle, at)
-    return Math.abs(l.x) <= half and Math.abs(l.y) <= cap * 0.85
+    return Math.abs(l.x) <= half.x and Math.abs(l.y) <= half.y
 }
 
 // The number grid, asked for by a drag let go past the life total along
@@ -2963,39 +2925,30 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
     if !has_room(layout, k) then return
     // (its colour toggles and its options are drawn over everything else,
     // last: draw_colours, draw_options)
-    // Its life total: white with a black border and a drop shadow, cast
-    // from the screen's centre (falling away from it, toward its player: down
-    // as they read it) and a little to their right, as a drop shadow falls,
-    // on any part.
+    // Its life total: its wheels, set in a slot in the part (out: pewter;
+    // immortal surviving a lethal total: gold; immortal, a subtle halo and
+    // its crest beside them).
     cap := life_cap(fonts)
-    // (out: dimmed, with the cause beside the number; immortal surviving a
-    // lethal total: warm angelic gold tint and subtle halo)
     immortal := is_immortal(game, k) and !has_conceded(game, k)
     surviving := immortal and has_lethal_totals(game, k)
-    life_colour := if out then Draw.rgb(0xAAA69F) else if surviving then Draw.rgb(0xFFF0B8) else Draw.rgb(0xFFFFFF)
     *away := seat.toward
     if Math.length(seat.middle - layout.centre) > 1 then away = Math.normalize(seat.middle - layout.centre)
     reader_right := V2⟨Math.cos(seat.angle), Math.sin(seat.angle)⟩
     falls := Math.normalize(away + reader_right * LIFE_SHADOW_RIGHT)
-    outline_alpha: f32 = if out then 0.55 else 1
-    shadow_alpha: f32 = if out then 0.30 else 0.55
-    life_style := life_style_of(fonts.life, outline_alpha, shadow_alpha, falls)
-    life_text := "«game.life[k]»"
-    // (what's round it placed by its place's width, life_area_width's; the
-    // number centred in it)
+    // (what's round it placed by its slot's width, life_area_width's)
     life_width := life_area_width(fonts, game.life[k])
-    text_width := life_text_width(fonts, life_text)
+    slot := drum_shape(fonts, resting_drum(k, game.life[k])).half
     widget := widget_cell(layout)
-    // (touched, a drum, over the chips; let go, flat again, with its change
-    // beside it a while)
-    if !drum_showing(drum, k) {
+    {
         if immortal {
             halo_alpha: f32 = if surviving then 0.34 else 0.16
-            canvas.fill_glow(seat.middle + recoil, cap * 1.20, faded(IMMORTAL_GOLD, halo_alpha))
+            canvas.fill_glow(seat.middle, slot.x * 1.1, faded(IMMORTAL_GOLD, halo_alpha))
         }
-        canvas.draw_text(fonts.life, placed(seat.middle + recoil, seat.angle + recoil_turn, ⟨-text_width / 2, cap / 2⟩), life_text, life_colour, life_style, seat.angle + recoil_turn, fonts.life_scale)
+        material := if out then DRUM_PEWTER else if surviving then DRUM_GOLD else DRUM_BRONZE
+        wheels := if drum.player == k then drum else resting_drum(k, game.life[k])
+        if k < drum_sources.count then draw_life_wheels(canvas, drum_sources[k], seat.middle, seat.angle, fonts, wheels, material, recoil)
         if immortal {
-            crest := placed(seat.middle + recoil, seat.angle + recoil_turn, ⟨text_width / 2 + 0.18 * widget, -cap * 0.36⟩)
+            crest := placed(seat.middle + recoil, seat.angle + recoil_turn, ⟨slot.x + 0.18 * widget, -cap * 0.36⟩)
             crest_alpha: f32 = if surviving then 0.50 else 0.30
             canvas.fill_glow(crest, 0.36 * widget, faded(IMMORTAL_GOLD, crest_alpha))
             crest_style := Draw.Text_Style⟨outline: Draw.rgba(0x000000, 0.92), outline_width: Math.max(1.5, widget * 0.025),
@@ -3005,19 +2958,15 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
                              IMMORTAL_GLYPH, IMMORTAL_GOLD, crest_style, seat.angle + recoil_turn)
             button_tip(.IMMORTAL, crest, 0.28 * widget, seat.angle)
         }
-        shows := change_showing(drum, k)
-        if shows > 0 then draw_change(canvas, seat, fonts, drum, life_colour, shows, life_width)
     }
     // The commander damage it's taken: a small map of the table below its
     // life (chip_places'), one for each other commander: a dark hollow
     // until they have dealt damage, then a chip in their colour.
     // (the chips, poison and tax at the widgets' scale, as the rest round
-    // the life total is; faded out while a live player's drum is open)
+    // the life total is)
     chips := chip_places(layout, k, life_width, cap, game.poison[k] > 0)
-    if out and !drum_showing(drum, k) {
-        draw_out_label(canvas, layout, game, fonts, k, V2⟨text_width / 2, cap / 2⟩ + V2⟨1, 1⟩ * Math.max(2, cap * LIFE_OUTLINE), chips)
-    }
-    chip_shows: f32 = if out then 1 else player_controls_visibility(drum, k)
+    if out then draw_out_label(canvas, layout, game, fonts, k, slot, chips)
+    chip_shows: f32 = 1
     if chip_shows > 0 {
         for from: 0 < layout.count {
             if from == k then continue
@@ -3047,24 +2996,24 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
             damage_width := f32'fonts.widget.small.text_width(damage)
             canvas.draw_text(fonts.widget.small, placed(middle, seat.angle, ⟨-damage_width / 2, f32'fonts.widget.small.cap_height / 2⟩), damage,
                              faded(Draw.rgb(0xFFFFFF), chip_shows), life_style_of(fonts.widget.small, chip_shows, 0.55 * chip_shows, falls), seat.angle)
-            if chip_shows >= 0.5 and !has_conceded(game, k) and !drum.open {
+            if !has_conceded(game, k) {
                 button_tip(.COMMANDER_CHIP, middle, CHIP_RADIUS * widget, seat.angle)
             }
         }
     }
     if !out {
-        visibility := player_controls_visibility(drum, k)
+        visibility: f32 = 1
         for kind: LIFE_SHORTCUTS {
             if visibility <= 0 or !has_attack(game.attacks[k], kind) then continue
             at := life_shortcut_place(layout, k, kind, game.attacks[k], chips, life_width)
             draw_life_shortcut(canvas, as_widget(fonts), at, seat.angle, widget, kind, visibility, ⟨⟩)
             if visibility >= 0.5 then button_tip(.SHORTCUT, at, OPTION_PITCH * 0.5 * widget, seat.angle, u8'kind)
         }
-        if visibility >= 0.5 and !drum.open and seat.room >= 0.6 * cell_of(layout) {
+        if seat.room >= 0.6 * cell_of(layout) {
             button_tip(.LIFE, seat.middle, Math.max(life_width / 2, cap * 0.6), seat.angle)
         }
     }
-    poison_visible := game.poison[k] > 0 and !drum_showing(drum, k)
+    poison_visible := game.poison[k] > 0
     poison_at, _ := poison_tax_places(seat, chips[k], widget, game.poison[k] > 0)
     tax_at := sliding_tax_place(layout, k, life_width, cap, chips[k], game.poison[k] > 0, tax_slide)
     if poison_visible {
@@ -3072,10 +3021,10 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
         if !has_conceded(game, k) then button_tip(.POISON_CHIP, poison_at, POISON_HALF * widget, seat.angle)
     }
     if !out {
-        draw_tax_button(canvas, as_widget(fonts), tax_at, seat.angle, widget, game.tax[k], player_controls_visibility(drum, k))
-        if player_controls_visibility(drum, k) >= 0.5 and !drum.open then button_tip(.TAX, tax_at, 0.42 * widget, seat.angle)
+        draw_tax_button(canvas, as_widget(fonts), tax_at, seat.angle, widget, game.tax[k], 1)
+        button_tip(.TAX, tax_at, 0.42 * widget, seat.angle)
     }
-    else if has_conceded(game, k) and !drum_showing(drum, k) {
+    else if has_conceded(game, k) {
         flag_size := 0.54 * widget
         ring := Math.max(1.5, widget * 0.025)
         draw_icon_at(canvas, CONCEDE_ICON, tax_at + V2⟨0.03, 0.045⟩ * widget, flag_size, Draw.rgba(0x000000, 0.5), seat.angle)
@@ -3084,13 +3033,6 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
             draw_icon_at(canvas, CONCEDE_ICON, tax_at + V2⟨Math.cos(a), Math.sin(a)⟩ * ring, flag_size, Draw.rgba(0x000000, 0.85), seat.angle)
         }
         draw_icon_at(canvas, CONCEDE_ICON, tax_at, flag_size, faded(CONCEDE_CORAL, 0.92), seat.angle)
-    }
-    if drum_showing(drum, k) {
-        // (the spinner moved onto the screen as it opens: drum_middle's)
-        *spinning := seat
-        spinning.middle = drum_middle(layout, fonts, drum, k)
-        draw_drum_glass(canvas, spinning, fonts, drum, cell)
-        draw_drum(canvas, layer, spinning, fonts, drum, life_colour, life_style, colours[:n], cell)
     }
 }
 
@@ -3101,24 +3043,33 @@ LIFE_SHADOW :: 0.06
 LIFE_SHADOW_RIGHT :: 0.5     // how far to its reader's right it falls, against how far down
 
 ////////////////////////////////
-// The life drum: a life total tapped opens into wheels, a digit each, as an
-// odometer's or a lock's, each on a cylinder with its digits round it (one
-// more each row up, one less each row down), and beside them a wheel of
-// the change since it opened (0 at the middle, +1 up, -1 down). A wheel
-// dragged turns with the finger (down brings the bigger digits to the
-// middle), changing the life by its place (the units' by one, the tens' by
-// ten) a row at a time; the others turn only as it carries into them. Let
-// go, the number at the middle is the life (undo brings each turn back). The
-// a tap away from the life closes it: the wheels flatten (DRUM_FLATTEN seconds),
-// and the change stays beside it, flat, DRUM_HOLD seconds, then fades over
-// DRUM_FADE.
+// The life wheels: each player's life is a row of bronze wheels set in a
+// slot cut into their part, a digit each, as an odometer's: each a cylinder
+// with its digits engraved round it, filled with black enamel (one more each
+// row up, one less each row down), the slot showing the middle row and a
+// sliver of those either side; and at their right, in the same slot, a
+// wheel of the change since the player last touched them (0 at the middle,
+// +1 up, -1 down). A wheel dragged turns with the finger (down brings the
+// bigger digits to the middle), changing the life by its place (the units'
+// by one, the tens' by ten) a row at a time; the others turn only as it
+// carries into them, and the change's wheel counts with it. Let go, the
+// number at the middle is the life (a step to undo); let go turning fast,
+// the wheel spins on, slowing, the life where it settles. A tap does
+// nothing. A touch turns the change's wheel quickly back to 0, ready to
+// count the drag. The life changed any other way (damage, a shortcut,
+// undo), the units' wheel rolls through every number to it, carrying as it
+// goes, and the change's wheel rolls with it: it reads the whole change
+// since the player's last touch.
 
 DRUM_PITCH   :: 1.3        // its rows apart, in the life's capitals' heights
 DRUM_RADIUS  :: 1.1        // the cylinder's radius, in rows (so a row and a half shows each way)
 DRUM_ROWS    :: 3          // the rows drawn each way from the middle
-DRUM_FLATTEN :: 0.15
-DRUM_HOLD    :: 1.0
-DRUM_FADE    :: 1.5
+DRUM_WINDOW  :: 0.62       // how far the slot shows its wheels up and down from their middle, in capitals' heights
+DRUM_CURVE   :: 1.12       // the wheels' radius, against that
+DRUM_ROLL    :: 6.0        // the slowest the wheels roll to a life changed otherwise, rows a second...
+DRUM_ROLL_RATE :: 5.0      // ...and how much faster for each row still to go (its share a second)
+DRUM_ZERO    :: 14.0       // the slowest the change's wheel turns back to 0 at a touch, rows a second...
+DRUM_ZERO_RATE :: 14.0     // ...and how much faster for each row still to go
 DRUM_CHANGE  :: 0.45       // the change's size, against the life's
 DRUM_TAP     :: 0.15       // a press that moves less than this (capitals' heights) is a tap
 DRUM_FLICK   :: 3.0        // let go turning faster than this (rows a second), a wheel spins on
@@ -3126,9 +3077,9 @@ DRUM_FRICTION :: 0.8       // how fast a spinning wheel slows: its speed's share
 DRUM_SETTLE  :: 1.5        // slower than this (rows a second), it settles on the next row its way
 
 Life_Drum :: struct {
-    open:    bool          // tapped open: its wheels turn
     player:  i64 = -1
-    start:   i32           // the life as it was opened (moved on by others' changes: the drum's own are the rest)
+    start:   i32           // the life at the player's last touch: the change's wheel counts from it
+    offset:  f32           // the change's wheel's own turn, back to 0 after a touch (rows)
     seen:    i32           // the game's life as it last saw it, while a finger's on it or it spins
     pressed: bool          // a finger down on it (pointer, Pointer's id)...
     pointer: u32
@@ -3144,11 +3095,9 @@ Life_Drum :: struct {
     goal:    f32           // the row it's settling on, still
     settled: bool          // a spin's just settled on a row: settled_life is to be the game's
     settled_life: i32
-    bend:    f32           // how round it is: 0 flat, 1 round
     crossed: bool          // history undo: strike out the original change
-    change:  i32           // closed, the change it made while open
-    since:   f32 = 1e9     // seconds since it was closed
-    opening_step: i64 = -1 // opened at 0 from below it: the undo steps there were once that was remembered (-1: it wasn't)
+    change:  i32           // history: the change undone or redone
+    since:   f32 = 1e9     // seconds since then
 }
 
 // The life a drum's turn makes: from, and its place times the whole rows
@@ -3196,72 +3145,30 @@ wheel_at :: (a: i32, b: i32, wheel: i64, frac: f32 -> f32) #pure {
     return f32'da + frac * f32'(db - da)
 }
 
-// A drum closed, if it's open: the change it made kept to show.
-// A drum's cross: the life as the drum opened, a step to undo, and the drum
-// closed; one opened at 0 from below it with nothing done since has that
-// step taken back rather than another made.
-cancel_drum :: (drum: *Life_Drum, game: *Game, timeline: *Timeline, lines: Lines) {
-    k := drum.player
-    if k >= 0 and k < game.players and game.life[k] != drum.start {
-        if drum.opening_step == timeline.past.count {
-            _ := timeline.past.pop()
-        }
-        else {
-            timeline.remember(game, lines)
-        }
-        game.life[k] = drum.start
-    }
-    close_drum(drum, game)
+// The life the wheels show, between whole ones as they turn or roll.
+drum_shown :: (drum: Life_Drum -> f32) #pure {
+    return f32'drum.from + f32'drum.place * drum.turned
 }
 
-close_drum :: (drum: *Life_Drum, game: Game) {
-    if !drum.open then return
-    drum.open = false
-    drum.spinning = false
-    drum.change = if drum.player < game.players then game.life[drum.player] - drum.start else 0
-    drum.since = 0
-    drum.opening_step = -1
+// Where the change's wheel is: the change the wheels show since the
+// player's last touch, and its own turn back to 0 after one.
+change_wheel_position :: (drum: Life_Drum -> f32) #pure {
+    return drum_shown(drum) - f32'drum.start + drum.offset
 }
 
-// A drum's own turn made the game's life (a spin stopped where it is, a
-// turn a finger's still making as far as it's gone), a step to undo if it
-// changes it, and the drum closed: its tick (only it and the cross end it).
-commit_drum :: (drum: *Life_Drum, game: *Game, timeline: *Timeline, lines: Lines, firm_click := false) {
-    if drum.player < 0 or drum.player >= game.players {
-        drum.pressed = false
-        close_drum(drum, game)
-        return
-    }
-    *life := game.life[drum.player]
-    if drum.spinning {
-        stopped, _ := stop_drum(drum, game)
-        life = stopped
-    }
-    else if drum.pressed and drum.open and drum.moved {
-        life = drum_life(drum)
-    }
-    drum.pressed = false
-    if life != game.life[drum.player] {
-        timeline.remember(game, lines)
-        turned := if life > game.life[drum.player] then Sound_Kind.GAIN else Sound_Kind.LOSE
-        voice := if firm_click then X_Voice.SILENT else X_Voice.STANDARD
-        cue_sound(turned, x_voice: voice)
-        game.life[drum.player] = life
-    }
-    close_drum(drum, game)
+// A player's wheels as they are when nothing's turned them: their life,
+// the change's wheel at 0.
+resting_drum :: (player: i64, life: i32 -> Life_Drum) #pure {
+    return ⟨player: player, start: life, seen: life, from: life⟩
 }
 
-// A finger down on a player's life, or a wheel of its open drum (its
-// place), at a point in their frame: a turn begins there (a drum shown for
-// another player closes, and is theirs no longer).
+// A finger down on a player's wheels, on the wheel of a place, at a point
+// in their frame: a turn begins there, and the change's wheel turns back to
+// 0 (quickly, from where it was), to count it.
 press_drum :: (drum: *Life_Drum, game: Game, player: i64, at: V2, place: i32) {
-    if drum.player != player {
-        close_drum(drum, game)
-        drum.player = player
-        drum.bend = 0
-        drum.change = 0
-        drum.since = 1e9
-    }
+    if drum.player != player then drum = resting_drum(player, game.life[player])
+    // (the change's wheel where it is, then turned back to 0 from there)
+    before := change_wheel_position(drum)
     drum.pressed = true
     drum.moved = false
     drum.touched = at
@@ -3275,31 +3182,18 @@ press_drum :: (drum: *Life_Drum, game: Game, player: i64, at: V2, place: i32) {
         }
     }
     else {
-        // (and the row its last turn settled on forgotten: kept, a drum
-        // tapped open again took that as a change made since, and showed it)
+        // (caught rolling to a life changed otherwise: from that life)
         drum.from = game.life[player]
         drum.turned = 0
         drum.goal = 0
     }
+    drum.start = drum_life(drum)
+    drum.offset = before - (drum_shown(drum) - f32'drum.start)
     drum.place = place
     drum.grabbed = drum.turned
     drum.last = drum.turned
     drum.speed = 0
     drum.seen = game.life[player]
-}
-
-// A spinning drum stopped at the row it's nearest (before it's closed with
-// the tick, or a touch away): the life that makes (changes: the game's life
-// is to become it).
-stop_drum :: (drum: *Life_Drum, game: Game -> life: i32, changes: bool) {
-    life = 0
-    changes = false
-    if !drum.spinning then return
-    drum.spinning = false
-    drum.speed = 0
-    drum.goal = Math.round(drum.turned)
-    life = drum.from + drum.place * i32'drum.goal
-    changes = life != game.life[drum.player]
 }
 
 // The furthest a drum's wheel turns back, in whole rows: a turn takes the
@@ -3309,13 +3203,13 @@ drum_lowest :: (drum: Life_Drum -> f32) #pure {
 }
 
 // The finger moved (a point in the drum's player's frame): past DRUM_TAP
-// it's a turn, and an open drum's wheel turns with it, a row a pitch, no
-// further back than drum_lowest (the finger past it moves the wheel again
-// as soon as it comes back).
+// it's a turn, and the wheel turns with it, a row a pitch, no further back
+// than drum_lowest (the finger past it moves the wheel again as soon as it
+// comes back).
 move_drum :: (drum: *Life_Drum, at: V2, cap: f32) {
     if !drum.pressed then return
     if Math.length(at - drum.touched) > DRUM_TAP * cap then drum.moved = true
-    if !drum.open or !drum.moved then return
+    if !drum.moved then return
     pitch := Math.max(DRUM_PITCH * cap, 1)
     lowest := drum_lowest(drum)
     drum.turned = drum.grabbed + (at.y - drum.touched.y) / pitch
@@ -3325,31 +3219,14 @@ move_drum :: (drum: *Life_Drum, at: V2, cap: f32) {
     }
 }
 
-// The finger lifted: a tap enters or keeps editing; a turn of an open
-// one gives the life it made (changes: the game's life is to become it).
+// The finger lifted: a turn gives the life it made (changes: the game's
+// life is to become it, a step to undo); a tap does nothing, but for one
+// that caught a spinning wheel, which settles where it was caught.
 release_drum :: (drum: *Life_Drum, game: Game -> life: i32, changes: bool) {
     life = 0
     changes = false
     if !drum.pressed then return
     drum.pressed = false
-    if !drum.moved and !drum.open {
-        drum.open = true
-        drum.start = game.life[drum.player]
-        drum.change = 0
-        drum.since = 1e9
-        // (a life below 0 opens at 0, its change what that adds: the cross
-        // takes it back)
-        if drum.start < 0 {
-            drum.from = 0
-            drum.place = 1
-            drum.turned = 0
-            drum.goal = 0
-            life = 0
-            changes = true
-        }
-        return
-    }
-    if !drum.open then return
     // (a flick spins on, the life its when it settles; otherwise the row
     // it's nearest, a tap on a caught wheel's too)
     if drum.moved and Math.abs(drum.speed) >= DRUM_FLICK {
@@ -3361,32 +3238,33 @@ release_drum :: (drum: *Life_Drum, game: Game -> life: i32, changes: bool) {
     changes = life != game.life[drum.player]
 }
 
-// A drum moved on by a frame's time: rounding as it opens, flattening as it
-// closes; its wheel's speed measured while a finger turns it; let go with a
-// flick, spinning on and slowing (DRUM_FRICTION) till it's slow enough to
-// settle on the next row its way (settled: that's the life); and otherwise
-// settling on its row, and following the game's life when that changes
-// otherwise (an undo, damage).
+// A drum moved on by a frame's time: its wheel's speed measured while a
+// finger turns it; let go with a flick, spinning on and slowing
+// (DRUM_FRICTION) till it's slow enough to settle on the next row its way
+// (settled: that's the life); and otherwise settling on its row, or rolling
+// through every number to the game's life when that changes otherwise (an
+// undo, damage); the change's wheel's own turn back to 0 after a touch.
 step_drum :: (drum: *Life_Drum, game: Game, seconds: f32) {
     if drum.player < 0 or drum.player >= game.players {
-        drum.open = false
         drum.pressed = false
         drum.spinning = false
-        drum.bend = 0
         drum.change = 0
         return
     }
     // (the life changed by something else while a finger's on it or it
-    // spins, damage or an undo: its turn and its start move on with it, so
-    // what it settles on keeps that change, and the cross undoes only its own)
+    // spins, damage or an undo: its turn moves on with it, so what it
+    // settles on keeps that change, which the change's wheel counts)
     if drum.pressed or drum.spinning {
         outside := game.life[drum.player] - drum.seen
         drum.from += outside
-        drum.start += outside
         drum.seen = game.life[drum.player]
     }
-    way: f32 = if drum.open then 1 else -1
-    drum.bend = Math.clamp(drum.bend + way * seconds / DRUM_FLATTEN, 0, 1)
+    // (the change's wheel turned back to 0, quickly)
+    {
+        back := Math.max(DRUM_ZERO, Math.abs(drum.offset) * DRUM_ZERO_RATE) * seconds
+        toward := if drum.offset > 0 then back else 0 - back
+        drum.offset = if Math.abs(drum.offset) <= back then 0 else drum.offset - toward
+    }
     if drum.pressed {
         // (eased, so a finger held still a moment before it's lifted is no flick)
         if seconds > 0 then drum.speed = Math.mix(drum.speed, (drum.turned - drum.last) / seconds, 0.5)
@@ -3415,32 +3293,43 @@ step_drum :: (drum: *Life_Drum, game: Game, seconds: f32) {
         }
     }
     else {
-        drum.turned += (drum.goal - drum.turned) * Math.min(1, seconds * 25)
+        target := game.life[drum.player]
         resting := drum.from + drum.place * i32'drum.goal
-        if resting != game.life[drum.player] and !drum.settled {
-            drum.start += game.life[drum.player] - resting
-            drum.from = game.life[drum.player]
+        if resting != target and !drum.settled {
+            // (changed otherwise: the units' wheel rolls from where the
+            // wheels are now through every number to it)
+            now := drum_shown(drum)
+            base := Math.floor(now)
+            drum.from = i32'base
             drum.place = 1
-            drum.turned = 0
-            drum.goal = 0
+            drum.turned = now - base
+            drum.goal = f32'(target - drum.from)
+        }
+        remaining := drum.goal - drum.turned
+        step := Math.max(DRUM_ROLL, Math.abs(remaining) * DRUM_ROLL_RATE) * seconds
+        if Math.abs(remaining) <= step {
+            // (there: its units' wheel at the life, whatever turned it)
+            if !drum.settled {
+                drum.from += drum.place * i32'drum.goal
+                drum.place = 1
+                drum.goal = 0
+            }
+            drum.turned = drum.goal
+        }
+        else {
+            way := if remaining > 0 then step else 0 - step
+            drum.turned += way
         }
     }
-    if !drum.open then drum.since += seconds
+    drum.since += seconds
 }
 
-// Whether a player's life shows as a drum (open, or flattening), and how
-// much its change shows, flat beside it (0 none).
-player_controls_visibility :: (drum: Life_Drum, k: i64 -> f32) #pure {
-    if drum.player != k then return 1
-    return 1 - Math.smoothstep(0, 1, drum.bend)
-}
-
-drum_showing :: (drum: Life_Drum, k: i64 -> bool) #pure {
-    return drum.player == k and (drum.open or drum.bend > 0)
-}
-
+// How much the history's change shows, flat beside a life (0 none): an undo
+// or a redo, DRUM_HOLD seconds, then fading over DRUM_FADE.
+DRUM_HOLD :: 1.0
+DRUM_FADE :: 1.5
 change_showing :: (drum: Life_Drum, k: i64 -> f32) #pure {
-    if drum.player != k or drum.open or drum.change == 0 then return 0
+    if drum.player != k or drum.change == 0 then return 0
     if drum.since <= DRUM_HOLD then return 1
     return Math.clamp(1 - (drum.since - DRUM_HOLD) / DRUM_FADE, 0, 1)
 }
@@ -3450,273 +3339,269 @@ change_text :: (change: i64 -> string) {
     return if change > 0 then "+«change»" else "«change»"
 }
 
-// How wide a life total's place is: its widest digit's width for each of
-// its digits, two at least (so it's one width whatever the digits, and
-// what's round it stays where it is as the life goes from 40 to 39, or 9),
-// and its minus's below 0.
-life_area_width :: (fonts: Fonts, life: i32 -> f32) #pure {
-    minus := if life < 0 then fonts.life_minus else 0
-    return f32'Math.max(digits_in(life), 2) * fonts.life_digit + minus
+// How wide a life total's slot is, its trim's outer edges: its wheels (its
+// digits, two at least, so it's one width whatever the digits, and what's
+// round it stays where it is as the life goes from 40 to 39, or 9), its
+// minus plate below 0, and its change's wheel.
+life_area_width :: (fonts: Fonts, life: i32 -> f32) {
+    return 2 * drum_shape(fonts, resting_drum(0, life)).half.x
 }
 
-// The life total at a point (around its number, a little past it): its
-// player; or absent.
-life_at :: (layout: Layout, fonts: Fonts, game: Game, p: V2 -> i64) [absent] {
-    cap := life_cap(fonts)
+// A player's wheels at a point (in their slot): the player, and the place
+// of the wheel there (the change's wheel and the minus plate turn the
+// nearest of the life's); or absent.
+life_wheel_at :: (layout: Layout, fonts: Fonts, game: Game, drums: [MAX_PLAYERS] Life_Drum, p: V2 -> player: i64, place: i32) [absent] {
+    player = -1
+    place = 1
     for seat, k: layout.seats[:layout.count] {
-        if !has_room(layout, k) then continue
-        half := Math.max(life_area_width(fonts, game.life[k]) / 2, cap * 0.6) + cap * 0.25
+        if !has_room(layout, k) or k >= game.players then continue
+        drum := if drums[k].player == k then drums[k] else resting_drum(k, game.life[k])
+        shape := drum_shape(fonts, drum)
         l := local_of(seat.middle, seat.angle, p)
-        if Math.abs(l.x) <= half and Math.abs(l.y) <= cap * 0.85 then return k
+        if Math.abs(l.x) > shape.half.x or Math.abs(l.y) > shape.half.y then continue
+        player = k
+        i := Math.clamp(i64'Math.floor((l.x - shape.left) / shape.wheel_width), 0, shape.wheels - 1)
+        for _: 0 < shape.wheels - 1 - i { place *= 10 }
+        return
     }
     fail: absent
 }
 
-// Where a drum's parts are, across its player's text from its middle: its
-// wheels (as many as the life turning has digits, two at least: a life
-// below 10 has its tens' wheel, blank at 0; each as wide as the widest
-// digit), from left to right, then the change's wheel's middle and half
-// width; and how many of its leading wheels are blank (a life below 10's
-// tens).
+// Where a player's wheels are, across their text from the slot's middle:
+// the life's wheels (as many as the life turning has digits, two at least:
+// a life below 10 has its tens' wheel, blank at 0; each as wide as the
+// widest digit and a little), left to right, with how many leading ones
+// are blank; a minus plate before them while the life's below 0; the
+// change's wheel's middle and half width, after them; and the slot's half
+// size round them all (its trim's outer edge), centred.
 Drum_Shape :: struct {
     wheels:      i64
+    blank:       i64
     wheel_width: f32
+    minus:       bool
+    minus_left:  f32
     left:        f32
     right:       f32
     change_at:   f32
     change_half: f32
-    blank:       i64
+    half:        V2
 }
 
 // The fewest wheels a drum has: the units' and the tens', the tens' blank
 // below 10, so a life of one digit can be turned by ten too.
 DRUM_LEAST_WHEELS :: 2
 
-// The signed-change wheel always advances one unit per row. A tens/hundreds
-// gesture traverses ten/a hundred rows for each row of the selected life wheel.
-change_wheel_position :: (drum: Life_Drum -> f32) #pure {
-    return f32'(drum.from - drum.start) + drum.turned * f32'drum.place
+// The slot's measures, in the life's capitals' heights: a wheel's width
+// past its widest digit, the minus plate's past the minus, the gap between
+// the life's wheels and the change's, the space round the wheels inside the
+// trim, the trim's width, and its corners' radius.
+WHEEL_SPARE  :: 0.14
+MINUS_SPARE  :: 0.22
+CHANGE_GAP   :: 0.2
+SLOT_PAD     :: 0.07
+SLOT_TRIM    :: 0.07
+SLOT_ROUND   :: 0.22
+
+// The shape from its measures (pixels): a digit's width, the minus's, the
+// change's widest ("-88"), the capitals' height; how many wheels, blank,
+// and whether there's a minus plate.
+drum_shape_of :: (digit: f32, minus_width: f32, change_width: f32, cap: f32, wheels: i64, blank: i64, minus: bool -> shape: Drum_Shape) #pure {
+    shape.wheels = wheels
+    shape.blank = blank
+    shape.minus = minus
+    shape.wheel_width = digit + cap * WHEEL_SPARE
+    plate: f32 = if minus then minus_width + cap * MINUS_SPARE else 0
+    shape.change_half = change_width / 2 + cap * 0.12
+    across := plate + f32'wheels * shape.wheel_width + cap * CHANGE_GAP + 2 * shape.change_half
+    shape.minus_left = 0 - across / 2
+    shape.left = shape.minus_left + plate
+    shape.right = shape.left + f32'wheels * shape.wheel_width
+    shape.change_at = shape.right + cap * CHANGE_GAP + shape.change_half
+    edge := (SLOT_PAD + SLOT_TRIM) * cap
+    shape.half = V2⟨across / 2 + edge, DRUM_WINDOW * cap + edge⟩
 }
 
 drum_shape :: (fonts: Fonts, drum: Life_Drum -> shape: Drum_Shape) {
-    cap := life_cap(fonts)
     base, _ := drum_between(drum)
-    widest := fonts.life_digit
-    *widest_change: f32 = 0
-    change_nearest := i64'Math.round(change_wheel_position(drum))
-    for k: -DRUM_ROWS <= DRUM_ROWS {
-        widest_change = Math.max(widest_change, f32'fonts.change.text_width(change_text(change_nearest + k)))
-    }
-    digits := Math.max(digits_in(base), digits_in(base + drum.place))
-    shape.wheels = Math.max(digits, DRUM_LEAST_WHEELS)
-    shape.blank = shape.wheels - digits
-    shape.wheel_width = widest + cap * 0.18
-    shape.right = f32'shape.wheels * shape.wheel_width / 2
-    shape.left = 0 - shape.right
-    shape.change_half = widest_change / 2 + cap * 0.15
-    shape.change_at = shape.right + cap * 0.3 + shape.change_half
-    // (centred on the life total as it opens: its digits where the total's
-    // drawn while it's flat, a blank tens' wheel to their left; the whole
-    // drum, wheels and change, once it's round)
-    flat := 0 - f32'shape.blank * shape.wheel_width / 2
-    round := 0 - (shape.left + shape.change_at + shape.change_half) / 2
-    shift := Math.mix(flat, round, Math.clamp(drum.bend, 0, 1))
-    shape.left += shift
-    shape.right += shift
-    shape.change_at += shift
+    next := base + drum.place
+    digits := Math.max(digits_in(base), digits_in(next))
+    wheels := Math.max(digits, DRUM_LEAST_WHEELS)
+    change_width := Math.max(f32'fonts.change.text_width("+88"), f32'fonts.change.text_width("-88"))
+    shape = drum_shape_of(fonts.life_digit, fonts.life_minus, change_width, life_cap(fonts), wheels, wheels - digits, base < 0 or next < 0)
 }
 
-// An open drum's wheel at a point of the screen: its place; or absent.
-drum_wheel_at :: (layout: Layout, fonts: Fonts, drum: Life_Drum, p: V2 -> i32) [absent] {
-    if !drum.open or drum.player < 0 or drum.player >= layout.count then fail: absent
-    seat := layout.seats[drum.player]
-    middle := drum_middle(layout, fonts, drum, drum.player)
-    if place := wheel_at_point(fonts, drum, local_of(middle, seat.angle, p)) { return place } else if absent { fail: absent }
-}
-
-// An open drum's buttons' half size, in its player's frame: as tall as its
-// glass; and how far out from its ends their middles are.
-drum_button_half :: (layout: Layout, fonts: Fonts -> half: V2, away: f32) #pure {
-    cell := cell_of(layout)
-    pad := GLASS_PAD * cell
-    half = ⟨PICK_BUTTON_TALL * cell / 2, DRUM_RADIUS * DRUM_PITCH * life_cap(fonts) + pad⟩
-    away = pad + PICK_BUTTON_GAP * cell + half.x
-}
-
-// Where a player's drum's frame is (the origin its shape's measured from):
-// their life total's middle while it's flat; as it rounds, moved as far as
-// keeps the whole of it, glass, cross and tick, DRUM_SCREEN_MARGIN cells
-// inside the screen (its life total fits its part; the spinner, wider, the
-// screen).
-DRUM_SCREEN_MARGIN :: 0.1
-drum_middle :: (layout: Layout, fonts: Fonts, drum: Life_Drum, player: i64 -> V2) {
-    seat := layout.seats[player]
-    shape := drum_shape(fonts, drum)
-    half, away := drum_button_half(layout, fonts)
-    from := shape.left - away - half.x
-    to := shape.change_at + shape.change_half + away + half.x
-    low, high := turned_bounds(seat.middle, seat.angle, box_corners(V2⟨from, 0 - half.y⟩, V2⟨to, half.y⟩)[:])
-    margin := DRUM_SCREEN_MARGIN * cell_of(layout)
-    offset := V2⟨Math.max(0, margin - low.x) - Math.max(0, high.x - (layout.size.x - margin)),
-                 Math.max(0, margin - low.y) - Math.max(0, high.y - (layout.size.y - margin))⟩
-    return seat.middle + offset * Math.clamp(drum.bend, 0, 1)
-}
-
-// An open drum's cross and tick, on the screen: glass buttons as tall as
-// its glass, at its ends along its player's text, the cross before its
-// wheels and the tick after its change; and their half size (in that
-// frame).
-drum_buttons :: (layout: Layout, fonts: Fonts, drum: Life_Drum, player: i64 -> cross: V2, tick: V2, half: V2) {
-    seat := layout.seats[player]
-    shape := drum_shape(fonts, drum)
-    middle := drum_middle(layout, fonts, drum, player)
-    button, away := drum_button_half(layout, fonts)
-    half = button
-    cross = placed(middle, seat.angle, V2⟨shape.left - away, 0⟩)
-    tick = placed(middle, seat.angle, V2⟨shape.change_at + shape.change_half + away, 0⟩)
-}
-
-// An open drum's + and -: squares as wide as its tick, taken off the tick's
-// ends (the + at the end away from its player, the - toward them),
-// DRUM_SIGN_GAP from what's left of it; their middles, their half size
-// (in that frame), and the tick's half size, shortened.
-DRUM_SIGN_GAP :: 0.04
-drum_signs :: (layout: Layout, fonts: Fonts, drum: Life_Drum, player: i64 -> plus: V2, minus: V2, square: V2, tick_half: V2) {
-    angle := layout.seats[player].angle
-    _, tick, half := drum_buttons(layout, fonts, drum, player)
-    square = V2⟨half.x, half.x⟩
-    gap := DRUM_SIGN_GAP * cell_of(layout)
-    plus = placed(tick, angle, V2⟨0, 0 - (half.y - half.x)⟩)
-    minus = placed(tick, angle, V2⟨0, half.y - half.x⟩)
-    tick_half = V2⟨half.x, Math.max(half.y - 2 * half.x - gap, 0.5 * half.x)⟩
-}
-
-// The sign of an open drum's + or - at a point (1 or -1), or absent.
-drum_sign_at :: (layout: Layout, fonts: Fonts, drum: Life_Drum, player: i64, p: V2 -> i32) [absent] {
-    angle := layout.seats[player].angle
-    plus, minus, square, _ := drum_signs(layout, fonts, drum, player)
-    radius := 0.2 * cell_of(layout)
-    if round_box_distance(local_of(plus, angle, p), square, radius) <= 0 then return 1
-    if round_box_distance(local_of(minus, angle, p), square, radius) <= 0 then return -1
-    fail: absent
-}
-
-// Whether a point is under an open drum: the band from its cross's far edge
-// to its tick's, as tall as they are (its glass between them), turned as
-// its player's text.
-under_open_drum :: (layout: Layout, fonts: Fonts, drums: [MAX_PLAYERS] Life_Drum, p: V2 -> bool) {
-    for drum, k: drums {
-        if k >= layout.count or !drum.open then continue
-        seat := layout.seats[k]
-        middle := drum_middle(layout, fonts, drum, k)
-        cross, tick, half := drum_buttons(layout, fonts, drum, k)
-        from := local_of(middle, seat.angle, cross).x - half.x
-        to := local_of(middle, seat.angle, tick).x + half.x
-        at := local_of(middle, seat.angle, p)
-        if at.x >= from and at.x <= to and Math.abs(at.y) <= half.y then return true
-    }
-    return false
-}
-
-// An open drum's wheel at a point (of its player's frame): its place (the
-// change's wheel turns as the units'), or absent off the drum.
-wheel_at_point :: (fonts: Fonts, drum: Life_Drum, at: V2 -> place: i32) [absent] {
-    place = 1
-    shape := drum_shape(fonts, drum)
-    cap := life_cap(fonts)
-    radius := DRUM_RADIUS * DRUM_PITCH * cap
-    if Math.abs(at.y) > radius or at.x < shape.left - cap * 0.2 or at.x > shape.change_at + shape.change_half + cap * 0.2
-        fail: absent
-    if at.x > shape.right then return
-    i := Math.clamp(i64'Math.floor((at.x - shape.left) / shape.wheel_width), 0, shape.wheels - 1)
-    for _: 0 < shape.wheels - 1 - i { place *= 10 }
+// A slot's half size for life totals of a size (pixels), two wheels and no
+// minus, from LIFE_DIGIT_SHARE: lay_out's, before the fonts are made.
+slot_half_for :: (size: f32 -> V2) #pure {
+    digit := size * LIFE_DIGIT_SHARE
+    return drum_shape_of(digit, digit * 0.6, 3 * digit * DRUM_CHANGE, size * LIFE_CAP_SHARE, DRUM_LEAST_WHEELS, 0, false).half
 }
 
 Drum_Params :: struct {
-    middle: V4    // the drum's middle (pixels), its radius (pixels), how round it is (0 flat, 1 round)
-    turn:   V4    // the cosine and sine of its player's text's turn, the layer's size (pixels)
-    source: V4    // source image centre; unrotated, padded beyond the cylinder
-    widths: V4    // its wheels' left and right, the change's wheel's middle and half width
-    wheels: V4    // wheel width and number of player colours
-    ink:    V4    // the numbers' colour (straight)
-    tints: [5] V4
+    middle:   V4    // the wheels' middle (pixels), the cylinders' radius (pixels), how far the slot shows them up and down (pixels)
+    turn:     V4    // the cosine and sine of its player's text's turn, the layer's size (pixels)
+    source:   V4    // the layer's middle (pixels), the life's wheels' left and right
+    change:   V4    // the change's wheel's middle and half width, a wheel's width, the rows' pitch (pixels)
+    faces:    V4    // where each wheel's turned to, in rows: the life's first three, then the change's
+    material: V4    // the metal's colour (straight), and how much it gleams
 }
 
-// A drum's numbers, drawn flat into a layer, wrapped round its cylinder:
-// each place on it shows the layer as far along the cylinder's surface as
-// it is round from the middle, darker as it turns away; a dark band behind
-// each drum's numbers. (A canvas is opaque, so the layer has the numbers'
-// parts in its channels, each drawn over black: their fill in red, their
-// border in green, their shadow in blue; the border and the shadow black.)
+// The wheels' metal, by what the player is: bronze, pewter once they're
+// out, gold while they're immortal and surviving a lethal total; and how
+// much each gleams.
+DRUM_BRONZE :: V4⟨0.68, 0.48, 0.26, 0.38⟩
+DRUM_PEWTER :: V4⟨0.50, 0.50, 0.48, 0.12⟩
+DRUM_GOLD   :: V4⟨0.95, 0.77, 0.36, 0.50⟩
+
+// How far a digit's hollow face turns at its edges, in radians.
+DRUM_HOLLOW :: 0.22
+
+// The wheels: their digits drawn flat into a layer, wrapped round their
+// cylinders, each place showing the layer as far along the cylinder's
+// surface as it is round from the middle. Each wheel is metal (the
+// material's), lit from above as its player sees it: darker as it turns
+// away, a gleam a little above the middle; each digit's face a little
+// hollow (its lower edge turned up toward the light, its upper away, a
+// fine bright ridge between faces); dark in the gaps between wheels; the
+// digits engraved, filled with black enamel. (A canvas is opaque, so the
+// layer has the digits' parts in its channels, each drawn over black: their
+// fill in red, their edge in green, a lip below them in blue.)
 drum_shade :: (from: Draw.Quad_Between, drum: Shader.Uniforms(Drum_Params), layer: Shader.Texture_2D, filtering: Shader.Sampler -> colour: V4) {
     d := from.pixel - drum.middle.xy
     // (into its player's frame: x along their text, y toward them)
     local := V2⟨d.x * drum.turn.x + d.y * drum.turn.y, d.y * drum.turn.x - d.x * drum.turn.y⟩
     radius := Math.max(drum.middle.z, 1)
-    bend := drum.middle.w
-    on_life := local.x >= drum.widths.x and local.x <= drum.widths.y
-    on_change := Math.abs(local.x - drum.widths.z) <= drum.widths.w
+    window := drum.middle.w
+    on_life := local.x >= drum.source.z and local.x <= drum.source.w
+    on_change := Math.abs(local.x - drum.change.x) <= drum.change.y
     if !on_life and !on_change then return ⟨0, 0, 0, 0⟩
-    if Math.abs(local.y) > radius then return ⟨0, 0, 0, 0⟩
+    if Math.abs(local.y) > window + 1 then return ⟨0, 0, 0, 0⟩
     angle := Math.asin(Math.clamp(local.y / radius, -1, 1))
-    facing := Math.cos(angle)
-    along := Math.mix(local.y, angle * radius, bend)
+    along := angle * radius
     parts := Shader.sample_level(layer, filtering, (drum.source.xy + V2⟨local.x, along⟩) / drum.turn.zw, 0)
-    covered := Math.clamp(parts.x + parts.y + parts.z, 0, 1) * drum.ink.w
-    text := V4⟨drum.ink.x * parts.x * drum.ink.w, drum.ink.y * parts.x * drum.ink.w, drum.ink.z * parts.x * drum.ink.w, covered⟩
-    shade := Math.mix(1, 1 - 0.88 * Math.smoothstep(0.30, 0.96, Math.abs(local.y) / radius), bend)
-    // (the band, each wheel itself: soft at its ends across, so wheels part,
-    // dark toward its edges along the cylinder, a light's gleam a little
-    // above its middle)
-    wheel := Math.max(drum.wheels.x, 1)
-    into := local.x - drum.widths.x
-    within := into - Math.floor(into / wheel) * wheel
-    from_end := if on_life then Math.min(within, wheel - within) else drum.widths.w - Math.abs(local.x - drum.widths.z)
-    ends := Math.clamp(from_end / 5, 0, 1)
-    band := 0.7 * bend * ends
-    gleam := (angle + 0.45) / 0.22
-    grey := 0.05 + 0.22 * facing + 0.3 * Math.exp(0 - gleam * gleam)
-    lit := text * shade
-    last := i32'drum.wheels.y - 1
-    stop := Math.clamp(into / (drum.widths.z + drum.widths.w - drum.widths.x), 0, 1) * f32'last
-    i := i32'Math.floor(stop)
-    tint := Math.mix(drum.tints[i].xyz, drum.tints[Math.min(i + 1, last)].xyz, Math.smoothstep(0, 1, Math.fract(stop)))
-    metal := (V3⟨0.30, 0.30, 0.30⟩ + tint * 1.15) * grey
-    rgb := lit.xyz + metal * (band * (1 - lit.w))
-    colour = ⟨rgb.x, rgb.y, rgb.z, lit.w + band * (1 - lit.w)⟩
+    // (which wheel: how far it's turned, for its faces; its ends, dark)
+    wheel := Math.max(drum.change.z, 1)
+    into := local.x - drum.source.z
+    column := Math.floor(into / wheel)
+    within := into - column * wheel
+    *turned := drum.faces.w
+    *from_end := drum.change.y - Math.abs(local.x - drum.change.x)
+    if on_life {
+        turned = if column < 0.5 then drum.faces.x else if column < 1.5 then drum.faces.y else drum.faces.z
+        from_end = Math.min(within, wheel - within)
+    }
+    ends := Math.smoothstep(0, wheel * 0.07, from_end)
+    // (where on its face: -0.5 at its upper edge, 0 its middle, 0.5 its lower)
+    face := Math.fract(along / Math.max(drum.change.w, 1) - turned + 0.5) - 0.5
+    lit_angle := angle - face * 2 * DRUM_HOLLOW
+    diffuse := Math.max(Math.cos(lit_angle + 0.45), 0)
+    gleam_at := (lit_angle + 0.40) / 0.16
+    gleam := Math.exp(0 - gleam_at * gleam_at) * drum.material.w
+    away := 1 - 0.75 * Math.smoothstep(0.25, 0.95, Math.abs(local.y) / radius)
+    ridge := Math.smoothstep(0.44, 0.5, Math.abs(face)) * 0.3 * away
+    metal := Math.clamp(drum.material.xyz * ((0.25 + 0.8 * diffuse) * away) + V3⟨1, 0.9, 0.72⟩ * (gleam + ridge), 0, 0.95)
+    enamel := V3⟨0.03, 0.025, 0.02⟩ + V3⟨1, 0.95, 0.85⟩ * (gleam * 0.2)
+    *rgb := Math.mix(metal, Math.clamp(metal * 1.3, 0, 1), parts.z * 0.5)
+    rgb = Math.mix(rgb, metal * 0.4, parts.y)
+    rgb = Math.mix(rgb, enamel, parts.x)
+    rgb = rgb * Math.mix(0.15, 1, ends)
+    cover := Math.clamp(window + 0.5 - Math.abs(local.y), 0, 1)
+    colour = ⟨rgb.x * cover, rgb.y * cover, rgb.z * cover, cover⟩
 }
+
+Slot_Params :: struct {
+    middle: V4    // the slot's middle (pixels), the cosine and sine of its player's text's turn
+    size:   V4    // its half width and half height (pixels), its corners' radius, its trim's width
+}
+
+// How far a point is outside a slot (negative inside).
+slot_distance :: (p: V2, middle: V4, size: V4 -> f32) #pure {
+    d := p - middle.xy
+    local := V2⟨d.x * middle.z + d.y * middle.w, d.y * middle.z - d.x * middle.w⟩
+    return round_box_distance(local, size.xy, size.z)
+}
+
+// The slot the wheels are set in, cut into the part: a dark well, its edge
+// a raised bronze trim, a half round lit from the light at the top left (a
+// highlight along it where it turns toward the light), which shades the
+// well inside its upper left edges and casts a soft shadow onto the part
+// outside its lower right ones: the recess's piping, turned with its
+// player's text.
+slot_shade :: (from: Draw.Quad_Between, slot: Shader.Uniforms(Slot_Params) -> colour: V4) {
+    d := slot_distance(from.pixel, slot.middle, slot.size)
+    width := Math.max(slot.size.w, 1)
+    if d > width * 1.6 + 1 then return ⟨0, 0, 0, 0⟩
+    gx := slot_distance(from.pixel + V2⟨0.5, 0⟩, slot.middle, slot.size) - slot_distance(from.pixel - V2⟨0.5, 0⟩, slot.middle, slot.size)
+    gy := slot_distance(from.pixel + V2⟨0, 0.5⟩, slot.middle, slot.size) - slot_distance(from.pixel - V2⟨0, 0.5⟩, slot.middle, slot.size)
+    outward := Math.normalize(V2⟨gx, gy⟩ + V2⟨0.00001, 0⟩)
+    toward := Math.dot(outward, PART_LIGHT)
+    across := Math.clamp(1 + d / width, 0, 1)
+    t := 2 * across - 1
+    normal := V3⟨outward.x * t, outward.y * t, Math.sqrt(Math.max(1 - t * t, 0))⟩
+    light := Math.normalize(V3⟨PART_LIGHT.x, PART_LIGHT.y, 1⟩)
+    diffuse := Math.max(Math.dot(normal, light), 0)
+    gleam := Math.pow(Math.max(Math.dot(normal, Math.normalize(light + V3⟨0, 0, 1⟩)), 0), 24)
+    bronze := V3⟨0.62, 0.45, 0.26⟩ * (0.3 + 0.8 * diffuse) + V3⟨1, 0.9, 0.7⟩ * (gleam * 0.55)
+    within := Math.max(0 - d - width, 0)
+    shaded := Math.max(toward, 0) * (1 - Math.smoothstep(0, width * 2, within)) * 0.7
+    well := V3⟨0.045, 0.036, 0.028⟩ * (1 - shaded)
+    piped := Math.clamp(d + width + 0.5, 0, 1)
+    rgb := Math.mix(well, bronze, piped)
+    shadow_out := Math.max(0 - toward, 0) * (1 - Math.smoothstep(0, width * 1.4, Math.max(d, 0))) * 0.5
+    coverage := Math.clamp(0.5 - d, 0, 1)
+    colour = V4⟨rgb.x, rgb.y, rgb.z, 1⟩ * coverage + V4⟨0, 0, 0, shadow_out⟩ * (1 - coverage)
+}
+
+Slot :: shader { vertex: Draw.quad_place; fragment: slot_shade }
+SLOT :: Slot(Draw.SHADER_TARGET)
 
 Drum :: shader { vertex: Draw.quad_place; fragment: drum_shade }
 DRUM :: Drum(Draw.SHADER_TARGET)
 
-// A player's life as a drum: its rows drawn flat into the layer (cleared),
-// then wrapped round the cylinder onto the canvas.
-// The unwrapped cylinder must not be clipped by the player's screen position.
-drum_source: Kept_Canvas
+// Each part's wheels' rows, drawn flat (a layer each: what's drawn from one
+// is read as the canvas is presented, so the parts can't share one).
+drum_sources: [MAX_PLAYERS] Kept_Canvas
 
-draw_drum :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, seat: Seat, fonts: Fonts, drum: Life_Drum, colour: Draw.RGBA, style: Draw.Text_Style, colours: [] Draw.RGBA, cell: f32) {
+// A player's life as its wheels in their slot, the slot's middle at middle
+// (the life's place), turned as their text is: the slot, then the wheels in
+// it (jolted by recoil as bolts land, the slot still), their rows drawn
+// flat into the layer (cleared) and wrapped round the cylinders; and before
+// them, a life below 0, a flat plate with its minus.
+draw_life_wheels :: (canvas: *Draw.Canvas, source: *Kept_Canvas, middle: V2, angle: f32, fonts: Fonts, drum: Life_Drum, material: V4, recoil: V2 = ⟨0, 0⟩) {
     cap := life_cap(fonts)
     pitch := DRUM_PITCH * cap
-    radius := DRUM_RADIUS * pitch
+    window := DRUM_WINDOW * cap
+    // (the cylinders a little rounder than the window: most of each one's
+    // curve shows, its light falling away above and below)
+    radius := window * DRUM_CURVE
     shape := drum_shape(fonts, drum)
     base, frac := drum_between(drum)
     next := base + drum.place
-    change_cap := f32'fonts.change.cap_height
-    // (each part in the channels: fill red, border green, shadow blue; a
-    // row at the middle shows whole, the rest as round as the drum is)
-    parted :: (shows: f32 -> Draw.Text_Style) {
-        return ⟨outline: Draw.rgba(0x00FF00, shows), outline_width: style.outline_width,
-                shadow: Draw.rgba(0x0000FF, style.shadow.a * shows), shadow_offset: style.shadow_offset, shadow_soft: style.shadow_soft⟩
+    turn := V2⟨Math.cos(angle), Math.sin(angle)⟩
+    // The slot, still as the wheels jolt.
+    {
+        margin := SLOT_TRIM * cap * 1.6 + 2
+        out := shape.half + V2⟨margin, margin⟩
+        low, high := turned_bounds(middle, angle, box_corners(V2⟨0, 0⟩ - out, out)[:])
+        params := Slot_Params⟨V4⟨middle.x, middle.y, turn.x, turn.y⟩, V4⟨shape.half.x, shape.half.y, SLOT_ROUND * cap, SLOT_TRIM * cap⟩⟩
+        canvas.draw_shader(Math.floor(low), Math.ceil(high) - Math.floor(low), SLOT.code, SLOT.bindings.slot, params)
     }
-    change_style := Draw.Text_Style⟨outline: Draw.rgb(0x000000), outline_width: Math.max(1.5, change_cap * LIFE_OUTLINE * 1.5)⟩
+    at := middle + recoil
+    change_cap := f32'fonts.change.cap_height
+    // (each part in the channels: fill red, edge green, the lip below blue)
+    engraved :: (size: f32 -> Draw.Text_Style) {
+        return ⟨outline: Draw.rgb(0x00FF00), outline_width: Math.max(1, size * 0.03),
+                shadow: Draw.rgb(0x0000FF), shadow_offset: V2⟨0, size * 0.045⟩, shadow_soft: size * 0.02⟩
+    }
     source_height := Math.ceil((f32'DRUM_ROWS + 1) * pitch * 2)
     source_width := Math.ceil(shape.change_at + shape.change_half - shape.left + cap * 2)
-    // (each part's drum its own size, changing as its digits do: the canvas
-    // grown to the largest, each taking what it needs)
-    if !drum_source.prepare_at_least(⟨i32'source_width, i32'source_height⟩) then return
-    layer_size := V2⟨f32'drum_source.canvas.size[0], f32'drum_source.canvas.size[1]⟩
+    // (its wheels their own size, changing as its digits do: the canvas
+    // grown to the largest, each drawing taking what it needs)
+    if !source.prepare_at_least(⟨i32'source_width, i32'source_height⟩) then return
+    layer_size := V2⟨f32'source.canvas.size[0], f32'source.canvas.size[1]⟩
     source_middle := V2⟨cap - shape.left, source_height / 2⟩
-    drum_source.canvas.clear(Draw.rgb(0x000000))
+    source.canvas.clear(Draw.rgb(0x000000))
+    *turns: [4] f32
     // Each wheel: its digit where it's turned to, the digits round it above
     // (bigger) and below; a leading wheel's 0 blank, and nothing below the 0
     // of a wheel whose higher wheels are all 0 (a turn stops there: the
@@ -3730,66 +3615,51 @@ draw_drum :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, seat: Seat, fonts: Font
         *above: i64 = 10
         for _: 0 < wheel { above *= 10 }
         floored := base >= 0 and next >= 0 and i64'base < above and i64'next < above
+        if i < 3 then turns[i] = q
         for k: -DRUM_ROWS <= DRUM_ROWS {
             d := nearest + k
             digit := ((d % 10) + 10) % 10
             if floored and d < 0 then continue
             if digit == 0 and wheel == shape.wheels - 1 and shape.wheels > 1 then continue
-            shows := if drum.open or k == 0 then 1.0 else drum.bend
-            if shows <= 0 then continue
             y := (q - f32'd) * pitch
             text := "«digit»"
             width := life_text_width(fonts, text)
-            drum_source.canvas.draw_text(fonts.life, source_middle + V2⟨middle_x - width / 2, y + cap / 2⟩, text, Draw.rgba(0xFF0000, shows),
-                            parted(shows), 0, fonts.life_scale)
+            source.canvas.draw_text(fonts.life, source_middle + V2⟨middle_x - width / 2, y + cap / 2⟩, text, Draw.rgb(0xFF0000),
+                                    engraved(cap), 0, fonts.life_scale)
         }
     }
-    // Consecutive signed values, moving proportionally faster for higher
-    // places; none that would take the life below where a turn stops.
+    // The change's wheel: consecutive signed values, a row each (moving ten
+    // or a hundred rows for each row of the tens' or hundreds' wheel).
     change_position := change_wheel_position(drum)
     change_nearest := i64'Math.round(change_position)
+    turns[3] = change_position
     for k: -DRUM_ROWS <= DRUM_ROWS {
-        shows := if drum.open or k == 0 then 1.0 else drum.bend
-        if shows <= 0 then continue
-        if i64'drum.start + change_nearest + k < i64'Math.min(0, drum.from) then continue
         y := (change_position - f32'(change_nearest + k)) * pitch
         change := change_text(change_nearest + k)
         width := f32'fonts.change.text_width(change)
-        drum_source.canvas.draw_text(fonts.change, source_middle + V2⟨shape.change_at - width / 2, y + change_cap / 2⟩, change,
-                        Draw.rgba(0xFF0000, shows), ⟨outline: Draw.rgba(0x00FF00, shows), outline_width: change_style.outline_width⟩, 0)
+        source.canvas.draw_text(fonts.change, source_middle + V2⟨shape.change_at - width / 2, y + change_cap / 2⟩, change,
+                                Draw.rgb(0xFF0000), engraved(change_cap), 0)
     }
-    // (the quad: the screen's box round the drum's turned rectangle, to whole pixels and 2 more)
+    // (the quad: the screen's box round the wheels' turned rectangle, to
+    // whole pixels and 2 more)
     far := shape.change_at + shape.change_half
-    box_low, box_high := turned_bounds(seat.middle, seat.angle, box_corners(V2⟨shape.left, -radius⟩, V2⟨far, radius⟩)[:])
+    box_low, box_high := turned_bounds(at, angle, box_corners(V2⟨shape.left, 0 - window⟩, V2⟨far, window⟩)[:])
     low := Math.floor(box_low) - V2⟨2, 2⟩
     high := Math.ceil(box_high) + V2⟨2, 2⟩
-    *params := Drum_Params⟨V4⟨seat.middle.x, seat.middle.y, radius, drum.bend⟩,
-                          V4⟨Math.cos(seat.angle), Math.sin(seat.angle), layer_size.x, layer_size.y⟩,
-                          V4⟨source_middle.x, source_middle.y, 0, 0⟩,
-                          V4⟨shape.left, shape.right, shape.change_at, shape.change_half⟩, V4⟨shape.wheel_width, f32'colours.count, 0, 0⟩,
-                          V4⟨colour.r, colour.g, colour.b, colour.a⟩, ⟨⟩⟩
-    for tint, i: colours { params.tints[i] = V4⟨tint.r, tint.g, tint.b, 1⟩ }
-    canvas.draw_shader_canvas(low, high - low, DRUM.code, DRUM.bindings.drum, params, drum_source.canvas, DRUM.bindings.layer, DRUM.bindings.filtering)
-    if drum.bend > 0 {
-        bronze := faded(Draw.rgb(0xDCB57C), drum.bend)
-        life_edge := placed(seat.middle, seat.angle, ⟨shape.right, 0⟩)
-        change_edge := placed(seat.middle, seat.angle, ⟨shape.change_at - shape.change_half, 0⟩)
-        canvas.draw_line(life_edge, change_edge, Math.max(1, 0.018 * cell), bronze)
-        mark := 0.115 * cell
-        for side: [2] f32⟨-1, 1⟩ {
-            x := if side < 0 then shape.left else far
-            edge := placed(seat.middle, seat.angle, ⟨x, 0⟩)
-            *points := [3] V2⟨placed(edge, seat.angle, ⟨side * mark, 0 - mark * 0.63⟩),
-                              placed(edge, seat.angle, ⟨0 - side * mark * 0.45, 0⟩),
-                              placed(edge, seat.angle, ⟨side * mark, mark * 0.63⟩)⟩
-            canvas.fill_polygon(points[:], bronze)
-        }
-    }
-    // (a life below nothing: its minus, flat, before its digits' wheels)
-    if base < 0 and next <= 0 {
-        minus := life_text_width(fonts, "-")
-        digits_left := shape.left + f32'shape.blank * shape.wheel_width
-        canvas.draw_text(fonts.life, placed(seat.middle, seat.angle, ⟨digits_left - minus - cap * 0.1, cap / 2⟩), "-", colour, style, seat.angle, fonts.life_scale)
+    params := Drum_Params⟨V4⟨at.x, at.y, radius, window⟩,
+                          V4⟨turn.x, turn.y, layer_size.x, layer_size.y⟩,
+                          V4⟨source_middle.x, source_middle.y, shape.left, shape.right⟩,
+                          V4⟨shape.change_at, shape.change_half, shape.wheel_width, pitch⟩,
+                          V4⟨turns[0], turns[1], turns[2], turns[3]⟩, material⟩
+    canvas.draw_shader_canvas(low, high - low, DRUM.code, DRUM.bindings.drum, params, source.canvas, DRUM.bindings.layer, DRUM.bindings.filtering)
+    // (a life below nothing: a flat plate of the wheels' metal before them,
+    // its minus enamelled)
+    if shape.minus {
+        plate_x := (shape.minus_left + shape.left) / 2
+        half := V2⟨(shape.left - shape.minus_left) / 2 - cap * 0.05, window * 0.7⟩
+        fill_box(canvas, placed(at, angle, V2⟨plate_x, 0⟩), angle, half, cap * 0.08, Draw.RGBA⟨material.x, material.y, material.z, 1⟩)
+        minus := fonts.life_minus
+        canvas.draw_text(fonts.life, placed(at, angle, ⟨plate_x - minus / 2, cap / 2⟩), "-", Draw.rgb(0x0A0806), ⟨⟩, angle, fonts.life_scale)
     }
 }
 
@@ -4264,7 +4134,7 @@ life_shortcut_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_St
     shortcut = .GAIN_ONE
     for i: 0 < layout.count {
         k := layout.count - 1 - i
-        if is_out(game, k) or screen.drums[k].open then continue
+        if is_out(game, k) then continue
         width := life_area_width(fonts, game.life[k])
         chips := chip_places(layout, k, width, life_cap(fonts), game.poison[k] > 0)
         for kind: LIFE_SHORTCUTS {
@@ -4281,7 +4151,7 @@ life_shortcut_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_St
 
 tax_button_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_State, at: V2 -> player: i64) [absent] {
     for k: 0 < layout.count {
-        if is_out(game, k) or screen.drums[k].open then continue
+        if is_out(game, k) then continue
         width := life_area_width(fonts, game.life[k])
         places := chip_places(layout, k, width, life_cap(fonts), game.poison[k] > 0)
         button := sliding_tax_place(layout, k, width, life_cap(fonts), places[k], game.poison[k] > 0, screen.tax_slides[k])
@@ -4302,7 +4172,7 @@ poison_badge_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_Sta
     widget := widget_cell(layout)
     cap := life_cap(fonts)
     for k: 0 < layout.count {
-        if has_conceded(game, k) or screen.drums[k].open or game.poison[k] <= 0 then continue
+        if has_conceded(game, k) or game.poison[k] <= 0 then continue
         width := life_area_width(fonts, game.life[k])
         chips := chip_places(layout, k, width, cap, true)
         seat := layout.seats[k]
@@ -4322,7 +4192,7 @@ commander_chip_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_S
     cap := life_cap(fonts)
     reach := (CHIP_RADIUS + 0.08) * widget
     for k: 0 < layout.count {
-        if has_conceded(game, k) or screen.drums[k].open then continue
+        if has_conceded(game, k) then continue
         width := life_area_width(fonts, game.life[k])
         chips := chip_places(layout, k, width, cap, game.poison[k] > 0)
         for from: 0 < layout.count {
@@ -4656,24 +4526,6 @@ landscape_point :: (at: V2, turned: bool, window_width: f32 -> V2) #pure {
 // Whether the parts' surfaces are kept this frame (kept_surfaces.kept,
 // the table's bare, what an open drum's glass blurs).
 surfaces_kept_now: bool
-
-// The number grid's glass behind an open drum: its wheels and its change,
-// GLASS_PAD round them, turned as its player's text, coming and going as
-// the drum rounds and flattens. It blurs the parts' surfaces, kept (the
-// drum's drawn into the table as it's made, so the table can't be what it
-// blurs); without them, a plain dark pane.
-draw_drum_glass :: (canvas: *Draw.Canvas, seat: Seat, fonts: Fonts, drum: Life_Drum, cell: f32) {
-    shows := Math.clamp(drum.bend, 0, 1)
-    if shows <= 0 then return
-    shape := drum_shape(fonts, drum)
-    cap := life_cap(fonts)
-    pad := GLASS_PAD * cell
-    left := shape.left - pad
-    right := shape.change_at + shape.change_half + pad
-    reach := DRUM_RADIUS * DRUM_PITCH * cap + pad
-    draw_pane(canvas, seat.middle, seat.angle, V2⟨(left + right) / 2, 0⟩, V2⟨(right - left) / 2, reach⟩, 0.3 * cell, ⟨0, 0, 0, 0⟩,
-              kept_surfaces.kept.canvas, surfaces_kept_now, cell, shows)
-}
 
 // The number grid, over the glass (scene: the table as it's drawn, blurred
 // where it holds it; else a plain dark pane).
@@ -5935,12 +5787,6 @@ draw_player_ui :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, ga
         // same glyphs)
         recoil, _ := life_recoil(volleys, k, cell)
         draw_seat(canvas, layer, layout, game, fonts, k, targeted, screen.surface_time, screen.drums[k], true, recoil, 0, poison_hit_bump(volleys, k), screen.tax_slides[k])
-        history := screen.history_changes[k]
-        shows := change_showing(history, k)
-        if shows > 0 and !drum_showing(screen.drums[k], k) {
-            width := life_area_width(fonts, game.life[k])
-            draw_change(canvas, layout.seats[k], fonts, history, Draw.rgb(0xFFFFFF), shows, width)
-        }
     }
     // The surfaces form the grooves; a thin light marks the one being moved.
     for end, k: layout.ends[:layout.count] {
@@ -5956,28 +5802,6 @@ draw_player_ui :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, ga
     // The damage icons (the volleys and their coins are drawn over
     // everything: draw's).
     draw_damage_icons(canvas, layout, game, screen, fonts)
-    // (an open drum's tick and cross, coming in as its damage icons go)
-    for drum, k: screen.drums {
-        if k >= layout.count or !drum_showing(drum, k) then continue
-        shows := 1 - player_controls_visibility(drum, k)
-        cross, tick, half := drum_buttons(layout, fonts, drum, k)
-        if shows > 0 {
-            angle := layout.seats[k].angle
-            shadow := V2⟨0.1, 0.14⟩ * f32'fonts.output.cap_height
-            plus, minus, square, tick_half := drum_signs(layout, fonts, drum, k)
-            draw_tick_and_cross(canvas, layout, angle, cross, tick, half, shadow, shows, tick_half)
-            draw_pane(canvas, plus, angle, ⟨0, 0⟩, square, 0.2 * cell, ⟨0, 0, 0, 0⟩, kept_surfaces.kept.canvas, surfaces_kept_now, cell, shows)
-            draw_pane(canvas, minus, angle, ⟨0, 0⟩, square, 0.2 * cell, ⟨0, 0, 0, 0⟩, kept_surfaces.kept.canvas, surfaces_kept_now, cell, shows)
-            draw_outlined_icon(canvas, layout, PLUS_ICON, plus, angle, shadow, shows)
-            draw_outlined_icon(canvas, layout, MINUS_ICON, minus, angle, shadow, shows)
-            if shows >= 0.5 {
-                button_tip(.DRUM_CROSS, cross, Math.min(half.x, half.y), angle, value: i64'drum.start)
-                button_tip(.DRUM_TICK, tick, Math.min(half.x, half.y), angle)
-                button_tip(.DRUM_PLUS, plus, square.x, angle)
-                button_tip(.DRUM_MINUS, minus, square.x, angle)
-            }
-        }
-    }
 }
 
 draw_table :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, screen: Screen_State,
@@ -6383,18 +6207,19 @@ save_snapshots :: (folder: string) [failed: string] {
                 if save_shot(canvas, folder, "raza_scaled") is failed then fail: failed
                 if fonts.resize_widget_fonts(layout) is os_error then fail: failed = "no font: «os_error»"
             }
-            // A life drum open: its units' wheel turned up a row and two
-            // fifths (carrying back into the tens'), then its tens' turned
-            // down two fifths; then closing, half flattened, and closed, its
-            // change flat beside it; and a life of one digit, 3, open, its
-            // tens' wheel blank, its units' turned up a fifth.
+            // A player's wheels: the units' turned up a row and two fifths
+            // (carrying back into the tens'), the change's with it; the
+            // tens' turned down two fifths; at rest, -2 on the change's
+            // wheel; that wheel part way back to 0 after a touch; and a life
+            // of one digit, 3, its tens' wheel blank, its units' turned up a
+            // fifth.
             if fonts.resize_life(TEXT_FAMILY, layout, wait: true) is os_error then fail: failed = "no font: «os_error»"
             life := game.life[0]
-            drums := [5] Life_Drum⟨⟨open: true, player: 0, start: life, from: life, place: 1, turned: -1.4, bend: 1⟩,
-                                   ⟨open: true, player: 0, start: life, from: life, place: 10, turned: 0.4, bend: 1⟩,
-                                   ⟨player: 0, start: life - 2, from: life, bend: 0.5, change: 2, since: 0.05⟩,
-                                   ⟨player: 0, start: life - 2, from: life, change: 2, since: 0.5⟩,
-                                   ⟨open: true, player: 0, start: 3, from: 3, place: 1, turned: -0.2, bend: 1⟩⟩
+            drums := [5] Life_Drum⟨⟨player: 0, start: life, from: life, place: 1, turned: -1.4⟩,
+                                   ⟨player: 0, start: life, from: life, place: 10, turned: 0.4⟩,
+                                   ⟨player: 0, start: life + 2, from: life⟩,
+                                   ⟨player: 0, start: life, from: life, offset: -1.5⟩,
+                                   ⟨player: 0, start: 3, from: 3, place: 1, turned: -0.2⟩⟩
             for drum, d: drums {
                 // (the surfaces kept, as the program does, for the drum's glass to blur)
                 *drummed: Screen_State = ⟨can_undo: true, keep_surfaces: true⟩
@@ -7164,8 +6989,9 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
         if !still then timeline.colours_of = -1
     }
     for k: 0 < MAX_PLAYERS { screen.history_changes[k].since += seconds }
-    for drum, k: screen.drums { if drum.open then screen.history_changes[k] = ⟨⟩ }
     for *drum, k: screen.drums {
+        // (each player's wheels their own, from their life as it's first seen)
+        if drum.player != k and k < game.players then drum = resting_drum(k, game.life[k])
         step_drum(drum, game, seconds)
         // (a spin settled on a row: that's the life, undone as a turn is)
         if drum.settled {
@@ -7204,7 +7030,7 @@ main :: (args: [] string) [failed: string] {
         player_ui.release()
         info_title_mask.release()
         pill_layer.release()
-        drum_source.release()
+        for *source: drum_sources { source.release() }
         loss_faces.release()
         kept_surfaces.kept.release()
     }

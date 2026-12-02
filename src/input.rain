@@ -392,47 +392,6 @@ touch_grid :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits: 
     return false
 }
 
-// A touch on an open life drum: its + or - square (committing the turn and
-// opening the number grid), its tick or cross, or one of its wheels.
-touch_open_drum :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines,
-                    layout: Layout, fonts: Fonts, pointer: Pointer -> bool) {
-    at := pointer.at
-    for k: 0 < layout.count {
-        if !screen.drums[k].open then continue
-        if sign := drum_sign_at(layout, fonts, screen.drums[k], k, at) is not absent {
-            commit_drum(screen.drums[k], game, timeline, splits)
-            grid_kind := if sign > 0 then Action.LIFE_UP else Action.LIFE_DOWN
-            screen.pickers[k] = ⟨open: true, from: k, to: k, kind: grid_kind, at: at⟩
-            cue_g_sound(.PANEL_OPEN, at, replaces_tick: true)
-            cue_sound(.TICK, at)
-            return true
-        }
-        cross, tick, half := drum_buttons(layout, fonts, screen.drums[k], k)
-        if tick_or_cross_at(layout, layout.seats[k].angle, cross, tick, half, at) is {
-        case accept:
-            commit_drum(screen.drums[k], game, timeline, splits, firm_click: true)
-            cue_g_sound(.CONFIRM, at, 0.72, replaces_tick: true)
-            cue_sound(.TICK, at, x_voice: .CONFIRM)
-            return true
-        case cancel:
-            cancel_drum(screen.drums[k], game, timeline, splits)
-            cue_g_sound(.CANCEL, at, replaces_tick: true)
-            cue_sound(.TICK, at)
-            return true
-        case tens, units, previous, next, blank, outside: _
-        }
-        if place := drum_wheel_at(layout, fonts, screen.drums[k], at) is not absent {
-            spun := layout.seats[k]
-            press_drum(screen.drums[k], game, k, local_of(spun.middle, spun.angle, at), place)
-            screen.drums[k].pointer = pointer.id
-            cue_g_sound(.DRUM_NOTCH, at, 0.55, replaces_tick: true)
-            cue_sound(.TICK, at, x_voice: .NOTCH)
-            return true
-        }
-    }
-    return false
-}
-
 // A touch on the pill in the middle: undo, redo, the players' count runner,
 // a new game, or the settings (locked: the count runner or settings just
 // took the table, ending any line drag).
@@ -472,6 +431,8 @@ touch_capsule :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
             start_profile_game(now)
             timeline.remember(game, splits, ⟨title: .NEW_GAME⟩)
             game = new_game(game.players, game.identity, game.attacks)
+            // (the wheels roll up to the new life, and the change's back to 0)
+            for *drum, k: screen.drums { if drum.player == k and k < game.players then drum.start = game.life[k] }
             call_off_volleys(volleys)
             screen.debug_lit = -1
             cue_sound(.TICK)
@@ -583,23 +544,26 @@ touch_part :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
         cue_g_sound(.DRAG_GRAB, at, replaces_tick: true)
         return true
     }
-    if who := life_at(layout, fonts, game, at) is not absent {
+    // (a player's wheels: the one touched turns with the finger; but a line
+    // beside their slot is the line's)
+    on_line := { if _ := line_at(layout, at, 0.5 * cell_of(layout)) { true } else if absent { false } }
+    if who, place := life_wheel_at(layout, fonts, game, screen.drums, at) is not absent {
+        if on_line then return false
         touched := layout.seats[who]
-        press_drum(screen.drums[who], game, who, local_of(touched.middle, touched.angle, at), 1)
+        press_drum(screen.drums[who], game, who, local_of(touched.middle, touched.angle, at), place)
         screen.drums[who].pointer = pointer.id
-        g_sound_cues.replaced_tick = true
+        cue_g_sound(.DRUM_NOTCH, at, 0.55, replaces_tick: true)
         return true
     }
     return false
 }
 
-// A touch on a divider line (outside any open drum): begins moving that
-// line, or, with a second finger on a line while one's already moving,
-// turns every line together about the centre.
+// A touch on a divider line: begins moving that line, or, with a second
+// finger on a line while one's already moving, turns every line together
+// about the centre.
 touch_line :: (input: *Input, screen: *Screen_State, splits: Lines, players: i64,
                layout: Layout, fonts: Fonts, pointer: Pointer) {
     at := pointer.at
-    if under_open_drum(layout, fonts, screen.drums, at) then return
     if line := line_at(layout, at, 0.5 * cell_of(layout)) is not absent {
         if screen.moving_end >= 0 and pointer.id != input.line_pointer {
             if !screen.turning {
@@ -678,23 +642,8 @@ press_pointer :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
         cue_sound(.TICK, at)
         return false
     }
-    if touch_open_drum(screen, timeline, game, splits, layout, fonts, pointer) then return false
     handled, took_table := touch_capsule(input, screen, timeline, game, splits, volleys, layout, pointer, now, random)
     if handled then return took_table
-    // (a touch elsewhere in the part of a player whose drum is open does
-    // nothing: their controls are hidden while it's open, and only its
-    // cross or tick ends it; but a line there is still dragged, where the
-    // drum doesn't cover it)
-    if mine := seat_at(layout, at) is not absent {
-        if screen.drums[mine].open {
-            if _ := line_at(layout, at, 0.5 * cell_of(layout)) is absent {
-                empty_press(pointer, now)
-                return false
-            }
-            touch_line(input, screen, splits, game.players, layout, fonts, pointer)
-            return false
-        }
-    }
     // (a touch in the part of a player with a panel open, off it, closes
     // their panels, and does nothing else: their colours, options, profile
     // or deck panel stays open till then)
@@ -770,8 +719,8 @@ release_lines :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
     input.store_count_lines = true
 }
 
-// Each held drum's wheel turns with its finger; let go, a tap opens (or
-// keeps open) the drum, and a turn settles on its row for undo.
+// Each held wheel turns with its finger; let go, a turn settles on its row,
+// the life (a step to undo), and a tap does nothing.
 follow_drums :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines,
                  layout: Layout, fonts: Fonts, pointers: [] Pointer) {
     for *drum, k: screen.drums {
@@ -780,22 +729,18 @@ follow_drums :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits
             turning := layout.seats[k]
             was_row := Math.round(drum.turned)
             drum.move_drum(local_of(turning.middle, turning.angle, drum_held.at), life_cap(fonts))
-            if drum.open and drum.moved and Math.round(drum.turned) != was_row {
+            if drum.moved and Math.round(drum.turned) != was_row {
                 notch_pitch: f32 = if drum.place >= 10 then 1.18 else 1.0
                 cue_sound(.TICK, turning.middle, x_voice: .NOTCH, only_x: true)
                 cue_g_sound(.DRUM_NOTCH, turning.middle, pitch: notch_pitch)
             }
         }
         if let_go(pointers, drum.pointer) {
-            was_open := drum.open
             life, changes := drum.release_drum(game)
-            if !was_open and drum.open then cue_g_sound(.DRUM_OPEN, layout.seats[k].middle)
             if changes {
                 timeline.remember(game, splits)
                 game.life[k] = life
-                // (a tap that opened it at 0 from below: the step the cross
-                // takes back, while nothing's done after it)
-                if !was_open and drum.open then drum.opening_step = timeline.past.count
+                drum.seen = life
             }
         }
     }
