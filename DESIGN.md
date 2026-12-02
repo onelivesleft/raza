@@ -69,9 +69,10 @@ stays behind what's on it.
   wheels, a thin bronze strip between each two, and the wheels' bronze axle
   dim down in the slot past their ends; the slot shows the face in front and
   a third of the faces above and below as they turn away. Hung below them, a
-  smaller odometer of the change, as a car's: a single round black roller
-  in a window of its own, lined as the slot is, the signed change printed
-  white round it from +99 at its top down to -99 at its foot, blank on the
+  smaller odometer of the change: a single round bronze roller in a window
+  of its own, lined as the slot is, the signed change etched into it,
+  darkened (the user's "make the odometer bronze, with etched digits"),
+  from +99 at its top down to -99 at its foot, blank on the
   centre line at 0 (a taller face, so at rest neither +1 nor -1 shows), the
   numbers above and below showing part way; it turns
   no further than either end (the user's "make the odometer a single
