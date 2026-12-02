@@ -94,19 +94,24 @@ stays behind what's on it.
   is forced to move, spin it too (it will read the total delta of what has
   happened). Whenever the player touches the spinner, quickly rotate the
   +- back to 0, ready for it to move with their drag" and "each face on
-  the drums with a digit is slightly concave"). Always there, always
+  the drums with a digit is slightly concave"; and "the user will
+  typically touch the life wheels multiple times during one operation: the
+  +- wheel shouldnt reset for these interim touches"). Always there, always
   turned by hand: each wheel a bronze cylinder with its digits engraved
   round it, filled with black enamel, one more each row up and one less
   down; the slot shows the middle row. At their right, in the same slot,
   the change's wheel: 0 at the middle, +1 up, -1 down, the whole change
-  since the player last touched their wheels. A wheel dragged turns with
+  since the player's touches began (touches let go 3 s apart or less are
+  one operation: the tens' then the units', say). A wheel dragged turns with
   the finger (down brings the bigger digits to the middle), the life
   changing by its place, the units' by one and the tens' by ten, a row at
   a time; the others turn only as it carries into them, and the change's
   wheel counts with it. Let go, the number at the middle is the life, a
   step to undo; let go turning fast, the wheel spins on, slowing, and the
-  life is where it settles. A tap does nothing; a touch turns the change's
-  wheel quickly back to 0 (0.1 to 0.3 s), ready to count the drag. A press
+  life is where it settles. A tap does nothing; a touch more than 3 s after
+  the last was let go (or a spin settled) turns the change's wheel quickly
+  back to 0 (0.1 to 0.3 s), ready to count the drag, and one sooner leaves
+  it counting on from where it is (DRUM_CARRY). A press
   that moves less than 0.15 of the life's capitals is a tap. A turn takes
   the life no lower than 0 (a wheel stops at the last whole row above it, a
   spin back settles on it); damage can take it lower, the leading wheel
