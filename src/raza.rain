@@ -3664,7 +3664,7 @@ DRUM_IVORY  :: V4⟨0.92, 0.87, 0.75, 0.34⟩
 DRUM_PEWTER :: V4⟨0.56, 0.54, 0.50, 0.10⟩
 DRUM_GOLD   :: V4⟨0.95, 0.77, 0.36, 0.50⟩
 COUNTER_DRUM :: V4⟨0.78, 0.56, 0.30, 0.60⟩
-COUNTER_INK  :: V4⟨0.17, 0.12, 0.08, 2⟩
+COUNTER_INK  :: V4⟨0.62, 0.55, 0.47, 2⟩
 ENAMEL_INK   :: V4⟨0.03, 0.025, 0.02, 1⟩
 
 // A row of wheels seen through their window: their digits drawn flat into a
@@ -3731,7 +3731,8 @@ drum_shade :: (from: Draw.Quad_Between, drum: Shader.Uniforms(Drum_Params), laye
         // (a fine shadow where the dish rounds up into its land)
         seam = Math.exp(0 - (edge / lip) * (edge / lip)) * 0.22
     }
-    parts := Shader.sample_level(layer, filtering, (drum.source.xy + V2⟨local.x, source_y⟩) / drum.turn.zw, 0)
+    at_layer := (drum.source.xy + V2⟨local.x, source_y⟩) / drum.turn.zw
+    parts := Shader.sample_level(layer, filtering, at_layer, 0)
     from_end := Math.min(within, width - within)
     ends := Math.smoothstep(0, width * 0.07, from_end)
     // (lit from above, and a little from its player's left: a hollow's right
@@ -3742,12 +3743,21 @@ drum_shade :: (from: Draw.Quad_Between, drum: Shader.Uniforms(Drum_Params), laye
     body := Math.clamp(drum.material.xyz * (0.28 + 0.78 * diffuse) + V3⟨1, 0.97, 0.90⟩ * gleam, 0, 0.97)
     *rgb := body
     if drum.ink.w > 1.5 {
-        // (etched: the cut's lip below lit, its walls dark, its floor the
-        // metal darkened, lit as the drum is, with none of its gleam)
+        // (etched: a cut into the metal, not filled. Its floor matte, the
+        // metal a little darker without its gleam; its walls found from
+        // the digit's own edges a step above and below: the wall at the
+        // cut's top faces away from the light, in shadow, the one at its
+        // foot faces it, lit)
+        step_y := V2⟨0, Math.max(drum.row.y * 0.035, 1)⟩ / drum.turn.zw
+        above := Shader.sample_level(layer, filtering, at_layer - step_y, 0).x
+        below := Shader.sample_level(layer, filtering, at_layer + step_y, 0).x
+        wall := below - above
+        shadowed := Math.clamp(wall, 0, 1)
+        lit := Math.clamp(0 - wall, 0, 1)
         dull := drum.material.xyz * (0.28 + 0.78 * diffuse)
-        rgb = Math.mix(rgb, Math.clamp(body * 1.2, 0, 1), parts.z * 0.6)
-        rgb = Math.mix(rgb, dull * 0.2, parts.y)
-        rgb = Math.mix(rgb, dull * drum.ink.xyz, parts.x)
+        floor := dull * drum.ink.xyz
+        cut := Math.mix(Math.mix(floor, floor * 0.45, shadowed), Math.clamp(body * 1.25, 0, 1), lit * 0.8)
+        rgb = Math.mix(rgb, cut, parts.x)
     }
     else if drum.ink.w > 0.5 {
         // (engraved, filled with enamel: the cut's lip below lit, its walls dark)
@@ -5213,6 +5223,40 @@ Screen_State :: struct {
 // When -quit_after's report counts a run as settled, past starting (pages
 // read and made images), in seconds from the window's opening.
 SETTLED_AFTER :: 2.0
+
+// -quit_after's report of the start: each frame's gap from the one before,
+// by what the start was showing (the logo whole while it loads, the logo
+// fading out, the decks thrown, the decks fading, the table's first
+// seconds), so a stutter in any of its animations shows: a gap over
+// STARTUP_SLOW is a frame missed at 60 a second.
+STARTUP_STAGES :: [5] string⟨"the logo, whole, loading", "the logo fading out", "the decks thrown", "the decks fading", "the table's first 3 s"⟩
+STARTUP_SLOW :: 0.025
+Startup_Stage :: struct {
+    frames: i64
+    slow:   i64
+    worst:  f64
+}
+Startup_Report :: struct {
+    stages:      [5] Startup_Stage
+    last:        f64            // the last frame's start...
+    last_stage:  i64 = -1       // ...and what it showed then (its time is counted against that)
+    table_from:  f64            // when the table was first drawn whole (0: not yet)
+    table_drawn: bool           // the table's been drawn once (unseen, under the logo, or seen)
+    cell:        f32            // the intro's cell, the table's at the window's size...
+    cell_for:    Wide.i32x2     // ...for this size (worked out once, not each frame)
+}
+
+// Which of STARTUP_STAGES a frame shows (-1: past them; table_from, when the
+// table was first drawn whole, 0 till then).
+startup_stage :: (splash: Splash, intro: Intro, now: f64, table_from: f64 -> i64) #pure {
+    cover := splash_cover(splash, now)
+    if cover >= 1 then return 0
+    if cover > 0 then return 1
+    if intro.phase == .PLAYING then return 2
+    if intro.phase == .FADING then return 3
+    if table_from == 0 or now - table_from < 3 then return 4
+    return -1
+}
 
 // How often the frames a second shown are worked out again, in seconds.
 FPS_WINDOW :: 0.5
@@ -7180,6 +7224,24 @@ layout_for :: (world: World, window: Wide.i32x2 -> Layout) {
     return table_layout(size, lines, world.screen.widget_scale)
 }
 
+// The table drawn once, unseen, as the logo's held over the start: its
+// fonts made for its layout (the life's at once), its glyphs' outlines and
+// shadows, its kept surfaces. So the first frame it's seen in has none of
+// that to make (a quarter of a second, in a debug build) and doesn't
+// stutter. Drawn into the canvas, which the logo then covers whole.
+draw_table_unseen :: (canvas: *Draw.Canvas, world: World, window: Wide.i32x2) [failed: string] {
+    layout := layout_for(world, window)
+    if layout.size != run.fonts_for or world.game.players != run.fonts_players {
+        if run.fonts.reload_fonts(TEXT_FAMILY, layout) is os_error { fail: failed = "no font: «os_error»" }
+        run.fonts_for = layout.size
+        run.fonts_players = world.game.players
+    }
+    if run.fonts.resize_widget_fonts(layout) is os_error { fail: failed = "no font: «os_error»" }
+    run.fonts.take_lives()
+    if run.fonts.resize_life(TEXT_FAMILY, layout, wait: true) is os_error { fail: failed = "no font: «os_error»" }
+    draw(canvas, run.layer, layout, world.game, run.fonts, world.screen, world.volleys)
+}
+
 step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pending: *bool, screen: *Screen_State, timeline: *Timeline,
                input: *Input, splits: *Lines, other_lines: *Lines, lines_portrait: *bool, lines_swapped: *bool, volleys: *Volleys,
                random: *Random.Generator, layout: *Layout, fps_frames: *i64, fps_time: *f64) {
@@ -7504,6 +7566,16 @@ main :: (args: [] string) [failed: string] {
         painting = false
     }
     defer stop_painting()
+    // (nothing else while the logo fades in, so its fade is smooth: no
+    // thread started, nothing read, the device not made, till it's whole;
+    // the user's "as the program starts and the onelivesleft logo fades in,
+    // do nothing else ... as soon as it's opaque start loading")
+    if splash.shown {
+        while Time.since_launch().in_seconds() < splash.started + SPLASH_FADE_IN {
+            if !Window.update_windows() then break
+            System.sleep(4)
+        }
+    }
     // (the textures decoding, a thread each, while the window and the
     // device are made; made images once they are, take_textures')
     *decoders: [Texture] Thread
@@ -7670,6 +7742,7 @@ main :: (args: [] string) [failed: string] {
         present_slowest: f64
         settled_slowest: f64
     }
+    *startup: Startup_Report
     defer if options.quit_after > 0 and times.frames > 0 {
         echo("«times.frames» frames in «Time.since_launch().in_seconds() - started, ⟨precision: 1⟩» s; each frame's work «times.busy / f64'times.frames * 1000, ⟨precision: 2⟩» ms on average, «times.slowest * 1000, ⟨precision: 2⟩» ms at most")
         echo("the first frame shown «times.first_shown * 1000, ⟨precision: 0⟩» ms from the start (the window opened at «started * 1000, ⟨precision: 0⟩» ms)")
@@ -7679,6 +7752,10 @@ main :: (args: [] string) [failed: string] {
             echo("settled («SETTLED_AFTER, ⟨precision: 0⟩» s on), the slowest frame, its work and present's wait, «times.settled_slowest * 1000, ⟨precision: 2⟩» ms")
             echo("«f64'(times.frames - 1) / (Time.since_launch().in_seconds() - times.first_shown), ⟨precision: 1⟩» frames a second after it")
             echo("«pages_taken» pages read, of «atlas_pages.count»")
+        }
+        for stage, s: startup.stages {
+            if stage.frames == 0 then continue
+            echo("start, «STARTUP_STAGES[s]»: «stage.frames» frames, «stage.slow» over «STARTUP_SLOW * 1000, ⟨precision: 0⟩» ms apart, the longest gap «stage.worst * 1000, ⟨precision: 1⟩» ms")
         }
     }
     run.storing = storing
@@ -7725,8 +7802,24 @@ main :: (args: [] string) [failed: string] {
                 woke = last_frame
                 continue
             }
-            // (the commanders' pages read since)
-            take_pages()
+            // (-quit_after's report of the start's frames)
+            if intro.phase == .DONE and startup.table_from == 0 then startup.table_from = frame_start
+            stage := startup_stage(splash, intro, frame_start, startup.table_from)
+            was := startup.last_stage
+            if was >= 0 and startup.last > 0 {
+                gap := frame_start - startup.last
+                startup.stages[was].frames += 1
+                if gap > STARTUP_SLOW then startup.stages[was].slow += 1
+                startup.stages[was].worst = Math.max(startup.stages[was].worst, gap)
+            }
+            startup.last = frame_start
+            startup.last_stage = stage
+            // (the commanders' pages read since: while the logo's held over
+            // the start, every one that's ready, as nothing moves; none while
+            // the start's animations play, each a big copy, a frame missed;
+            // then one a frame)
+            holding := splash.shown and splash.leaving == 0
+            if holding then take_all_pages() else take_pages(upload: !splash.shown or stage < 1 or stage > 4)
             keep_thumb_pages()
             keep_profile_pages()
             // (drawn as the orientation says: auto, as the window is; kept
@@ -7746,18 +7839,45 @@ main :: (args: [] string) [failed: string] {
             // (while the intro plays, or before it, only it's drawn, and nothing's
             // touched; as it fades, the table's drawn under it)
             if intro.phase != .DONE then step_intro(intro, frame_start)
-            // (the splash going once the intro's decks are ready to throw, or
-            // the table, on a warm start)
-            if splash.shown and splash.leaving == 0 and intro.phase != .WAITING then splash.leaving = frame_start
-            // (the sounds read once the chips are on the screen (or the table,
-            // on a warm start), a few a frame, so none's read as it starts
-            // and no frame waits long for them)
-            if audio_on and !sound_clips.made and intro.phase != .WAITING then make_sounds_step(4)
+            // (the sounds: while the logo's held, all at once; with no logo,
+            // a few a frame once the chips are on the screen (or the table, on
+            // a warm start), so no frame waits long for them)
+            if audio_on and !sound_clips.made {
+                if holding then make_sounds_step(1 << 30) else if intro.phase != .WAITING then make_sounds_step(4)
+            }
+            // (the logo held, whole and still, till the start's loading's done:
+            // the intro's decks ready to throw (or the table, on a warm start),
+            // the sounds made, every page asked for read, and the table drawn
+            // once unseen under it. Then it fades, and nothing's loaded as the
+            // start's animations play: the user's "as soon as it's opaque
+            // start loading" and "all the animations during startup should
+            // look smooth and good: throttle the loading speed if you need to")
+            if holding and intro.phase != .WAITING {
+                if intro.phase == .PLAYING then intro.time = 0
+                sounds_done := !audio_on or sound_clips.made
+                // (from now, not the frame's start: what this frame's done
+                // so far isn't counted against the fade)
+                if sounds_done and !pages_loading() and startup.table_drawn then splash.leaving = Time.since_launch().in_seconds()
+            }
             if intro.phase == .WAITING or intro.phase == .PLAYING {
                 window_size := V2⟨f32'w.size[0], f32'w.size[1]⟩
+                if holding and intro.phase == .PLAYING and !startup.table_drawn {
+                    if draw_table_unseen(canvas, world, w.size) is failed then fail: failed
+                    take_globals(world)
+                    startup.table_drawn = true
+                }
                 canvas.clear(INTRO_BACKDROP)
                 play_sound_cues(world.screen.sound_set, !Record.replaying(), window_size.x, frame_start)
-                draw_intro(canvas, window_size, cell_of(layout_for(world, w.size)), intro, 0, 1)
+                if startup.cell_for != w.size {
+                    startup.cell = cell_of(layout_for(world, w.size))
+                    startup.cell_for = w.size
+                }
+                // (under the held logo, unseen, the decks drawn mid-throw,
+                // spinning: so whatever their first spin makes is made then,
+                // not as the logo fades)
+                *drawn_intro := intro
+                if holding and intro.phase == .PLAYING then drawn_intro.time = INTRO_HOLD + 0.25
+                draw_intro(canvas, window_size, startup.cell, drawn_intro, 0, 1)
                 if world.screen.brightness < 1 then fill_box(canvas, window_size / 2, 0, window_size / 2, 0, Draw.rgba(0x000000, 1 - Math.max(world.screen.brightness, MIN_BRIGHTNESS)))
                 draw_splash(canvas, window_size, splash, frame_start)
                 canvas.present(w.handle, vsync: true)
@@ -7848,6 +7968,7 @@ main :: (args: [] string) [failed: string] {
             else {
                 draw(canvas, run.layer, world.layout, world.shown, run.fonts, world.screen, world.volleys)
             }
+            startup.table_drawn = true
             // (what the drawing changed of the globals it keeps (the profile
             // page's field, as it's laid out), the world's too, live)
             if !reviewing then take_globals(world)

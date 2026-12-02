@@ -1027,14 +1027,29 @@ The window's opened and shown first of all, before anything's loaded, with
 the splash on it (splash.rain): One Lives Left's three mushrooms, biplanes'
 splash, pixel art on white, each art pixel a whole number of the screen's
 (six on a screen 1080 high), drawn as squares, never smoothed. Its logo
-fades in from the start; it's held over whatever's still loading, then the
-whole of it fades out, over what's under it, once the intro's decks are
-ready to throw (or the table, on a warm start). Till the renderer's device
-is made it's painted by GDI onto the window from a thread of its own (the
-main thread busy making the device, reading the profiles, making the
-sounds); the first frame stops that thread before the renderer's first
-present, and from then Draw draws the same splash over each frame. None for
-a scene, `-busy`, `-adding` or a replay, which measure or replay.
+fades in from the start with nothing else under way: no thread started,
+nothing read, the device not made, till it's whole (the user's "as the
+program starts and the onelivesleft logo fades in, do nothing else ... as
+soon as it's opaque start loading"). Then it's held, whole and still, while
+everything loads at full speed: the device, the textures, the catalog, the
+profiles, every sound, every page asked for (all that are ready each
+frame, not one a frame), and the table drawn once unseen under it (its
+fonts, its glyphs' outlines and shadows, its kept surfaces made then, a
+quarter of a second in a debug build) and the intro's decks mid-throw. Only
+once all that's done, and the intro's decks are ready to throw (or the
+table, on a warm start), does the whole of it fade out, over what's under
+it; and while the start's animations play (that fade, the decks thrown,
+their fade to the table, the table's first 3 s) no page is made an image,
+each a big copy and a frame missed: the user's "all the animations during
+startup should look smooth and good: throttle the loading speed if you
+need to". Till the renderer's device is made it's painted by GDI onto the
+window from a thread of its own; once the device's swap chain has the
+window, Draw draws it, presented at once and after each step of what's read
+before the first frame (the user's "the logo screen will appear, drop to a
+black screen, then come back"). None for a scene, `-busy`, `-adding` or a
+replay, which measure or replay. `-quit_after`'s report ends with the
+start's frames by stage: how many, how many over 25 ms apart (a frame missed
+at 60 a second), and the longest gap.
 
 The four textures' PNGs are decoded on threads of their own while the
 window and the device are made (materials.rain's start_textures and
