@@ -69,10 +69,13 @@ stays behind what's on it.
   wheels, a thin bronze strip between each two, and the wheels' bronze axle
   dim down in the slot past their ends; the slot shows the face in front and
   a third of the faces above and below as they turn away. Hung below them, a
-  smaller odometer of the change, as a car's: round black drums with white
-  digits in a window of their own, lined as the slot is, a hairline between
-  drums, the digits above and below showing part way, its sign in a black
-  cell before them (none at 0, which shows its 0). Aged grey once the player's out, gold while they're immortal and
+  smaller odometer of the change, as a car's: a single round black roller
+  in a window of its own, lined as the slot is, the signed change printed
+  white round it from +99 at its top down to -99 at its foot, blank on the
+  centre line at 0, the numbers above and below showing part way; it turns
+  no further than either end (the user's "make the odometer a single
+  roller, blank on the center line, extending from +99 at the top to -99 at
+  the bottom"). Aged grey once the player's out, gold while they're immortal and
   surviving a lethal total. The wheels are one width whatever their digits:
   two wheels at least (a minus plate before them below 0), so its chips,
   shortcuts and tax don't move as it goes from 40 to 39 or 9, only past 99
