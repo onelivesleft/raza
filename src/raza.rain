@@ -3247,6 +3247,7 @@ move_drum :: (drum: *Life_Drum, at: V2, cap: f32) {
     if !drum.moved then return
     pitch := Math.max(DRUM_PITCH * cap, 1)
     lowest := drum_lowest(drum)
+    highest := drum_highest(drum)
     was_above := drum.turned > lowest + 0.001
     drum.turned = drum.grabbed + (at.y - drum.touched.y) / pitch
     if drum.turned < lowest {
@@ -3254,6 +3255,16 @@ move_drum :: (drum: *Life_Drum, at: V2, cap: f32) {
         drum.turned = lowest
         if was_above then cue_g_sound(.DRUM_FLOOR)
     }
+    if drum.turned > highest {
+        drum.touched.y = at.y - (highest - drum.grabbed) * pitch
+        drum.turned = highest
+    }
+}
+
+// The furthest a drum's wheel turns on, in whole rows: a turn takes the life
+// no higher than MAX_LIFE (nor lower than it is, above it).
+drum_highest :: (drum: Life_Drum -> f32) #pure {
+    return Math.floor(f32'(Math.max(MAX_LIFE, drum.from) - drum.from) / f32'Math.max(drum.place, 1))
 }
 
 // The finger lifted: a turn gives the life it made (changes: the game's
@@ -3270,7 +3281,7 @@ release_drum :: (drum: *Life_Drum, game: Game -> life: i32, changes: bool) {
         drum.spinning = true
         return
     }
-    drum.goal = Math.round(drum.turned)
+    drum.goal = Math.clamp(Math.round(drum.turned), drum_lowest(drum), drum_highest(drum))
     life = drum.from + drum.place * i32'drum.goal
     changes = life != game.life[drum.player]
 }
@@ -3334,6 +3345,12 @@ step_drum :: (drum: *Life_Drum, game: Game, seconds: f32) {
             drum.speed = 0
             if was_above then cue_g_sound(.DRUM_FLOOR)
         }
+        // (and a spin on stops at MAX_LIFE)
+        highest := drum_highest(drum)
+        if drum.turned >= highest {
+            drum.turned = highest
+            drum.speed = 0
+        }
         if Math.round(drum.turned) != was_row {
             notch_pitch: f32 = if drum.place >= 100 then 1.30 else if drum.place >= 10 then 1.16 else 1.0
             cue_sound(.TICK, volume: 0.78, x_voice: .NOTCH, only_x: true, seat: drum.player)
@@ -3342,6 +3359,7 @@ step_drum :: (drum: *Life_Drum, game: Game, seconds: f32) {
         if Math.abs(drum.speed) < DRUM_SETTLE {
             drum.spinning = false
             drum.goal = if drum.speed > 0 then Math.ceil(drum.turned) else Math.floor(drum.turned)
+            drum.goal = Math.clamp(drum.goal, drum_lowest(drum), drum_highest(drum))
             drum.speed = 0
             drum.settled_life = drum.from + drum.place * i32'drum.goal
             drum.settled = drum.settled_life != game.life[drum.player]
@@ -3478,7 +3496,7 @@ drum_shape_of :: (digit: f32, minus_width: f32, change_width: f32, cap: f32, whe
 
 drum_shape :: (fonts: Fonts, drum: Life_Drum -> shape: Drum_Shape) {
     base, _ := drum_between(drum)
-    next := base + drum.place
+    next := Math.min(base + drum.place, Math.max(MAX_LIFE, base))
     digits := Math.max(digits_in(base), digits_in(next))
     wheels := Math.max(digits, DRUM_LEAST_WHEELS)
     change_width := Math.max(f32'fonts.change.text_width("+88"), f32'fonts.change.text_width("-88"))
@@ -6671,15 +6689,24 @@ apply_life_shortcut :: (timeline: *Timeline, game: *Game, lines: Lines, screen: 
     g_life := if delta > 0 then G_Sound_Kind.GAIN else G_Sound_Kind.LOSE
     g_vol: f32 = if Math.abs(delta) >= 2 then 0.96 else 0.78
     cue_g_sound(g_life, volume: g_vol)
-    game.life[player] += delta
+    // (no higher than MAX_LIFE)
+    game.life[player] = if delta > 0 then Math.max(game.life[player], Math.min(game.life[player] + delta, MAX_LIFE)) else game.life[player] + delta
     total := game.life[player]
     screen.history_changes[player] = ⟨player: player, from: total, start: total, change: delta, since: 0⟩
 }
 
-// Display the original operation on undo (crossed out), the applied delta on redo.
+// Display the original operation on undo (crossed out), the applied delta on redo;
+// and each player's wheels spun to the step's life, their change's wheel from
+// 0 (turned quickly back from where it was), so it shows the step's change as
+// they stop.
 show_history_changes :: (screen: *Screen_State, before: Game, after: Game, undone: bool) {
-    // (the change each drum shows gives way to the step's)
-    for *drum: screen.drums { drum = ⟨⟩ }
+    for *drum, k: screen.drums {
+        if drum.player != k then continue
+        was := change_wheel_position(drum)
+        drum.start = i32'Math.round(drum_shown(drum))
+        drum.offset = was - (drum_shown(drum) - f32'drum.start)
+        drum.finished = true
+    }
     screen.history_changes = ⟨⟩
     for k: 0 < Math.min(before.players, after.players) {
         delta := if undone then before.life[k] - after.life[k] else after.life[k] - before.life[k]
@@ -7070,15 +7097,19 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
     }
     for k: 0 < MAX_PLAYERS { screen.history_changes[k].since += seconds }
     for *drum, k: screen.drums {
-        // (each player's wheels their own, from their life as it's first seen)
-        if drum.player != k and k < game.players then drum = resting_drum(k, game.life[k])
-        step_drum(drum, game, seconds)
+        // (each player's wheels their own, from their life as it's first
+        // seen; following the life as it's shown, so an attack moves them
+        // as it lands, not as it's made)
+        if drum.player != k and k < shown.players then drum = resting_drum(k, shown.life[k])
+        step_drum(drum, shown, seconds)
         life_run_ends(timeline, drum, k)
-        // (a spin settled on a row: that's the life, undone as a turn is)
+        // (a spin settled on a row: that's the life, undone as a turn is; the
+        // change it makes the game's, what's in flight still to land)
         if drum.settled {
             drum.settled = false
             timeline.remember_life(game, splits, k)
-            game.life[k] = drum.settled_life
+            game.life[k] += drum.settled_life - shown.life[k]
+            shown.life[k] = drum.settled_life
         }
     }
     // (Restart's spin, waiting for the decks Restart shuffled: begun once

@@ -117,16 +117,25 @@ stays behind what's on it.
   readings too). A press
   that moves less than 0.15 of the life's capitals is a tap. A turn takes
   the life no lower than 0 (a wheel stops at the last whole row above it, a
-  spin back settles on it); damage can take it lower, the leading wheel
+  spin back settles on it), nor higher than 999 (MAX_LIFE: the user's "cap
+  life at +999"; nor do a shortcut, the number grid or a lifelink); damage
+  can take it lower, the leading wheel
   showing no digits below its 0 (nor, below 10, the units'), a bronze plate
   with an enamelled minus before the wheels. There are always at least the
   units' and the tens' wheels: a life below 10 has its tens' wheel, blank
-  at 0, so it can be turned by ten too. The life changed any other way
-  (damage, a shortcut, undo, a new game), the units' wheel rolls through
-  every number to it, carrying as it goes (at least 6 rows a second, faster
-  the further it has to go: 7 damage in about a quarter of a second), and
-  the change's wheel rolls with it; a new game sets the change's wheel
-  back to 0 as the wheels roll up to the starting life. Each wheel darkens
+  at 0, so it can be turned by ten too. The wheels show the life as it's
+  shown, an attack's points taken off as they land, not as it's made (the
+  user's "the life total should move when the attack lands"); a turn made
+  meanwhile changes the game's life by as much, what's in flight still to
+  land. The life changed any other way (damage landing, a shortcut, undo, a
+  new game), the units' wheel rolls through every number to it, carrying as
+  it goes (at least 6 rows a second, faster the further it has to go: 7
+  damage in about a quarter of a second), and the change's wheel rolls with
+  it. An undo or a redo first turns the change's wheel quickly back to 0,
+  so as the wheels stop it shows the step's change (the user's "for undo
+  redo, spin the wheels to the correct value. start at +-0 so the +- shows
+  the delta at the end"); a new game sets the change's wheel back to 0 as
+  the wheels roll up to the starting life. Each wheel darkens
   toward its edges as a cylinder turns away, with a gleam a little above
   the middle; each digit's face is a little hollow (its lower edge turned
   up toward the light, its upper away, a fine bright ridge between faces);
