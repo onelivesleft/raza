@@ -3557,7 +3557,8 @@ COUNTER_GAP   :: 0.06
 // The change's odometer's measures, in its own capitals' heights, as a
 // car's: a drum's width past its widest digit, the hairline between drums,
 // its rows' pitch, and its drums' radius.
-COUNTER_SPARE  :: 0.36
+COUNTER_SPARE  :: 1.90         // exposed metal beyond the widest engraving, shared between both ends
+REGISTER_ENGRAVING :: false    // hide the signed numbers while matching the bronze finish
 COUNTER_REACH  :: 99           // the roller's numbers: +99 at its top, down through a blank 0, to -99
 COUNTER_BLANK  :: 0.6          // the blank 0 face's extra height either way, so at rest +1 and -1 are out of the window
 
@@ -3669,6 +3670,10 @@ COUNTER_DRUM :: V4⟨0.78, 0.56, 0.30, 0.60⟩
 COUNTER_INK  :: V4⟨0.44, 0.37, 0.29, 2⟩
 ENAMEL_INK   :: V4⟨0.03, 0.025, 0.02, 1⟩
 
+register_travel :: (position: f32, pitch: f32, cap: f32 -> f32) #pure {
+    return position * pitch + COUNTER_BLANK * cap * Math.clamp(position, -1, 1)
+}
+
 // A row of wheels seen through their window: their digits drawn flat into a
 // layer and wrapped round them. A life wheel is a decagonal prism, each
 // digit on a flat face, chamfered between faces and at its ends; the
@@ -3756,14 +3761,10 @@ drum_shade :: (from: Draw.Quad_Between, drum: Shader.Uniforms(Drum_Params), laye
         wall := below - above
         shadowed := Math.clamp(wall, 0, 1)
         lit := Math.clamp(0 - wall, 0, 1)
-        cap := drum.row.y / COUNTER_PITCH
-        travel := turned * drum.row.y + COUNTER_BLANK * cap * Math.clamp(turned, -1, 1)
-        surface := V2⟨local.x, source_y - travel⟩
-        rgb = brushed_bronze(surface, drum.material.xyz, diffuse, gleam)
-        dull := drum.material.xyz * (0.28 + 0.78 * diffuse)
-        floor := dull * drum.ink.xyz
-        cut := Math.mix(Math.mix(floor, floor * 0.35, shadowed), rgb, lit * 0.48)
-        rgb = Math.mix(rgb, cut, parts.x)
+        floor := body * drum.ink.xyz
+        cut := Math.mix(Math.mix(floor, floor * 0.35, shadowed), body, lit * 0.48)
+        coverage := parts.x * Math.clamp(Math.min(shown + 0.5 - Math.abs(held.y), from_end + 0.5), 0, 1)
+        return V4⟨cut.x, cut.y, cut.z, 1⟩ * coverage
     }
     else if drum.ink.w > 0.5 {
         // (engraved, filled with enamel: the cut's lip below lit, its walls dark)
@@ -3889,15 +3890,14 @@ draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2
     // (signed: a single roller of signed numbers, frac where it's turned to:
     // +COUNTER_REACH at its top, a blank 0, -COUNTER_REACH at its foot; the
     // blank face COUNTER_BLANK taller either way, so the rows round it lie
-    // further round, by where_on's measure)
+    // further round, by register_travel's measure)
     if signed {
         turns[0] = frac
-        where_on :: (p: f32 -> f32) { return p * row_pitch + COUNTER_BLANK * cap * Math.clamp(p, -1, 1) }
         nearest := i64'Math.round(frac)
         for k: -DRUM_ROWS <= DRUM_ROWS {
             v := nearest + k
             if v == 0 or Math.abs(v) > COUNTER_REACH then continue
-            y := where_on(frac) - where_on(f32'v)
+            y := register_travel(frac, row_pitch, cap) - register_travel(f32'v, row_pitch, cap)
             text := change_text(v)
             text_width := f32'fonts.change.text_width(text)
             source.canvas.draw_text(font, source_middle + V2⟨left + width / 2 - text_width / 2, y + cap / 2⟩, text, Draw.rgb(0xFF0000),
@@ -4018,8 +4018,10 @@ draw_life_wheels :: (canvas: *Draw.Canvas, source: *Kept_Canvas, middle: V2, ang
                 V2⟨roller / 2 + counter_cap * SLOT_END + counter_gap + counter_lip, shape.counter_shown + counter_gap + counter_lip⟩,
                 counter_cap * 0.12, counter_lip, AXLE_HALF * counter_cap)
     change := Math.clamp(change_wheel_position(drum), f32'(0 - COUNTER_REACH), f32'COUNTER_REACH)
+    draw_register_metal(canvas, counter_row, angle, V2⟨roller / 2, shape.counter_shown⟩, shape.counter_radius, counter_cap,
+                        register_travel(change, shape.counter_pitch, counter_cap))
     k := drum.player
-    if k >= 0 and k < counter_sources.count {
+    if REGISTER_ENGRAVING and k >= 0 and k < counter_sources.count {
         draw_wheel_row(canvas, counter_sources[k], counter_row, counter_row, angle, fonts, false, 0, 0, change, 1, 0 - roller / 2, roller, roller,
                        shape.counter_radius, shape.counter_shown, shape.counter_pitch, 0, counter_cap, COUNTER_DRUM, COUNTER_INK, false, ⟨⟩, true)
     }
@@ -7606,6 +7608,7 @@ main :: (args: [] string) [failed: string] {
     defer control_image.destroy()
     defer under_table_image.destroy()
     defer five_colours_image.destroy()
+    defer register_bronze_image.destroy()
     // (the commanders' catalog, and their art's pages read as they're
     // wanted, on a thread of their own)
     ensure_catalog()

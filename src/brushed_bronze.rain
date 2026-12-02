@@ -1,11 +1,53 @@
-// Brushing in the object's own surface coordinates. X follows the brush.
-// The caller supplies the local metal colour and the light reflected by its shape.
-brushed_bronze :: (surface: V2, metal: V3, diffuse: f32, reflection: f32 -> V3) #pure {
-    long_mark := Math.sin(surface.y * 0.94 + 1.7 * Math.sin(surface.x * 0.041))
-    fine_mark := Math.sin(surface.y * 1.63 + surface.x * 0.06 + 0.9 * Math.sin(surface.y * 0.31))
-    mottling := Math.sin(surface.x * 0.19 + surface.y * 0.27) * Math.sin(surface.x * 0.071 - surface.y * 0.16)
-    grain := 0.046 * long_mark + 0.025 * fine_mark + 0.040 * mottling
-    patina := V3⟨0.021, 0.004, -0.011⟩ * (1 - diffuse)
-    return Math.clamp(metal * (0.28 + 0.78 * diffuse + grain) + patina
-                      + V3⟨1, 0.94, 0.82⟩ * reflection * (1 + 2 * grain), 0, 0.97)
+// The first 512 columns hold the same periodic grain at three filter widths.
+// The other 64 hold the reflection measured across the three reference
+// barrels with their lettering masked out. Only the grain turns.
+REGISTER_BRONZE :: #data "../textures/register-bronze.png"
+register_bronze_image: Draw.Image
+
+brushed_bronze_grain :: (atlas: Shader.Texture_2D, filtering: Shader.Sampler, surface: V2, pixels_per_unit: f32 -> f32) {
+    uv := Math.fract(surface / 4.5)
+    detail := Shader.sample_level(atlas, filtering, (uv * 511 + V2⟨0.5, 0.5⟩) / V2⟨576, 512⟩, 0).xyz
+    medium := Math.mix(detail.z, detail.y, Math.smoothstep(12, 55, pixels_per_unit))
+    return Math.mix(medium, detail.x, Math.smoothstep(46, 125, pixels_per_unit)) - 0.502
+}
+
+Register_Barrel :: struct {
+    middle: V4   // centre and the player's cosine, sine
+    shape: V4    // half width, window half height, radius, cap height (pixels)
+    travel: f32  // arc length advanced along the cylinder (pixels)
+}
+
+register_metal :: (from: Draw.Quad_Between, barrel: Shader.Uniforms(Register_Barrel), atlas: Shader.Texture_2D, filtering: Shader.Sampler -> colour: V4) {
+    d := from.pixel - barrel.middle.xy
+    p := V2⟨d.x * barrel.middle.z + d.y * barrel.middle.w, d.y * barrel.middle.z - d.x * barrel.middle.w⟩
+    cap := barrel.shape.w
+    angle := Math.asin(Math.clamp(p.y / barrel.shape.z, -1, 1))
+    surface := V2⟨p.x, angle * barrel.shape.z - barrel.travel⟩ / cap
+    grain := brushed_bronze_grain(atlas, filtering, surface, cap * Math.cos(angle))
+    height := Math.clamp(0.5 + 0.5 * p.y / barrel.shape.y, 0, 1)
+    across := Math.clamp(0.5 + 0.5 * p.x / barrel.shape.x, 0, 1)
+    reflection := Shader.sample_level(atlas, filtering, V2⟨512.5 + across * 63, 0.5 + height * 511⟩ / V2⟨576, 512⟩, 0).xyz
+    // The barrel turns away at each end. A fine shoulder catches the
+    // reflected light just inside the dark clearance to the housing.
+    half := V2⟨barrel.shape.x - cap * 0.15 * (1 - Math.cos(angle)), barrel.shape.y⟩
+    end := (half.x - Math.abs(p.x)) / cap
+    shoulder := (end - 0.088) / 0.023
+    bevel := 0.62 + 0.38 * Math.smoothstep(0, 0.13, end) + 0.13 * Math.exp(0 - shoulder * shoulder)
+    rgb := Math.clamp(reflection * (bevel + grain * (0.43 + 0.20 / Math.max(reflection.x, 0.12))), 0, 1)
+    distance := round_box_distance(p, half, cap * 0.065)
+    coverage := Math.clamp(0.5 - distance, 0, 1)
+    colour = V4⟨rgb.x, rgb.y, rgb.z, 1⟩ * coverage
+}
+
+Register_Metal :: shader { vertex: Draw.quad_place; fragment: register_metal }
+REGISTER_METAL :: Register_Metal(Draw.SHADER_TARGET)
+
+draw_register_metal :: (canvas: *Draw.Canvas, centre: V2, angle: f32, half: V2, radius: f32, cap: f32, travel: f32) {
+    reach := half + V2⟨1, 1⟩
+    low, high := turned_bounds(centre, angle, box_corners(V2⟨0, 0⟩ - reach, reach)[:])
+    at := Math.floor(low)
+    params := Register_Barrel⟨V4⟨centre.x, centre.y, Math.cos(angle), Math.sin(angle)⟩,
+                              V4⟨half.x, half.y, radius, cap⟩, travel⟩
+    canvas.draw_shader_image(at, Math.ceil(high) - at, REGISTER_METAL.code, REGISTER_METAL.bindings.barrel, params,
+                             register_bronze_image, REGISTER_METAL.bindings.atlas, REGISTER_METAL.bindings.filtering)
 }

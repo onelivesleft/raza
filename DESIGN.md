@@ -70,10 +70,14 @@ stays behind what's on it.
   dim down in the slot past their ends; the slot shows the face in front and
   a third of the faces above and below as they turn away. Hung below them, a
   smaller odometer of the change: a single round bronze roller in a window
-  of its own, lined as the slot is, the signed change etched into it in Raza Register.
+  of its own, lined as the slot is. During the bronze material study its
+  signed change is hidden (`REGISTER_ENGRAVING`); the life wheels stay readable.
+  The signed change uses Raza Register.
   Its ten tabular digits have open counters and its two signs share a width.
-  The horizontal brush marks turn with the roller, while its highlight stays
-  with the light. Other bronze pieces can sample the same brushed finish in
+  Exposed bronze extends past both ends of the number. Broken horizontal
+  brush marks turn with the roller. The recess shades its upper edge, and
+  a broad warm reflection above the engraving and a narrow bright one near
+  the foot stay with the light. Other bronze pieces can sample the same brushed finish in
   their own surface coordinates. The cut lettering is
   darkened (the user's "make the odometer bronze, with etched digits"),
   from +99 at its top down to -99 at its foot, blank on the
@@ -1058,7 +1062,7 @@ replay, which measure or replay. `-quit_after`'s report ends with the
 start's frames by stage: how many, how many over 25 ms apart (a frame missed
 at 60 a second), and the longest gap.
 
-The four textures' PNGs are decoded on threads of their own while the
+The textures' PNGs are decoded on threads of their own while the
 window and the device are made (materials.rain's start_textures and
 take_textures). Text with an outline or a shadow is drawn by Draw_Vulkan
 once a glyph (its outline and shadow kept in its atlas), upright, and drawn
