@@ -656,64 +656,84 @@ lay_out :: (size: V2, splits: Splits, widget_scale: f32 = 1 -> layout: Layout) #
     // made small enough to keep each inside its part (fitted again to the
     // room left where they're moved to, a part held back toward its edge took
     // every total down to a cell or two).
-    fitted := fitted_life_size(layout)
-    life_half := f32'fitted * LIFE_CAP_SHARE / 2
-    // (the room for a chip and an attack icon grown with the widgets)
-    grown := (ATTACK_LIFE_GAP - 0.1) * (widget_cell(layout) - cell_of(layout))
-    for *seat: layout.seats[:n] {
-        above := Math.max(ATTACK_ABOVE_CELLS * cell_of(layout), life_half + ATTACK_LIFE_GAP * cell_of(layout)) + grown
-        // (laid square, a part the pill reaches into, its attack spot's row
-        // meeting it: its life total and row slid along the part, away from
-        // the pill, as far as clears it, and the part's room allows)
-        if layout.square {
-            cell := cell_of(layout)
-            spot := seat.middle - seat.toward * above
-            along := V2⟨0 - seat.toward.y, seat.toward.x⟩
-            sideways := Math.abs(along.x) > 0.5
-            pill_along: f32 = if sideways then CAPSULE_REACH else CAPSULE_HALF
-            pill_toward: f32 = if sideways then CAPSULE_HALF else CAPSULE_REACH
-            offset := Math.dot(spot - centre, along)
-            needed := (pill_along + CONTROLS_CLEAR) * cell + SQUARE_ROW_HALF * widget_cell(layout)
-            // (only where the pill's length reaches into the part toward its
-            // player, a column's; lying along a row's edge, its row is held
-            // back and its life total moved toward its player, as angled's)
-            if !sideways and Math.abs(Math.dot(spot - centre, seat.toward)) < (pill_toward + CONTROLS_CLEAR) * cell and Math.abs(offset) < needed {
-                way: f32 = if offset >= 0 then 1 else -1
-                // (how far the part goes that way from its life total, less
-                // room for the total itself)
-                *extent: f32 = 0
-                for p: seat.outline[:seat.count] { extent = Math.max(extent, Math.dot(p - seat.middle, along) * way) }
-                amount := Math.min(needed - Math.abs(offset), extent - 2 * cell)
-                if amount > 0 {
-                    seat.middle = seat.middle + along * (way * amount)
-                    seat.room = room_round(seat.middle, seat.outline[:seat.count])
+    // (placed for a size of the totals, from where the parts put them: and
+    // whether every attack spot clears its slot with a chip's room; where
+    // one can't, the totals are made smaller till it does, a cell at least)
+    unplaced := layout.seats
+    place_totals :: (life_size: f32 -> bool) {
+        layout.seats = unplaced
+        life_half := slot_half_for(life_size).y
+        // (the room for a chip and an attack icon grown with the widgets)
+        grown := (ATTACK_LIFE_GAP - 0.1) * (widget_cell(layout) - cell_of(layout))
+        *clear := true
+        for *seat: layout.seats[:n] {
+            above := Math.max(ATTACK_ABOVE_CELLS * cell_of(layout), life_half + ATTACK_LIFE_GAP * cell_of(layout)) + grown
+            // (laid square, a part the pill reaches into, its attack spot's row
+            // meeting it: its life total and row slid along the part, away from
+            // the pill, as far as clears it, and the part's room allows)
+            if layout.square {
+                cell := cell_of(layout)
+                spot := seat.middle - seat.toward * above
+                along := V2⟨0 - seat.toward.y, seat.toward.x⟩
+                sideways := Math.abs(along.x) > 0.5
+                pill_along: f32 = if sideways then CAPSULE_REACH else CAPSULE_HALF
+                pill_toward: f32 = if sideways then CAPSULE_HALF else CAPSULE_REACH
+                offset := Math.dot(spot - centre, along)
+                needed := (pill_along + CONTROLS_CLEAR) * cell + SQUARE_ROW_HALF * widget_cell(layout)
+                // (only where the pill's length reaches into the part toward its
+                // player, a column's; lying along a row's edge, its row is held
+                // back and its life total moved toward its player, as angled's)
+                if !sideways and Math.abs(Math.dot(spot - centre, seat.toward)) < (pill_toward + CONTROLS_CLEAR) * cell and Math.abs(offset) < needed {
+                    way: f32 = if offset >= 0 then 1 else -1
+                    // (how far the part goes that way from its life total, less
+                    // room for the total itself)
+                    *extent: f32 = 0
+                    for p: seat.outline[:seat.count] { extent = Math.max(extent, Math.dot(p - seat.middle, along) * way) }
+                    amount := Math.min(needed - Math.abs(offset), extent - 2 * cell)
+                    if amount > 0 {
+                        seat.middle = seat.middle + along * (way * amount)
+                        seat.room = room_round(seat.middle, seat.outline[:seat.count])
+                    }
                 }
             }
+            // (laid square, its row kept inside the part, clear of the channel
+            // toward the spine, as attack_buttons_clear wants it: where that
+            // holds it back, the life total moves toward its player below)
+            *reach_in := above
+            if layout.square {
+                *inner: f32 = 0
+                for p: seat.outline[:seat.count] { inner = Math.max(inner, Math.dot(seat.middle - p, seat.toward)) }
+                gap := DAMAGE_ICON_RADIUS * widget_cell(layout) + (BEVEL_CELLS + ATTACK_CHANNEL_GAP + 0.05) * cell_of(layout)
+                reach_in = Math.min(above, inner - gap)
+            }
+            seat.icon = clear_of_controls(size, centre, seat.middle, seat.middle - seat.toward * reach_in)
+            held_back := above - Math.dot(seat.middle - seat.icon, seat.toward)
+            room_ahead := seat.reach - life_half - 0.3 * cell_of(layout) - Math.dot(seat.middle - centre, seat.toward)
+            down := Math.min(held_back, room_ahead)
+            if down > 0 {
+                seat.middle = seat.middle + seat.toward * down
+                seat.room = room_round(seat.middle, seat.outline[:seat.count])
+            }
+            seat.clear = controls_clearance(size, centre, seat.icon)
+            spot_above := 0 - local_of(seat.middle, seat.angle, seat.icon).y
+            if spot_above < life_half + (2 * CHIP_RADIUS + DAMAGE_ICON_RADIUS) * cell_of(layout) - 1 then clear = false
         }
-        // (laid square, its row kept inside the part, clear of the channel
-        // toward the spine, as attack_buttons_clear wants it: where that
-        // holds it back, the life total moves toward its player below)
-        *reach_in := above
-        if layout.square {
-            *inner: f32 = 0
-            for p: seat.outline[:seat.count] { inner = Math.max(inner, Math.dot(seat.middle - p, seat.toward)) }
-            gap := DAMAGE_ICON_RADIUS * widget_cell(layout) + (BEVEL_CELLS + ATTACK_CHANNEL_GAP + 0.05) * cell_of(layout)
-            reach_in = Math.min(above, inner - gap)
-        }
-        seat.icon = clear_of_controls(size, centre, seat.middle, seat.middle - seat.toward * reach_in)
-        held_back := above - Math.dot(seat.middle - seat.icon, seat.toward)
-        room_ahead := seat.reach - life_half - 0.3 * cell_of(layout) - Math.dot(seat.middle - centre, seat.toward)
-        down := Math.min(held_back, room_ahead)
-        if down > 0 {
-            seat.middle = seat.middle + seat.toward * down
-            seat.room = room_round(seat.middle, seat.outline[:seat.count])
-        }
-        seat.clear = controls_clearance(size, centre, seat.icon)
+        return clear
     }
-    // (no bigger than lets two digits of each total lie inside its part where
-    // it's drawn: a part narrowing toward its player's edge may want it a
-    // little smaller)
-    *life := f32'fitted
+    *life := f32'fitted_life_size(layout)
+    if !place_totals(life) {
+        *low := cell_of(layout)
+        *high := life
+        for _: 0 < 16 {
+            middle := (low + high) / 2
+            if place_totals(middle) then low = middle else high = middle
+        }
+        life = Math.floor(low)
+        _ := place_totals(life)
+    }
+    // (no bigger than lets each total's slot lie inside its part where it's
+    // drawn: a part narrowing toward its player's edge may want it a little
+    // smaller)
     if !totals_inside(layout, life) {
         *low := cell_of(layout)
         *high := life
@@ -726,10 +746,10 @@ lay_out :: (size: V2, splits: Splits, widget_scale: f32 = 1 -> layout: Layout) #
     layout.life_size = i32'life
 }
 
-// Whether two digits of each life total, at a `size`, lie inside its part
-// where it's drawn.
+// Whether each life total's slot (its two wheels and its change's), at a
+// `size`, lies inside its part where it's drawn.
 totals_inside :: (layout: Layout, size: f32 -> bool) #pure {
-    half := V2⟨LIFE_DIGIT_SHARE * size, LIFE_CAP_SHARE * size / 2⟩
+    half := slot_half_for(size)
     for seat: layout.seats[:layout.count] {
         for corner: box_corners(V2⟨0, 0⟩ - half, half) {
             if !inside(placed(seat.middle, seat.angle, corner), seat.outline[:seat.count]) then return false

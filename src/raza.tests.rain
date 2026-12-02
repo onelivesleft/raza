@@ -392,9 +392,9 @@ count_pressed_through_the_settings :: () #test {
     locked := press_pointer(input, screen, timeline, game, splits, volleys, layout, run.fonts, ⟨5, at, true, false⟩, 1, random)
     assert(locked and !screen.settings_open and screen.counts.open and screen.counts.held and input.counts_pointer == 5,
            "the settings shut, the count held")
-    // (while a drum's open, the count can't be taken: the settings stay)
+    // (while a wheel's held, the count can't be taken: the settings stay)
     *busy := Screen_State⟨moving_end: -1, settings_open: true, settings_shown: 1⟩
-    busy.drums[0] = ⟨open: true, player: 0⟩
+    busy.drums[0] = ⟨player: 0, pressed: true⟩
     *busy_input: Input
     _ := press_pointer(busy_input, busy, timeline, game, splits, volleys, layout, run.fonts, ⟨6, at, true, false⟩, 1, random)
     assert(busy.settings_open and !busy.counts.open, "under way: the settings stay open")
@@ -428,8 +428,7 @@ six_square_on_the_table :: () #test {
 
 // Each finger is followed by its id: one let go this frame, or gone, has let
 // go, one still down hasn't. Opening the count column or the settings ends
-// every player's drag and grid; a drum stays open (only its cross or tick
-// ends it), and one spinning spins on.
+// every player's drag and grid; a wheel spinning spins on.
 fingers_are_followed_apart :: () #test {
     pointers := [2] Pointer⟨⟨3, ⟨10, 10⟩, false, false⟩, ⟨5, ⟨20, 20⟩, false, true⟩⟩
     assert(!let_go(pointers[:], 3) and let_go(pointers[:], 5) and let_go(pointers[:], 9), "3 down, 5 let go, 9 gone")
@@ -438,13 +437,11 @@ fingers_are_followed_apart :: () #test {
     screen.drags[0] = ⟨active: true, from: 0⟩
     screen.drags[2] = ⟨active: true, from: 2⟩
     screen.pickers[1] = ⟨open: true, from: 1, to: 0⟩
-    screen.drums[3] = ⟨open: true, player: 3⟩
-    screen.drums[1] = ⟨open: true, player: 1, start: 40, from: 40, place: 1, turned: 2.8, speed: 6, spinning: true⟩
+    screen.drums[1] = ⟨player: 1, start: 40, from: 40, place: 1, turned: 2.8, speed: 6, spinning: true⟩
     assert(dragging(screen) and any_grid_open(screen), "two dragging, a grid open")
     end_gestures(screen)
     assert(!dragging(screen) and !any_grid_open(screen), "the drags and the grid ended")
-    assert(screen.drums[3].open, "the drum still open")
-    assert(screen.drums[1].open and screen.drums[1].spinning, "the spinning drum still spinning")
+    assert(screen.drums[1].spinning, "the spinning wheel still spinning")
 }
 
 // A drag's damage confirmed: the amount's button a square where the finger
@@ -515,13 +512,57 @@ confirms_ask_where_let_go :: () #test {
     assert(!under_way(screen), "ended with the other gestures")
 }
 
-// A life total's place is one width whatever its digits, two digits' at
-// least: 40, 39 and 9 the same, 100 wider by a digit, a minus wider by it.
+// A life total's slot is one width whatever its digits, two wheels at
+// least: 40, 39 and 9 the same, 100 wider by a wheel, a minus plate wider
+// by the minus and its spare; the life's wheels and the change's centred in
+// it, the change's after them.
 life_area_is_fixed_by_digits :: () #test {
-    fonts := Fonts⟨life_digit: 10, life_minus: 4⟩
-    assert(life_area_width(fonts, 40) == 20 and life_area_width(fonts, 39) == 20 and life_area_width(fonts, 9) == 20 and life_area_width(fonts, 0) == 20,
-           "two digits' room up to 99")
-    assert(life_area_width(fonts, 100) == 30 and life_area_width(fonts, -3) == 24 and life_area_width(fonts, -12) == 24, "more digits, and a minus")
+    cap: f32 = 20
+    shape :: (wheels: i64, minus: bool -> Drum_Shape) { return drum_shape_of(10, 4, 15, cap, wheels, 0, minus) }
+    two := shape(2, false)
+    wheel := 10 + cap * WHEEL_SPARE
+    assert(Math.abs(shape(3, false).half.x - two.half.x - wheel / 2) < 0.001, "a hundred: a wheel wider")
+    assert(Math.abs(shape(2, true).half.x - two.half.x - (4 + cap * MINUS_SPARE) / 2) < 0.001, "below 0: the plate wider")
+    assert(Math.abs(two.minus_left + two.half.x - (SLOT_PAD + SLOT_TRIM) * cap) < 0.001 and two.left == two.minus_left, "the wheels from the slot's left, inside its trim")
+    assert(two.change_at > two.right and Math.abs(two.change_at + two.change_half + (SLOT_PAD + SLOT_TRIM) * cap - two.half.x) < 0.001, "the change's wheel last")
+}
+
+// A life changed otherwise (damage) rolls the wheels through every number
+// to it, the change's wheel with them, reading the whole change since the
+// player's last touch; a touch turns the change's wheel quickly back to 0,
+// and a turn then counts from there.
+wheels_roll_through_every_number :: () #test {
+    frame: f32 = 1.0 / 60
+    cap: f32 = 10
+    row := DRUM_PITCH * cap
+    *game := new_game(4)
+    *drum := resting_drum(1, game.life[1])
+    game.life[1] -= 7
+    *seen: [8] bool
+    seen[7] = drum_shown(drum) == 40
+    for _: 0 < 120 {
+        step_drum(drum, game, frame)
+        shown := i64'Math.floor(drum_shown(drum) + 0.0001)
+        if shown >= 33 and shown <= 40 then seen[shown - 33] = true
+    }
+    for s, i: seen { assert(s, "rolled through «33 + i»") }
+    assert(drum_life(drum) == 33 and change_wheel_position(drum) == -7, "at 33, the change -7: «change_wheel_position(drum)»")
+    // (touched: the change's wheel back to 0 from -7, quickly)
+    press_drum(drum, game, 1, ⟨0, 0⟩, 1)
+    assert(Math.abs(change_wheel_position(drum) + 7) < 0.001, "from where it was")
+    for _: 0 < 20 { step_drum(drum, game, frame) }
+    assert(change_wheel_position(drum) == 0, "back to 0 in a third of a second: «change_wheel_position(drum)»")
+    // (turned up two rows, held still a moment: +2)
+    move_drum(drum, ⟨0, 2 * row⟩, cap)
+    for _: 0 < 20 { step_drum(drum, game, frame) }
+    life, changes := release_drum(drum, game)
+    assert(changes and life == 35 and Math.abs(change_wheel_position(drum) - 2) < 0.001, "35, +2: «life»")
+    // (a tap does nothing, but turns the change's wheel back to 0)
+    game.life[1] = life
+    press_drum(drum, game, 1, ⟨0, 0⟩, 1)
+    _, tapped := release_drum(drum, game)
+    for _: 0 < 20 { step_drum(drum, game, frame) }
+    assert(!tapped and game.life[1] == 35 and change_wheel_position(drum) == 0, "a tap: no change")
 }
 
 // Commander damage alone counts toward the 21 and takes no life, and its
@@ -556,69 +597,16 @@ grids_centred_where_asked :: () #test {
     }
 }
 
-// A drum tapped open again after a turn it was ticked on opens with no
-// change: the rows it was turned last time aren't carried into the next.
-drums_open_again_at_no_change :: () #test {
-    frame: f32 = 1.0 / 60
-    cap: f32 = 10
-    row := DRUM_PITCH * cap
-    *game := new_game(4)
-    *drum: Life_Drum
-    *timeline: Timeline
-    lines: Lines = ⟨⟩
-    // (opened, its tens turned up 2, let go, ticked)
-    press_drum(drum, game, 1, ⟨0, 0⟩, 1)
-    _, _ := release_drum(drum, game)
-    press_drum(drum, game, 1, ⟨0, 0⟩, 10)
-    move_drum(drum, ⟨0, 2 * row⟩, cap)
-    for _: 0 < 20 { step_drum(drum, game, frame) }
-    turned_to, turned := release_drum(drum, game)
-    if turned then game.life[1] = turned_to
-    commit_drum(drum, game, timeline, lines)
-    assert(game.life[1] == 60, "turned up to «game.life[1]»")
-    for _: 0 < 60 { step_drum(drum, game, frame) }
-    // (tapped open again)
-    press_drum(drum, game, 1, ⟨0, 0⟩, 1)
-    _, _ := release_drum(drum, game)
-    for _: 0 < 60 { step_drum(drum, game, frame) }
-    assert(drum.open and game.life[1] == 60, "open at 60, not «game.life[1]»")
-    assert(change_wheel_position(drum) == 0, "opened again showing «change_wheel_position(drum)», not 0 (from «drum.from», start «drum.start»)")
-}
-
-// Another player's damage while a drum's open stays: the drum's turn
-// carries it, its tick shows only its own change, and its cross undoes
-// only its own, whether the damage came while it rested, was held or spun.
+// Another player's damage while a wheel's held or spinning stays: the turn
+// carries it, and the change's wheel reads both (the whole change since the
+// touch).
 drums_keep_others_changes :: () #test {
     frame: f32 = 1.0 / 60
     cap: f32 = 10
     row := DRUM_PITCH * cap
-    // (resting: opened at 40, turned up 2, then 5 damage)
-    *game := new_game(4)
-    *drum: Life_Drum
-    press_drum(drum, game, 1, ⟨0, 0⟩, 1)
-    _, _ := release_drum(drum, game)
-    press_drum(drum, game, 1, ⟨0, 0⟩, 1)
-    move_drum(drum, ⟨0, 2 * row⟩, cap)
-    step_drum(drum, game, frame)
-    for _: 0 < 20 { step_drum(drum, game, frame) }
-    turned_to, turned := release_drum(drum, game)
-    if turned then game.life[1] = turned_to
-    assert(game.life[1] == 42, "turned up to «game.life[1]»")
-    game.life[1] -= 5
-    step_drum(drum, game, frame)
-    assert(drum.start == 35, "its start moved with the damage: «drum.start»")
-    *crossed := drum
-    assert(game.life[1] - crossed.start == 2, "the cross undoes only its own +2")
-    *timeline: Timeline
-    lines: Lines = ⟨⟩
-    *ticked := game
-    commit_drum(drum, ticked, timeline, lines)
-    assert(ticked.life[1] == 37 and drum.change == 2, "the tick: 37, showing +2, not «drum.change»")
     // (held: damage while a finger turns it, then let go)
     *held_game := new_game(4)
-    *held: Life_Drum
-    press_drum(held, held_game, 1, ⟨0, 0⟩, 1)
-    _, _ := release_drum(held, held_game)
+    *held := resting_drum(1, 40)
     press_drum(held, held_game, 1, ⟨0, 0⟩, 1)
     move_drum(held, ⟨0, 3 * row⟩, cap)
     step_drum(held, held_game, frame)
@@ -626,22 +614,24 @@ drums_keep_others_changes :: () #test {
     for _: 0 < 20 { step_drum(held, held_game, frame) }
     held_to, held_turned := release_drum(held, held_game)
     if held_turned then held_game.life[1] = held_to
-    assert(held_game.life[1] == 38 and held.start == 35, "40 - 5 + 3: «held_game.life[1]», from «held.start»")
+    assert(held_game.life[1] == 38 and held.start == 40, "40 - 5 + 3: «held_game.life[1]», from «held.start»")
+    for _: 0 < 20 { step_drum(held, held_game, frame) }
+    assert(change_wheel_position(held) == -2, "the change's wheel: -2, not «change_wheel_position(held)»")
     // (spinning: damage while it spins, then it settles)
     *spun_game := new_game(4)
-    *spun := Life_Drum⟨open: true, player: 1, start: 40, from: 40, place: 1, turned: 0, speed: 3, spinning: true, seen: 40⟩
+    *spun := Life_Drum⟨player: 1, start: 40, from: 40, place: 1, turned: 0, speed: 3, spinning: true, seen: 40⟩
     spun_game.life[1] -= 5
     *steps := 0
     while !spun.settled and steps < 2000 {
         step_drum(spun, spun_game, frame)
         steps += 1
     }
-    assert(spun.settled and spun.settled_life - 35 == i32'spun.goal and spun.start == 35, "settled on 35 and its own turn: «spun.settled_life»")
+    assert(spun.settled and spun.settled_life - 35 == i32'spun.goal and spun.start == 40, "settled on 35 and its own turn: «spun.settled_life»")
 }
 
 // Undo and redo wait while anything's under way (a drag, a number grid, a
-// drum open, held or spinning, a line moved, the count column or the
-// settings open), and work once nothing is.
+// wheel held or spinning, a line moved, the count column or the settings
+// open), and work once nothing is.
 undo_waits_while_anything_is_under_way :: () #test {
     *game := new_game(4)
     *timeline: Timeline
@@ -651,9 +641,8 @@ undo_waits_while_anything_is_under_way :: () #test {
     *screen: Screen_State
     screen.moving_end = -1
     assert(!under_way(screen), "nothing under way")
-    ways := [8] Screen_State⟨⟨drags: ⟨⟨active: true⟩, ⟨⟩, ⟨⟩, ⟨⟩, ⟨⟩, ⟨⟩⟩, moving_end: -1⟩,
+    ways := [7] Screen_State⟨⟨drags: ⟨⟨active: true⟩, ⟨⟩, ⟨⟩, ⟨⟩, ⟨⟩, ⟨⟩⟩, moving_end: -1⟩,
                               ⟨pickers: ⟨⟨⟩, ⟨open: true⟩, ⟨⟩, ⟨⟩, ⟨⟩, ⟨⟩⟩, moving_end: -1⟩,
-                              ⟨drums: ⟨⟨⟩, ⟨⟩, ⟨open: true, player: 2⟩, ⟨⟩, ⟨⟩, ⟨⟩⟩, moving_end: -1⟩,
                               ⟨drums: ⟨⟨⟩, ⟨⟩, ⟨pressed: true, player: 2⟩, ⟨⟩, ⟨⟩, ⟨⟩⟩, moving_end: -1⟩,
                               ⟨drums: ⟨⟨⟩, ⟨⟩, ⟨spinning: true, player: 2⟩, ⟨⟩, ⟨⟩, ⟨⟩⟩, moving_end: -1⟩,
                               ⟨moving_end: 1⟩,
@@ -770,50 +759,14 @@ drums_stop_at_nothing :: () #test {
     assert(up == -2, "up from it: «up»")
 }
 
-// A life below 0 tapped opens its drum at 0, the change it adds on its
-// wheel; the cross takes it back to where it was.
-drums_open_at_nothing_from_below :: () #test {
+// A life below 0 tapped stays where it is: a tap does nothing.
+drums_tapped_below_nothing_stay :: () #test {
     *game := new_game(4)
     game.life[2] = -4
-    *drum: Life_Drum
+    *drum := resting_drum(2, -4)
     press_drum(drum, game, 2, ⟨0, 0⟩, 1)
     life, changes := release_drum(drum, game)
-    assert(drum.open and changes and life == 0, "opened at 0: «life»")
-    game.life[2] = life
-    step_drum(drum, game, 1.0 / 60)
-    assert(drum_life(drum) == 0 and change_wheel_position(drum) == 4, "at 0, +4: «change_wheel_position(drum)»")
-    assert(drum.start == -4, "the cross's life: «drum.start»")
-}
-
-// A life below 0 opened at 0 and cancelled straight away leaves no step to
-// undo: the cross takes back the opening's, rather than making another.
-// Something done between them, and the cross makes its own step as usual.
-cancelled_openings_leave_no_step :: () #test {
-    lines: Lines = ⟨⟩
-    for between: [2] bool⟨false, true⟩ {
-        with scratch.rewind()
-        `scratch {
-            *game := new_game(4)
-            game.life[2] = -4
-            *timeline: Timeline
-            *drum: Life_Drum
-            press_drum(drum, game, 2, ⟨0, 0⟩, 1)
-            // (as the program does on letting go: the opening a step to undo)
-            life, changes := release_drum(drum, game)
-            assert(changes, "opened at 0")
-            timeline.remember(game, lines)
-            game.life[2] = life
-            drum.opening_step = timeline.past.count
-            if between {
-                timeline.remember(game, lines)
-                game.life[0] -= 3
-            }
-            cancel_drum(drum, game, timeline, lines)
-            assert(!drum.open and game.life[2] == -4, "back below: «game.life[2]»")
-            steps := if between then 3 else 0
-            assert(timeline.past.count == steps, "«steps» steps to undo, with something between («between»): «timeline.past.count»")
-        }
-    }
+    assert(!changes and drum_life(drum) == -4, "still -4: «life»")
 }
 
 // Two fingers on the lines turn them all about the centre: on a square a
@@ -1381,13 +1334,12 @@ life_size_follows_the_parts :: () #test {
             cell := cell_of(layout)
             life := f32'life_size_of(layout)
             assert(life <= 6 * cell + 0.5, "«players» players at «size»: «life» more than 6 cells")
-            half := V2⟨LIFE_DIGIT_SHARE * life, LIFE_CAP_SHARE * life / 2⟩
+            half := slot_half_for(life)
             for seat, k: layout.seats[:players] {
                 for corner: box_corners(V2⟨0, 0⟩ - half, half) {
-                    assert(inside(placed(seat.middle, seat.angle, corner), seat.outline[:seat.count]), "«players» players at «size»: «k»'s total of «life» reaches out of its part")
+                    assert(life <= cell + 0.5 or inside(placed(seat.middle, seat.angle, corner), seat.outline[:seat.count]), "«players» players at «size»: «k»'s slot for «life» reaches out of its part")
                 }
             }
-            assert(life <= cell + 0.5 or spinners_fit(layout, life), "«players» players at «size»: a spinner for «life» doesn't fit")
         }
     }
 }
@@ -1400,7 +1352,7 @@ attack_spots_clear_the_life :: () #test {
         for players: 2 <= MAX_PLAYERS {
             layout := laid_out(players, size)
             cell := cell_of(layout)
-            life_half := f32'life_size_of(layout) * LIFE_CAP_SHARE / 2
+            life_half := slot_half_for(f32'life_size_of(layout)).y
             for seat, k: layout.seats[:players] {
                 above := 0 - local_of(seat.middle, seat.angle, seat.icon).y
                 assert(above >= life_half + (2 * CHIP_RADIUS + DAMAGE_ICON_RADIUS) * cell - 1,
@@ -1572,28 +1524,16 @@ toggles_make_a_pentagon :: () #test {
     }
 }
 
-// A life tapped opens its drum, and tapped again closes it; a press that
-// moves is a turn, not a tap. Open, a wheel turned changes the life by its
-// place a whole row at a time, rounding to the nearest (down, the bigger
-// digits come to the middle: more), each turn the game's as it's let go;
-// the drum follows the life changed otherwise. Closed, it flattens, and its
-// change shows DRUM_HOLD seconds, then fades over DRUM_FADE; a change of
-// nothing shows nothing.
-life_drums_open_turn_and_close :: () #test {
+// A wheel turned changes the life by its place a whole row at a time,
+// rounding to the nearest (down, the bigger digits come to the middle:
+// more), each turn the game's as it's let go; the wheels follow the life
+// changed otherwise. The history's change shows DRUM_HOLD seconds, then
+// fades over DRUM_FADE; a change of nothing shows nothing.
+life_wheels_turn :: () #test {
     cap: f32 = 100
     row := DRUM_PITCH * cap
     *game := new_game(4)
-    *drum: Life_Drum
-    // (a tap opens it, and a press that moves on a closed one does nothing)
-    press_drum(drum, game, 1, ⟨0, 0⟩, 1)
-    move_drum(drum, ⟨0, 0.5 * row⟩, cap)
-    _, changes := release_drum(drum, game)
-    assert(!drum.open and !changes, "a turn of a closed drum does nothing")
-    press_drum(drum, game, 1, ⟨0, 0⟩, 1)
-    _, _ := release_drum(drum, game)
-    assert(drum.open and drum.start == 40, "a tap opens it")
-    step_drum(drum, game, DRUM_FLATTEN)
-    assert(drum.bend == 1 and drum_showing(drum, 1) and !drum_showing(drum, 0), "open, round")
+    *drum := resting_drum(1, 40)
     // (the units' wheel down two and two fifths rows: two more)
     press_drum(drum, game, 1, ⟨0, 0⟩, 1)
     move_drum(drum, ⟨0, 2.4 * row⟩, cap)
@@ -1607,28 +1547,16 @@ life_drums_open_turn_and_close :: () #test {
     assert(tens == 22, "the tens' two rows up: «tens»")
     game.life[1] = tens
     step_drum(drum, game, 1)
-    assert(drum.open and drum_life(drum) == 22, "settled on its row")
-    assert(change_showing(drum, 1) == 0, "open, no flat change")
-    // (the life changed otherwise, 3 damage: the drum follows it)
+    assert(drum_life(drum) == 22, "settled on its row")
+    // (the life changed otherwise, 3 damage: the wheels roll to it)
     game.life[1] = 19
-    step_drum(drum, game, 0.01)
+    for _: 0 < 30 { step_drum(drum, game, 1.0 / 60) }
     assert(drum_life(drum) == 19, "it follows the life")
-    // (a tap keeps it open; closed, it shows its own change, 40 to 22, not
-    // the damage)
-    press_drum(drum, game, 1, ⟨0, 0⟩, 1)
-    _, _ := release_drum(drum, game)
-    assert(drum.open, "tapping the life again keeps editing open")
-    assert(player_controls_visibility(drum, 1) == 0)
-    assert(player_controls_visibility(drum, 0) == 1)
-    close_drum(drum, game)
-    assert(!drum.open and drum.change == -18, "closing from outside keeps its own change: «drum.change»")
-    for _: 0 < 10 { step_drum(drum, game, DRUM_FLATTEN / 10) }
-    assert(drum.bend == 0 and !drum_showing(drum, 1), "closed, flat")
-    assert(change_showing(drum, 1) == 1, "its change shows")
-    step_drum(drum, game, DRUM_HOLD - DRUM_FLATTEN)
-    assert(change_showing(drum, 1) > 0.5, "then fades: «change_showing(drum, 1)»")
-    step_drum(drum, game, DRUM_FADE)
-    assert(change_showing(drum, 1) == 0, "and is gone")
+    // (the history's change)
+    history := Life_Drum⟨player: 1, change: -3, since: 0⟩
+    assert(change_showing(history, 1) == 1, "its change shows")
+    assert(change_showing(Life_Drum⟨player: 1, change: -3, since: DRUM_HOLD + DRUM_FADE / 2⟩, 1) > 0.4, "then fades")
+    assert(change_showing(Life_Drum⟨player: 1, change: -3, since: DRUM_HOLD + DRUM_FADE⟩, 1) == 0, "and is gone")
     assert(change_text(3) == "+3" and change_text(-2) == "-2" and change_text(0) == "0")
     nothing := Life_Drum⟨player: 1, start: 30, since: 0⟩
     assert(change_showing(nothing, 1) == 0, "no change, nothing shown")
@@ -2276,12 +2204,10 @@ hidden_buttons_take_no_touch :: () #test {
     else if absent { assert(false, "its five-colour button") }
     if shown_options := options_button_at(layout, screen, options) { assert(shown_options == 1, "its options button: «shown_options»") }
     else if absent { assert(false, "its options button") }
-    for hiding: 0 < 2 {
-        *hidden := screen
-        if hiding == 0 { hidden.drums[1].open = true } else { hidden.count_ui_visible = 0 }
-        if _ := five_colours_at(layout, hidden, colours) is not absent then assert(false, "a hidden five-colour button took a touch («hiding»)")
-        if _ := options_button_at(layout, hidden, options) is not absent then assert(false, "a hidden options button took a touch («hiding»)")
-    }
+    *hidden := screen
+    hidden.count_ui_visible = 0
+    if _ := five_colours_at(layout, hidden, colours) is not absent then assert(false, "a hidden five-colour button took a touch")
+    if _ := options_button_at(layout, hidden, options) is not absent then assert(false, "a hidden options button took a touch")
 }
 
 // A window taller than wide shows the landscape drawing turned a quarter
@@ -3168,22 +3094,19 @@ touches_dispatch_by_what_is_open :: () #test {
         step_input(input, screen, timeline, game, splits, volleys, layout, fonts, [1] Pointer⟨⟨8, placed(more_origin, more_angle, more[more_count - 1].middle), true, true⟩⟩, 1, random)
         assert(!screen.confirms[1].open and !screen.pickers[1].open and game.life[0] == dealt, "the cross called it off")
 
-        // Tap player 2's life to open their drum: their attack icon is ignored while it's open,
-        // and the drum's + square closes the drum and opens a LIFE_UP grid that adds life on tick.
-        life_spot := layout.seats[2].middle
-        step_input(input, screen, timeline, game, splits, volleys, layout, fonts, [1] Pointer⟨⟨5, life_spot, true, true⟩⟩, 2, random)
-        assert(screen.drums[2].open, "tap opened the drum")
-        blocked_icon := attack_icon(layout, game, 2, .COMMANDER)
-        step_input(input, screen, timeline, game, splits, volleys, layout, fonts, [1] Pointer⟨⟨6, blocked_icon, true, false⟩⟩, 2, random)
-        assert(!screen.drags[2].active, "controls in an open drum's part wait")
-        plus, _, _, _ := drum_signs(layout, fonts, screen.drums[2], 2)
-        step_input(input, screen, timeline, game, splits, volleys, layout, fonts, [1] Pointer⟨⟨7, plus, true, true⟩⟩, 2, random)
-        assert(!screen.drums[2].open and screen.pickers[2].open and screen.pickers[2].kind == .LIFE_UP, "+ opened the life+ grid")
-        grid_origin, grid_angle, _ := picker_frame(layout, screen.pickers[2])
-        tick_middle, _ := picker_button(layout, true)
-        step_input(input, screen, timeline, game, splits, volleys, layout, fonts,
-                   [1] Pointer⟨⟨8, placed(grid_origin, grid_angle, tick_middle), true, true⟩⟩, 2, random)
-        assert(!screen.pickers[2].open and game.life[2] == STARTING_LIFE + 10, "the grid's tick added its default 10")
+        // Player 2's units' wheel dragged two rows toward them: two more
+        // life as it's let go, a step to undo; a tap on it does nothing.
+        seat2 := layout.seats[2]
+        wheels := drum_shape(fonts, resting_drum(2, game.life[2]))
+        units := placed(seat2.middle, seat2.angle, V2⟨wheels.right - wheels.wheel_width / 2, 0⟩)
+        pulled := placed(seat2.middle, seat2.angle, V2⟨wheels.right - wheels.wheel_width / 2, 2.1 * DRUM_PITCH * life_cap(fonts)⟩)
+        steps_before := timeline.past.count
+        step_input(input, screen, timeline, game, splits, volleys, layout, fonts, [1] Pointer⟨⟨5, units, true, false⟩⟩, 2, random)
+        step_input(input, screen, timeline, game, splits, volleys, layout, fonts, [1] Pointer⟨⟨5, pulled, false, false⟩⟩, 2, random)
+        step_input(input, screen, timeline, game, splits, volleys, layout, fonts, [1] Pointer⟨⟨5, pulled, false, true⟩⟩, 2, random)
+        assert(game.life[2] == STARTING_LIFE + 2 and timeline.past.count == steps_before + 1, "turned two more: «game.life[2]»")
+        step_input(input, screen, timeline, game, splits, volleys, layout, fonts, [1] Pointer⟨⟨6, units, true, true⟩⟩, 2, random)
+        assert(game.life[2] == STARTING_LIFE + 2 and timeline.past.count == steps_before + 1, "a tap: no change")
 
         // Escape peels off confirms, then grids, then settings, then counts.
         screen.confirms[0].open = true

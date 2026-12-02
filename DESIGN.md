@@ -46,23 +46,22 @@ stays behind what's on it.
 - **Facing its player.** Each surface is turned as its player's text is.
 - **Moving, slowly by default.** Motion (settings): paused, Slow (the
   default, and what Reset sets back), Medium or Fast.
-- **The life total is always white with a black border and a drop shadow**,
-  on any surface (dimmed and desaturated with its part's surface when the
-  player's out). Its shadow is cast from
-  the screen's centre, falling away from it (down as its player reads it)
-  and a little to their right. Nothing behind it is softened. Its place
-  is one width whatever its digits: the widest digit's for each, two at
-  least (and its minus below 0), the number centred in it, so its chips,
-  shortcuts and tax don't move as it goes from 40 to 39 or 9, only past 99
-  or below 0 (life_area_width). Every life
-  total is one size: as big as the smallest part's room allows (so each
-  fits its part), from a cell up to six, and no bigger than lets each
-  player's spinner, open with its cross and tick, fit on the screen (it's
-  moved onto the screen as it opens; its glass may lie over another's
-  part). Each attack spot is far enough above its life total for a
-  commander chip between them; where the controls in the middle hold it
-  back, the life total moves down toward its player instead, as far as
-  still keeps it in its part.
+- **The life total is a row of bronze wheels set in the table** (2026-12-02,
+  in place of white digits with a black border and a drop shadow): on any
+  surface, a slot cut into the part, a dark well edged with raised bronze
+  trim (the recess's piping, turned with its player's text), and in it a
+  wheel a digit, as an odometer's, and at their right the change's wheel.
+  Pewter once the player's out, gold while they're immortal and surviving
+  a lethal total. Its slot is one width whatever its digits: two wheels at
+  least (a minus plate before them below 0), so its chips, shortcuts and
+  tax don't move as it goes from 40 to 39 or 9, only past 99 or below 0
+  (life_area_width). Every life total is one size: as big as the smallest
+  part's room allows (so each fits its part), from a cell up to six. Each
+  attack spot is far enough above its slot for a commander chip between
+  them; where the controls in the middle hold it back, the life total
+  moves down toward its player instead, as far as still keeps it in its
+  part, and where that isn't far enough, every total is made smaller till
+  it is.
 - **Readable.** The colour toggles sit on soft shadows; commander damage
   chips sit in a row below the life total, or where they fit clear of the
   toggles and inside the part. Text a player reads across the table (a
@@ -90,47 +89,45 @@ stays behind what's on it.
   at once. They, and the options, are drawn over everything else. A restart or a new count keeps the colours,
   and leaves the toggles as they were; when Raza starts, carrying
   on a game, they're folded.
-- **The life drum.** A life total tapped opens into wheels, a digit each,
-  as an odometer's: each a cylinder with its digits round it, one more each
-  row up and one less down, and beside them (to the player's right) a wheel
-  of the change since it opened, 0 at the middle, +1 up, -1 down. A wheel
-  dragged turns with the finger (down brings the bigger digits to the
-  middle), the life changing by its place, the units' by one and the tens'
-  by ten, a row at a time; the others turn only as it carries into them,
-  and the change's wheel counts in its place. A turn takes the life no
-  lower than 0 (a wheel stops at the last whole row above it, a spin back
-  settles on it); damage can take it lower, and a life below 0 tapped
-  opens its drum at 0, the change it adds (+4 from -4) on the change's
-  wheel (the cross takes it back, and with nothing done since, takes back
-  the opening's step to undo too, rather than making another); so the
-  leading wheel shows no digits
-  below its 0 (nor, below 10, does the units'), nor the change's wheel
-  changes past that. There are always at least the units' and the tens'
-  wheels: a life below 10 has its tens' wheel, blank at 0, so it can be
-  turned by ten too (flat, the drum's digits are where the life's drawn,
-  the blank wheel to their left). Each squashes and darkens
-  toward its edges as a cylinder turns away, with a gleam above the middle.
-  Let go, the number at the middle is the life (undo brings each turn
-  back). Only its cross or its tick closes it (a touch elsewhere in the
-  player's part does nothing while it's open, but for a line there, which
-  is still dragged except where the drum covers it, its glass or its cross
-  and tick; the settings opening leaves it open, and the count can't be
-  changed while it's open, as undo can't): the wheels flatten (0.15 s), and the
-  change stays flat beside the life 1 s, then fades over 1.5 s. As it
-  rounds, the whole drum (its wheels and the change's) slides to be
-  centred on the life total (and, where that would put any of it, cross
-  and tick too, off the screen, onto it), sliding back as it flattens, over blurred
-  glass, with a glass button either side as tall as that glass: the cross
-  (red, on the player's left: the life as it opened) and the tick (green,
-  on their right: the life as turned), each closing it. A square as wide
-  as the tick is taken off each of its ends, a hair apart: a + at the end
-  away from the player and a - toward them, each the life as turned, the
-  drum closed, and the number grid centred where it was touched, its tick
-  adding its number to that life or taking it away. A press
-  that moves less than 0.15 of the life's capitals is a tap. Drawn by drawing the rows flat into the light
-  layer (a canvas is opaque, so their fill, border and shadow go in its
-  red, green and blue) and wrapping that round the cylinder in the Drum
-  shader, by Draw's draw_shader_canvas.
+- **The life wheels** (2026-12-02, in place of the drum a tap opened, 1655-1658,
+  and the user's "include the right hand +- spinner. whenever the spinner
+  is forced to move, spin it too (it will read the total delta of what has
+  happened). Whenever the player touches the spinner, quickly rotate the
+  +- back to 0, ready for it to move with their drag" and "each face on
+  the drums with a digit is slightly concave"). Always there, always
+  turned by hand: each wheel a bronze cylinder with its digits engraved
+  round it, filled with black enamel, one more each row up and one less
+  down; the slot shows the middle row. At their right, in the same slot,
+  the change's wheel: 0 at the middle, +1 up, -1 down, the whole change
+  since the player last touched their wheels. A wheel dragged turns with
+  the finger (down brings the bigger digits to the middle), the life
+  changing by its place, the units' by one and the tens' by ten, a row at
+  a time; the others turn only as it carries into them, and the change's
+  wheel counts with it. Let go, the number at the middle is the life, a
+  step to undo; let go turning fast, the wheel spins on, slowing, and the
+  life is where it settles. A tap does nothing; a touch turns the change's
+  wheel quickly back to 0 (0.1 to 0.3 s), ready to count the drag. A press
+  that moves less than 0.15 of the life's capitals is a tap. A turn takes
+  the life no lower than 0 (a wheel stops at the last whole row above it, a
+  spin back settles on it); damage can take it lower, the leading wheel
+  showing no digits below its 0 (nor, below 10, the units'), a bronze plate
+  with an enamelled minus before the wheels. There are always at least the
+  units' and the tens' wheels: a life below 10 has its tens' wheel, blank
+  at 0, so it can be turned by ten too. The life changed any other way
+  (damage, a shortcut, undo, a new game), the units' wheel rolls through
+  every number to it, carrying as it goes (at least 6 rows a second, faster
+  the further it has to go: 7 damage in about a quarter of a second), and
+  the change's wheel rolls with it; a new game sets the change's wheel
+  back to 0 as the wheels roll up to the starting life. Each wheel darkens
+  toward its edges as a cylinder turns away, with a gleam a little above
+  the middle; each digit's face is a little hollow (its lower edge turned
+  up toward the light, its upper away, a fine bright ridge between faces);
+  the gaps between wheels are dark. A line beside a slot is still the
+  line's to drag. Drawn by drawing the rows flat into a layer of its
+  player's own (a canvas is opaque, so the digits' fill, edge and the lip
+  below them go in its red, green and blue) and wrapping that round the
+  cylinders in the Drum shader, by Draw's draw_shader_canvas, over the slot
+  the Slot shader draws.
 - **Every player is kept until a restart or reset.** A smaller count
   takes players off the table (GOING's slots, the last to go the first
   back), each kept as they were: life, colours, the damage each commander
