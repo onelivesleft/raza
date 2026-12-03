@@ -648,7 +648,9 @@ the number the attacker's checking for lethal stays in sight), or, with the fing
 dragger's own life total (only there), onto it: their own life paid, the
 amount asked for by the number grid as it's let go. A soft down-right shadow falls
 over everything beneath it, including the table, controls and life counts.
-The arrow is drawn after those layers. Its shaft is 80% of an attack button's diameter. Before a victim is selected, its head points along the drag direction, away from the pressed button. It appears immediately on dragging, pointing at the finger until an eligible victim is selected. Its shadow lifts only through the arch, with both ends touching the table. The pending amount, on foil glass, sits just beyond the victim's life total (its nearest edge a little past it, along the way the arrow points: the arrow ends short of the life total, the label past it, neither over it), "10+" past nine (the number grid's to ask), facing the victim (in their frame, so the player about to take it reads it), and kept on the screen (near an edge it may overlap the arrowhead). The same label lies over the attack icon the drag began at, facing the attacker, so it's read where the drag started too.
+The arrow is drawn after those layers. Its shaft is 80% of an attack button's diameter. Before a victim is selected, its head points along the drag direction, away from the pressed button. It appears immediately on dragging, pointing at the finger until an eligible victim is selected. Its shadow lifts only through the arch, with both ends touching the table. The pending amount, on foil glass, sits just beyond the victim's life total (its nearest edge a little past it, along the way the arrow points: the arrow ends short of the life total, the label past it, neither over it), "10+" past nine (the number grid's to ask; a poison drag's "4+" past
+three, its last: the user's "poison should show 4+ for the final drag, not
+10+", the grid then opening at 4), facing the victim (in their frame, so the player about to take it reads it), and kept on the screen (near an edge it may overlap the arrowhead). The same label lies over the attack icon the drag began at, facing the attacker, so it's read where the drag started too.
 Nothing else is drawn while selecting.
 
 ## Confirming: the buttons on release
@@ -664,7 +666,9 @@ make a confirm heal button color green"); the keypad behind the number grid
 glows blue. Each glow is whole out to its outline, fading only past it
 (the user's "expand the miasma on the buttons so it doesnt fade before it
 reaches the outline").
-Alternative amounts glow copper and amber, and cancel, on the confirm and
+Alternative amounts glow copper and amber (a poison confirm's all its
+toxic green, no amber in it: the user's "The poison confirm shouldnt use
+orange, it should just use the poison color"), and cancel, on the confirm and
 the number grid alike, glows grey (the user's "make the cancel button
 color on both panels grey instead of red").
 A pale, moving strand traces each cloud with a coloured halo like the targeting arrow’s.
@@ -753,6 +757,10 @@ from the left, undo and redo, the players in the middle, a new game, and the
 system's (settings and quitting) at the right end, as a power button. Its
 edge is raised bronze piping (0.06 cells), a round bead lit from the top
 left with a highlight along it, casting a soft shadow down and to the right. The text is Crimson Pro.
+Each of its buttons has a slight warm glow behind its icon, very slight
+where it can't be pressed (undo or redo with nothing to take back or do
+again: the user's "add slight glow to the buttons in the control panel ...
+(and very slight when disabled)").
 
 A new game (the restart button) keeps each seat's colours and attacks, puts
 every player back to 40 with no damage, and chooses a random starting player
@@ -825,7 +833,10 @@ credits, each "what: whose" (symbols, type, icons, font rendering), etched;
 and along its foot, the width of it below a fine etched rule, that Magic's
 symbols are Wizards of the Coast's and Raza unofficial. Where the two
 sides wouldn't fit beside each other, the credits go below the name. A
-touch anywhere, or Escape, closes it, and does nothing else.
+touch anywhere, or Escape, closes it, and does nothing else. (The tips'
+hint, "Hold on empty space anywhere for button tips", isn't on it: it's at
+the splash's foot, the user's "Remove the help tip from the credits page.
+Add it to the bottom of the splash screen, in a subtle color".)
 
 The orientation's button, a place left of undo (right of the motion's),
 goes round auto,
@@ -1103,7 +1114,10 @@ splash, pixel art on white, each art pixel a whole number of the screen's
 fades in from the start with nothing else under way: no thread started,
 nothing read, the device not made, till it's whole (the user's "as the
 program starts and the onelivesleft logo fades in, do nothing else ... as
-soon as it's opaque start loading"). Then it's held, whole and still, while
+soon as it's opaque start loading"). Once it's whole, the tips' hint fades
+in at its foot over half a second, small and a muted parchment ("Hold on
+empty space anywhere for button tips"; its font made then, not as the logo
+fades in). Then it's held, whole and still, while
 everything loads at full speed: the device, the textures, the catalog, the
 profiles, every sound, every page asked for (all that are ready each
 frame, not one a frame), and the table drawn once unseen under it (its
