@@ -654,8 +654,16 @@ Nothing else is drawn while selecting.
 ## Confirming: the buttons on release
 
 Let go over a player, a drag doesn't strike at once: where the finger let
-go (moved onto the screen if it must be), facing the attacker, each available amount shows its attack icon and value.
-The release amount, apply button and keypad glow jade with seafoam highlights.
+go (moved onto the screen if it must be), facing the attacker as their
+number grid would (their seat's way up, not turned toward them from where
+it was let go: the user's "the damage confirm should draw oriented the
+same way the damage picker would be"), each available amount shows its attack icon and value.
+The release amount and apply button glow jade with seafoam highlights; the
+keypad behind the number grid glows amber, as the alternatives do (the
+user's "try using the orange from the damage confirm as the background on
+the damage picker"). Each glow is whole out to its outline, fading only
+past it (the user's "expand the miasma on the buttons so it doesnt fade
+before it reaches the outline").
 Alternative amounts glow copper and amber, and cancel glows crimson and coral.
 A pale, moving strand traces each cloud with a coloured halo like the targeting arrow’s.
 Four noise layers drift over a luminous midtone that brightens toward the top,
