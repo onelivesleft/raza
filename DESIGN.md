@@ -87,12 +87,10 @@ stays behind what's on it.
   roller, blank on the center line, extending from +99 at the top to -99 at
   the bottom"). Aged grey once the player's out, gold while they're immortal and
   surviving a lethal total. The wheels are one width whatever their digits:
-  two wheels at least (below 0, a minus wheel before them, as tall, a
-  minus on every face, turning with the units' wheel, and dragged it turns
-  the units: the user's "make the - wheel on the life total full height,
-  dragging it should move by units"), so its chips,
-  shortcuts and tax don't move as it goes from 40 to 39 or 9, only past 99
-  or below 0 (life_area_width); the chips, poison and tax go round the
+  two wheels at least, and no wider below 0 (its minus is on the faces, not
+  a wheel of its own: the user's "ditch the - spinner"), so its chips,
+  shortcuts and tax don't move as it goes from 40 to 39 or 9 or -9, only
+  past 99 (life_area_width); the chips, poison and tax go round the
   wheels and the odometer together. Every life total is one size, locked
   for its count, its way up and its lines' style (table_layout's): what
   that count's standard lines fit, as big as their smallest part's room
@@ -187,7 +185,13 @@ stays behind what's on it.
   0 the life counter rows should increase"), so below 0 the wheels turn
   the same way as above it, the units' rows reading 2 1 0 1 2 across it and
   the tens resting on their blank 0 from 9 down to -9; rows below 0 show
-  only while the life can go there, with a minus wheel before the wheels. There are always at least the
+  only while the life can go there. Its minus is on the faces: from -1 to
+  -9 alone on the tens' blank face, full size; from -10 down above left
+  of the leading digit (the tens', or from -100 the hundreds'), smaller,
+  the digit a little smaller and to its face's right to make room (the
+  user's "put it above left of the tens digit for -10 and lower. above -10
+  it can be alone in the face", "for -100 and lower ... the hundreds
+  column"). There are always at least the
   units' and the tens' wheels: a life below 10 has its tens' wheel, blank
   at 0, so it can be turned by ten too. The wheels show the life as it's
   shown, an attack's points taken off as they land, not as it's made (the
