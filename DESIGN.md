@@ -757,10 +757,12 @@ from the left, undo and redo, the players in the middle, a new game, and the
 system's (settings and quitting) at the right end, as a power button. Its
 edge is raised bronze piping (0.06 cells), a round bead lit from the top
 left with a highlight along it, casting a soft shadow down and to the right. The text is Crimson Pro.
-Each of its buttons has a slight warm glow behind its icon, very slight
-where it can't be pressed (undo or redo with nothing to take back or do
-again: the user's "add slight glow to the buttons in the control panel ...
-(and very slight when disabled)").
+Each of its buttons' icons gives a slight warm glow from its own strokes
+(its shape drawn again round it, ring by ring further out and fainter: the
+user's "make the icon shape emit the glow", not a light shining down on
+it), very slight where it can't be pressed (undo or redo with nothing to
+take back or do again: the user's "add slight glow to the buttons in the
+control panel ... (and very slight when disabled)").
 
 A new game (the restart button) keeps each seat's colours and attacks, puts
 every player back to 40 with no damage, and chooses a random starting player
@@ -822,8 +824,8 @@ it's chosen (0.2 s), and fade out again once it's let go. It's kept
 between runs (`"widget_scale"`), and isn't undone. Each step's fonts are made once as it's
 reached, and the toggles' and chips' places again.
 
-The info button, an i, stands just left of Quit in landscape and left of
-the grouped motion button on the upper left row in portrait: touched, it opens the credits, a panel in the middle of
+The info button, an i, stands just left of Quit in landscape, and
+between Reset and Quit on the upper right row in portrait: touched, it opens the credits, a panel in the middle of
 the screen over everything, the table dimmed under it: the channel's
 light brushed steel, piped round in a lit bronze tube. On its left, a
 large Raza in the gold of three colours or more (its undulations and
@@ -838,7 +840,7 @@ hint, "Hold on empty space anywhere for button tips", isn't on it: it's at
 the splash's foot, the user's "Remove the help tip from the credits page.
 Add it to the bottom of the splash screen, in a subtle color".)
 
-The orientation's button, a place left of undo (right of the motion's),
+The orientation's button, a place left of the lines' (right of the motion's),
 goes round auto,
 landscape and portrait, showing which (a screen turning; a tablet, on its
 side or upright), kept between runs. Auto draws as the window is, the
@@ -880,7 +882,7 @@ were in order. A spine's end, dragged, tilts the spine. A two-finger turn
 makes them angled. A grid's channels are each its own line's: a targeted
 part lights both its lines' and its stretch of the spine.
 
-The lines' button, a place left of Reset, shows the lines as they lie (the
+The lines' button, a place left of undo, shows the lines as they lie (the
 screen's outline, each line, small; in gold when moved by hand) and goes
 between its two styles, the pie and the grid; lines moved by hand go to
 the other style's, and aren't kept to come back round to: undo brings them
@@ -928,16 +930,17 @@ the upper one's shadow falling into the channel; the pill stays where it
 is, its buttons as they are (the count slider seen through the players'
 button), lying on the halves and over the channel with a soft shadow of its
 own (drawn apart, over the table drawn without it). In the steel channel that opens, each
-on a chip of the pill's floor: in landscape, the orientation's button left
-of undo, the motion button left of it (cycling pause, ▶ slow, ▶▶ medium,
-▶▶▶ fast, three pips under it for how fast), the widgets' scale slider left
-of that and the sound's button at the far left (as Quit's at the far
-right), and right of the menu
-button the lines' button, Reset, the brightness slider, the info button and
-Quit; in portrait, a taller two-row channel with the info button, the
-motion button and the orientation's button above the sound's button and
-the widgets' scale slider on the left, and the lines' button, Reset and
-Quit above the brightness slider on the right.
+on a chip of the pill's floor: in landscape, the lines' button left of
+undo, the orientation's button left of it, the motion button left of that
+(cycling pause, ▶ slow, ▶▶ medium, ▶▶▶ fast, three pips under it for how
+fast), the widgets' scale slider left of that and the sound's button at the
+far left (as Quit's at the far right), and right of the menu button Reset,
+the brightness slider, the info button and Quit; in portrait, a taller
+two-row channel with the motion button, the orientation's button and the
+lines' button above the sound's button and the widgets' scale slider on
+the left, and Reset, the info button and Quit above the brightness slider
+on the right (the user's "move the layout button between the orientation
+button and the control panel. move reset and the brightness slider left").
 
 The sound's button turns the sound on and off (a speaker, struck through
 when off), kept between runs and on until it's turned off (the user's "use
