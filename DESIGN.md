@@ -696,10 +696,12 @@ drag past the life total still opens the number grid instead.
 ## The attack: the volley on release
 
 A player out (no life, 10 poison, 21 commander damage from one, or
-conceded) has their part greyed and their life total in muted pewter, with a dark plate beside the digits.
+conceded) has their part greyed and their life total in muted pewter, with a dark plate below the digits,
+centred under them, across the change's odometer and the tax's place (the
+user's "draw the death message across the top of the tax and odometer,
+centered below the life total"), over all that's round the life.
 The plate starts with a flag, commander emblem, poison skull, or life heart.
-The crimson rim and text turn together to face the player. The plate uses
-the other side or space above or below when crowded, and gives the cause: "No life
+The crimson rim and text turn together to face the player. It gives the cause: "No life
 left", "12 poison counters", "21 commander damage" over "from Atraxa" (the
 attacker's commander, or their seat's name), or "Conceded". It's worked out
 from the game, so it stays for as long as they're out, and goes with Undo
@@ -949,6 +951,10 @@ lines' button above the sound's button and the widgets' scale slider on
 the left, and Reset, the info button and Quit above the brightness slider
 on the right (the user's "move the layout button between the orientation
 button and the control panel. move reset and the brightness slider left").
+Every button's dome, each slider's knob and the pill cast a soft drop
+shadow on the steel, down and right, away from the light, as the tray
+opens (the user's "when the settings tray is open, have all the widgets and
+the control panel cast a drop shadow").
 
 The sound's button turns the sound on and off (a speaker, struck through
 when off), kept between runs and on until it's turned off (the user's "use

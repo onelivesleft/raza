@@ -3037,7 +3037,6 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
     // the life total is)
     area_drop := life_area_drop(fonts)
     chips := chip_places(layout, k, life_width, life_area_height(fonts), game.poison[k] > 0, area_drop)
-    if out then draw_out_label(canvas, layout, game, fonts, k, slot, chips)
     chip_shows: f32 = 1
     if chip_shows > 0 {
         for from: 0 < layout.count {
@@ -3099,15 +3098,10 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
         draw_tax_button(canvas, as_widget(fonts), tax_at, seat.angle, widget, game.tax[k], 1)
         button_tip(.TAX, tax_at, 0.42 * widget, seat.angle)
     }
-    else if has_conceded(game, k) {
-        flag_size := 0.54 * widget
-        ring := Math.max(1.5, widget * 0.025)
-        draw_icon_at(canvas, CONCEDE_ICON, tax_at + V2⟨0.03, 0.045⟩ * widget, flag_size, Draw.rgba(0x000000, 0.5), seat.angle)
-        for step: 0 < 8 {
-            a := f32'step * f32'Math.TAU / 8
-            draw_icon_at(canvas, CONCEDE_ICON, tax_at + V2⟨Math.cos(a), Math.sin(a)⟩ * ring, flag_size, Draw.rgba(0x000000, 0.85), seat.angle)
-        }
-        draw_icon_at(canvas, CONCEDE_ICON, tax_at, flag_size, faded(CONCEDE_CORAL, 0.92), seat.angle)
+    // (out: what put them out, over the odometer and the tax's place, over
+    // all that's round the life (a conceded player's flag on it))
+    else {
+        draw_out_label(canvas, layout, game, fonts, k)
     }
 }
 
@@ -5633,6 +5627,7 @@ draw_channel_slider :: (canvas: *Draw.Canvas, layout: Layout, from: f32, to: f32
     // (the knob: a dome, as the trench's buttons are; in S's old style, a
     // bronze bar, a close contact shadow under it)
     if !old_deck_controls {
+        draw_tray_shadow(canvas, knob, SLIDER_DOME * cell, cell, shown)
         draw_dome(canvas, knob, SLIDER_DOME * cell, 0, shows: shown)
         return
     }
@@ -5786,6 +5781,21 @@ lines_detail :: (shown: Lines_Shown, style: Lines_Style -> u8) #pure {
 // slider right of the orientation's, its bar engraved with a sun; and the
 // widgets' scale slider left of the motion's, its bar engraved with
 // resizing's arrows (draw_channel_slider's, each).
+// A drop shadow cast on the settings' steel by what's raised over it (a
+// button's dome, a slider's knob, the pill), away from the light at the
+// top left: soft, TRAY_SHADOW_OFFSET cells down and right, past its edge by
+// TRAY_SHADOW_SPREAD of its radius; long along axis (how many radii it
+// reaches that way, as fill_glow's), as the tray shows (the user's "when
+// the settings tray is open, have all the widgets and the control panel
+// cast a drop shadow").
+TRAY_SHADOW_OFFSET :: V2⟨0.10, 0.18⟩
+TRAY_SHADOW_SPREAD :: 1.45
+TRAY_SHADOW_ALPHA  :: 0.8
+draw_tray_shadow :: (canvas: *Draw.Canvas, at: V2, radius: f32, cell: f32, shows: f32, axis: V2 = ⟨0, 0⟩) {
+    if shows <= 0 then return
+    canvas.fill_glow(at + TRAY_SHADOW_OFFSET * cell, radius * TRAY_SHADOW_SPREAD, Draw.rgba(0x000000, TRAY_SHADOW_ALPHA * shows), 0, axis)
+}
+
 draw_settings :: (canvas: *Draw.Canvas, layout: Layout, motion: Motion, shown: f32, brightness: f32 = 1, orientation := Orientation.AUTO,
                   widget_scale: f32 = 1, lines_style := Lines_Style.ANGLED, sound_on := false) {
     cell := cell_of(layout)
@@ -5816,6 +5826,10 @@ draw_settings :: (canvas: *Draw.Canvas, layout: Layout, motion: Motion, shown: f
     domed := !old_deck_controls
     if domed then ink = faded(PAGE_BUTTON_INK, shown)
     sound_at := sound_place(layout)
+    for place: [7] V2⟨reset, orient, quit, info, lines_at, sound_at, grouped_motion_place(layout)⟩ {
+        if place == info and !has_info then continue
+        draw_tray_shadow(canvas, c + place * pitch, SETTINGS_BUTTON * cell, cell, shown)
+    }
     for place: [6] V2⟨reset, orient, quit, info, lines_at, sound_at⟩ {
         if place == info and !has_info then continue
         if domed {
@@ -6102,46 +6116,12 @@ elimination_cause :: (game: Game, k: i64 -> title: string, source: string, symbo
     symbol = .LIFE
 }
 
-// Try either side of the digits in reading order, sliding past occupied
-// chips. In a narrow seat the space above or below the total can fit better.
-out_label_middle :: (layout: Layout, game: Game, k: i64, digits: V2, half: V2,
-                     chips: [MAX_PLAYERS] V2, flag: V2 -> V2) {
-    seat := layout.seats[k]
-    cell := cell_of(layout)
-    widget := widget_cell(layout)
-    gap := 0.17 * cell
-    reach := digits + half + V2⟨gap, gap⟩
-    extent := box_extent(half, seat.angle)
-    points := seat.outline[:seat.count]
-    poison := chips[k]
-    *best := placed(seat.middle, seat.angle, ⟨reach.x, 0⟩)
-    *best_cost: f32 = 1e30
-    for offset: [8] V2⟨⟨reach.x, 0⟩, ⟨-reach.x, 0⟩,
-                         ⟨reach.x, -reach.y⟩, ⟨-reach.x, -reach.y⟩, ⟨reach.x, reach.y⟩, ⟨-reach.x, reach.y⟩,
-                         ⟨0, -reach.y⟩, ⟨0, reach.y⟩⟩ {
-        at := Math.clamp(placed(seat.middle, seat.angle, offset), extent, layout.size - extent)
-        local := local_of(seat.middle, seat.angle, at)
-        if Math.abs(local.x) < digits.x + half.x and Math.abs(local.y) < digits.y + half.y then continue
-        *cost: f32 = 0
-        for sign: [4] V2⟨⟨-1, -1⟩, ⟨1, -1⟩, ⟨1, 1⟩, ⟨-1, 1⟩⟩ {
-            corner := placed(at, seat.angle, half * sign)
-            if !inside(corner, points) then cost += cell + clearance(corner, points)
-        }
-        for chip, j: chips[:layout.count] {
-            if j == k or game.commander[k][j] <= 0 then continue
-            cost += Math.max(0, CHIP_RADIUS * widget + gap - round_box_distance(local_of(at, seat.angle, chip), half, 0))
-        }
-        if game.poison[k] > 0 then cost += Math.max(0, (PAIR_REACH + POISON_HALF) * widget + gap - round_box_distance(local_of(at, seat.angle, poison), half, 0))
-        if has_conceded(game, k) then cost += Math.max(0, PAIR_REACH * widget + gap - round_box_distance(local_of(at, seat.angle, flag), half, 0))
-        if cost == 0 then return at
-        if cost < best_cost { best = at; best_cost = cost }
-    }
-    return best
-}
-
-
+// A player out's label: below their life total, centred under it, its
+// middle on the change's odometer's row, over the odometer and where the
+// tax was (the user's "draw the death message across the top of the tax
+// and odometer, centered below the life total").
 OUT_CRIMSON :: Draw.rgb(0xC8423C)
-draw_out_label :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, k: i64, digits: V2, chips: [MAX_PLAYERS] V2) {
+draw_out_label :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, k: i64) {
     with scratch.rewind()
     seat := layout.seats[k]
     cell := cell_of(layout)
@@ -6158,8 +6138,7 @@ draw_out_label :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Font
         rim := Math.max(1.5, 0.035 * cell)
         radius := Math.min(half.y, 0.22 * cell)
         outer := half + V2⟨rim, rim⟩
-        flag := tax_place(seat, fonts, resting_drum(k, game.life[k]), widget_cell(layout), game.tax[k])
-        middle := out_label_middle(layout, game, k, digits, outer, chips, flag)
+        middle := placed(seat.middle, seat.angle, V2⟨0, drum_shape(fonts, resting_drum(k, game.life[k])).counter_y⟩)
         fill_box(canvas, middle, seat.angle, outer, radius + rim, OUT_CRIMSON)
         fill_box(canvas, middle, seat.angle, half, radius, Draw.rgb(0x1A1214))
         cause_at := placed(middle, seat.angle, ⟨0.17 * cell + symbol_size / 2 - half.x, 0⟩)
