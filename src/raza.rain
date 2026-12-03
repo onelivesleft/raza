@@ -2943,12 +2943,15 @@ fill_turned_box :: (canvas: *Draw.Canvas, origin: V2, angle: f32, at: V2, size: 
 }
 
 // An immortal's crest popping, their immortality ended by a long press on
-// it: where it was, how big, and since when (-1: none).
+// it: where it was, how big, which way it faced, and since when (-1: none);
+// and how long the burst lasts.
 Crest_Pop :: struct {
     at:     V2
     radius: f32
     since:  f64 = -1
+    angle:  f32
 }
+CREST_POP_TIME :: 0.9
 
 // Where an immortal's crest is, beside their wheels at their middle height
 // (the action icons' size: fonts.attack's), and half its width; absent for a
@@ -6334,20 +6337,53 @@ draw_player_ui :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, ga
         draw_seat(canvas, layer, layout, game, fonts, k, targeted, screen.surface_time, screen.drums[k], true, recoil, 0, poison_hit_bump(volleys, k), screen.tax_slides[k],
                   screen.crest_shake[k])
     }
-    // (an immortal's crest popping, their immortality ended: a flash, a ring
-    // of its gold flung out, and sparks, fading, as a deck's pop is)
+    // (an immortal's crest bursting, their immortality ended: the user's
+    // "the pop on the immortal is kinda lame". A white flash; a gold
+    // shockwave and a white one rushing out; the shield swelling as it
+    // fades; gold shards flung out, spinning, slowing; and glitter
+    // twinkling out further, over CREST_POP_TIME)
     now := now_seconds()
-    for pop: screen.crest_pops {
+    for pop, k: screen.crest_pops {
         if pop.since < 0 then continue
-        age := f32'((now - pop.since) / POP_TIME)
-        if age < 0 or age >= 1 then continue
+        t := f32'(now - pop.since)
+        if t < 0 or t >= CREST_POP_TIME then continue
+        age := t / CREST_POP_TIME
         fade := 1 - age
-        canvas.fill_glow(pop.at, pop.radius * (1.6 + 0.6 * age), Draw.rgba(0xFFFFFF, 0.5 * fade), 1)
-        draw_ring(canvas, pop.at, pop.radius * (1.2 + 0.8 * age), 0.08 * cell * fade, faded(IMMORTAL_GOLD, fade))
-        for s: 0 < 10 {
-            a := f32's * f32'Math.TAU / 10
-            out := V2⟨Math.cos(a), Math.sin(a)⟩ * (pop.radius * (1.3 + 1.2 * age))
-            canvas.fill_circle(pop.at + out, 0.05 * cell * fade, faded(IMMORTAL_GOLD, fade))
+        r := pop.radius
+        // (the flash: bright at once, gone in a fifth of a second)
+        flash := Math.exp(0 - t * 14)
+        canvas.fill_glow(pop.at, r * (2.2 + 2.5 * age), Draw.rgba(0xFFF4D8, 0.95 * flash), 1)
+        canvas.fill_glow(pop.at, r * (3.5 + 3 * age), faded(IMMORTAL_GOLD, 0.6 * flash), 1)
+        // (the shield itself, swelling and fading as it goes)
+        if t < 0.28 {
+            swell := 1 + 2.2 * (t / 0.28)
+            gone := 1 - t / 0.28
+            width := f32'fonts.widget.attack.text_width(IMMORTAL_GLYPH) * swell
+            canvas.draw_text(fonts.widget.attack, placed(pop.at, pop.angle, ⟨-width / 2, f32'fonts.widget.attack.cap_height * swell / 2⟩),
+                             IMMORTAL_GLYPH, faded(IMMORTAL_GOLD, gone), pop.angle, swell)
+        }
+        // (shockwaves: gold, then white just behind it, easing out)
+        wave := 1 - Math.pow(1 - Math.min(age * 1.6, 1), 3)
+        draw_ring(canvas, pop.at, r * (1 + 6 * wave), Math.max(1, 0.12 * cell * (1 - wave)), faded(IMMORTAL_GOLD, 0.9 * (1 - wave)))
+        draw_ring(canvas, pop.at, r * (0.8 + 4.5 * wave), Math.max(1, 0.06 * cell * (1 - wave)), Draw.rgba(0xFFFFFF, 0.7 * (1 - wave)))
+        // (shards, each its own way, speed and spin, slowing as they fly)
+        for s: 0 < 14 {
+            jitter := Math.fract(Math.sin(f32's * 12.9898 + f32'k * 4.1) * 43758.547)
+            a := f32's * f32'Math.TAU / 14 + (jitter - 0.5) * 0.4
+            way := V2⟨Math.cos(a), Math.sin(a)⟩
+            reach := r * (2.5 + 3.5 * jitter) * (1 - Math.exp(0 - t * 5))
+            turning: f32 = if s % 2 == 0 then 1 else -1
+            spin := a + t * (6 + 10 * jitter) * turning
+            size := r * (0.28 + 0.22 * jitter) * fade
+            canvas.fill_glow(pop.at + way * (r * 0.6 + reach), size, faded(IMMORTAL_GOLD, fade), 0.6, V2⟨Math.cos(spin), Math.sin(spin)⟩ * 2.2, .LEAF)
+        }
+        // (glitter, further out, twinkling)
+        for s: 0 < 24 {
+            jitter := Math.fract(Math.sin(f32's * 78.233 + f32'k * 2.7) * 24634.633)
+            a := f32's * f32'Math.TAU / 24 + jitter * 1.3
+            reach := r * (3 + 6 * jitter) * (1 - Math.exp(0 - t * 3.5))
+            twinkle := 0.6 + 0.4 * Math.sin(t * 40 + f32's * 1.7)
+            canvas.fill_glow(pop.at + V2⟨Math.cos(a), Math.sin(a)⟩ * reach, r * 0.35 * fade, Draw.rgba(0xFFF1C2, twinkle * fade), 1, ⟨0, 0⟩, .SPARK)
         }
     }
     // The surfaces form the grooves; a thin light marks the one being moved.
@@ -6556,6 +6592,22 @@ save_life_shots :: (folder: string) [failed: string] {
     below.drums[4] = ⟨player: 4, start: 0, seen: 0, from: 0, turned: -0.6, place: 1, idle: 0, quiet: 0, below_zero: true, handled: true, pressed: true⟩
     draw(canvas, layer, layout, game, fonts, below)
     if save_shot(canvas, folder, "life_negatives") is failed then fail: failed
+    // (and an immortal's crest bursting, three moments into it: crest_pop_0
+    // to _2)
+    set_immortal(game, 5, true)
+    clock_was := table_clock
+    defer table_clock = clock_was
+    table_clock = 100
+    if at, half := crest_place(layout, fonts, game, 5) {
+        set_immortal(game, 5, false)
+        for moment, i: [3] f32⟨0.06, 0.2, 0.45⟩ {
+            *bursting: Screen_State = ⟨can_undo: true, surface_time: 4.2, foil_time: 2.3⟩
+            bursting.crest_pops[5] = ⟨at, half, now_seconds() - f64'moment, layout.seats[5].angle⟩
+            draw(canvas, layer, layout, game, fonts, bursting)
+            if save_shot(canvas, folder, `scratch "crest_pop_«i»") is failed then fail: failed
+        }
+    }
+    else if absent { fail: failed = "no crest" }
 }
 
 save_snapshots :: (folder: string) [failed: string] {
