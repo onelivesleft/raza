@@ -4276,12 +4276,12 @@ chip_places :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_p
     return places
 }
 
-// Commander circles beside the life's wheels: each on the side of the wheels
-// its commander's on round the table (the sides kept within one of each
-// other's count, a chip nearest the line between moving across), those on
-// a side stacked top to bottom in their commanders' order, centred on the
-// wheels' row (the user's "always put them next to the life spinners"); of
-// an odd count, the one straight across the table above the wheels.
+// Commander circles round the life's wheels: each on the edge of the wheels'
+// slot (its left, its top or its right) where the line from it toward its
+// commander's life total crosses it (the user's "the commander damage
+// indicator should appear next to the left, top or right edge of the life
+// total: the position they appear at should be in a line toward that
+// enemy's life total"), those too near each other spaced apart along it.
 // places[k], its own: the poison's place.
 placed_chips :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_poison: bool, drop: f32 = 0 -> places: [MAX_PLAYERS] V2) {
     with scratch.rewind()
@@ -4300,70 +4300,75 @@ placed_chips :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_
     widget := widget_cell(layout)
     places[k] = own_pair_place(seat, points, toggles, life_width, life_height, cell, widget, has_poison)
     wheels := layout.seats[k]
-    beside := life_width / 2 + r + CHIP_BESIDE * cell
-    *across: [MAX_PLAYERS] f32     // each commander's way across the wheels (their right positive)
-    *down: [MAX_PLAYERS] f32       // ...and down them, its order on its side
-    *right: [MAX_PLAYERS] bool
-    *on_right := 0
+    // The path the chips' middles keep to, CHIP_BESIDE clear of the slot (its
+    // half size: the area's height less its drop below the wheels): up its
+    // left from level with its foot (a chip there level with the wheels),
+    // round its corner, across its top, round and down its right.
+    half := V2⟨life_width / 2, life_height / 2 - drop⟩
+    clear := r + CHIP_BESIDE * cell
+    foot := half.y - r
+    side_length := foot + half.y
+    corner_length := clear * Math.PI / 2
+    top_length := 2 * half.x
+    path_length := 2 * side_length + 2 * corner_length + top_length
+    // (a point s along it, in the wheels' frame)
+    on_path :: (s: f32 -> V2) {
+        *t := Math.clamp(s, 0, path_length)
+        if t <= side_length then return V2⟨0 - half.x - clear, foot - t⟩
+        t -= side_length
+        if t <= corner_length {
+            turn := t / clear
+            return V2⟨0 - half.x, 0 - half.y⟩ + V2⟨0 - Math.cos(turn), 0 - Math.sin(turn)⟩ * clear
+        }
+        t -= corner_length
+        if t <= top_length then return V2⟨0 - half.x + t, 0 - half.y - clear⟩
+        t -= top_length
+        if t <= corner_length {
+            turn := t / clear
+            return V2⟨half.x, 0 - half.y⟩ + V2⟨Math.sin(turn), 0 - Math.cos(turn)⟩ * clear
+        }
+        t -= corner_length
+        return V2⟨half.x + clear, 0 - half.y + t⟩
+    }
+    // (each commander's place along it: the point most nearly toward their
+    // life total, the path's ends for one below its sides' feet; in order
+    // along it)
+    *along: [MAX_PLAYERS] f32
+    *order: [MAX_PLAYERS] i64
+    *count: i64 = 0
     for j: 0 < n {
         if j == k then continue
-        local := local_of(V2⟨0, 0⟩, wheels.angle, Math.normalize(layout.seats[j].middle - layout.centre))
-        across[j] = local.x
-        down[j] = local.y
-        right[j] = local.x >= 0
-        if right[j] then on_right += 1
-    }
-    *on_left := n - 1 - on_right
-    // (an odd count: the one straight across the table, the nearest the line
-    // between of those beyond the wheels, above them, in the middle, the rest
-    // even either side: the user's "the player directly opposites commander
-    // damage indicator *should* appear above the top of the life counter")
-    *above: i64 = -1
-    if (n - 1) % 2 == 1 {
-        for j: 0 < n {
-            if j == k or down[j] >= 0 then continue
-            if above < 0 or Math.abs(across[j]) < Math.abs(across[above]) then above = j
-        }
-    }
-    if above >= 0 {
-        if right[above] then on_right -= 1 else on_left -= 1
-        // (the wheels' slot's top, its half height: the area's half less its
-        // drop)
-        top := life_height / 2 - drop
-        places[above] = placed(wheels.middle, wheels.angle, V2⟨0, 0 - (top + r + CHIP_BESIDE * cell)⟩)
-    }
-    // (kept within one of each other: the larger side's chip nearest the line
-    // between moving across, till they are)
-    while Math.abs(on_right - on_left) > 1 {
-        to_left := on_right > on_left
-        *nearest: i64 = -1
-        for j: 0 < n {
-            if j == k or j == above or right[j] != to_left then continue
-            if nearest < 0 or Math.abs(across[j]) < Math.abs(across[nearest]) then nearest = j
-        }
-        right[nearest] = !to_left
-        if to_left { on_right -= 1; on_left += 1 } else { on_left -= 1; on_right += 1 }
-    }
-    for side: [2] bool⟨false, true⟩ {
-        // (that side's, top to bottom)
-        *order: [MAX_PLAYERS] i64
-        *count: i64 = 0
-        for j: 0 < n {
-            if j == k or j == above or right[j] != side then continue
-            *at := count
-            while at > 0 and down[order[at - 1]] > down[j] {
-                order[at] = order[at - 1]
-                at -= 1
+        toward := local_of(V2⟨0, 0⟩, wheels.angle, Math.normalize(layout.seats[j].middle - wheels.middle))
+        *best: f32 = -2
+        for i: 0 <= CHIP_PATH_SAMPLES {
+            s := path_length * f32'i / f32'CHIP_PATH_SAMPLES
+            fit := Math.dot(Math.normalize(on_path(s)), toward)
+            if fit > best {
+                best = fit
+                along[j] = s
             }
-            order[at] = j
-            count += 1
         }
-        x: f32 = if side then beside else 0 - beside
-        for j, i: order[:count] {
-            places[j] = placed(wheels.middle, wheels.angle, V2⟨x, (f32'i - f32'(count - 1) / 2) * apart⟩)
+        *at := count
+        while at > 0 and along[order[at - 1]] > along[j] {
+            order[at] = order[at - 1]
+            at -= 1
         }
+        order[at] = j
+        count += 1
     }
+    // (apart along it: pushed on from the first, then back from its end)
+    for i: 1 < count { along[order[i]] = Math.max(along[order[i]], along[order[i - 1]] + apart) }
+    if count > 0 then along[order[count - 1]] = Math.min(along[order[count - 1]], path_length)
+    *back := count - 2
+    while back >= 0 {
+        along[order[back]] = Math.min(along[order[back]], along[order[back + 1]] - apart)
+        back -= 1
+    }
+    for j: order[:count] { places[j] = placed(wheels.middle, wheels.angle, on_path(along[j])) }
 }
+
+// How finely a chip's place is sought along the path round the wheels.
+CHIP_PATH_SAMPLES :: 240
 
 // The bronze capsule grows to the player's right. Its upper-left curve
 // meets the shield's centre, including as a wider count moves its far end.
