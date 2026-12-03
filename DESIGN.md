@@ -757,10 +757,12 @@ from the left, undo and redo, the players in the middle, a new game, and the
 system's (settings and quitting) at the right end, as a power button. Its
 edge is raised bronze piping (0.06 cells), a round bead lit from the top
 left with a highlight along it, casting a soft shadow down and to the right. The text is Crimson Pro.
-Each of its buttons' icons gives a slight warm glow from its own strokes
-(its shape drawn again round it, ring by ring further out and fainter: the
-user's "make the icon shape emit the glow", not a light shining down on
-it), very slight where it can't be pressed (undo or redo with nothing to
+Each of its buttons' icons gives a slight warm glow, bloomed from its own
+shape (the light added sharp over the icon and blurred round it, as the
+volleys' is: the user's "make the icon shape emit the glow", not a light
+shining down on it, nor the blur of a halo drawn round it, "the glowing
+icons just look blurry"; made once onto a kept canvas, and again only as
+undo's or redo's state or the screen changes), very slight where it can't be pressed (undo or redo with nothing to
 take back or do again: the user's "add slight glow to the buttons in the
 control panel ... (and very slight when disabled)").
 
