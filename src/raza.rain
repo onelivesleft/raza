@@ -2464,10 +2464,13 @@ confirm_button_at :: (layout: Layout, confirm: Confirm, wide: f32, p: V2 -> Conf
 }
 
 // A confirm's button's glow: its amount in its deed's (deed_palette's: red
-// for damage, toxic green for poison), the alternatives amber, the cross grey.
-confirm_palette :: (button: Confirm_Button, primary: bool, deed: Aurora_Palette -> Aurora_Palette) #pure {
+// for damage, toxic green for poison), the alternatives amber, the cross
+// grey; a poison confirm's alternatives poison's too, no amber in it (the
+// user's "The poison confirm shouldnt use orange, it should just use the
+// poison color").
+confirm_palette :: (button: Confirm_Button, primary: bool, kind: Action -> Aurora_Palette) #pure {
     if button.kind == .CANCEL then return ASH_AURORA
-    if primary then return deed
+    if primary or kind == .POISON then return deed_palette(kind)
     return AMBER_AURORA
 }
 
@@ -2478,7 +2481,7 @@ draw_confirm :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, confirm: Co
     icon_shadow := V2⟨0.04, 0.055⟩ * cell
     for button, i: buttons[:count] {
         at := placed(origin, angle, button.middle)
-        palette := confirm_palette(button, i == 0, deed_palette(confirm.kind))
+        palette := confirm_palette(button, i == 0, confirm.kind)
         emphasis: f32 = if i == 0 then 0.98 else 0.72
         draw_miasma(canvas, at, angle, button.half, palette, emphasis, seconds + f32'i * 0.43)
         reach := Math.min(button.half.x, button.half.y)
@@ -4785,7 +4788,7 @@ draw_drag_labels :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fo
     seat := layout.seats[drag.from]
     if to, amount := aim(layout, game, drag.from, drag.finger, drag.kind) is not missed {
         life_reach := life_cap(fonts) * 0.62 + 0.1 * cell
-        text := if amount is { case damage: "«damage»"; case asked: "10+" }
+        text := if amount is { case damage: "«damage»"; case asked: "«first_asked(drag.kind)»+" }
         label := drag_badge_label(fonts, cell, drag.kind, text)
         // (its part's own colours, as its arrow's are)
         strands := attack_strand_colours(drag.kind, game.identity[drag.from])
@@ -5163,6 +5166,12 @@ draw_people :: (canvas: *Draw.Canvas, centre: V2, count: i64, cell: f32, colour:
     }
 }
 
+// The capsule's buttons' glow: its light, and how strong, where a button
+// can be pressed and where it can't.
+CAPSULE_GLOW     :: Draw.rgb(0xFFE2B0)
+CAPSULE_GLOW_ON  :: 0.32
+CAPSULE_GLOW_OFF :: 0.10
+
 draw_capsule :: (canvas: *Draw.Canvas, layout: Layout, game: Game, screen: Screen_State) {
     cell := cell_of(layout)
     // (its buttons the same whether the settings are open or not: they open
@@ -5172,7 +5181,15 @@ draw_capsule :: (canvas: *Draw.Canvas, layout: Layout, game: Game, screen: Scree
     // nothing to undo or redo), and a new game. (The players' button is the
     // count slider, seen through its hole in the table.)
     // (plain icons on the steel: always there, they stay quiet, not domed
-    // as the settings trench's buttons are)
+    // as the settings trench's buttons are; each with a slight warm glow
+    // behind it, very slight where it can't be pressed: the user's "add
+    // slight glow to the buttons in the control panel ... (and very slight
+    // when disabled)")
+    for place: [4] Capsule_Part⟨.SYSTEM, .UNDO, .REDO, .RESTART⟩ {
+        enabled := { if place is { case .UNDO: screen.can_undo; case .REDO: screen.can_redo; case .SYSTEM, .RESTART, .PLAYERS: true } }
+        strength: f32 = if enabled then CAPSULE_GLOW_ON else CAPSULE_GLOW_OFF
+        canvas.fill_glow(capsule_centre(layout, place), 0.5 * cell, faded(CAPSULE_GLOW, strength), 1)
+    }
     draw_icon_at(canvas, SYSTEM_ICON, capsule_centre(layout, .SYSTEM), 0.62 * cell, lighter(CAPSULE, 0.75))
     undo_ink := if screen.can_undo then INK else lighter(CAPSULE, 0.25)
     draw_icon_at(canvas, UNDO_ICON, capsule_centre(layout, .UNDO), 0.62 * cell, undo_ink)
@@ -5837,7 +5854,6 @@ draw_settings :: (canvas: *Draw.Canvas, layout: Layout, motion: Motion, shown: f
 
 INFO_BYLINE   :: "by Iain King"
 INFO_VERSION  :: "version " + #program.version
-INFO_TIP_HINT :: "Hold on empty space anywhere for button tips"
 CREDITS :: [4] string⟨
     "Symbols: Mana, by Andrew Gioia",
     "Type: Crimson Pro, by Jacques Le Bailly",
@@ -5933,7 +5949,7 @@ draw_info :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
     for line: CREDITS { right_width = Math.max(right_width, f32'fonts.credits.text_width(line)) }
     right_tall := pitch * f32'CREDITS.count
     foot_pitch := 1.9 * f32'fonts.small.cap_height
-    *foot_width: f32 = f32'fonts.small.text_width(INFO_TIP_HINT)
+    *foot_width: f32 = 0
     for line: WIZARDS_NOTICES { foot_width = Math.max(foot_width, f32'fonts.small.text_width(line)) }
     gap := 1.1 * cell
     side_by_side := logo_width + gap + right_width
@@ -5942,8 +5958,7 @@ draw_info :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
     inner_width := Math.max(top_width, foot_width)
     top_tall := if beside then Math.max(left_tall, right_tall) else left_tall + 0.75 * cell + right_tall
     rule_gap := 0.42 * cell
-    tip_tall := foot_pitch + 0.2 * cell
-    inner_tall := top_tall + tip_tall + 2 * rule_gap + foot_pitch * f32'WIZARDS_NOTICES.count
+    inner_tall := top_tall + 2 * rule_gap + foot_pitch * f32'WIZARDS_NOTICES.count
     half := V2⟨inner_width / 2 + pad, inner_tall / 2 + pad⟩
     middle := layout.centre
     inner := middle - half + V2⟨pad, pad⟩
@@ -5972,9 +5987,9 @@ draw_info :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
         width := f32'fonts.credits.text_width(line)
         draw_etched(canvas, fonts.credits, V2⟨credits_left + width / 2, credits_top + (f32'i + 0.5) * pitch⟩, line, cell)
     }
-    // Gesture hint above the fine etched rule, then Wizards of the Coast's notices.
-    draw_etched(canvas, fonts.small, V2⟨middle.x, inner.y + top_tall + 0.2 * cell + 0.5 * foot_pitch⟩, INFO_TIP_HINT, cell)
-    rule_y := inner.y + top_tall + tip_tall + rule_gap
+    // A fine etched rule, then Wizards of the Coast's notices (the tips'
+    // hint is the splash's, at its foot).
+    rule_y := inner.y + top_tall + rule_gap
     fill_turned_box(canvas, ⟨inner.x, rule_y⟩, 0, ⟨0, 0⟩, V2⟨inner_width, Math.max(1, 0.012 * cell)⟩, 0, Draw.rgba(0x1A1F25, 0.45))
     fill_turned_box(canvas, ⟨inner.x, rule_y + Math.max(1, 0.012 * cell)⟩, 0, ⟨0, 0⟩, V2⟨inner_width, Math.max(1, 0.012 * cell)⟩, 0, Draw.rgba(0xFFFFFF, 0.35))
     for line, i: WIZARDS_NOTICES {
