@@ -1125,7 +1125,12 @@ in a debug build), so it's seen from its start. The start never idles: a
 window started without the focus still runs its frames till the start's
 done, the splash gone and the intro over, as the splash leaves only in
 frames (the user's "It shouldnt get stuck on the splash screen"); only then
-does an unfocused window wait for input. Once it's whole, the tips' hint fades
+does an unfocused window wait for input. Nothing's heard while it covers
+the table: no touch, press or key acts on the table under it, unseen (the
+user's "all interactions should be disabled while the splash screen is
+visible"). The logo's decoded before the renderer's made, while GDI still
+shows it, so the renderer's black window is presented over at once (a decode
+then flickered it). Once it's whole, the tips' hint fades
 in at its foot over half a second, small and a muted parchment ("Hold on
 empty space anywhere for button tips"; its font made then, not as the logo
 fades in). Then it's held, whole and still, while
