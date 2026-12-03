@@ -2937,8 +2937,45 @@ fill_turned_box :: (canvas: *Draw.Canvas, origin: V2, angle: f32, at: V2, size: 
     fill_box(canvas, placed(origin, angle, at + half), angle, half, radius, colour)
 }
 
+// An immortal's crest popping, their immortality ended by a long press on
+// it: where it was, how big, and since when (-1: none).
+Crest_Pop :: struct {
+    at:     V2
+    radius: f32
+    since:  f64 = -1
+}
+
+// Where an immortal's crest is, beside their wheels at their middle height
+// (the action icons' size: fonts.attack's), and half its width; absent for a
+// player who isn't immortal (or has conceded).
+crest_place :: (layout: Layout, fonts: Fonts, game: Game, k: i64 -> at: V2, half: f32) [absent] {
+    at = ⟨0, 0⟩
+    half = 0
+    if k >= layout.count or k >= game.players or !is_immortal(game, k) or has_conceded(game, k) then fail: absent
+    seat := layout.seats[k]
+    slot := drum_shape(fonts, resting_drum(k, game.life[k])).half
+    half = f32'fonts.widget.attack.text_width(IMMORTAL_GLYPH) / 2
+    at = placed(seat.middle, seat.angle, ⟨slot.x + 0.12 * widget_cell(layout) + half, 0⟩)
+}
+
+// The player whose crest is at a point, or absent.
+crest_at :: (layout: Layout, fonts: Fonts, game: Game, p: V2 -> player: i64) [absent] {
+    player = -1
+    for k: 0 < layout.count {
+        if at, half := crest_place(layout, fonts, game, k) {
+            if Math.length(p - at) <= half * 1.3 {
+                player = k
+                return
+            }
+        }
+        else if absent { }
+    }
+    fail: absent
+}
+
 draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, k: i64, targeted: i64, time: f32,
-              drum: Life_Drum = ⟨⟩, surface_kept := false, recoil: V2 = ⟨0, 0⟩, recoil_turn: f32 = 0, poison_bump: f32 = 0, tax_slide: Tax_Slide = ⟨⟩) {
+              drum: Life_Drum = ⟨⟩, surface_kept := false, recoil: V2 = ⟨0, 0⟩, recoil_turn: f32 = 0, poison_bump: f32 = 0, tax_slide: Tax_Slide = ⟨⟩,
+              crest_shake: f32 = 0) {
     seat := layout.seats[k]
     cell := cell_of(layout)
     out := is_out(game, k)
@@ -2980,14 +3017,20 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
             // immortal icon next to the life total the same size as actions.
             // vertically center it wrt the life total")
             shield_w := f32'fonts.widget.attack.text_width(IMMORTAL_GLYPH)
-            crest := placed(seat.middle + recoil, seat.angle + recoil_turn, ⟨slot.x + 0.12 * widget + shield_w / 2, 0⟩)
+            // (held: shaking, harder and harder, as a held deck does)
+            *jitter := V2⟨0, 0⟩
+            if crest_shake > 0 {
+                t := f32'now_seconds()
+                jitter = V2⟨Math.sin(t * 71), Math.cos(t * 53)⟩ * ((0.02 + 0.08 * crest_shake) * widget)
+            }
+            crest := placed(seat.middle + recoil, seat.angle + recoil_turn, ⟨slot.x + 0.12 * widget + shield_w / 2, 0⟩) + jitter
             crest_alpha: f32 = if surviving then 0.50 else 0.30
             canvas.fill_glow(crest, shield_w * 0.9, faded(IMMORTAL_GOLD, crest_alpha))
             crest_style := Draw.Text_Style⟨outline: Draw.rgba(0x000000, 0.92), outline_width: Math.max(1.5, widget * 0.025),
                                            shadow: Draw.rgba(0x000000, 0.55), shadow_offset: V2⟨0.03, 0.045⟩ * widget, shadow_soft: 0.03 * widget⟩
             canvas.draw_text(fonts.widget.attack, placed(crest, seat.angle + recoil_turn, ⟨-shield_w / 2, f32'fonts.widget.attack.cap_height / 2⟩),
                              IMMORTAL_GLYPH, IMMORTAL_GOLD, crest_style, seat.angle + recoil_turn)
-            button_tip(.IMMORTAL, crest, shield_w * 0.6, seat.angle)
+            button_tip(.IMMORTAL_CREST, crest, shield_w * 0.6, seat.angle)
         }
     }
     // The commander damage it's taken: a small map of the table below its
@@ -5292,6 +5335,8 @@ draw_metal_bar :: (canvas: *Draw.Canvas, middle: V2, half: V2, shows: f32, centr
 Screen_State :: struct {
     tax_slides: [MAX_PLAYERS] Tax_Slide
     tax_ready_at: [MAX_PLAYERS] f64 // real-time debounce, independent of animation speed
+    crest_shake:  [MAX_PLAYERS] f32        // an immortal's crest held: how hard it shakes (0 to 1; follow_crests')
+    crest_pops:   [MAX_PLAYERS] Crest_Pop  // ...and popped, their immortality ended
     drags:         [MAX_PLAYERS] Drag   // each player's drag
     pickers:       [MAX_PLAYERS] Picker   // each player's number grid (pickers[k].from is k)
     counts:        Count_Picker
@@ -6273,7 +6318,24 @@ draw_player_ui :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, ga
         // recoil, which filled the glyph atlas over and over; moved, it's the
         // same glyphs)
         recoil, _ := life_recoil(volleys, k, cell)
-        draw_seat(canvas, layer, layout, game, fonts, k, targeted, screen.surface_time, screen.drums[k], true, recoil, 0, poison_hit_bump(volleys, k), screen.tax_slides[k])
+        draw_seat(canvas, layer, layout, game, fonts, k, targeted, screen.surface_time, screen.drums[k], true, recoil, 0, poison_hit_bump(volleys, k), screen.tax_slides[k],
+                  screen.crest_shake[k])
+    }
+    // (an immortal's crest popping, their immortality ended: a flash, a ring
+    // of its gold flung out, and sparks, fading, as a deck's pop is)
+    now := now_seconds()
+    for pop: screen.crest_pops {
+        if pop.since < 0 then continue
+        age := f32'((now - pop.since) / POP_TIME)
+        if age < 0 or age >= 1 then continue
+        fade := 1 - age
+        canvas.fill_glow(pop.at, pop.radius * (1.6 + 0.6 * age), Draw.rgba(0xFFFFFF, 0.5 * fade), 1)
+        draw_ring(canvas, pop.at, pop.radius * (1.2 + 0.8 * age), 0.08 * cell * fade, faded(IMMORTAL_GOLD, fade))
+        for s: 0 < 10 {
+            a := f32's * f32'Math.TAU / 10
+            out := V2⟨Math.cos(a), Math.sin(a)⟩ * (pop.radius * (1.3 + 1.2 * age))
+            canvas.fill_circle(pop.at + out, 0.05 * cell * fade, faded(IMMORTAL_GOLD, fade))
+        }
     }
     // The surfaces form the grooves; a thin light marks the one being moved.
     for end, k: layout.ends[:layout.count] {
