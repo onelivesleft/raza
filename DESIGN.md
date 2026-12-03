@@ -184,9 +184,11 @@ stays behind what's on it.
   bigger above (... 11 10 9 ... 1 0 -1 ... -10 -11 ...: the user's "below
   0 the life counter rows should increase"), so below 0 the wheels turn
   the same way as above it, the units' rows reading 2 1 0 1 2 across it and
-  the tens resting on their blank 0 from 9 down to -9; rows below 0 show
-  only while the life can go there. Its minus is on the faces: from -1 to
-  -9 alone on the tens' blank face, full size; from -10 down above left
+  the tens resting on their blank 0 from 9 down to 0, then turning with the
+  units, a face each for -1 to -9; rows below 0 show only while the life
+  can go there. Its minus is on the faces: from -1 to -9 alone, full size,
+  on that tens' face of its own (the user's "there should be a separate -
+  face for every digit -1 to -9"); from -10 down above left
   of the leading digit (the tens', or from -100 the hundreds'), smaller,
   the digit a little smaller and to its face's right to make room (the
   user's "put it above left of the tens digit for -10 and lower. above -10
