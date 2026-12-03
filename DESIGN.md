@@ -658,20 +658,25 @@ go (moved onto the screen if it must be), facing the attacker as their
 number grid would (their seat's way up, not turned toward them from where
 it was let go: the user's "the damage confirm should draw oriented the
 same way the damage picker would be"), each available amount shows its attack icon and value.
-The release amount and apply button glow jade with seafoam highlights; the
-keypad behind the number grid glows amber, as the alternatives do (the
-user's "try using the orange from the damage confirm as the background on
-the damage picker"). Each glow is whole out to its outline, fading only
-past it (the user's "expand the miasma on the buttons so it doesnt fade
-before it reaches the outline").
-Alternative amounts glow copper and amber, and cancel glows crimson and coral.
+The release amount and the number grid's apply button glow red for damage
+and green where they heal (the user's "make the confirm damage color red.
+make a confirm heal button color green"); the keypad behind the number grid
+glows blue. Each glow is whole out to its outline, fading only past it
+(the user's "expand the miasma on the buttons so it doesnt fade before it
+reaches the outline").
+Alternative amounts glow copper and amber, and cancel, on the confirm and
+the number grid alike, glows grey (the user's "make the cancel button
+color on both panels grey instead of red").
 A pale, moving strand traces each cloud with a coloured halo like the targeting arrow’s.
 Four noise layers drift over a luminous midtone that brightens toward the top,
-with a soft edge that lets the table show through. Mint marks the
-release amount, amber the alternatives, and red the cross. Touching an amount
+with a soft edge that lets the table show through. Red marks the
+release amount, amber the alternatives, and grey the cross. Touching an amount
 lets its cloud swell and disperse as the volley launches. The damage keypad
-sits in one cloud, with separate cancel and apply clouds marked in red and mint below.
-Three jade bands use the perimeter strand around each selected number. Each has a stable seed, so its outline swells and drifts independently as the selection moves through the picker. The center target is a square, each
+sits in one blue cloud, with separate cancel and apply clouds below, grey and red.
+Three bands use the perimeter strand around each selected number, red where
+the grid deals damage and green where it heals (the user's "make the
+selected number highlight red or green based on whether its damage or
+healing"). Each has a stable seed, so its outline swells and drifts independently as the selection moves through the picker. The center target is a square, each
 alternative half its height. The + choice opens the grid for a larger amount.
 The arrow stays aimed at the victim. A button touched strikes with its
 damage (a step to undo); a touch anywhere else calls it off and does
@@ -866,9 +871,10 @@ part lights both its lines' and its stretch of the spine.
 
 The lines' button, a place left of Reset, shows the lines as they lie (the
 screen's outline, each line, small; in gold when moved by hand) and goes
-round: lines moved by hand are kept (every count's, both ways round, kept
-between runs) and the grid laid; the grid goes to the pie; the pie goes
-back to those kept, where this count has some (else to the grid). Each tap
+between its two styles, the pie and the grid; lines moved by hand go to
+the other style's, and aren't kept to come back round to: undo brings them
+back (the user's "Remove the current layout from the layout cycle: the
+layout cycle just goes through its two settings (and is undoable)"). Each tap
 lays every count's lines in the style, both ways round, and is a step undo
 takes back (the style then as the lines it brings back are). The style's
 kept between runs; Reset keeps it, laying its lines.
@@ -1244,10 +1250,11 @@ shortcuts and tax stay as they are, and work as they do without it. It's
 drawn over the corner controls (the colour toggles, the options), as the
 damage confirm strip is, so an open pentagon never covers it. For a damage picker, a fine mint line under each row connects the
 key positions. Small ticks mark the digits and open glowing bands surround the chosen
-tens and units. The red cancel and mint apply strands sit below. Apply pairs
+tens and units. The grey cancel and red apply strands sit below. Apply pairs
 the attack icon with its amount, so choosing 20 and 3 shows the icon and 23.
 The hit areas and tens paging are the same for all number pickers. Life and
-counter editors use their frosted pane with cyan selection bands. A tap outside
+counter editors use their frosted pane, their selection bands and apply
+pane green for life+ and red otherwise, their cancel pane grey. A tap outside
 the grid continues to the table. The numbers are Crimson Pro, white, outlined in black with
 a drop shadow, as the life totals are.
 

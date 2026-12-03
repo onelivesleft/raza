@@ -105,6 +105,7 @@ Raza :: program {
 #include "sounds.rain"
 #include "keyboard.rain"
 #include "scenes.rain"
+#include "snapshots.rain"
 #include "intro.rain"
 #include "splash.rain"
 #include "life_font.rain"
@@ -2115,11 +2116,11 @@ on_own_life :: (layout: Layout, game: Game, k: i64, at: V2 -> bool) #pure {
 // to 9; above them, set a little apart, one row of the tens, a page of them
 // at a time: 00 10 20 30 >, then < 40 50 60 >, then < 70 80 90 (> and <
 // turning to the next page and back). It opens at 10 (10 and 0 chosen,
-// shown green) on the first page; a tens or a units touched is chosen.
-// Below its keys are two glass buttons, each
-// half its width: the cross (tinted red, on its player's left) cancels,
-// and the tick (tinted green, showing the attack it makes) deals the two
-// together (00 and 0 none). Only they end it: a touch anywhere else is
+// shown red, or green where it heals) on the first page; a tens or a units
+// touched is chosen. Below its keys are two glass buttons, each
+// half its width: the cross (grey, on its player's left) cancels,
+// and the tick (red, or green where it heals, showing the attack it makes)
+// deals the two together (00 and 0 none). Only they end it: a touch anywhere else is
 // whatever it would be without it. It faces the player who dragged.
 Picker_Mode :: enum u8 {
     DEAL           // deal attack damage or add/subtract life
@@ -2247,6 +2248,13 @@ PICK_BUTTON_GAP  :: 0.12
 PICK_BUTTON_TALL :: 0.8
 PICK_CROSS_TINT  :: V4⟨0.82, 0.16, 0.15, 0.56⟩
 PICK_TICK_TINT   :: V4⟨0.14, 0.68, 0.34, 0.56⟩
+PICK_CANCEL_TINT :: V4⟨0.46, 0.48, 0.52, 0.56⟩   // the number grid's cross: grey
+
+// Whether a number grid heals (life+'s: its player's own life up), rather
+// than dealing damage or setting a counter.
+picker_heals :: (picker: Picker -> bool) #pure {
+    return picker.mode == .DEAL and self_life_delta(picker.kind) > 0
+}
 PICK_CHOSEN      :: Draw.rgb(0x7CE08C)
 
 // The number grid's cross or tick, in its frame (x across as its player
@@ -2466,8 +2474,12 @@ confirm_button_at :: (layout: Layout, confirm: Confirm, wide: f32, p: V2 -> Conf
     fail: absent
 }
 
-confirm_palette :: (button: Confirm_Button, primary: bool -> Aurora_Palette) #pure {
-    return if primary then JADE_AURORA else if button.kind == .CANCEL then EMBER_AURORA else AMBER_AURORA
+// A confirm's button's glow: its amount red for damage (green where it
+// heals), the alternatives amber, the cross grey.
+confirm_palette :: (button: Confirm_Button, primary: bool, heals := false -> Aurora_Palette) #pure {
+    if button.kind == .CANCEL then return ASH_AURORA
+    if primary then return if heals then JADE_AURORA else EMBER_AURORA
+    return AMBER_AURORA
 }
 
 // The choices at the release point, facing their player.
@@ -2477,7 +2489,7 @@ draw_confirm :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, confirm: Co
     icon_shadow := V2⟨0.04, 0.055⟩ * cell
     for button, i: buttons[:count] {
         at := placed(origin, angle, button.middle)
-        palette := confirm_palette(button, i == 0)
+        palette := confirm_palette(button, i == 0, heals: self_life_delta(confirm.kind) > 0)
         emphasis: f32 = if i == 0 then 0.98 else 0.72
         draw_miasma(canvas, at, angle, button.half, palette, emphasis, seconds + f32'i * 0.43)
         reach := Math.min(button.half.x, button.half.y)
@@ -5009,12 +5021,15 @@ draw_picker :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, picker: Pick
     cell := cell_of(layout)
     origin, angle, pitch := picker_frame(layout, picker)
     lit := picker.mode == .DEAL and self_life_delta(picker.kind) == 0
+    // (what it does: heals (life+), else deals damage or sets a counter;
+    // its chosen keys and its tick green for the one, red for the other)
+    heals := picker_heals(picker)
     pad := GLASS_PAD * cell
     tall := PICK_KEYS_TALL * pitch
     middle_grid := V2⟨0, 0 - tall / 2⟩
     half_grid := V2⟨f32'PICK_COLUMNS / 2 * pitch + pad, tall / 2 + pad⟩
     if lit {
-        draw_miasma(canvas, placed(origin, angle, middle_grid), angle, half_grid, AMBER_AURORA, 0.82, seconds)
+        draw_miasma(canvas, placed(origin, angle, middle_grid), angle, half_grid, CYAN_AURORA, 0.82, seconds)
     } else {
         draw_pane(canvas, origin, angle, middle_grid, half_grid, 0.3 * cell, V4⟨0, 0, 0, 0⟩,
                   scene, holds_table, cell)
@@ -5028,7 +5043,7 @@ draw_picker :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, picker: Pick
             middle := pick_key_middle(row, column, pitch)
             if pick_key(row, column, picker.tens_page) is units {
                 label := "«units»"
-                draw_key_mark(canvas, origin, angle, middle, pitch, units == picker.units, lit, seconds, f32'units)
+                draw_key_mark(canvas, origin, angle, middle, pitch, units == picker.units, lit, heals, seconds, f32'units)
                 width := f32'fonts.output.text_width(label)
                 canvas.draw_text(fonts.output, placed(origin, angle, middle + V2⟨0 - width / 2, cap / 2⟩), label, Draw.rgb(0xFFFFFF), style, angle)
             }
@@ -5051,7 +5066,7 @@ draw_picker :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, picker: Pick
         if alpha <= 0.005 then continue
         tens := i32'(ten_idx * 10)
         middle := V2⟨(col - f32'(PICK_COLUMNS - 1) / 2) * pitch, tens_y⟩
-        draw_key_mark(canvas, origin, angle, middle, pitch, tens == picker.tens, lit, seconds, 100 + f32'tens, alpha)
+        draw_key_mark(canvas, origin, angle, middle, pitch, tens == picker.tens, lit, heals, seconds, 100 + f32'tens, alpha)
         label := if tens == 0 then "00" else "«tens»"
         width := f32'fonts.tens.text_width(label)
         key_style := Draw.Text_Style⟨outline: faded(Draw.rgb(0x000000), alpha), outline_width: style.outline_width,
@@ -5066,15 +5081,16 @@ draw_picker :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, picker: Pick
     if next_alpha > 0.005 {
         draw_outlined_icon(canvas, layout, NEXT_ICON, placed(origin, angle, pick_key_middle(2, PICK_COLUMNS - 1, pitch)), angle, style.shadow_offset, next_alpha)
     }
-    // The cross and the tick: glass buttons below the keys' pane, tinted red
-    // and green, the cross's a cross and the tick shows the attack and its selected amount.
+    // The cross and the tick: glass buttons below the keys' pane, the cross
+    // grey, the tick red for damage and green for healing; the cross's a
+    // cross and the tick shows the attack and its selected amount.
     icon_style := Draw.Text_Style⟨outline: Draw.rgb(0x000000), outline_width: Math.max(1.5, cell * 0.025),
                                    shadow: Draw.rgba(0x000000, 0.55), shadow_offset: V2⟨0.04, 0.055⟩ * cell, shadow_soft: 0.04 * cell⟩
     for tick: [2] bool⟨false, true⟩ {
         middle, half := picker_button(layout, tick)
-        tint := if tick then PICK_TICK_TINT else PICK_CROSS_TINT
+        tint := if !tick then PICK_CANCEL_TINT else if heals then PICK_TICK_TINT else PICK_CROSS_TINT
         if lit {
-            palette := if tick then JADE_AURORA else EMBER_AURORA
+            palette := if !tick then ASH_AURORA else if heals then JADE_AURORA else EMBER_AURORA
             draw_miasma(canvas, placed(origin, angle, middle), angle, half, palette, 0.92, seconds)
         } else { draw_pane(canvas, origin, angle, middle, half, 0.2 * cell, tint, scene, holds_table, cell) }
         at := placed(origin, angle, middle)
@@ -5262,9 +5278,6 @@ Screen_State :: struct {
     can_redo:      bool
     orientation:   Orientation   // which way it's drawn (the settings' choice)
     lines_style:   Lines_Style   // how each count's lines start: angled or square (the settings' choice)
-    custom_lines:  Lines         // the lines last moved by hand, kept as the lines' button went on from them
-    custom_other:  Lines         // ...the other orientation's
-    custom_kept:   bool          // ...and whether there are: the button comes back round to them
     sound_on:      bool          // whether sounds play (the settings' choice)
     previewing:    bool          // the lines are another count's, or moving to one
     settings_open: bool
@@ -5696,15 +5709,6 @@ kept_style_splits :: (style: Lines_Style, players: i64, size: V2 -> Splits) {
     return style_lines_kept[style].lines
 }
 
-// Whether the lines' button, on angled lines, brings back lines kept from
-// moving them by hand: kept, for this count, and not angled's own (kept
-// when another count was the one moved, this count's are none).
-custom_comes_back :: (screen: Screen_State, players: i64, size: V2 -> bool) {
-    if !screen.custom_kept then return false
-    kept := screen.custom_lines[players]
-    return splits_fit(kept, players) and !splits_alike(kept, kept_style_splits(.ANGLED, players, size))
-}
-
 lines_shown_of :: (layout: Layout, style: Lines_Style -> Lines_Shown) {
     if !splits_alike(layout.splits, kept_style_splits(style, layout.count, layout.size)) then return .CUSTOM
     return if style is { case .ANGLED: .ANGLED; case .SQUARE: .SQUARE }
@@ -5744,10 +5748,11 @@ lay_style_lines :: (style: Lines_Style, splits: *Lines, other: *Lines, players: 
 }
 
 // The lines' button's tip's detail (layout_text's): the lines as they lie,
-// Lines_Shown's number, with 4 where lines moved by hand are kept.
-lines_detail :: (shown: Lines_Shown, custom_kept: bool -> u8) #pure {
-    kept: u8 = if custom_kept then 4 else 0
-    return u8'shown + kept
+// Lines_Shown's number, with 4 where the style's square (a tap lays the
+// other).
+lines_detail :: (shown: Lines_Shown, style: Lines_Style -> u8) #pure {
+    square: u8 = if style == .SQUARE then 4 else 0
+    return u8'shown + square
 }
 
 // The settings' buttons in the channel, the motion's, Reset and Quit, each
@@ -5756,7 +5761,7 @@ lines_detail :: (shown: Lines_Shown, custom_kept: bool -> u8) #pure {
 // widgets' scale slider left of the motion's, its bar engraved with
 // resizing's arrows (draw_channel_slider's, each).
 draw_settings :: (canvas: *Draw.Canvas, layout: Layout, motion: Motion, shown: f32, brightness: f32 = 1, orientation := Orientation.AUTO,
-                  widget_scale: f32 = 1, lines_style := Lines_Style.ANGLED, custom_kept := false, sound_on := false) {
+                  widget_scale: f32 = 1, lines_style := Lines_Style.ANGLED, sound_on := false) {
     cell := cell_of(layout)
     pitch := CAPSULE_PITCH * cell
     c := layout.centre
@@ -5844,7 +5849,7 @@ draw_settings :: (canvas: *Draw.Canvas, layout: Layout, motion: Motion, shown: f
         button := SETTINGS_BUTTON * cell
         button_tip(.RESET, c + reset * pitch, button, 0)
         button_tip(.ORIENTATION, c + orient * pitch, button, 0)
-        button_tip(.LINES, c + lines_at * pitch, button, 0, lines_detail(lines_shown, custom_kept))
+        button_tip(.LINES, c + lines_at * pitch, button, 0, lines_detail(lines_shown, lines_style))
         button_tip(.QUIT, c + quit * pitch, button, 0)
         if has_info then button_tip(.INFO, c + info * pitch, button, 0)
         button_tip(.MOTION, c + grouped_motion_place(layout) * pitch, button, 0, u8'motion)
@@ -5866,7 +5871,7 @@ draw_settings :: (canvas: *Draw.Canvas, layout: Layout, motion: Motion, shown: f
 INFO_TITLE    :: "Raza"
 INFO_BYLINE   :: "by Iain King"
 INFO_VERSION  :: "version " + #program.version
-INFO_TIP_HINT :: "Hold empty space anywhere for button tips"
+INFO_TIP_HINT :: "Hold on empty space anywhere for button tips"
 CREDITS :: [4] string⟨
     "Symbols: Mana, by Andrew Gioia",
     "Type: Crimson Pro, by Jacques Le Bailly",
@@ -6362,640 +6367,6 @@ draw_table :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: 
 }
 
 ////////////////////////////////
-// Snapshots: what each count of players looks like, without a window
-
-// A game of a count of players part way through: some commander damage
-// (one of it lethal, with six), and the drag and the grid to show.
-sample_game :: (players: i64 -> game: Game) {
-    game = new_game(players)
-    game.deal(1, 0, 7)
-    game.deal(2, 0, 3)
-    game.deal(0, 1, 12)
-    if players >= 3 then game.deal(1, 2, 5)
-    if players >= 6 then game.deal(3, 5, 21)
-    // Colours: blue and red, green alone, white, black and green.
-    game.identity[0] = (u8'1 << u8'Mana.BLUE) | (u8'1 << u8'Mana.RED)
-    game.identity[1] = u8'1 << u8'Mana.GREEN
-    if players >= 3 then game.identity[2] = (u8'1 << u8'Mana.WHITE) | (u8'1 << u8'Mana.BLACK) | (u8'1 << u8'Mana.GREEN)
-}
-
-// A snapshot: what's drawn on `canvas`, written to folder/name.png.
-save_shot :: (canvas: *Draw.Canvas, folder: string, name: string) [failed: string] {
-    path := `scratch "«folder»/«name».png"
-    if canvas.save_png(path) is os_error then fail: failed = "can't write «path»: «os_error»"
-}
-
-// Each count of players drawn as a tablet in landscape (and two in
-// portrait too), a drag from the second player's icon half way into the
-// first's part, into folder as raza_2.png and the like; and the number
-// grid, facing the second, as raza_grid.png.
-save_attack_frames :: (folder: string) [failed: string] {
-    with scratch.rewind()
-    `scratch {
-    size := Wide.i32x2⟨960, 640⟩
-    *canvas: Draw.Canvas
-    if c := Draw.create_canvas(size) { canvas = c } else if os_error { fail: failed = "no canvas: " }
-    defer canvas.destroy()
-    *layer: Draw.Canvas
-    if l := Draw.create_canvas(size) { layer = l } else if os_error { fail: failed = "no layer: " }
-    defer layer.destroy()
-    layout := lay_out(⟨960, 640⟩, equal_splits(4, ⟨960, 640⟩))
-    *fonts: Fonts
-    if fonts.reload_fonts(TEXT_FAMILY, layout) is os_error then fail: failed = "no fonts: "
-    *game := new_game(4)
-    game.identity[1] = mono(.RED)
-    game.identity[2] = mono(.BLUE) | mono(.GREEN)
-    *volleys: Volleys
-    // (27: two ones, a five, two tens; then a spell's five)
-    strike(game, volleys, layout, 1, 0, 27)
-    *screen: Screen_State = ⟨surface_time: 2⟩
-    for frame: 0 < 72 {
-        if frame == 12 then strike(game, volleys, layout, 2, 0, 5, .DAMAGE)
-        shown := shown_game(game, volleys)
-        for k: 0 < shown.players {
-            if screen.drums[k].player != k then screen.drums[k] = resting_drum(k, shown.life[k])
-            step_drum(screen.drums[k], shown, 1.0 / 24)
-        }
-        draw(canvas, layer, layout, shown, fonts, screen, volleys)
-        // (the message a literal: the shot's own is in scratch, rewound as this fails)
-        if save_shot(canvas, folder, `scratch "frame_«frame»") is failed then fail: failed = "can't write a frame"
-        steer_volleys(volleys, 1.0 / 24)
-    }
-    }
-}
-
-// The life wheels on a busy six-player table, into folder as
-// life_wheels.png: W, U, B, R, G and colourless; 68 just gained (+8), 34
-// rolling down from 40, 12 with poison, 4, 0 and out, and -3 immortal and
-// surviving.
-save_life_shots :: (folder: string) [failed: string] {
-    size := Wide.i32x2⟨2160, 1440⟩
-    *canvas: Draw.Canvas
-    if c := Draw.create_canvas(size) { canvas = c } else if os_error { fail: failed = "no canvas: «os_error»" }
-    defer canvas.destroy()
-    *layer: Draw.Canvas
-    if l := Draw.create_canvas(size) { layer = l } else if os_error { fail: failed = "no layer: «os_error»" }
-    defer layer.destroy()
-    *game := new_game(6)
-    game.identity[0] = mono(.WHITE)
-    game.identity[1] = mono(.BLUE)
-    game.identity[2] = mono(.BLACK)
-    game.identity[3] = mono(.RED)
-    game.identity[4] = mono(.GREEN)
-    game.identity[5] = 0
-    game.life[0] = 68
-    game.life[1] = 34
-    game.life[2] = 12
-    game.life[3] = 4
-    game.life[4] = 0
-    game.life[5] = -3
-    game.poison[2] = 6
-    set_immortal(game, 5, true)
-    screen_size := V2⟨f32'size[0], f32'size[1]⟩
-    layout := lay_out(screen_size, equal_splits(game.players, screen_size))
-    *fonts: Fonts
-    if fonts.reload_fonts(TEXT_FAMILY, layout) is os_error then fail: failed = "no font: «os_error»"
-    *screen: Screen_State = ⟨can_undo: true, surface_time: 4.2, foil_time: 2.3⟩
-    // (seat 1 mid-roll from 40, its change's roller turning; seat 0 just gained 8)
-    screen.drums[1] = ⟨player: 1, start: 40, seen: 34, from: 34, turned: 0.38, place: 1, idle: 0.2, quiet: 0.0⟩
-    screen.drums[0] = ⟨player: 0, start: 60, seen: 68, from: 68, turned: 0, place: 1, idle: 0.4, quiet: 0.4⟩
-    draw(canvas, layer, layout, game, fonts, screen)
-    if save_shot(canvas, folder, "life_wheels") is failed then fail: failed
-    // (and lives below 0, their minus on the tens' faces: alone above -10,
-    // above left of the leading digit from -10 down; seat 4 turning from 0
-    // below it)
-    game.life[0] = -3
-    game.life[1] = -12
-    game.life[2] = -47
-    game.life[3] = -105
-    game.life[4] = 0
-    game.life[5] = -9
-    game.poison[2] = 0
-    set_immortal(game, 5, false)
-    *below: Screen_State = ⟨can_undo: true, surface_time: 4.2, foil_time: 2.3⟩
-    below.drums[4] = ⟨player: 4, start: 0, seen: 0, from: 0, turned: -0.6, place: 1, idle: 0, quiet: 0, below_zero: true, handled: true, pressed: true⟩
-    draw(canvas, layer, layout, game, fonts, below)
-    if save_shot(canvas, folder, "life_negatives") is failed then fail: failed
-    // (and an immortal's crest bursting, three moments into it: crest_pop_0
-    // to _2)
-    set_immortal(game, 5, true)
-    clock_was := table_clock
-    defer table_clock = clock_was
-    table_clock = 100
-    if at, half := crest_place(layout, fonts, game, 5) {
-        set_immortal(game, 5, false)
-        for moment, i: [3] f32⟨0.06, 0.2, 0.45⟩ {
-            *bursting: Screen_State = ⟨can_undo: true, surface_time: 4.2, foil_time: 2.3⟩
-            bursting.crest_pops[5] = ⟨at, half, now_seconds() - f64'moment, layout.seats[5].angle⟩
-            draw(canvas, layer, layout, game, fonts, bursting)
-            if save_shot(canvas, folder, `scratch "crest_pop_«i»") is failed then fail: failed
-        }
-    }
-    else if absent { fail: failed = "no crest" }
-}
-
-save_snapshots :: (folder: string) [failed: string] {
-    sizes := [8] Wide.i32x2⟨⟨1440, 2160⟩, ⟨1440, 2160⟩, ⟨1440, 2160⟩, ⟨2160, 1440⟩, ⟨2160, 1440⟩, ⟨2160, 1440⟩, ⟨2160, 1440⟩, ⟨2160, 1440⟩⟩
-    counts := [8] i64⟨2, 4, 6, 2, 3, 4, 5, 6⟩
-    names := [8] string⟨"raza_2_portrait", "raza_4_portrait", "raza_6_portrait", "raza_2", "raza_3", "raza_4", "raza_5", "raza_6"⟩
-    for size, i: sizes {
-        *canvas: Draw.Canvas
-        if c := Draw.create_canvas(size) { canvas = c } else if os_error { fail: failed = "no canvas: «os_error»" }
-        defer canvas.destroy()
-        *layer: Draw.Canvas
-        if l := Draw.create_canvas(size) { layer = l } else if os_error { fail: failed = "no layer: «os_error»" }
-        defer layer.destroy()
-        game := sample_game(counts[i])
-        screen_size := V2⟨f32'size[0], f32'size[1]⟩
-        layout := lay_out(screen_size, equal_splits(game.players, screen_size))
-        *fonts: Fonts
-        if fonts.reload_fonts(TEXT_FAMILY, layout) is os_error then fail: failed = "no font: «os_error»"
-        // Half way from where the line comes into the first's part to its
-        // far edge.
-        target := layout.seats[0]
-        entry := entry_point(layout.seats[1].icon, target.middle, target.outline[:target.count])
-        inner := Math.dot(entry - layout.centre, target.toward)
-        finger := entry + target.toward * (target.reach - inner) * 0.5
-        // (the second's arrow to the finger)
-        *dragged: Screen_State = ⟨can_undo: true, fps: 60, foil_time: 3.7⟩
-        dragged.drags[1] = ⟨active: true, from: 1, finger: finger⟩
-        draw(canvas, layer, layout, game, fonts, dragged)
-        if save_shot(canvas, folder, names[i]) is failed then fail: failed
-        if counts[i] == 6 {
-            // Poison eliminated a diagonal seat, with commander damage still visible.
-            *poisoned := game
-            poisoned.life[1] = 34
-            poisoned.poison[1] = 23
-            poisoned.commander[1][0] = 5
-            draw(canvas, layer, layout, poisoned, fonts, ⟨⟩)
-            if save_shot(canvas, folder, `scratch "«names[i]»_elimination") is failed then fail: failed
-            *rejoined := game
-            set_conceded(rejoined, 1, true)
-            *rejoin: Screen_State = ⟨can_undo: true, keep_surfaces: true⟩
-            rejoin.options.open[1] = true
-            rejoin.options.shown[1] = 1
-            draw(canvas, layer, layout, rejoined, fonts, rejoin)
-            if save_shot(canvas, folder, `scratch "«names[i]»_rejoin") is failed then fail: failed
-            // A diagonal seat exercises tooltip angles between quarter turns.
-            saved_tips := tooltips
-            defer tooltips = saved_tips
-            *diagonal := layout.seats[0]
-            for seat: layout.seats[:layout.count] {
-                if Math.abs(Math.sin(2 * seat.angle)) > Math.abs(Math.sin(2 * diagonal.angle)) then diagonal = seat
-            }
-            tooltips.showing = true
-            tooltips.since = -100
-            tooltips.finger = Math.mix(diagonal.icon, diagonal.middle, 0.5)
-            begin_tips()
-            draw(canvas, layer, layout, game, fonts, ⟨can_undo: true⟩)
-            if save_shot(canvas, folder, `scratch "«names[i]»_tips") is failed then fail: failed
-        }
-        if counts[i] == 4 {
-            // (a finger held still between the first player's buttons and the
-            // capsule: the tips of the buttons near it, as raza_tips.png and
-            // raza_tips_portrait.png)
-            {
-                saved_tips := tooltips
-                defer tooltips = saved_tips
-                begin_tips()
-                draw(canvas, layer, layout, game, fonts, ⟨can_undo: true⟩)
-                tooltips.showing = true
-                tooltips.since = -100
-                seat := layout.seats[0]
-                tooltips.finger = Math.mix(layout.centre, seat.middle, 0.45)
-                begin_tips()
-                draw(canvas, layer, layout, game, fonts, ⟨can_undo: true⟩)
-                portrait_name := if size[0] > size[1] then "" else "_portrait"
-                if save_shot(canvas, folder, `scratch "raza_tips«portrait_name»") is failed then fail: failed
-                // (and held on Undo, then on the first player's tax: tips
-                // led by a tap's icon and a hold's, as raza_tips_undo.png and
-                // raza_tips_tax.png)
-                for led: [2] Tip_Kind⟨.UNDO, .TAX⟩ {
-                    for t: tooltips.shown[:tooltips.shown_count] {
-                        if t.kind == led {
-                            tooltips.finger = t.at
-                            break
-                        }
-                    }
-                    begin_tips()
-                    draw(canvas, layer, layout, game, fonts, ⟨can_undo: true⟩)
-                    led_name := if led == .UNDO then "undo" else "tax"
-                    if save_shot(canvas, folder, `scratch "raza_tips_«led_name»«portrait_name»") is failed then fail: failed
-                }
-                // (a finger held 0.3 s, the tips not yet shown: the hold's
-                // ring growing round it, as raza_tips_hold.png)
-                tooltips.showing = false
-                tooltips.down = true
-                tooltips.pressed = Math.mix(layout.centre, seat.middle, 0.45)
-                tooltips.since = now_seconds() - 0.3
-                draw(canvas, layer, layout, game, fonts, ⟨can_undo: true⟩)
-                if save_shot(canvas, folder, `scratch "raza_tips_hold«portrait_name»") is failed then fail: failed
-            }
-            // (after a reset, the hint below the pill: as raza_hint.png)
-            {
-                draw(canvas, layer, layout, game, fonts, ⟨can_undo: true, hint_shown: true⟩)
-                hint_name := if size[0] > size[1] then "" else "_portrait"
-                if save_shot(canvas, folder, `scratch "raza_hint«hint_name»") is failed then fail: failed
-            }
-            // (that drag let go there, its damage asked for, as
-            // raza_confirm.png and raza_confirm_portrait.png)
-            *confirming: Screen_State = ⟨can_undo: true, foil_time: 3.7⟩
-            confirming.confirms[1] = ⟨open: true, from: 1, to: 0, amount: 6, at: finger⟩
-            draw(canvas, layer, layout, game, fonts, confirming)
-            turned_name := if size[0] > size[1] then "" else "_portrait"
-            if save_shot(canvas, folder, `scratch "raza_confirm«turned_name»") is failed then fail: failed
-            // (Restart's starting-player spin landed on a seat, as raza_spin.png
-            // and raza_spin_portrait.png)
-            fresh := new_game(4, starting_colours(screen_size, 4))
-            spin_winner := if size[0] > size[1] then 2 else 1
-            *spun: Screen_State = ⟨can_undo: true, start_spin: ⟨active: true, winner: spin_winner, step: 20, steps: 20, elapsed: 0.21⟩⟩
-            draw(canvas, layer, layout, fresh, fonts, spun)
-            if save_shot(canvas, folder, `scratch "raza_spin«turned_name»") is failed then fail: failed
-            // (and long after: its light faded, its channels raised into
-            // piping, as raza_spin_raised.png; and halfway up)
-            for raise, r: [2] f32⟨1, 0.5⟩ {
-                spun.start_spin = ⟨active: true, winner: spin_winner, step: 20, steps: 20, elapsed: SPIN_SETTLE + SPIN_FADE, raise: raise⟩
-                draw(canvas, layer, layout, fresh, fonts, spun)
-                raised_name := if r == 0 then "raised" else "rising"
-                if save_shot(canvas, folder, `scratch "raza_spin_«raised_name»«turned_name»") is failed then fail: failed
-            }
-            if size[1] > size[0] {
-                // (the brightness slider held: its value above its knob)
-                draw(canvas, layer, layout, game, fonts, ⟨settings_open: true, settings_shown: 1, motion: .SLOW, can_undo: true, brightness: 0.75, widget_scale: DEFAULT_WIDGET_SCALE,
-                                                          slider_held: 1⟩)
-                if save_shot(canvas, folder, "raza_settings_portrait") is failed then fail: failed
-            }
-        }
-        if counts[i] == 5 and size[0] > size[1] {
-            // (the number grid of a slanted seat's player, as raza_grid_5.png)
-            *slanted: Screen_State = ⟨can_undo: true⟩
-            slanted.pickers[1] = ⟨open: true, from: 1, to: 0, at: finger⟩
-            draw(canvas, layer, layout, game, fonts, slanted)
-            if save_shot(canvas, folder, "raza_grid_5") is failed then fail: failed
-        }
-        if counts[i] == 4 and size[0] > size[1] {
-            // (as a window taller than wide shows it: the landscape drawing
-            // turned onto it a quarter turn clockwise, as raza_turned.png)
-            *upright: Draw.Canvas
-            if u := Draw.create_canvas(Wide.i32x2⟨size[1], size[0]⟩) { upright = u } else if os_error { fail: failed = "no turned canvas: «os_error»" }
-            defer upright.destroy()
-            upright.draw_shader_canvas(V2⟨0, 0⟩, V2⟨f32'size[1], f32'size[0]⟩, TURN.code, TURN.bindings.turn, Turn_Params⟨⟩, canvas,
-                                       TURN.bindings.drawing, TURN.bindings.filtering)
-            if save_shot(upright, folder, "raza_turned") is failed then fail: failed
-            // A lethal commander volley just after the last bolt (its
-            // volleys in scratch).
-            `scratch {
-                *lethal := game
-                lethal.life[0] = 40
-                lethal.commander[0][1] = LETHAL_COMMANDER_DAMAGE - 3
-                hits := `scratch settled_volleys(layout, lethal, 1, 0, 3, 1.8)
-                lethal.deal(1, 0, 3)
-                draw(canvas, layer, layout, lethal, fonts, ⟨⟩, hits)
-                if save_shot(canvas, folder, "raza_elimination") is failed then fail: failed
-            }
-            // A volley of 12 from the second to the first, in flight, then landing.
-            for age, a: [2] f32⟨0.7, 1.44⟩ {
-                volleys := settled_volleys(layout, game, 1, 0, 12, age)
-                *dealt := game
-                dealt.deal(1, 0, 12)
-                draw(canvas, layer, layout, shown_game(dealt, volleys), fonts, ⟨can_undo: true⟩, volleys)
-                if save_shot(canvas, folder, `scratch "raza_volley_«a»") is failed then fail: failed
-            }
-            // A volley of 12 from the third (white, black and green: its dots
-            // in those three colours) to the first, in flight, then landing.
-            for age, a: [3] f32⟨0.72, 1.24, 1.84⟩ {
-                volleys := settled_volleys(layout, game, 2, 0, 12, age)
-                *dealt := game
-                dealt.deal(2, 0, 12)
-                draw(canvas, layer, layout, shown_game(dealt, volleys), fonts, ⟨can_undo: true⟩, volleys)
-                if save_shot(canvas, folder, `scratch "raza_black_«a»") is failed then fail: failed
-            }
-            *gridded: Screen_State = ⟨can_undo: true⟩
-            gridded.pickers[1] = ⟨open: true, from: 1, to: 0, at: finger, tens: 20, units: 3⟩
-            draw(canvas, layer, layout, game, fonts, gridded)
-            if save_shot(canvas, folder, "raza_grid") is failed then fail: failed
-            // (and asked for by life+: its tick a heart, not an attack;
-            // its second page, as raza_grid_life.png)
-            gridded.pickers[1] = ⟨open: true, from: 1, to: 1, at: finger, kind: .LIFE_UP, tens: 50, units: 2, tens_page: 1⟩
-            draw(canvas, layer, layout, game, fonts, gridded)
-            if save_shot(canvas, folder, "raza_grid_life") is failed then fail: failed
-            // Four attack arrow kinds together: normal damage (yellow),
-            // lifelink (yellow + reverse black/white strand), commander
-            // (blue/red), and commander lifelink (white/black/green + reverse).
-            {
-                *arrow_game := game
-                for *a: arrow_game.attacks { a = 31 }
-                *arrow_screen: Screen_State = ⟨can_undo: true, foil_time: 3.7⟩
-                pairs := [4] [2] i64⟨⟨1, 0⟩, ⟨3, 2⟩, ⟨0, 3⟩, ⟨2, 1⟩⟩
-                kinds := [4] Action⟨.DAMAGE, .LIFELINK, .COMMANDER, .COMMANDER_LIFELINK⟩
-                for pair, p: pairs {
-                    from := pair[0]
-                    to := pair[1]
-                    t_seat := layout.seats[to]
-                    ent := entry_point(attack_icon(layout, arrow_game, from, kinds[p]), t_seat.middle, t_seat.outline[:t_seat.count])
-                    in_d := Math.dot(ent - layout.centre, t_seat.toward)
-                    at := ent + t_seat.toward * (t_seat.reach - in_d) * 0.45
-                    arrow_screen.drags[from] = ⟨active: true, from: from, kind: kinds[p], finger: at⟩
-                }
-                draw(canvas, layer, layout, arrow_game, fonts, arrow_screen)
-                if save_shot(canvas, folder, "raza_arrows") is failed then fail: failed
-            }
-            // The column dragged past five: the lines half way through
-            // snapping from four's to five's, the game as five shown.
-            *none: [MAX_PLAYERS + 1] Splits
-            picking := Count_Picker⟨open: true, held: true, shown: 5.2, laid: 4, toward: 5, progress: 0.5⟩
-            moving := lay_out(screen_size, shown_splits(picking, none[:], screen_size))
-            preview := game_for(game, moving.count, none[:], screen_size)
-            if fonts.resize_life(TEXT_FAMILY, moving, wait: true) is os_error then fail: failed = "no font: «os_error»"
-            draw(canvas, layer, moving, preview, fonts, ⟨counts: picking, counts_shown: 1, previewing: true, can_undo: true⟩)
-            if save_shot(canvas, folder, "raza_counts") is failed then fail: failed
-            // The colour toggles folded into the five-colour icon, and half way.
-            for fold, f: [2] f32⟨0, 0.5⟩ {
-                *folded: Toggles
-                for *s: folded.shown { s = fold }
-                for *o: folded.open { o = false }
-                draw(canvas, layer, layout, game, fonts, ⟨toggles: folded, can_undo: true⟩)
-                if save_shot(canvas, folder, `scratch "raza_folded_«f»") is failed then fail: failed
-            }
-            // The options: the first player's open (commander damage on,
-            // lifelink on), the second with every attack on (their icons
-            // wrapping into a second line), the third poisoned, and a poison
-            // volley of 3 from the second to the first in flight.
-            {
-                *optioned := game
-                optioned.attacks[0] = STARTING_ACTIONS | Actions'(1 << u8'Action.LIFELINK)
-                optioned.attacks[1] = 31
-                optioned.poison[2] = 4
-                *opened: Toggles = FOLDED_TOGGLES
-                opened.open[0] = true
-                opened.shown[0] = 1
-                volleys := settled_volleys(layout, optioned, 1, 0, 3, 1.24, .POISON)
-                *dealt := optioned
-                dealt.deal_attack(.POISON, 1, 0, 3)
-                draw(canvas, layer, layout, shown_game(dealt, volleys), fonts, ⟨options: opened, can_undo: true, keep_surfaces: true⟩, volleys)
-                if save_shot(canvas, folder, "raza_options") is failed then fail: failed
-                // (the concede button touched, open; then conceded: Rejoin)
-                *armed: Screen_State = ⟨options: opened, can_undo: true, keep_surfaces: true⟩
-                armed.concede_armed[0] = now_seconds() - 1
-                draw(canvas, layer, layout, shown_game(dealt, volleys), fonts, armed, volleys)
-                if save_shot(canvas, folder, "raza_options_concede") is failed then fail: failed
-                *out := dealt
-                set_conceded(out, 0, true)
-                draw(canvas, layer, layout, shown_game(out, volleys), fonts, ⟨options: opened, can_undo: true, keep_surfaces: true⟩, volleys)
-                if save_shot(canvas, folder, "raza_options_rejoin") is failed then fail: failed
-            }
-            // The widgets at their largest (the settings' scale slider at its
-            // right): the first player's options open, the second's colours
-            // open, the third with every attack on; the life totals, chips,
-            // poison and tax as they were.
-            {
-                grown := lay_out(layout.size, layout.splits, MAX_WIDGET_SCALE)
-                if fonts.resize_widget_fonts(grown) is os_error then fail: failed = "no font: «os_error»"
-                *scaled := game
-                scaled.attacks[0] = STARTING_ACTIONS | Actions'(1 << u8'Action.LIFELINK)
-                scaled.attacks[2] = 31
-                scaled.poison[3] = 2
-                *opened: Toggles = FOLDED_TOGGLES
-                opened.open[0] = true
-                opened.shown[0] = 1
-                *colours_open: Toggles = FOLDED_TOGGLES
-                colours_open.open[1] = true
-                colours_open.shown[1] = 1
-                draw(canvas, layer, grown, scaled, fonts, ⟨options: opened, toggles: colours_open, can_undo: true, widget_scale: MAX_WIDGET_SCALE, keep_surfaces: true⟩)
-                if save_shot(canvas, folder, "raza_scaled") is failed then fail: failed
-                if fonts.resize_widget_fonts(layout) is os_error then fail: failed = "no font: «os_error»"
-            }
-            // A player's wheels: the units' turned up a row and two fifths
-            // (carrying back into the tens'), the change's with it; the
-            // tens' turned down two fifths; at rest, -2 on the change's
-            // wheel; that wheel part way back to 0 after a touch; and a life
-            // of one digit, 3, its tens' wheel blank, its units' turned up a
-            // fifth.
-            if fonts.resize_life(TEXT_FAMILY, layout, wait: true) is os_error then fail: failed = "no font: «os_error»"
-            life := game.life[0]
-            drums := [5] Life_Drum⟨⟨player: 0, start: life, from: life, place: 1, turned: -1.4⟩,
-                                   ⟨player: 0, start: life, from: life, place: 10, turned: 0.4⟩,
-                                   ⟨player: 0, start: life + 2, from: life⟩,
-                                   ⟨player: 0, start: life, from: life, offset: -1.5⟩,
-                                   ⟨player: 0, start: 3, from: 3, place: 1, turned: -0.2⟩⟩
-            for drum, d: drums {
-                // (the surfaces kept, as the program does, for the drum's glass to blur)
-                *drummed: Screen_State = ⟨can_undo: true, keep_surfaces: true⟩
-                drummed.drums[0] = drum
-                draw(canvas, layer, layout, game, fonts, drummed)
-                if save_shot(canvas, folder, `scratch "raza_drum_«d»") is failed then fail: failed
-            }
-            for step, morph_index: [3] f32⟨0, 0.35, 0.7⟩ {
-                draw(canvas, layer, moving, preview, fonts, ⟨counts: picking, counts_shown: step, previewing: true, can_undo: true⟩)
-                if save_shot(canvas, folder, `scratch "raza_count_morph_«morph_index»") is failed then fail: failed
-            }
-            // The settings: part of the way into the pill, then in.
-            for shown, s: [2] f32⟨0.4, 1⟩ {
-                draw(canvas, layer, layout, game, fonts, ⟨settings_open: true, settings_shown: shown, motion: .SLOW, can_undo: true, brightness: 0.75, widget_scale: 1.25⟩)
-                if save_shot(canvas, folder, `scratch "raza_settings_«s»") is failed then fail: failed
-            }
-            // The scale slider held at 1.5: the players' widgets shown over
-            // the opened table at that scale.
-            {
-                grown := lay_out(layout.size, layout.splits, 1.5)
-                if fonts.resize_widget_fonts(grown) is os_error then fail: failed = "no font: «os_error»"
-                draw(canvas, layer, grown, game, fonts, ⟨settings_open: true, settings_shown: 1, motion: .SLOW, can_undo: true, widget_scale: 1.5, scale_preview: 1⟩)
-                if save_shot(canvas, folder, "raza_settings_scaling") is failed then fail: failed
-                if fonts.resize_widget_fonts(layout) is os_error then fail: failed = "no font: «os_error»"
-            }
-            // The credits, over the settings (the info button touched).
-            {
-                draw(canvas, layer, layout, game, fonts, ⟨settings_open: true, settings_shown: 1, motion: .SLOW, can_undo: true, info_open: true⟩)
-                if save_shot(canvas, folder, `scratch "raza_info_«layout.count»") is failed then fail: failed
-            }
-            // Profiles: Ann's at the first part, its deck panel open; Bo's
-            // at the second, its profile panel open. Then the editor on
-            // Ann's, turned to her: her decks, then adding ("ar" found, the
-            // search taking the keys).
-            {
-                saved := profiles
-                defer profiles = saved
-                saved_editor := editor
-                defer editor = saved_editor
-                profiles = ⟨⟩
-                ann := new_profile()
-                set_name(profiles.list[ann], "Ann Smith")
-                for name: SAMPLE_DECKS {
-                    if sample := commander_named(name) is not absent then toggle_deck(profiles.list[ann], i32'sample)
-                }
-                profiles.list[ann].decks[1].enabled = true
-                profiles.list[ann].decks[1].title.set("Friday Night Spells")
-                bo := new_profile()
-                set_name(profiles.list[bo], "Bo")
-                profiles.seat[0] = ann
-                profiles.seat[1] = bo
-                *panels: Screen_State = ⟨can_undo: true, keep_surfaces: true⟩
-                open_options(panels.deck_panels, 0)
-                panels.deck_panels.shown[0] = 1
-                open_options(panels.profile_panels, 1)
-                panels.profile_panels.shown[1] = 1
-                saved_sharing := sharing
-                defer sharing = saved_sharing
-                saved_offer := clipboard_offer
-                defer clipboard_offer = saved_offer
-                shots := [13] string⟨"profiles", "deck_named", "deck_spinning", "profile_list", "editor", "editor_add", "editor_landscape",
-                                     "list_code", "code", "camera_replace", "camera_live", "list_27", "list_28"⟩
-                MORE_NAMES :: [26] string⟨"Yara Cole", "Zed", "Abe Lin", "Bea Ruiz", "Cara Lynn", "Dev Patel", "Eve Moreau", "Finn O'Brien", "Gus", "Hana Sato", "Ivo Petrov",
-                                           "Jo March", "Kit Harlow", "Lena Okafor", "Max", "Nia Brooks", "Oscar Wilde", "Pia Lund",
-                                           "Quinn", "Rosa Diaz", "Sam Carter", "Tess Ng", "Uma Rao", "Vic Stone", "Wren", "Xander Holt"⟩
-                // (two cameras pretended, for the live view's count)
-                *two_cameras: [2] Camera.Device in global
-                two_cameras[0].name = "Back"
-                two_cameras[1].name = "Front"
-                for shot, s: shots {
-                    if s == 1 {
-                        // (the panels shut, the first part's deck just
-                        // picked: its name beside its button)
-                        panels.deck_panels = FOLDED_TOGGLES
-                        panels.profile_panels = FOLDED_TOGGLES
-                        panels.toggles = FOLDED_TOGGLES
-                        name_deck(0, seat_deck(0), now_seconds())
-                    }
-                    if s == 2 {
-                        // (its shuffle mid-turn: the coin a third of the way
-                        // round, its bronze edge showing)
-                        deck_named_at[0] = -100
-                        *spinning := Shuffle⟨active: true, step: 2, steps: 10, count: profiles.list[ann].deck_count⟩
-                        for deck, j: profiles.list[ann].decks[:profiles.list[ann].deck_count] { spinning.choices[j] = deck.commander }
-                        spinning.elapsed = 0.36 * shuffle_step_time(2, 10)
-                        shuffles[0] = spinning
-                    }
-                    if s == 3 {
-                        shuffles[0] = ⟨⟩
-                        open_profiles(layout, 0)
-                    }
-                    if s == 4 then editor.profile = ann
-                    if s == 5 {
-                        // (no keyboard at hand: the page's own shown)
-                        editor.field = .FILTER
-                        editor.mode = .ADD
-                        editor.filter.set("ar")
-                        no_keyboard_pretended = true
-                    }
-                    if s == 6 {
-                        // (the decks again, the page upright: landscape, the
-                        // status beside the plaque)
-                        editor.field = .NONE
-                        editor.mode = .DECKS
-                        editor.angle = 0
-                        no_keyboard_pretended = false
-                    }
-                    if s == 7 {
-                        // (the list's QR panel, the clipboard holding Joe
-                        // Smith's code (Ann's decks, named so): Ann's, the
-                        // seat's, shown, Joe offered as a new profile)
-                        `scratch {
-                            if read := profile_of_code(code_of_profile(^profiles.list[ann])) {
-                                clipboard_offer = ⟨valid: true, checked: true, code: read⟩
-                                clipboard_offer.code.name.set("Joe Smith")
-                                // (one deck fewer: Ann's page offered it too)
-                                clipboard_offer.code.deck_count -= 1
-                            }
-                            else if fault {
-                                fail: failed = "Ann's code doesn't read back: «fault_message(fault)»"
-                            }
-                        }
-                        editor.profile = -1
-                        sharing.panel = .CODE
-                    }
-                    if s == 8 {
-                        // (Ann's code shown on her page, the clipboard's offered)
-                        editor.profile = ann
-                    }
-                    if s == 9 {
-                        // (the camera touched, with no picture, having read
-                        // Joe Smith's code: offered below, replacing Ann; the
-                        // clipboard holding none)
-                        sharing.live = true
-                        sharing.offering = true
-                        sharing.offer = clipboard_offer.code
-                        clipboard_offer.valid = false
-                    }
-                    if s == 11 or s == 12 {
-                        // (the list with one short of MAX_PROFILES (room for one
-                        // more), then MAX_PROFILES (none): each with a few decks)
-                        sharing.panel = .NONE
-                        sharing.live = false
-                        editor.profile = -1
-                        wanted: i64 = if s == 11 then MAX_PROFILES - 1 else MAX_PROFILES
-                        while profiles.count < wanted {
-                            made := new_profile()
-                            if made < 0 then break
-                            set_name(profiles.list[made], MORE_NAMES[(made - 2) % MORE_NAMES.count])
-                            for d: 0 < 1 + made % 5 { toggle_deck(profiles.list[made], i32'((made * 131 + d * 977) % catalog.commanders.count)) }
-                        }
-                    }
-                    if s == 10 {
-                        // (the camera live, no picture yet, the second of two)
-                        sharing.offering = false
-                        sharing.devices = two_cameras[:]
-                        sharing.device = 1
-                    }
-                    // (drawn once to ask for the pages, again once they're read)
-                    draw(canvas, layer, layout, game, fonts, panels)
-                    settle_pages()
-                    draw(canvas, layer, layout, game, fonts, panels)
-                    if save_shot(canvas, folder, `scratch "«names[i]»_«shot»") is failed then fail: failed
-                    if s == 6 {
-                        editor.edit_names = true
-                        editor.naming_deck = 1
-                        focus_field(null, .DECK_NAME)
-                        draw(canvas, layer, layout, game, fonts, panels)
-                        if save_shot(canvas, folder, `scratch "«names[i]»_editor_rename") is failed then fail: failed
-                        focus_field(null, .NONE)
-                        editor.edit_names = false
-                    }
-                }
-                no_keyboard_pretended = false
-            }
-        }
-    }
-    // The frames: six players, each colour alone and all five (gold).
-    {
-        *canvas: Draw.Canvas
-        if c := Draw.create_canvas(⟨2160, 1440⟩) { canvas = c } else if os_error { fail: failed = "no canvas: «os_error»" }
-        defer canvas.destroy()
-        *layer: Draw.Canvas
-        if l := Draw.create_canvas(⟨2160, 1440⟩) { layer = l } else if os_error { fail: failed = "no layer: «os_error»" }
-        defer layer.destroy()
-        *game := new_game(6)
-        for k: 0 < 5 { game.identity[k] = u8'1 << u8'k }
-        game.identity[5] = 0x1F
-        screen_size := V2⟨2160, 1440⟩
-        layout := lay_out(screen_size, equal_splits(6, screen_size))
-        *fonts: Fonts
-        if fonts.reload_fonts(TEXT_FAMILY, layout) is os_error then fail: failed = "no font: «os_error»"
-        draw(canvas, layer, layout, game, fonts, ⟨can_undo: true⟩)
-        if save_shot(canvas, folder, "raza_frames") is failed then fail: failed
-        // (green's forest lit at raking morning sun, and white halfway through its slow fade)
-        draw(canvas, layer, layout, game, fonts, ⟨can_undo: true, start_spin: ⟨active: true, winner: 4, step: 14, steps: 14, elapsed: 0.06⟩⟩)
-        if save_shot(canvas, folder, "raza_spin_frames") is failed then fail: failed
-        draw(canvas, layer, layout, game, fonts, ⟨can_undo: true, start_spin: ⟨active: true, winner: 0, step: 26, steps: 26, elapsed: SPIN_SETTLE + SPIN_FADE * 0.5⟩⟩)
-        if save_shot(canvas, folder, "raza_spin_fade") is failed then fail: failed
-        // All ten hybrid pairs, plus gold for comparison on each sheet.
-        hybrids := [10] Identity⟨3, 5, 9, 17, 6, 10, 18, 12, 20, 24⟩
-        for page: 0 < 2 {
-            for k: 0 < 5 { game.identity[k] = hybrids[page * 5 + k] }
-            game.identity[5] = 0x1F
-            draw(canvas, layer, layout, game, fonts, ⟨surface_time: 2⟩)
-            if save_shot(canvas, folder, `scratch "raza_hybrids_«page»") is failed then fail: failed
-        }
-        for k: 0 < 5 { game.identity[k] = u8'1 << u8'k }
-        // Two surface times isolate material animation.
-        game.identity[5] = 0
-        for moment: [2] f32⟨0, 2⟩ {
-            draw(canvas, layer, layout, game, fonts, ⟨surface_time: moment⟩)
-            if save_shot(canvas, folder, `scratch "raza_materials_«i32'moment»") is failed then fail: failed
-        }
-    }
-}
-
-////////////////////////////////
 // The program
 
 // Each count's lines (splits[n] for n players; none: equal_splits'), for
@@ -7157,6 +6528,7 @@ store_lines :: (lines: Lines, portrait: bool) {
 Options :: struct {
     attack_frames: string ⟦help: "render a three-second attack sequence as PNG frames, without opening a window"⟧
     snapshot: string ⟦help: "draw each count of players into PNGs in this folder (raza_2.png to raza_6.png, and raza_grid.png), and quit"⟧
+    shots: string ⟦help: "with -snapshot, only the shots whose names hold one of these comma-separated words (-shots:confirm,grid), the rest neither drawn nor written"⟧
     quit_after: f64 = 0 ⟦help: "quit after this many seconds, as if Quit were pressed (to profile it: rain -profile raza.rain -quit_after:15)"⟧
     busy: bool ⟦help: "a busy table, to measure: a strike between two players every half second and two players dragging, nothing stored (with -quit_after)"⟧
     adding: bool ⟦help: "open on the profile page, adding decks to the first profile, to measure it (with -quit_after)"⟧
@@ -7402,9 +6774,6 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
         held := splits
         splits = other_lines
         other_lines = held
-        held_custom := screen.custom_lines
-        screen.custom_lines = screen.custom_other
-        screen.custom_other = held_custom
         lines_portrait = portrait
         lines_swapped = true
         timeline.portrait = portrait
@@ -7525,31 +6894,15 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
         reset_table(timeline, game, splits, other_lines, screen, volleys, layout, size)
         if screen.lines_style != .ANGLED then input.store_all_lines = true
     }
-    // (the lines' button, round from lines moved by hand (kept), to square,
-    // to angled, and back to those kept, where there are)
+    // (the lines' button, between its two styles, angled and square: lines
+    // moved by hand go to the other style's, and only undo brings them back
+    // (the user's "Remove the current layout from the layout cycle: the
+    // layout cycle just goes through its two settings (and is undoable)"))
     if input.lines_pending {
         input.lines_pending = false
         timeline.remember(game, splits)
-        if lines_shown_of(layout, screen.lines_style) is {
-        case .CUSTOM:
-            screen.custom_lines = splits
-            screen.custom_other = other_lines
-            screen.custom_kept = true
-            screen.lines_style = .SQUARE
-            lay_style_lines(.SQUARE, splits, other_lines, game.players, size)
-        case .SQUARE:
-            screen.lines_style = .ANGLED
-            lay_style_lines(.ANGLED, splits, other_lines, game.players, size)
-        case .ANGLED:
-            if custom_comes_back(screen, game.players, size) {
-                splits = screen.custom_lines
-                other_lines = screen.custom_other
-            }
-            else {
-                screen.lines_style = .SQUARE
-                lay_style_lines(.SQUARE, splits, other_lines, game.players, size)
-            }
-        }
+        screen.lines_style = if screen.lines_style == .ANGLED then .SQUARE else .ANGLED
+        lay_style_lines(screen.lines_style, splits, other_lines, game.players, size)
         if !splits_fit(splits[game.players], game.players) then splits[game.players] = style_splits(screen.lines_style, game.players, size)
         layout = table_layout(size, splits[game.players], screen.widget_scale)
         input.store_all_lines = true
@@ -7759,7 +7112,7 @@ main :: (args: [] string) [failed: string] {
     }
     if options.snapshot != "" {
         if take_textures(decoders) is failed then fail: failed
-        if save_snapshots(options.snapshot) is failed then fail: failed
+        if save_snapshots(options.snapshot, options.shots) is failed then fail: failed
         return
     }
     if options.intro_frames != "" {
@@ -7842,13 +7195,10 @@ main :: (args: [] string) [failed: string] {
     // to start with, the portrait's beside them, swapped as it turns)
     world.splits = load_lines(false)
     world.other_lines = load_lines(true)
-    // (and the lines last moved by hand, which the lines' button comes back
-    // round to)
-    world.screen.custom_kept = Storage.has("custom_lines")
-    if world.screen.custom_kept {
-        world.screen.custom_lines = Storage.get("custom_lines", world.splits)
-        world.screen.custom_other = Storage.get("custom_lines.portrait", world.other_lines)
-    }
+    // (the lines last moved by hand were kept for the lines' button to come
+    // back round to, once: no longer)
+    if Storage.remove("custom_lines") is { case absent, os_error: _ }
+    if Storage.remove("custom_lines.portrait") is { case absent, os_error: _ }
     // (what was last stored, to store again only what's changed)
     *stored: struct {
         game:         Game
@@ -8073,15 +7423,6 @@ main :: (args: [] string) [failed: string] {
                 if world.input.store_all_lines or world.lines_swapped {
                     store_lines(world.splits, world.lines_portrait)
                     store_lines(world.other_lines, !world.lines_portrait)
-                    // (and those kept from moving them by hand, the landscape's
-                    // and the portrait's)
-                    if world.screen.custom_kept {
-                        portrait := world.lines_portrait
-                        landscape_kept := if portrait then world.screen.custom_other else world.screen.custom_lines
-                        portrait_kept := if portrait then world.screen.custom_lines else world.screen.custom_other
-                        if Storage.set("custom_lines", landscape_kept) is os_error { }
-                        if Storage.set("custom_lines.portrait", portrait_kept) is os_error { }
-                    }
                 }
                 else if world.input.store_count_lines {
                     if Storage.set(`scratch lines_key(world.game.players, world.lines_portrait), world.splits[world.game.players]) is os_error { }
