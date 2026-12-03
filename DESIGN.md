@@ -1117,7 +1117,13 @@ splash, pixel art on white, each art pixel a whole number of the screen's
 fades in from the start with nothing else under way: no thread started,
 nothing read, the device not made, till it's whole (the user's "as the
 program starts and the onelivesleft logo fades in, do nothing else ... as
-soon as it's opaque start loading"). Once it's whole, the tips' hint fades
+soon as it's opaque start loading"), its fade timed from the painter's first
+paint of it (the logo decoded and scaled first, a few hundred milliseconds
+in a debug build), so it's seen from its start. The start never idles: a
+window started without the focus still runs its frames till the start's
+done, the splash gone and the intro over, as the splash leaves only in
+frames (the user's "It shouldnt get stuck on the splash screen"); only then
+does an unfocused window wait for input. Once it's whole, the tips' hint fades
 in at its foot over half a second, small and a muted parchment ("Hold on
 empty space anywhere for button tips"; its font made then, not as the logo
 fades in). Then it's held, whole and still, while
