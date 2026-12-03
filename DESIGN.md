@@ -70,7 +70,12 @@ stays behind what's on it.
   dim down in the slot past their ends; the slot shows the face in front and
   a third of the faces above and below as they turn away. Hung below them, a
   smaller odometer of the change: a single round bronze roller in a window
-  of its own, lined as the slot is. The signed change is engraved in Raza Register.
+  of its own, lined as the slot is, a life wheel's face wide, its left under
+  the units' left with two wheels and under the tens' middle with three (the
+  user's "make the odometer the same width as a life total wheel ... when
+  the life counter is two digits, align the left of the odometer with the
+  left of the units. when the life counter is three digits, align the left
+  of the odometer with the center of the tens"). The signed change is engraved in Raza Register.
   Its ten tabular digits have open counters and its two signs share a width.
   Exposed bronze extends past both ends of the number. Broken horizontal
   brush marks turn with the roller. The recess shades its upper edge, and
@@ -620,16 +625,17 @@ throws**, each colour as its own element, as damage or commander damage.
   strong at `+0` as after it's cast, the user's "dont fade the commander
   tax icon when its at 0"), tapped to add 2 and held 0.45 s to
   step back by 2; or a coral surrender flag when the player has conceded)
-  sit either side of their centre line (the line through
-  their life total, straight toward them), the poison on their left and
-  the tax on their right, each's near edge as far from that line (the
-  wide poison counter's middle further out than the tax's), just below
-  their life total, or just above it
-  where there's no room below, or further out along that line; where the
-  line has no room for them (a part dragged thin), off it, the nearest
+  is below their life total, on the change's odometer's row, its `+tax`
+  ending just left of the odometer's window (the user's "align the commander
+  tax to the left of it", "the tax and odometer should both be below the
+  life display"), moving with the odometer as the life gains a digit. The
+  poison counter sits on their centre line (the line through their life
+  total, straight toward them), just below their life total, or just above
+  it where there's no room below, or further out along that line; where the
+  line has no room for it (a part dragged thin), off it, the nearest
   place to just below that's clear of the life total; every place clear of
   the attack icons' rows too; the commander damage chips keep clear of
-  both. Lifelink's life counts up for the attacker as its dots land.
+  it. Lifelink's life counts up for the attacker as its dots land.
 - **Each colour's element** gives the colour of the damage it throws (the
   volley, below): white's sun a pale gold, blue's water blue, black's oil
   violet, red's fire orange-red, green's wind green, and colourless metal
