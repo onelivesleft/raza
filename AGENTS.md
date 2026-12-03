@@ -26,6 +26,8 @@ compiler's path: Bash and PowerShell aren't used here).
 rain src/raza.rain                 a dev build: build/raza_debug.exe (not tracked)
 rain -publish src/raza.rain        the tablet's: release/Raza.exe (not tracked: a GitHub release), optimized through LLVM
 rain -release src/raza.rain        the same release code, into rain's build folder (release/ left be): to measure it
+rain preset=android_release -publish src/raza.rain    Android's: release_android/Raza.apk (not tracked), onto the same version's GitHub release
+rain preset=android -run src/raza.rain                 Android's dev build, installed on the phone (USB debugging) and started
 rain -bump:patch src/raza.rain     raise the version (or minor, or major) before publishing other code
 rain -test:src/raza.rain           the tests (raza.tests.rain, and the #tests beside the code)
 rain -check:all src/raza.rain      every configuration checked (Windows only: see the declaration)
@@ -52,7 +54,10 @@ build/raza_debug.exe -scene:table -quit_after:6 -live_shot:folder    the live wi
   onto release `v<version>`, its tag on a commit of exactly the code
   published (`git stash create`'s: the bump needn't be committed first; the
   tag alone is pushed, never main), and the same version published again
-  replaces its zip. So a publish is public: bump first, and publish only
+  replaces its zip. Android's, published with `preset=android_release`, puts
+  `Raza-<version>.apk` on the same release (the art its assets: no pack),
+  signed with this machine's Android debug key, so a phone's Raza updates
+  only from APKs made here. So a publish is public: bump first, and publish only
   what's meant for the tablet. It needs git and gh (signed in). Only
   `Raza.published` is tracked (the version published, and its code's hash:
   publishing other code under that version is an error until it's raised),
@@ -76,7 +81,7 @@ build/raza_debug.exe -scene:table -quit_after:6 -live_shot:folder    the live wi
 | `src/target-arrow.rain` | The drag's arrow (a shader) |
 | `src/commanders.rain` | The commanders' catalog (`art/atlas/index.bin`, carried in the program) and their art's pages (from `atlas.pack` beside a published exe, mapped, or a dev build's `art/atlas/`), read on a thread as they're wanted; portraits (art or avatar circle) drawn |
 | `src/atlas_pack.rain`, `tools/pack.rain` | The pack of the art's pages, `release/atlas.pack`: its layout, and the `before_publish` hook that writes it as `rain -publish` runs |
-| `tools/github_release.rain` | The `after_publish` hook: the version just published made a GitHub release, the release folder zipped onto it |
+| `tools/github_release.rain` | The `after_publish` hook: the version just published made a GitHub release, the release folder zipped onto it (Windows), or its APK (Android) |
 | `src/profiles.rain` | Player profiles: their data, sessions and the shuffle, storing them, each seat's profile and commander buttons and panels |
 | `src/profile_editor.rain` | The profile editor: name, initials, decks (add, remove, star, enable), drawn turned to its player |
 | `commanders/` | The catalog and art: `build_atlas.rain` packs Scryfall's download into `art/atlas/` (see its README) |
