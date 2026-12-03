@@ -4003,6 +4003,7 @@ draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2
     // (its wheels their own size, changing as its digits do: the canvas
     // grown to the largest, each drawing taking what it needs)
     if !source.prepare_at_least(⟨i32'source_width, i32'source_height⟩) then return
+    if life { source.canvas.label = "life wheels" } else { source.canvas.label = "change wheels" }
     layer_size := V2⟨f32'source.canvas.size[0], f32'source.canvas.size[1]⟩
     // (on whole pixels: the layer, the row's middle on the screen and each
     // digit's place in the layer, so a wheel facing its player square on is
@@ -5336,6 +5337,91 @@ Startup_Report :: struct {
     cell_for:    Wide.i32x2     // ...for this size (worked out once, not each frame)
 }
 
+// -quit_after's report of the GPU's own time on the frames, once settled
+// (Draw.gpu_frame's timestamps, written by the GPU as it works): each frame's
+// busy time, and what it went to, told by what it was (a canvas's draws, by
+// its label; a shader's draw, by its name; the present), on average and in
+// the busiest frame.
+GPU_TALLIES :: 48
+Gpu_Tally :: struct {
+    work:    Draw.Gpu_Work
+    label:   string
+    seconds: f64
+    count:   i64
+}
+Gpu_Tallies :: struct {
+    list:  [GPU_TALLIES] Gpu_Tally
+    count: i64
+}
+Gpu_Report :: struct {
+    last:           i64           // the last frame taken's number (gpu_frame gives it till another's finished)
+    frames:         i64
+    untimed:        i64           // frames between those taken that weren't (read back with a later one, which gpu_frame gives alone; or more marks than Draw keeps)
+    busy:           f64           // the GPU's busy time, all told...
+    length:         f64           // ...and from each frame's first work to its last
+    each:           Gpu_Tallies   // every frame's spans, all told
+    slowest:        f64           // the busiest frame's busy time...
+    slowest_length: f64
+    worst:          Gpu_Tallies   // ...and its spans
+}
+
+// A frame's spans added to the tallies, each to its own (a work and label's).
+tally_spans :: (tallies: *Gpu_Tallies, spans: [] Draw.Gpu_Span) {
+    for s: spans {
+        // (a canvas with no label told by its size)
+        name := if s.label != "" then s.label else `scratch "(no label, «s.size[0]» x «s.size[1]»)"
+        *found: i64 = -1
+        for k: 0 < tallies.count {
+            if tallies.list[k].work == s.work and tallies.list[k].label == name {
+                found = k
+                break
+            }
+        }
+        if found < 0 {
+            if tallies.count >= GPU_TALLIES then continue
+            found = tallies.count
+            // (its label kept: the frame's spans are the scratch arena's)
+            tallies.list[found] = ⟨work: s.work, label: `global "«name»"⟩
+            tallies.count += 1
+        }
+        tallies.list[found].seconds += (s.end - s.start).in_seconds()
+        tallies.list[found].count += 1
+    }
+}
+
+// The GPU's last finished frame taken into the report, if it's one not
+// taken yet.
+take_gpu_frame :: (report: *Gpu_Report, frame: Draw.Gpu_Frame) {
+    if frame.number <= report.last then return
+    if report.last > 0 then report.untimed += frame.number - report.last - 1
+    report.last = frame.number
+    busy := frame.busy.in_seconds()
+    report.frames += 1
+    report.busy += busy
+    report.length += frame.length.in_seconds()
+    tally_spans(report.each, frame.spans)
+    if busy > report.slowest {
+        report.slowest = busy
+        report.slowest_length = frame.length.in_seconds()
+        report.worst = ⟨⟩
+        tally_spans(report.worst, frame.spans)
+    }
+}
+
+// The tallies, the costliest first: each one's ms and count over `frames`.
+echo_tallies :: (tallies: Gpu_Tallies, frames: i64) {
+    *shown: [GPU_TALLIES] bool
+    for _: 0 < tallies.count {
+        *best: i64 = -1
+        for k: 0 < tallies.count {
+            if !shown[k] and (best < 0 or tallies.list[k].seconds > tallies.list[best].seconds) then best = k
+        }
+        shown[best] = true
+        t := tallies.list[best]
+        echo("    «t.work» «t.label»: «t.seconds / f64'frames * 1000, ⟨precision: 2⟩» ms, «f64't.count / f64'frames, ⟨precision: 1⟩» a frame")
+    }
+}
+
 // Which of STARTUP_STAGES a frame shows (-1: past them; table_from, when the
 // table was first drawn whole, 0 till then).
 startup_stage :: (splash: Splash, intro: Intro, now: f64, table_from: f64 -> i64) #pure {
@@ -6278,6 +6364,7 @@ draw_table :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: 
         }
     }
     else if lit_seat >= 0 and lit_strength > 0 and kept_surfaces.kept.prepare(canvas.size) {
+        kept_surfaces.kept.canvas.label = "part surfaces"
         kept_surfaces.key = ⟨⟩
         kept_surfaces.kept.canvas.clear(BACKGROUND)
         for k: 0 < layout.count { draw_surface(kept_surfaces.kept.canvas, layout, game, k, targeted, screen.surface_time) }
@@ -6295,6 +6382,7 @@ draw_table :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: 
         draw_player_ui(canvas, layer, layout, game, fonts, screen, volleys, targeted)
     }
     else if visible > 0 and player_ui.prepare(canvas.size) {
+        player_ui.canvas.label = "player ui"
         // Blend a complete UI frame over the identical bare surfaces; clear is opaque.
         player_ui.canvas.draw_canvas(canvas, ⟨0, 0⟩)
         draw_player_ui(player_ui.canvas, layer, layout, game, fonts, screen, volleys, targeted)
@@ -7101,6 +7189,7 @@ main :: (args: [] string) [failed: string] {
     if splash.shown then decode_raza_logo()
     *canvas: Draw.Canvas
     if c := Draw.create_canvas(w.size, w.handle) { canvas = c } else if os_error { fail: failed = "no canvas: «os_error»" }
+    canvas.label = "window"
     // (the canvas's swap chain has the window now, and what GDI paints there
     // no longer shows: the window's black till it's presented. So the splash
     // is Draw's from here, presented at once and after each step of what's
@@ -7125,6 +7214,7 @@ main :: (args: [] string) [failed: string] {
     show_splash()
     // (the light the volleys give, drawn each frame, then added with its bloom)
     if l := Draw.create_canvas(w.size) { run.layer = l } else if os_error { fail: failed = "no light layer: «os_error»" }
+    run.layer.label = "light layer"
     // (the table drawn the other way about from the window, made when it's
     // first needed, to be turned onto it)
     *turned_table: Kept_Canvas
@@ -7206,6 +7296,7 @@ main :: (args: [] string) [failed: string] {
         presents:        f64
         present_slowest: f64
         settled_slowest: f64
+        gpu:             Gpu_Report   // the GPU's own time on them, once settled
     }
     *startup: Startup_Report
     defer if options.quit_after > 0 and times.frames > 0 {
@@ -7221,6 +7312,17 @@ main :: (args: [] string) [failed: string] {
         for stage, s: startup.stages {
             if stage.frames == 0 then continue
             echo("start, «STARTUP_STAGES[s]»: «stage.frames» frames, «stage.slow» over «STARTUP_SLOW * 1000, ⟨precision: 0⟩» ms apart, the longest gap «stage.worst * 1000, ⟨precision: 1⟩» ms")
+        }
+        if times.gpu.frames > 0 {
+            g := times.gpu
+            echo("the GPU, settled: «g.frames» frames timed («g.untimed» between them not seen), busy «g.busy / f64'g.frames * 1000, ⟨precision: 2⟩» ms each on average, of «g.length / f64'g.frames * 1000, ⟨precision: 2⟩» ms from its first work to its last; the busiest «g.slowest * 1000, ⟨precision: 2⟩» ms, of «g.slowest_length * 1000, ⟨precision: 2⟩» ms")
+            echo("  each frame's, on average:")
+            echo_tallies(g.each, g.frames)
+            echo("  the busiest frame's:")
+            echo_tallies(g.worst, 1)
+        }
+        else if Draw.TIMES_GPU {
+            echo("the GPU's work wasn't timed (the device has no timestamps, or the frames had too many)")
         }
     }
     run.storing = storing
@@ -7299,12 +7401,15 @@ main :: (args: [] string) [failed: string] {
             drawn := if sideways then Wide.i32x2⟨w.size[1], w.size[0]⟩ else w.size
             if canvas.size != w.size {
                 if canvas.resize(w.size) is os_error then fail: failed = "can't resize the canvas"
+                canvas.label = "window"   // (a canvas resized is made anew, unlabelled)
             }
             if run.layer.size != drawn {
                 if run.layer.resize(drawn) is os_error then fail: failed = "can't resize the light layer"
+                run.layer.label = "light layer"
             }
             if sideways {
                 if !turned_table.prepare(drawn) then fail: failed = "no turned canvas"
+                turned_table.canvas.label = "turned table"
             }
             // (while the intro plays, or before it, only it's drawn, and nothing's
             // touched; as it fades, the table's drawn under it)
@@ -7463,6 +7568,8 @@ main :: (args: [] string) [failed: string] {
             // pages read and made images, left out)
             if Time.since_launch().in_seconds() - started >= SETTLED_AFTER {
                 times.settled_slowest = Math.max(times.settled_slowest, worked + presenting)
+                // (and the GPU's own time on them, a few frames behind)
+                if options.quit_after > 0 then take_gpu_frame(times.gpu, `scratch Draw.gpu_frame())
             }
             if times.frames == 0 {
                 times.first_shown = Time.since_launch().in_seconds()

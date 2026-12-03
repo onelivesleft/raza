@@ -1211,7 +1211,23 @@ the button in rings and stopping once nothing nearer can fit.
 `Raza.exe -quit_after:8` prints when the first frame was shown, the frames'
 work after it (to its drawing given to the GPU), present's wait after that
 (the GPU, and the display's refresh), and the slowest frame once it's
-settled (two seconds on, the art's pages read); `-busy` (with it) is a busy
+settled (two seconds on, the art's pages read). Then the GPU's own time on
+the settled frames (Draw's `gpu_frame`, timestamps the GPU writes as it
+works, read back a few frames behind): how many were timed and how many
+between weren't seen (a frame of more than Draw's 512 marks isn't timed,
+as most of `-busy`'s aren't, its volleys switching between the window and
+the light layer each draw; and gpu_frame gives only the last of those read
+back at once), the GPU's busy time a frame against the frame's length, and
+what it went to, on average and in the busiest frame: each canvas's runs of
+draws by its label (Raza labels each canvas it makes: window, light layer,
+part surfaces, count table, pill, player ui, life wheels, change wheels,
+loss faces, turned table; one with none is told by its size,
+as Draw's own glow canvases are), each shader's draws by its name
+(Part_Surface, Target_Arrow, Count_Split, ...), and the present. A label is
+set again where its canvas is made ready or resized, as a resize makes the
+canvas anew. On an RTX 4070 (2026-12-03) the GPU's busy about 2 ms of each
+16 ms frame; a new count's busiest frame 8 ms, Part_Surface drawing every
+new part. `-busy` (with it) is a busy
 table to measure: a strike between two players every half second and two
 players dragging, nothing stored. `-scene:name` (scenes.rain) plays one
 screen or animation to measure the same way, nothing stored, the display
