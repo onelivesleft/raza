@@ -6,7 +6,7 @@ COUNT_OPEN_TIME :: 0.12
 COUNT_CLOSE_TIME :: 0.22
 COUNT_SPLIT_HALF :: COLUMN_HALF + 0.055
 COUNT_RING_RADIUS :: 0.56
-COUNT_RING_WIDTH :: 0.07
+COUNT_RING_WIDTH :: 0.06
 COUNT_RING_SLOPE : f32 : 0.22
 
 count_ring_cut :: (p: V2 -> f32) #pure {
@@ -62,7 +62,7 @@ Count_Ring_Params :: struct {
     ring: V4         // centre, radius, width
     detail: V4       // separation, shadow offset, blur, visibility
 }
-count_ring_shade :: (from: Draw.Quad_Between, ring: Shader.Uniforms(Count_Ring_Params) -> colour: V4) {
+count_ring_shade :: (from: Draw.Quad_Between, ring: Shader.Uniforms(Count_Ring_Params), atlas: Shader.Texture_2D, filtering: Shader.Sampler -> colour: V4) {
     *out := V4⟨0, 0, 0, 0⟩
     // Shadows first so one half's shadow never paints over the other half.
     for i: 0 < 2 {
@@ -79,8 +79,8 @@ count_ring_shade :: (from: Draw.Quad_Between, ring: Shader.Uniforms(Count_Ring_P
         d := Math.max(Math.abs(radial - ring.ring.z) - ring.ring.w * 0.5, 0 - side * count_ring_cut(p))
         alpha := Math.clamp(0.5 - d, 0, 1) * ring.detail.w
         facing := Math.dot(p / Math.max(radial, 0.0001), PART_LIGHT)
-        crown := 1 - Math.clamp(Math.abs(radial - ring.ring.z) / Math.max(ring.ring.w * 0.5, 0.5), 0, 1)
-        metal := V3⟨0.48, 0.36, 0.22⟩ + V3⟨0.35, 0.32, 0.25⟩ * (0.5 + facing * 0.5) + V3⟨0.15, 0.14, 0.12⟩ * crown
+        across := Math.clamp(0.5 + (radial - ring.ring.z) / ring.ring.w, 0, 1)
+        metal := bronze_bead(atlas, filtering, p, ring.ring.w, across, facing)
         out = V4⟨metal.x * alpha, metal.y * alpha, metal.z * alpha, alpha⟩ + out * (1 - alpha)
     }
     return out
@@ -96,7 +96,7 @@ draw_count_ring :: (canvas: *Draw.Canvas, layout: Layout, screen: Screen_State) 
     reach := V2⟨COUNT_RING_RADIUS * cell + shift, COUNT_RING_RADIUS * cell⟩ + V2⟨0.18, 0.18⟩ * cell
     params := Count_Ring_Params⟨⟨middle.x, middle.y, COUNT_RING_RADIUS * cell, COUNT_RING_WIDTH * cell⟩,
                                ⟨shift, 0.08 * cell, Math.max(0.03 * cell, 1), shows⟩⟩
-    canvas.draw_shader(middle - reach, reach * 2, COUNT_RING.code, COUNT_RING.bindings.ring, params)
+    canvas.draw_shader_image(middle - reach, reach * 2, COUNT_RING.code, COUNT_RING.bindings.ring, params, material_image, COUNT_RING.bindings.atlas, COUNT_RING.bindings.filtering)
 }
 
 ////////////////////////////////
@@ -183,7 +183,7 @@ SETTINGS_SHADOW :: Settings_Shadow(Draw.SHADER_TARGET)
 draw_steel :: (canvas: *Draw.Canvas, layout: Layout) {
     cell := cell_of(layout)
     params := Count_Bed_Params⟨⟨-100000, -100000, 1, 1⟩, ⟨cell * 6, cell * 0.018, 0, 0⟩⟩
-    canvas.draw_shader_image(⟨0, 0⟩, layout.size, COUNT_BED.code, COUNT_BED.bindings.bed, params, under_table_image, COUNT_BED.bindings.steel,
+    canvas.draw_shader_image(⟨0, 0⟩, layout.size, COUNT_BED.code, COUNT_BED.bindings.bed, params, material_image, COUNT_BED.bindings.steel,
                              COUNT_BED.bindings.filtering)
 }
 
@@ -297,13 +297,13 @@ draw :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, given: Game,
     // table drawn apart, where it was; and a damage being confirmed, its
     // buttons)
     for picker: screen.pickers {
-        if picker.open then draw_picker(canvas, layout, fonts, picker, count_table.canvas, count_table.made)
+        if picker.open then draw_picker(canvas, layout, fonts, picker, count_table.canvas, count_table.made, screen.foil_time)
     }
-    for c: screen.confirms { if c.open then draw_confirm(canvas, layout, fonts, c) }
-    if screen.thread_flash.left > 0 {
-        path := screen.thread_flash
-        t := 1 - path.left / THREAD_FLASH
-        thread_light(canvas, path.a, path.b, path.bend, cell, THREAD_MINT, 1 - t * t, t)
+    for c: screen.confirms { if c.open then draw_confirm(canvas, layout, fonts, c, screen.foil_time) }
+    if screen.confirm_puff.left > 0 {
+        puff := screen.confirm_puff
+        t := 1 - puff.left / CONFIRM_PUFF_TIME
+        draw_miasma(canvas, puff.at, puff.angle, puff.half * (1 + t * 0.32), JADE_AURORA, 1, screen.foil_time, 1 - t)
     }
     if screen.undo_text.count > 0 {
         text := screen.undo_text.as_string()
@@ -327,7 +327,6 @@ draw :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, given: Game,
 }
 
 UNDER_TABLE_BYTES :: #data "../textures/under-table-steel-v1.png"
-under_table_image: Draw.Image
 player_ui: Kept_Canvas
 
 // After a reset, below the pill, upright: a finger and "Hold anywhere for
@@ -345,8 +344,8 @@ draw_hold_hint :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, screen: S
     width := icon_size + gap + f32'font.text_width(text)
     size := V2⟨width + 0.5 * cell, Math.max(icon_size, f32'font.cap_height) + 0.36 * cell⟩
     middle := layout.centre + V2⟨0, CAPSULE_HALF * cell + 0.3 * cell + size.y / 2⟩
-    rim := Math.max(1.5, 0.03 * cell)
-    fill_box(canvas, middle, 0, size / 2 + V2⟨rim, rim⟩, size.y / 2 + rim, faded(CHIP_BRONZE, alpha))
+    rim := Math.max(1.25, 0.026 * cell)
+    draw_bronze(canvas, middle, size / 2 + V2⟨rim, rim⟩, 0, size.y / 2 + rim, alpha, rim)
     fill_box(canvas, middle, 0, size / 2, size.y / 2, Draw.rgba(0x0B0D11, 0.94 * alpha))
     left := middle.x - width / 2
     draw_icon_at(canvas, TAP_ICON, V2⟨left + icon_size / 2, middle.y⟩, icon_size, faded(Draw.rgb(0xFFE7B3), alpha), by_ink: true)
@@ -377,7 +376,7 @@ COUNT_GROOVE_RADIUS :: 0.09
 COUNT_GROOVE_HALF :: f32'(MAX_PLAYERS - 2) / 2 * COUNT_PITCH + BAR_HALF - BAR_WIDTH + COUNT_GROOVE_RADIUS
 Count_Bed_Params :: struct { track: V4; material: V4 }
 count_bed_shade :: (from: Draw.Quad_Between, bed: Shader.Uniforms(Count_Bed_Params), steel: Shader.Texture_2D, filtering: Shader.Sampler -> colour: V4) {
-    texel := control_material(steel, filtering, from.pixel / bed.material.x)
+    texel := control_material(steel, filtering, from.pixel / bed.material.x, true)
     p := from.pixel - bed.track.xy
     // (its ends round: its corners' radius its narrower half, upright or across)
     corner := Math.min(bed.track.z, bed.track.w)
@@ -392,7 +391,7 @@ count_bed_shade :: (from: Draw.Quad_Between, bed: Shader.Uniforms(Count_Bed_Para
         rim := Math.exp(0 - Math.pow((d + bed.material.y * 0.35) / Math.max(bed.material.y, 1), 2))
         grain := Math.dot(texel, LUMA)
         floor := V3⟨0.008, 0.006, 0.004⟩ * (0.9 + grain * 0.25)
-        bronze := V3⟨0.62, 0.43, 0.23⟩ + V3⟨0.28, 0.25, 0.18⟩ * Math.max(facing, 0)
+        bronze := bronze_bead(steel, filtering, p, bed.material.y, Math.clamp(1 + d / Math.max(2 * bed.material.y, 1), 0, 1), facing)
         lining := Math.mix(floor, bronze, rim)
         rgb = Math.mix(rgb, lining, Math.clamp(0.5 - d, 0, 1))
     }
@@ -407,5 +406,5 @@ draw_count_bed :: (canvas: *Draw.Canvas, layout: Layout, shift: f32) {
     reach := shift + (COUNT_RING_RADIUS + 0.2) * cell
     params := Count_Bed_Params⟨⟨middle.x, middle.y, COUNT_GROOVE_RADIUS * cell, COUNT_GROOVE_HALF * cell⟩, ⟨cell * 6, cell * 0.018, 0, 0⟩⟩
     canvas.draw_shader_image(⟨middle.x - reach, 0⟩, ⟨reach * 2, layout.size.y⟩, COUNT_BED.code, COUNT_BED.bindings.bed, params,
-                             under_table_image, COUNT_BED.bindings.steel, COUNT_BED.bindings.filtering)
+                             material_image, COUNT_BED.bindings.steel, COUNT_BED.bindings.filtering)
 }

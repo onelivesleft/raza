@@ -70,9 +70,7 @@ stays behind what's on it.
   dim down in the slot past their ends; the slot shows the face in front and
   a third of the faces above and below as they turn away. Hung below them, a
   smaller odometer of the change: a single round bronze roller in a window
-  of its own, lined as the slot is. During the bronze material study its
-  signed change is hidden (`REGISTER_ENGRAVING`); the life wheels stay readable.
-  The signed change uses Raza Register.
+  of its own, lined as the slot is. The signed change is engraved in Raza Register.
   Its ten tabular digits have open counters and its two signs share a width.
   Exposed bronze extends past both ends of the number. Broken horizontal
   brush marks turn with the roller. The recess shades its upper edge, and
@@ -306,7 +304,7 @@ throws**, each colour as its own element, as damage or commander damage.
   belong to the seat, kept with the game and across a new game; Reset turns
   every seat's back to damage, commander damage and commander damage alone.
 - **Profiles** (profiles.rain). Where the colour toggles open, a profile
-  button, half there: the seat's profile's initials, or a person where it
+  button, half there: a light brushed-bronze face with dark initials, matching the profile choices and edit button in player select, or a person where it
   has none; the five-colour button beside it, on its right (or the nearest
   place round it inside the part), the toggles coming out of it and
   opening where they always have, the button fading out as they open (and
@@ -652,10 +650,15 @@ Nothing else is drawn while selecting.
 
 Let go over a player, a drag doesn't strike at once: where the finger let
 go (moved onto the screen if it must be), facing the attacker, each available amount shows its attack icon and value.
-Fine projected filaments fan from the arrowhead to each choice. A larger
-mint diamond marks the release amount, small amber diamonds the alternatives,
-and a red diamond the cross. Touching an amount sends a brief pulse down
-its strand as the volley launches. The center target is a square, each
+The release amount, apply button and keypad glow jade with seafoam highlights.
+Alternative amounts glow copper and amber, and cancel glows crimson and coral.
+A pale, moving strand traces each cloud with a coloured halo like the targeting arrow’s.
+Four noise layers drift over a luminous midtone that brightens toward the top,
+with a soft edge that lets the table show through. Mint marks the
+release amount, amber the alternatives, and red the cross. Touching an amount
+lets its cloud swell and disperse as the volley launches. The damage keypad
+sits in one cloud, with separate cancel and apply clouds marked in red and mint below.
+Three yellow bands use the perimeter strand around each selected number. Each has a stable seed, so its outline swells and drifts independently as the selection moves through the picker. The center target is a square, each
 alternative half its height. The + choice opens the grid for a larger amount.
 The arrow stays aimed at the victim. A button touched strikes with its
 damage (a step to undo); a touch anywhere else calls it off and does
@@ -1231,11 +1234,11 @@ touched), moved onto the screen if it must be; the player's damage icons,
 shortcuts and tax stay as they are, and work as they do without it. It's
 drawn over the corner controls (the colour toggles, the options), as the
 damage confirm strip is, so an open pentagon never covers it. For a damage picker, a fine mint line under each row connects the
-key positions. Small ticks mark the digits and open diamonds pick out the chosen
+key positions. Small ticks mark the digits and open glowing bands surround the chosen
 tens and units. The red cancel and mint apply strands sit below. Apply pairs
 the attack icon with its amount, so choosing 20 and 3 shows the icon and 23.
 The hit areas and tens paging are the same for all number pickers. Life and
-counter editors retain their frosted pane and emerald selections. A tap outside
+counter editors use their frosted pane with the same glowing selection bands. A tap outside
 the grid continues to the table. The numbers are Crimson Pro, white, outlined in black with
 a drop shadow, as the life totals are.
 
@@ -1256,11 +1259,11 @@ At rest there are no element handles: each player's damage spot is its two damag
 
 The central controls and player-count selector use textures/control-metal-v1.png, a dark brushed gunmetal material. Their existing rounded geometry and recessed lighting remain. The metal prompt is in textures/DARK-METAL-PROMPT.md; the separate transparent five-colour dot icon is documented in textures/CARD-BACK-ASSETS.md.
 
-The player-count control is a circular brushed-bronze button surrounded by a raised metal ring 0.07 cells thick, with a soft shadow cast down and right onto the table and slider by top-left light. The ring has complementary diagonal cuts: the top joins slightly right of centre, the bottom slightly left. The left table half also casts a soft down-right shadow into the gulley and onto the bar. Holding the button separates the entire table into left and right halves, including the control bar and ring. The full-length count slider sits above a thin bronze-lined guide groove in medium blue-grey cold-rolled steel (textures/under-table-steel-v1.png). The quiet steel stays bright enough to show the down-right shadow from the left table edge. The table cutout reaches under the ring, exposing this steel inside the split halves rather than the dark-metal control backing. The slider keeps its engraved people rings; there are no selection arrows. Release brings the halves and ring together over 220 ms (opening takes 120 ms). The slider stays full length beneath the table at all times, visible through the ring hole when closed; only the table masks it. Newly exposed cut edges use the same rounded cosine profile and lighting as the player channels. Snapshots include closed and intermediate states as raza_count_morph_0.png through _2.png.
+The player-count control is a circular brushed-bronze button surrounded by a raised metal ring 0.06 cells thick, with a soft shadow cast down and right onto the table and slider by top-left light. The ring has complementary diagonal cuts: the top joins slightly right of centre, the bottom slightly left. The left table half also casts a soft down-right shadow into the gulley and onto the bar. Holding the button separates the entire table into left and right halves, including the control bar and ring. The full-length count slider sits above a thin bronze-lined guide groove in medium blue-grey cold-rolled steel (textures/under-table-steel-v1.png). The quiet steel stays bright enough to show the down-right shadow from the left table edge. The table cutout reaches under the ring, exposing this steel inside the split halves rather than the dark-metal control backing. The slider keeps its engraved people rings; there are no selection arrows. Release brings the halves and ring together over 220 ms (opening takes 120 ms). The slider stays full length beneath the table at all times, visible through the ring hole when closed; only the table masks it. Newly exposed cut edges use the same rounded cosine profile and lighting as the player channels. Snapshots include closed and intermediate states as raza_count_morph_0.png through _2.png.
 
 The count slider stays full length and rides above a narrow bronze-lined groove beneath the table. The groove is 0.18 cells wide, with a dark interior and bronze lining. Its rounded-end centres coincide with the slider end-cap centres at the limits of travel; the exposed steel surrounds it. Count spacing is 0.95 cells; the ring hole and table opening reveal the slider. Player UI (life totals, colour controls, damage icons and effects) fades out as the table opens, stays hidden during closing, then fades back in over 180 ms after the halves reconnect. Surfaces and the central controls stay visible. During the fade, a complete UI frame is blended over the same bare surfaces to preserve background brightness.
 
-The disk and extended count slider share a softly domed bronze finish, with warm reflections curving over the full face rather than a straight cylindrical stripe.
+The odometer, count slider and split ring, channel inserts, wheel housings, chips, coin edges and panel piping (including the typewriter keys) sample the same brushed grain and measured reflection from `textures/register-bronze.png`. The grain follows each piece and rolls with the odometer. Bronze borders have one continuous highlight along the middle of the rim. The four material textures share a GPU atlas so a shader can sample steel and bronze on the same part. The disk and extended count slider share a softly domed bronze finish, with warm reflections curving over the full face rather than a straight cylindrical stripe.
 
 ### Multicolour background
 

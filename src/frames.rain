@@ -400,22 +400,17 @@ part_shade :: (from: Draw.Quad_Between, part: Shader.Uniforms(Part_Params), atla
         facing := Math.dot(inward * -1.0, PART_LIGHT)
         rgb = channel_wall(rgb, across, facing)
         // A narrow bronze insert occupies only the floor; the rolled edges remain.
-        inset := 1 - Math.smoothstep(0.12, 0.30, across)
-        bronze := V3⟨0.58, 0.38, 0.19⟩ * (0.72 + Math.max(facing, 0) * Math.sin(across * f32'Math.PI) * 0.3)
+        inset := 1 - Math.smoothstep(0.102, 0.255, across)
+        bronze := bronze_bead(atlas, filtering, from.pixel, bevel, 0.45 + across, facing) * 0.75
         rgb = Math.mix(rgb, Math.mix(bronze, V3⟨1.0, 0.76, 0.38⟩, channel_lit), inset)
         // Raised, the bronze stands up out of the floor as piping: a round
         // bead widening from the insert to fill the channel as it rises,
         // its sides sloping more as it's higher, lit where they face the
         // light, a glint along its crest.
         if channel_raise > 0 {
-            width := Math.mix(0.3, 1.0, channel_raise)
+            width := Math.mix(0.255, 0.85, channel_raise)
             t := Math.clamp(across / width, 0, 1)
-            tilt := Math.sin(t * f32'Math.PI * 0.5) * channel_raise
-            facing_out := Math.dot(inward, PART_LIGHT)
-            metal := V3⟨0.80, 0.58, 0.30⟩
-            *bead := metal * (0.62 + 0.38 * (1 - tilt) + 0.55 * facing_out * tilt)
-            ridge := (t - 0.25) / 0.2
-            bead = bead + V3⟨1.0, 0.93, 0.76⟩ * (0.32 * channel_raise * Math.exp(0 - ridge * ridge) * (0.5 + 0.5 * Math.max(facing_out, 0)))
+            bead := bronze_bead(atlas, filtering, from.pixel, bevel, 0.5 + 0.5 * t, Math.dot(inward, PART_LIGHT) * channel_raise)
             on := 1 - Math.smoothstep(width - 0.1, width, across)
             rgb = Math.mix(rgb, bead, on)
         }
@@ -901,7 +896,7 @@ seat_light_shade :: (from: Draw.Quad_Between, light: Shader.Uniforms(Seat_Light_
     signed := if crossings % 2 == 1 then 0 - closest else closest
     coverage := Math.clamp(0.5 - signed, 0, 1)
     across := Math.clamp(groove_distance / bevel, 0, 1)
-    inset := if groove_distance < bevel then 1 - Math.smoothstep(0.12, 0.30, across) else 0
+    inset := if groove_distance < bevel then 1 - Math.smoothstep(0.102, 0.255, across) else 0
     w := inset + (1 - inset) * coverage
     if w <= 0.0001 or strength <= 0 then return ⟨0, 0, 0, 0⟩
 
@@ -985,7 +980,7 @@ seat_bump_shade :: (from: Draw.Quad_Between, bump: Shader.Uniforms(Seat_Bump_Par
     signed := if crossings % 2 == 1 then 0 - closest else closest
     coverage := Math.clamp(0.5 - signed, 0, 1)
     across := Math.clamp(groove_distance / bevel, 0, 1)
-    inset := if groove_distance < bevel then 1 - Math.smoothstep(0.12, 0.30, across) else 0
+    inset := if groove_distance < bevel then 1 - Math.smoothstep(0.102, 0.255, across) else 0
     interior := if groove_distance < bevel then Math.smoothstep(0.55, 1.0, across) else 1
     mask := coverage * (1 - inset) * interior * strength
     if mask <= 0.0001 then return ⟨0, 0, 0, 0⟩
@@ -1385,15 +1380,13 @@ living_cracks :: (q: V2, time: f32, seed: f32, base: V3 -> V3) {
 }
 // Warm old artifact metal; corrosion follows granular material detail,
 // with a soft, irregular growing front instead of outlined painted islands.
-living_artifact :: (q: V2, texture: V3, time: f32, seed: f32 -> V3) {
+living_artifact :: (atlas: Shader.Texture_2D, filtering: Shader.Sampler, q: V2, scale: f32, texture: V3, time: f32, seed: f32 -> V3) {
     detail := Math.dot(texture, LUMA)
     grain, weather, pitted := artifact_weather(q, time, seed)
     bend := Patterns.layered(q * 0.8 + V2⟨seed, 2.7⟩, 3)
-    reflection := Math.fract(q.x * 0.19 + q.y * 0.11 + bend * 0.16 - time * 0.08)
-    shine := Math.exp(0 - (reflection - 0.42) * (reflection - 0.42) * 850)
-    broad := Math.exp(0 - (reflection - 0.54) * (reflection - 0.54) * 35)
-    // (the artifact's ground, 0x9A8A76: ARTIFACT)
-    metal := V3⟨0.68, 0.40, 0.19⟩ * (0.34 - detail * 0.15 + grain * 0.05 - broad * 0.06 - shine * 0.045)
+    phase := q.x * 0.19 + q.y * 0.11 + bend * 0.16 - time * 0.08
+    height := 0.5 + 0.40 * Math.sin(phase * f32'Math.TAU)
+    metal := bronze_finish(atlas, filtering, q, scale, bend, height, 0.34 - detail * 0.15 + grain * 0.05)
     rust := Math.smoothstep(0.46, 0.70, weather)
     pits := pitted * rust
     corrosion := Math.mix(texture * V3⟨0.72, 0.45, 0.26⟩, V3⟨0.30, 0.13, 0.052⟩, 0.4) * (0.75 + grain * 0.5)
@@ -1511,7 +1504,8 @@ shade_panel_material :: (p: V2, local_x: f32, local_y: f32, base: V3, look: V4, 
     if tile == TILE_BLACK then rgb = Math.max((rgb - V3⟨0.16, 0.16, 0.16⟩) * 1.35 + V3⟨0.16, 0.16, 0.16⟩, V3⟨0.006, 0.006, 0.006⟩)
     // These materials evolve in place rather than sliding a photograph.
     if tile == TILE_ARTIFACT {
-        rgb = living_artifact(V2⟨local_x, local_y⟩ / Math.max(look.y * 5, 1), texel, more.x, look.w)
+        scale := Math.max(look.y * 5, 1)
+        rgb = living_artifact(atlas, filtering, V2⟨local_x, local_y⟩ / scale, scale, texel, more.x, look.w)
     }
     if tile != TILE_WATER and tile != TILE_GOLD then return material_cloud_light(rgb, V2⟨local_x, local_y⟩, look, more.x)
     return rgb
