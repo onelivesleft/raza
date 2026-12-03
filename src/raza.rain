@@ -108,6 +108,7 @@ Raza :: program {
 #include "snapshots.rain"
 #include "intro.rain"
 #include "splash.rain"
+#include "install.rain"
 #include "life_font.rain"
 #include "sounds_x.rain"
 #include "sounds_x_bake.rain"
@@ -6090,7 +6091,16 @@ draw_info :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
     }
     byline_gap := 0.34 * cell
     version_gap := 0.32 * cell
-    left_tall := logo_tall + byline_gap + f32'fonts.label.cap_height + version_gap + f32'fonts.small.cap_height
+    // (the install's button under the version, where there's one, as wide
+    // as its longest text: install.rain's)
+    button_gap := 0.42 * cell
+    button_tall := 0.66 * cell
+    has_button := installer.phase != .NONE
+    *button_width: f32 = 0
+    #unroll for phase: #values_of(Install_Phase) { button_width = Math.max(button_width, f32'fonts.label.text_width(install_label(phase, 1))) }
+    button_width += 0.9 * cell
+    *left_tall := logo_tall + byline_gap + f32'fonts.label.cap_height + version_gap + f32'fonts.small.cap_height
+    if has_button then left_tall += button_gap + button_tall
     pitch := 1.9 * f32'fonts.credits.cap_height
     *right_width: f32 = 0
     for line: CREDITS { right_width = Math.max(right_width, f32'fonts.credits.text_width(line)) }
@@ -6127,6 +6137,12 @@ draw_info :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
     draw_etched(canvas, fonts.label, V2⟨logo_middle, byline_middle⟩, INFO_BYLINE, cell)
     version_middle := logo_top + logo_tall + byline_gap + f32'fonts.label.cap_height + version_gap + f32'fonts.small.cap_height / 2
     draw_etched(canvas, fonts.small, V2⟨logo_middle, version_middle⟩, INFO_VERSION, cell)
+    info_button = ⟨⟩
+    if has_button {
+        at := V2⟨logo_middle, version_middle + f32'fonts.small.cap_height / 2 + button_gap + button_tall / 2⟩
+        info_button = ⟨at.x, at.y, button_width / 2, button_tall / 2⟩
+        draw_install_button(canvas, fonts, at, V2⟨button_width, button_tall⟩ / 2, cell)
+    }
     // The credits, each "what: whose", left aligned: beside the logo, or below it.
     credits_left := if beside then group_left + logo_width + gap else middle.x - right_width / 2
     credits_top := if beside then inner.y + (top_tall - right_tall) / 2 else inner.y + left_tall + 0.75 * cell
@@ -6576,6 +6592,7 @@ Options :: struct {
     intro_frames: string ⟦help: "render the intro as PNG frames in this folder, without opening a window"⟧
     life_shots: string ⟦help: "render the life wheels on a busy six-player table (rolling, gains, losses, poison, out, immortal) into this folder as life_wheels.png, and quit"⟧
     bake_sounds: string ⟦help: "write the sounds into this folder as WAVs, and its baked.rain, which the program carries (-bake_sounds:src/sounds, after changing a sound), and quit"⟧
+    finish_update: string ⟦help: "(an update's: run as the new copy, unzipped, to copy itself over the copy installed in this folder once it's quit, start it, and end)"⟧
     scene: string ⟦help: "play a scene, to measure it (with -quit_after; nothing's stored): table, colours, options, profiles, decks, panels, shuffle, names, settings, counts, new_counts, undoing, spin, drums, volleys, drags, grids, large, scaling, info, turned, resize, editor, editor_decks, adding, typing, scrolling, lines"⟧
 }
 
@@ -7072,6 +7089,13 @@ main :: (args: [] string) [failed: string] {
     else if bad_arguments {
         fail: failed = bad_arguments
     }
+    // (an update's new copy, finishing it: no window, install.rain's)
+    #if #program.os == .WINDOWS {
+        if options.finish_update != "" {
+            finish_update(options.finish_update)
+            return
+        }
+    }
     // (a scene to play, to measure: nothing stored while it plays)
     *scene := Scene.NONE
     if options.scene != "" {
@@ -7300,6 +7324,9 @@ main :: (args: [] string) [failed: string] {
     fold_toggles(world.screen.toggles)
     // (-busy's strikes' numbers, and the spins' and shuffles')
     world.random = Random.generator()
+    // (the info page's Install or Check for Update button, as Raza's
+    // installed or not: install.rain's)
+    if storing then start_installer()
 
     // (for -quit_after's report: each frame's work, from its start to its
     // present, its waits for input left out)
@@ -7525,6 +7552,20 @@ main :: (args: [] string) [failed: string] {
                 w.destroy()
                 break
             }
+            // (the info page's button touched: its work begun; and how it's
+            // going taken, the program quitting once an update's new copy is
+            // started, live)
+            if storing and !reviewing and !Record.replaying() {
+                if world.input.install_asked {
+                    task := if installer.phase == .NOT_INSTALLED then Install_Task.INSTALL else Install_Task.UPDATE
+                    begin_install(task)
+                }
+                if follow_installer() {
+                    w.destroy()
+                    break
+                }
+            }
+            world.input.install_asked = false
             // What changed this frame, stored, live (a failure to store isn't
             // the game's): not the overlay's frame, one gone by.
             if storing and !reviewing {
