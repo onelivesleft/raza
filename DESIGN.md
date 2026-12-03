@@ -126,7 +126,11 @@ stays behind what's on it.
   size") always sit beside the life's wheels (the user's "always put them
   next to the life spinners"): each on the side its commander's on round
   the table, the sides kept within one of each other, stacked top to bottom
-  in their commanders' order about the wheels' row, clear of the wheels as
+  in their commanders' order about the wheels' row; of an odd count (2, 4
+  or 6 players), the one straight across the table goes above the wheels,
+  in their middle, the rest even either side (2026-12-03, the user's "the
+  player directly opposites commander damage indicator *should* appear
+  above the top of the life counter"); all clear of the wheels as
   they're drawn (a wheel or a minus more while they're turned through 100
   or below 0: the user's "commander damage bubbles can appear above the
   life total"); an immortal's crest goes past those on its side. Text a player reads across the table (a
