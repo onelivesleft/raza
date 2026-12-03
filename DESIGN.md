@@ -1140,14 +1140,14 @@ surface uses, its damage icon's place and room left out, as they move with
 the widgets' scale (2026-12-03: the scale slider redrew every part, and
 all again from clear, at each step).
 Each frame's step (the seconds the table moves on by, its clock's too) is
-the mean of the last four frames' gaps (STEP_FRAMES). Presented in time
-with the refresh, with frames queued ahead, a frame often waits two
-refreshes and the next none, in pairs: each refresh still shows a new
-frame, but stepped by its own gap the table moved two steps, then none, as
-if at 30 a second (2026-12-03: half a moving scene's gaps over 25 ms, half
-under 8; its steps now none of either). A finger's place is still read as
-its frame starts, so a line dragged keeps the pairs: pacing the frames'
-starts to the refresh is Draw_Vulkan's to do.
+the mean of the last four frames' gaps (STEP_FRAMES), so a refresh missed
+now and then is taken up over a few frames, not in one jump. Draw_Vulkan
+starts each frame a refresh after the last (a present waits for the one
+before it to finish; rain 8c2d9fe7): with frames queued ahead, one often
+waited two refreshes and the next none, in pairs, so stepped by its own
+gap the table moved two steps, then none, and a finger's place, read as
+its frame starts, likewise, as if at 30 a second (2026-12-03: half a
+moving scene's gaps over 25 ms, half under 8; now none of either).
 A deck's shuffle flicks through its decks drawn from their avatars or
 thumbnails, never asking for their full art; only the winner's page is
 asked for, as it begins, so it's there as it lands (2026-12-03: each flick
@@ -1234,18 +1234,17 @@ settled (two seconds on, the art's pages read); then, settled, how many
 gaps between frames' starts were over 25 ms and how many under 8 (as many
 of each: frames queued and caught up; long alone: refreshes missed), and
 the same of the table's steps. Then the GPU's own time on
-the settled frames (Draw's `gpu_frame`, timestamps the GPU writes as it
-works, read back a few frames behind): how many were timed and how many
-between weren't seen (a frame of more marks than Draw keeps isn't timed;
-and gpu_frame gives only the last of those read back at once), the GPU's busy time a frame against the frame's length, and
-what it went to, on average and in the busiest frame: each canvas's runs of
-draws by its label (Raza labels each canvas it makes: window, light layer,
-part surfaces, count table, pill, player ui, life wheels, change wheels,
-loss faces, turned table; one with none is told by its size,
-as Draw's own glow canvases are), each shader's draws by its name
-(Part_Surface, Target_Arrow, Count_Split, ...), and the present. A label is
-set again where its canvas is made ready or resized, as a resize makes the
-canvas anew. On an RTX 4070 (2026-12-03) the GPU's busy about 2 ms of each
+the settled frames (Draw's `gpu_frames`, timestamps the GPU writes as it
+works, every frame read back since the last, a few frames behind): how
+many were timed and how many weren't (Draw's counts: too many marks, or
+not read back in time), the GPU's busy time a frame against the frame's
+length, and what it went to, on average and in the busiest frame: each
+canvas's runs of draws by its label (Raza labels each canvas it makes:
+window, light layer, part surfaces, count table, pill, pill glow, player
+ui, life wheels, change wheels, loss faces, turned table; one with none is
+told by its size; Draw's own are light glow and light glow, halved), each
+shader's draws by its name (Part_Surface, Target_Arrow, Count_Split, ...),
+and the present. A canvas keeps its label through a resize. On an RTX 4070 (2026-12-03) the GPU's busy about 2 ms of each
 16 ms frame; a new count's busiest frame 8 ms, Part_Surface drawing every
 new part, and a busy table's 5 ms, Part_Surface drawing the parts a drag's
 new aim lights (Intel's GPU is many times slower: the parts' redraws are

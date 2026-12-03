@@ -5173,6 +5173,7 @@ pill_glow: Pill_Glow
 draw_pill_glow :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, screen: Screen_State) {
     if screen.counts_shown > 0 or layer.size != canvas.size then return
     if !pill_glow.kept.prepare(canvas.size) then return
+    pill_glow.kept.canvas.label = "pill glow"
     cell := cell_of(layout)
     made_for := V4⟨f32'canvas.size[0], f32'canvas.size[1], layout.centre.x, layout.centre.y⟩
     if !pill_glow.made or pill_glow.made_for != made_for or pill_glow.cell != cell or pill_glow.undo != screen.can_undo or pill_glow.redo != screen.can_redo {
@@ -5360,9 +5361,11 @@ Gpu_Tallies :: struct {
     count: i64
 }
 Gpu_Report :: struct {
-    last:           i64           // the last frame taken's number (gpu_frame gives it till another's finished)
     frames:         i64
-    untimed:        i64           // frames between those taken that weren't (read back with a later one, which gpu_frame gives alone; or more marks than Draw keeps)
+    full_from:      i64 = -1      // Draw's count of frames not timed, as the first was taken (-1: none yet)...
+    lost_from:      i64
+    full:           i64           // ...and since: too many marks
+    lost:           i64           // ...or not read back
     busy:           f64           // the GPU's busy time, all told...
     length:         f64           // ...and from each frame's first work to its last
     each:           Gpu_Tallies   // every frame's spans, all told
@@ -5395,12 +5398,15 @@ tally_spans :: (tallies: *Gpu_Tallies, spans: [] Draw.Gpu_Span) {
     }
 }
 
-// The GPU's last finished frame taken into the report, if it's one not
-// taken yet.
+// A frame the GPU's finished taken into the report (each of gpu_frames',
+// every one read back since the last frame).
 take_gpu_frame :: (report: *Gpu_Report, frame: Draw.Gpu_Frame) {
-    if frame.number <= report.last then return
-    if report.last > 0 then report.untimed += frame.number - report.last - 1
-    report.last = frame.number
+    if report.full_from < 0 {
+        report.full_from = frame.full_frames
+        report.lost_from = frame.lost_frames
+    }
+    report.full = frame.full_frames - report.full_from
+    report.lost = frame.lost_frames - report.lost_from
     busy := frame.busy.in_seconds()
     report.frames += 1
     report.busy += busy
@@ -6729,14 +6735,13 @@ run: struct {
     gap_next:      i64
 }
 
-// How many frames' gaps a frame's step is the mean of. Presented in time
-// with the refresh (FIFO), with frames queued ahead, a frame often waits two
-// refreshes at present and the next none at all, in pairs: each refresh
-// still shows a new frame, but stepped by its own gap the table moved two
-// steps, then none, as if at 30 a second (2026-12-03: half of a moving
-// scene's gaps over 25 ms, half under 8). Their mean steps it evenly, as the
-// display shows it; the clock still keeps the real time, a frame or two
-// behind at most.
+// How many frames' gaps a frame's step is the mean of: a refresh missed now
+// and then taken up over a few frames, not in one jump, as the display shows
+// them, one a refresh; the clock still keeps the real time, a frame or two
+// behind at most. (Before Draw_Vulkan started each frame a refresh after the
+// last, rain 8c2d9fe7, frames queued ahead came in pairs, one waiting two
+// refreshes and the next none: stepped by its own gap the table moved two
+// steps, then none, as if at 30 a second.)
 STEP_FRAMES :: 4
 
 fail_frame :: (what: string, error: $E) {
@@ -7339,7 +7344,7 @@ main :: (args: [] string) [failed: string] {
         }
         if times.gpu.frames > 0 {
             g := times.gpu
-            echo("the GPU, settled: «g.frames» frames timed («g.untimed» between them not seen), busy «g.busy / f64'g.frames * 1000, ⟨precision: 2⟩» ms each on average, of «g.length / f64'g.frames * 1000, ⟨precision: 2⟩» ms from its first work to its last; the busiest «g.slowest * 1000, ⟨precision: 2⟩» ms, of «g.slowest_length * 1000, ⟨precision: 2⟩» ms")
+            echo("the GPU, settled: «g.frames» frames timed («g.full» not, too many draws; «g.lost» not read back), busy «g.busy / f64'g.frames * 1000, ⟨precision: 2⟩» ms each on average, of «g.length / f64'g.frames * 1000, ⟨precision: 2⟩» ms from its first work to its last; the busiest «g.slowest * 1000, ⟨precision: 2⟩» ms, of «g.slowest_length * 1000, ⟨precision: 2⟩» ms")
             echo("  each frame's, on average:")
             echo_tallies(g.each, g.frames)
             echo("  the busiest frame's:")
@@ -7425,11 +7430,9 @@ main :: (args: [] string) [failed: string] {
             drawn := if sideways then Wide.i32x2⟨w.size[1], w.size[0]⟩ else w.size
             if canvas.size != w.size {
                 if canvas.resize(w.size) is os_error then fail: failed = "can't resize the canvas"
-                canvas.label = "window"   // (a canvas resized is made anew, unlabelled)
             }
             if run.layer.size != drawn {
                 if run.layer.resize(drawn) is os_error then fail: failed = "can't resize the light layer"
-                run.layer.label = "light layer"
             }
             if sideways {
                 if !turned_table.prepare(drawn) then fail: failed = "no turned canvas"
@@ -7605,7 +7608,9 @@ main :: (args: [] string) [failed: string] {
                 }
                 times.last_start = frame_start
                 // (and the GPU's own time on them, a few frames behind)
-                if options.quit_after > 0 then take_gpu_frame(times.gpu, `scratch Draw.gpu_frame())
+                if options.quit_after > 0 {
+                    for f: `scratch Draw.gpu_frames() { take_gpu_frame(times.gpu, f) }
+                }
             }
             if times.frames == 0 {
                 times.first_shown = Time.since_launch().in_seconds()
