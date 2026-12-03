@@ -188,12 +188,15 @@ stays behind what's on it.
   units, a face each for -1 to -9; rows below 0 show only while the life
   can go there. Its minus is on the faces: from -1 to -9 alone, full size,
   on that tens' face of its own (the user's "there should be a separate -
-  face for every digit -1 to -9"); from -10 down above left
-  of the leading digit (the tens', or from -100 the hundreds'), smaller,
-  the digit a little smaller and to its face's right to make room (the
+  face for every digit -1 to -9"); from -10 down left of the leading
+  digit (the tens', or from -100 the hundreds'), smaller, the digit full
+  size to its face's right and the minus in the room left of it (the
   user's "put it above left of the tens digit for -10 and lower. above -10
   it can be alone in the face", "for -100 and lower ... the hundreds
-  column"). There are always at least the
+  column", "dont shrink the digit in the same panel as the -"). Every
+  minus is the odometer's font's (Raza Register, made at the life's size),
+  at the digits' mid-height ("put the - at the fonts mid-height. use the -
+  from the odometer font"). There are always at least the
   units' and the tens' wheels: a life below 10 has its tens' wheel, blank
   at 0, so it can be turned by ten too. The wheels show the life as it's
   shown, an attack's points taken off as they land, not as it's made (the
