@@ -1252,9 +1252,13 @@ damage confirm strip is, so an open pentagon never covers it. For a damage picke
 key positions. Small ticks mark the digits and open glowing bands surround the chosen
 tens and units. The grey cancel and red apply strands sit below. Apply pairs
 the attack icon with its amount, so choosing 20 and 3 shows the icon and 23.
-The hit areas and tens paging are the same for all number pickers. Life and
-counter editors use their frosted pane, their selection bands and apply
-pane green for life+ and red otherwise, their cancel pane grey. A tap outside
+The hit areas, tens paging and look are the same for all number pickers:
+one dialog, whether a drag's damage, life+ or life-, or a poison or
+commander damage total set (the user's "its supposed to use the damage
+picker dialog, instead its using a copy of it"), its selection bands and
+apply button green for life+, the toxic green a poison volley's arrow glows
+for poison (the user's "make the poison version use the toxic poison
+green"; a poison drag's confirm's amount too), and red otherwise. A tap outside
 the grid continues to the table. The numbers are Crimson Pro, white, outlined in black with
 a drop shadow, as the life totals are.
 
