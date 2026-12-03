@@ -1,75 +1,131 @@
-// A filament projected on the table: a narrow pale core, coloured spill and a
-// dark contact line that keeps it readable even on ivory marble.
-Filament_Params :: struct { ends: V4; light: V4; measure: V4 }
-
-filament_shade :: (from: Draw.Quad_Between, filament: Shader.Uniforms(Filament_Params) -> colour: V4) {
-    span := filament.ends.zw - filament.ends.xy
-    length_px := Math.max(1, Math.length(span))
-    along := span / length_px
-    p := from.pixel - filament.ends.xy
-    t := Math.dot(p, along) / length_px
-    if t < 0 or t > 1 then return ⟨0, 0, 0, 0⟩
-    wave := Math.sin(t * f32'Math.PI)
-    cross_px := p.y * along.x - p.x * along.y
-    d := Math.abs(cross_px - filament.measure.y * wave)
-    pixel_width := filament.measure.x
-    strength := filament.light.w * (0.20 + 0.80 * Math.smoothstep(0, 0.20, wave))
-    gleam := Math.max(0, 1 - Math.abs(t - filament.measure.z) * 7)
-    core := (1 - Math.smoothstep(0.22 * pixel_width, pixel_width + 0.35, d)) * strength
-    bloom := Math.exp(0 - d / (2.9 * pixel_width)) * strength * (0.46 + 0.46 * gleam)
-    dark := (1 - Math.smoothstep(pixel_width, pixel_width * 2.4 + 0.4, d)) * strength * 0.56
-    alpha := Math.max(dark, Math.max(core, bloom))
-    rgb := filament.light.xyz * bloom + Math.mix(filament.light.xyz, V3⟨1, 0.99, 0.86⟩, 0.55 + 0.45 * gleam) * core * (1 - bloom)
-    return V4⟨rgb.x, rgb.y, rgb.z, alpha⟩
-}
-
-Filament :: shader { vertex: Draw.quad_place; fragment: filament_shade }
-FILAMENT :: Filament(Draw.SHADER_TARGET)
-
-thread_light :: (canvas: *Draw.Canvas, a: V2, b: V2, bend: f32, cell: f32, light: Draw.RGBA, strength: f32, gleam: f32 = -1) {
-    if Math.length(b - a) < 1 then return
-    width := Math.max(0.85, 0.014 * cell)
-    margin := Math.abs(bend) + width * 12
-    pad := V2⟨margin, margin⟩
-    low := Math.min(a, b) - pad
-    params := Filament_Params⟨⟨a.x, a.y, b.x, b.y⟩, ⟨light.r, light.g, light.b, strength⟩, ⟨width, bend, gleam, 0⟩⟩
-    canvas.draw_shader(low, Math.max(a, b) + pad - low, FILAMENT.code, FILAMENT.bindings.filament, params)
-}
-
 THREAD_MINT :: Draw.rgb(0x6BFFB8)
 THREAD_GOLD :: Draw.rgb(0xFFC266)
 THREAD_RED  :: Draw.rgb(0xFF664A)
 
-// A fork and reconnection at a chosen value. Its silhouette survives on a bright part.
-thread_mark :: (canvas: *Draw.Canvas, at: V2, angle: f32, size: f32, light: Draw.RGBA, alpha: f32 = 1) {
-    corners := [4] V2⟨⟨-1, 0⟩, ⟨0, -0.62⟩, ⟨1, 0⟩, ⟨0, 0.62⟩⟩
-    canvas.fill_glow(at, size * 2.1, faded(light, 0.45 * alpha), 0.35)
-    for p, i: corners {
-        a := placed(at, angle, p * size)
-        b := placed(at, angle, corners[(i + 1) % 4] * size)
-        canvas.draw_line(a, b, Math.max(2, size * 0.33), Draw.rgba(0x293022, alpha * 0.82))
-        canvas.draw_line(a, b, Math.max(1, size * 0.16), faded(light, alpha))
-    }
+// The three stops are the sky in shadow, the body of the glow, and its pale crest.
+Aurora_Palette :: struct { mark: Draw.RGBA; shadow: V4; body: V4; crest: V4 }
+JADE_AURORA :: Aurora_Palette⟨THREAD_MINT, ⟨0.018, 0.11, 0.14, 0⟩, ⟨0.022, 0.57, 0.38, 0⟩, ⟨0.52, 0.96, 0.75, 0⟩⟩
+AMBER_AURORA :: Aurora_Palette⟨THREAD_GOLD, ⟨0.15, 0.049, 0.024, 0⟩, ⟨0.81, 0.32, 0.065, 0⟩, ⟨1.0, 0.78, 0.34, 0⟩⟩
+EMBER_AURORA :: Aurora_Palette⟨THREAD_RED, ⟨0.14, 0.024, 0.065, 0⟩, ⟨0.68, 0.065, 0.16, 0⟩, ⟨1.0, 0.43, 0.27, 0⟩⟩
+
+// Four independently drifting washes of light, projected in the player's frame.
+Miasma_Field :: struct { box: V4; axis: V4; light: V4; shadow: V4; body: V4; crest: V4 }
+
+aurora_layer :: (uv: V2, seconds: f32, speed: f32, intensity: f32, seed: V2, falloff: f32 -> f32) #pure {
+    t := seconds * speed
+    p := uv * 2 + V2⟨2, -2⟩ * t
+    warp := Patterns.noise(seed + p + V2⟨t, t⟩)
+    n := Patterns.noise(p + V2⟨warp, warp⟩)
+    return (n - falloff) * intensity * 2
 }
 
-thread_key :: (canvas: *Draw.Canvas, origin: V2, angle: f32, middle: V2, pitch: f32, selected: bool, alpha: f32 = 1) {
-    at := placed(origin, angle, middle + V2⟨0, pitch * 0.32⟩)
-    if selected { thread_mark(canvas, at, angle, pitch * 0.115, THREAD_MINT, alpha) }
-    else {
+aurora_fog :: (pos: V2, half: V2, radius: f32, t: f32, body: V3, crest: V3, shadow: V3, light: V4 -> V4) #pure {
+    uv := V2⟨(pos.x + 1) * 0.5 * half.x / half.y, (1 - pos.y) * 0.5⟩
+    upper := Math.smoothstep(0.35, 0.95, uv.y)
+    falloff := uv.y * 0.6 * (1 - upper)
+    glow := body * aurora_layer(uv, t, 0.05, 0.30, ⟨0.0, 1.0⟩, falloff) +
+            crest * aurora_layer(uv, t, 0.10, 0.40, ⟨0.1, 0.5⟩, falloff) +
+            Math.mix(shadow, body, 0.66) * aurora_layer(uv, t, 0.15, 0.30, ⟨0.4, 0.1⟩, falloff) +
+            Math.mix(body, crest, 0.48) * aurora_layer(uv, t, 0.07, 0.20, ⟨0.8, 0.1⟩, falloff)
+    sky := shadow * (1 - Math.smoothstep(0.4, 1.0, uv.y)) +
+           body * (0.19 * (1 - Math.smoothstep(0.0, 0.5, uv.y))) +
+           Math.mix(body, crest, 0.24) * (0.65 * upper)
+    white := V3⟨1, 1, 1⟩
+    wash := Math.clamp(sky + glow * light.w, V3⟨0, 0, 0⟩, white)
+    low := Math.mix(body, crest, 0.22) * 0.72
+    rgb := low + (white - low) * wash
+    // A little colour at the skirt ties the light to the control's marker.
+    skirt := Math.smoothstep(0.62, 1.18, radius)
+    edge := 0.14 * (Patterns.noise(uv * 2.8 + V2⟨t * 0.07, 4.1⟩) - 0.5)
+    alpha := (1 - Math.smoothstep(0.72, 1.24, radius + edge)) * 0.95
+    tinted := Math.mix(rgb, Math.mix(low, light.xyz, 0.44), skirt * 0.28)
+    return V4⟨tinted.x, tinted.y, tinted.z, 1⟩ * alpha
+}
+
+// Shared by the cloud perimeter and each of the three selected-number bands.
+perimeter_strand :: (normal: V2, distance: f32, width: f32, t: f32, light: V3, crest: V3 -> V4) #pure {
+    sweep := Math.dot(normal, V2⟨Math.cos(t * 1.6), Math.sin(t * 1.6)⟩)
+    // The shaft's transverse flutter on a periodic coordinate closes the
+    // loop cleanly. A pale core travels inside a broader coloured bloom.
+    u := 0.5 + 0.5 * (normal.x * normal.x - normal.y * normal.y)
+    flutter := strand_offset(u, 1, t)
+    d := distance / width - flutter * 1.8
+    pulse := Math.smoothstep(0.25, 1.0, sweep)
+    core := (1 - Math.smoothstep(0.30, 1.22, Math.abs(d))) * (0.77 + 0.23 * pulse)
+    halo := Math.exp(0 - d * d * 0.105) * (0.57 + 0.26 * pulse)
+    strand_alpha := halo + core * (1 - halo)
+    hot := Math.mix(crest, V3⟨1, 0.99, 0.93⟩, 0.47 + 0.34 * pulse)
+    strand_rgb := light * halo * (1 - core) + hot * core
+    return V4⟨strand_rgb.x, strand_rgb.y, strand_rgb.z, strand_alpha⟩
+}
+
+selection_bands :: (pos: V2, half: V2, t: f32, key_seed: f32 -> V4) #pure {
+    radius := Math.length(pos)
+    if radius < 0.45 or radius > 1.50 then return ⟨0, 0, 0, 0⟩
+    normal := pos / radius
+    px := 1 / Math.length(normal / half)
+    width := Math.max(0.95, Math.min(half.x, half.y) * 0.057)
+    *bands := V4⟨0, 0, 0, 0⟩
+    for i: 0 < 3 {
+        // Sample on the unit circle to close the contour smoothly. Each band
+        // follows its own path through the noise as time advances.
+        seed := Patterns.hash2(V2⟨key_seed + 1, f32'i + 1⟩)
+        drift := V2⟨0.28 + 0.46 * seed.x, 0.40 - 0.83 * seed.y⟩
+        sample_at := seed * 39 + normal * 1.32 + drift * t
+        swell := Patterns.noise(sample_at) - 0.5
+        ripple := Patterns.noise(normal * 2.8 - drift * (0.71 * t) + seed * 21) - 0.5
+        contour := 0.98 + (f32'i - 1) * 0.085 + swell * 0.44 + ripple * 0.13
+        phase := t * (0.76 + 0.52 * seed.y) + seed.x * 24
+        strand := perimeter_strand(normal, (radius - contour) * px, width, phase, V3⟨1.0, 0.74, 0.008⟩, V3⟨1.0, 0.91, 0.04⟩) * 0.76
+        bands = strand + bands * (1 - strand.w)
+    }
+    return bands
+}
+
+miasma_shade :: (from: Draw.Quad_Between, field: Shader.Uniforms(Miasma_Field) -> colour: V4) {
+    delta := from.pixel - field.box.xy
+    local := V2⟨Math.dot(delta, field.axis.xy), delta.y * field.axis.x - delta.x * field.axis.y⟩
+    half := field.box.zw
+    pos := local / half
+    t := field.axis.z
+    crest := field.crest.xyz
+    if field.shadow.w >= 0 then return selection_bands(pos, half, t, field.shadow.w) * field.axis.w
+    squared := pos * pos
+    radius := Math.sqrt(Math.sqrt(Math.dot(squared, squared)))
+    fog := aurora_fog(pos, half, radius, t, field.body.xyz, crest, field.shadow.xyz, field.light)
+    if radius < 0.62 or radius > 1.30 then return fog * field.axis.w
+
+    gradient := (pos * squared) / (half * (radius * radius * radius))
+    distance := (radius - 0.98) / Math.length(gradient)
+    normal := pos / Math.length(pos)
+    width := Math.max(0.85, Math.min(half.x, half.y) * 0.021)
+    strand := perimeter_strand(normal, distance, width, t, field.light.xyz, crest)
+    return (strand + fog * (1 - strand.w)) * field.axis.w
+}
+
+Control_Miasma :: shader { vertex: Draw.quad_place; fragment: miasma_shade }
+CONTROL_MIASMA :: Control_Miasma(Draw.SHADER_TARGET)
+
+draw_miasma :: (canvas: *Draw.Canvas, at: V2, angle: f32, half: V2, palette: Aurora_Palette, emphasis: f32, seconds: f32, opacity: f32 = 1, key_seed: f32 = -1) {
+    extent: f32 = if key_seed >= 0 then 1.50 else 1.32
+    reach := box_extent(half * extent, angle)
+    *shadow := palette.shadow
+    shadow.w = key_seed
+    params := Miasma_Field⟨⟨at.x, at.y, half.x, half.y⟩, ⟨Math.cos(angle), Math.sin(angle), seconds, opacity⟩,
+                           ⟨palette.mark.r, palette.mark.g, palette.mark.b, emphasis⟩, shadow, palette.body, palette.crest⟩
+    canvas.draw_shader(at - reach, reach * 2, CONTROL_MIASMA.code, CONTROL_MIASMA.bindings.field, params)
+}
+
+draw_key_mark :: (canvas: *Draw.Canvas, origin: V2, angle: f32, middle: V2, pitch: f32, selected: bool, ticks: bool, seconds: f32, key_seed: f32, alpha: f32 = 1) {
+    if selected {
+        draw_miasma(canvas, placed(origin, angle, middle), angle, V2⟨0.43, 0.405⟩ * pitch, JADE_AURORA, 1, seconds, alpha, key_seed)
+    }
+    else if ticks {
+        at := placed(origin, angle, middle + V2⟨0, pitch * 0.32⟩)
         tip := placed(at, angle, ⟨0, 0.045 * pitch⟩) - at
         canvas.draw_line(at - tip, at + tip, Math.max(1, 0.014 * pitch), faded(THREAD_GOLD, 0.90 * alpha))
     }
 }
 
-Confirm_Thread :: struct { a: V2; b: V2; bend: f32; left: f32 }
-
-confirm_thread :: (layout: Layout, fonts: Fonts, confirm: Confirm, origin: V2, angle: f32, button: Confirm_Button -> Confirm_Thread) {
-    cell := cell_of(layout)
-    start := target_tip(layout, fonts, confirm.to)
-    finish := placed(origin, angle, button.middle + V2⟨0, button.half.y * 0.75⟩)
-    sideways := Math.dot(finish - start, V2⟨0 - Math.sin(angle), Math.cos(angle)⟩)
-    bend := Math.clamp(sideways * 0.20, 0 - cell, cell)
-    return ⟨start, finish, bend, 0⟩
-}
-
-THREAD_FLASH :: 0.20
+Confirm_Puff :: struct { at: V2; half: V2; angle: f32; left: f32 }
+CONFIRM_PUFF_TIME :: 0.28

@@ -1,6 +1,13 @@
 // Original material atlas: seven surfaces and the forest floor's heightmap.
 MATERIAL_BYTES :: #data "../textures/materials-v1.png"
 material_image: Draw.Image
+// Upper row: controls and under-table steel. Lower row: player materials and bronze.
+SHEET_WIDTH :: 2508
+SHEET_HEIGHT :: 2141
+SHEET_SIZE :: V2⟨SHEET_WIDTH, SHEET_HEIGHT⟩
+STEEL_SIDE :: 1254
+LAND_WIDTH :: 1774
+BRONZE_ORIGIN :: V2⟨LAND_WIDTH, STEEL_SIDE⟩
 
 ////////////////////////////////
 // The textures, decoded as the program starts
@@ -60,21 +67,48 @@ start_textures :: (decoders: *[Texture] Thread) {
 // The textures made images as their threads send them (each the global
 // it's drawn from), and the threads ended.
 take_textures :: (decoders: *[Texture] Thread) [failed: string] {
+    *packing := arena()
+    *sheet: [SHEET_WIDTH * SHEET_HEIGHT] u32 in packing
     for _: 0 < TEXTURE_PATHS.count {
         job, texture := decoded_textures.wait()
         if texture.bad then fail: failed = "cannot load «TEXTURE_PATHS[texture.which]»"
-        *image: Draw.Image
-        if made := Draw.image_from_pixels(texture.size, texture.pixels) { image = made }
-        else if bad_image { fail: failed = "cannot load «TEXTURE_PATHS[texture.which]»" }
+        if texture.which == .FIVE_COLOURS {
+            if image := Draw.image_from_pixels(texture.size, texture.pixels) { five_colours_image = image }
+            else if bad_image { fail: failed = "cannot load «TEXTURE_PATHS[texture.which]»" }
+            continue
+        }
+        if texture.which == .RAZA_STAMP {
+            if image := Draw.image_from_pixels(texture.size, texture.pixels) { raza_stamp_image = image }
+            else if bad_image { fail: failed = "cannot load «TEXTURE_PATHS[texture.which]»" }
+            continue
+        }
+        *x, *y: i64
+        *w, *h: i64
         if texture.which is {
-        case .MATERIALS:    material_image = image
-        case .CONTROLS:     control_image = image
-        case .UNDER_TABLE:  under_table_image = image
-        case .FIVE_COLOURS: five_colours_image = image
-        case .REGISTER:     register_bronze_image = image
-        case .RAZA_STAMP:   raza_stamp_image = image
+        case .MATERIALS: y = STEEL_SIDE; w = LAND_WIDTH; h = 887
+        case .REGISTER: x = LAND_WIDTH; y = STEEL_SIDE; w = 576; h = 512
+        case .CONTROLS: w = STEEL_SIDE; h = STEEL_SIDE
+        case .UNDER_TABLE: x = STEEL_SIDE; w = STEEL_SIDE; h = STEEL_SIDE
+        case .FIVE_COLOURS, .RAZA_STAMP: _
+        }
+        if i64'texture.size[0] != w or i64'texture.size[1] != h then fail: failed = "unexpected dimensions for «TEXTURE_PATHS[texture.which]»"
+        for row: 0 < h {
+            to := (y + row) * SHEET_WIDTH + x
+            copy_bytes(^u8'^sheet[to], ^u8'^texture.pixels[row * w], u64'w * 4)
         }
     }
+    for drawn, glyph: BRONZE_ICONS {
+        with scratch.rewind()
+        mask := `scratch Icons.mask_of_svg(svg_of(drawn), ⟨GLYPH_SIDE, GLYPH_SIDE⟩)
+        for y: 0 < GLYPH_SIDE {
+            for x: 0 < GLYPH_SIDE {
+                at := (STEEL_SIDE + 512 + y) * SHEET_WIDTH + LAND_WIDTH + i64'glyph * GLYPH_SIDE + x
+                sheet[at] = 0xFF000000 | (u32'mask.coverage[y * GLYPH_SIDE + x] << 16)
+            }
+        }
+    }
+    if image := Draw.image_from_pixels(⟨SHEET_WIDTH, SHEET_HEIGHT⟩, sheet[:]) { material_image = image }
+    else if bad_image { fail: failed = "cannot upload the table materials" }
     for *d: decoders { d.join() }
 }
 
@@ -82,7 +116,7 @@ take_textures :: (decoders: *[Texture] Thread) [failed: string] {
 material_sample :: (atlas: Shader.Texture_2D, filtering: Shader.Sampler, tile: i32, uv: V2 -> V3) {
     inset := V2⟨0.006, 0.006⟩ + uv * 0.988
     mapped := (inset + V2⟨f32'(tile % 4), f32'(tile / 4)⟩) / V2⟨4, 2⟩
-    return Shader.sample_level(atlas, filtering, mapped, 0).xyz
+    return Shader.sample_level(atlas, filtering, (V2⟨0, STEEL_SIDE⟩ + mapped * V2⟨LAND_WIDTH, 887⟩) / SHEET_SIZE, 0).xyz
 }
 
 // Four overlapping windows fade to zero at their own wrap. This makes a
@@ -131,17 +165,23 @@ material_tiles_follow_identity :: () #test {
 
 // Dark brushed metal material, shared by the central controls and count selector.
 CONTROL_BYTES :: #data "../textures/control-metal-v1.png"
-control_image: Draw.Image
 
-control_material :: (texture: Shader.Texture_2D, filtering: Shader.Sampler, uv: V2 -> V3) {
+control_material :: (texture: Shader.Texture_2D, filtering: Shader.Sampler, uv: V2, under_table: bool = false -> V3) {
     a := Math.fract(uv)
     b := Math.fract(uv + V2⟨0.5, 0.5⟩)
     wave := Math.sin(a * f32'Math.PI)
     weight := wave * wave
-    p00 := Shader.sample_level(texture, filtering, a, 0).xyz
-    p10 := Shader.sample_level(texture, filtering, V2⟨b.x, a.y⟩, 0).xyz
-    p01 := Shader.sample_level(texture, filtering, V2⟨a.x, b.y⟩, 0).xyz
-    p11 := Shader.sample_level(texture, filtering, b, 0).xyz
+    left: f32 = if under_table then STEEL_SIDE else 0
+    origin := V2⟨left, 0⟩
+    // Clamp to texel centres as each original standalone image did at its edge.
+    lo := (origin + V2⟨0.5, 0.5⟩) / SHEET_SIZE
+    hi := (origin + V2⟨STEEL_SIDE - 0.5, STEEL_SIDE - 0.5⟩) / SHEET_SIZE
+    ua := Math.clamp((origin + a * STEEL_SIDE) / SHEET_SIZE, lo, hi)
+    ub := Math.clamp((origin + b * STEEL_SIDE) / SHEET_SIZE, lo, hi)
+    p00 := Shader.sample_level(texture, filtering, ua, 0).xyz
+    p10 := Shader.sample_level(texture, filtering, V2⟨ub.x, ua.y⟩, 0).xyz
+    p01 := Shader.sample_level(texture, filtering, V2⟨ua.x, ub.y⟩, 0).xyz
+    p11 := Shader.sample_level(texture, filtering, ub, 0).xyz
     return Math.mix(Math.mix(p11, p01, weight.x), Math.mix(p10, p00, weight.x), weight.y)
 }
 
@@ -166,5 +206,5 @@ CONTROL_PANEL :: Control_Panel(Draw.SHADER_TARGET)
 draw_control_panel :: (canvas: *Draw.Canvas, centre: V2, half: V2, angle: f32, radius: f32, cell: f32) {
     extent := box_extent(half, angle) + V2⟨1, 1⟩
     params := Control_Panel_Params⟨V4⟨centre.x, centre.y, half.x, half.y⟩, V4⟨radius, cell * 6, Math.cos(angle), Math.sin(angle)⟩⟩
-    canvas.draw_shader_image(centre - extent, 2 * extent, CONTROL_PANEL.code, CONTROL_PANEL.bindings.panel, params, control_image, CONTROL_PANEL.bindings.texture, CONTROL_PANEL.bindings.filtering)
+    canvas.draw_shader_image(centre - extent, 2 * extent, CONTROL_PANEL.code, CONTROL_PANEL.bindings.panel, params, material_image, CONTROL_PANEL.bindings.texture, CONTROL_PANEL.bindings.filtering)
 }

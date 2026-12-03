@@ -255,7 +255,7 @@ draw_editor_background :: (canvas: *Draw.Canvas, layout: Layout, cell: f32) {
     }
     half := layout.size / 2
     piping := Info_Panel_Params⟨V4⟨half.x, half.y, half.x, half.y⟩, V4⟨INFO_RADIUS * cell, INFO_PIPING * cell, cell * 6, 1⟩⟩
-    canvas.draw_shader_image(⟨0, 0⟩, layout.size, INFO_PANEL.code, INFO_PANEL.bindings.panel, piping, under_table_image,
+    canvas.draw_shader_image(⟨0, 0⟩, layout.size, INFO_PANEL.code, INFO_PANEL.bindings.panel, piping, material_image,
                              INFO_PANEL.bindings.steel, INFO_PANEL.bindings.filtering)
 }
 
@@ -268,7 +268,7 @@ draw_piped :: (canvas: *Draw.Canvas, layout: Layout, box: V4, radius: f32, pipin
     extent := box_extent(half, editor.angle) + V2⟨2, 2⟩
     alone: f32 = if steel then 0 else 2
     params := Info_Panel_Params⟨V4⟨middle.x, middle.y, half.x, half.y⟩, V4⟨radius, piping, cell * 6, alone⟩, turn: ⟨Math.cos(editor.angle), Math.sin(editor.angle), 0, 0⟩⟩
-    canvas.draw_shader_image(middle - extent, 2 * extent, INFO_PANEL.code, INFO_PANEL.bindings.panel, params, under_table_image,
+    canvas.draw_shader_image(middle - extent, 2 * extent, INFO_PANEL.code, INFO_PANEL.bindings.panel, params, material_image,
                              INFO_PANEL.bindings.steel, INFO_PANEL.bindings.filtering)
 }
 
@@ -279,7 +279,7 @@ draw_etched_at :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, baseli
     canvas.draw_text(font, editor_place(layout, baseline), text, Draw.rgba(0x11151A, 0.95), editor.angle)
 }
 
-PIPING :: 0.07     // the bronze tube round a field or circle, in cells
+PIPING :: 0.06     // the bronze tube round a field or circle, in cells
 
 // A profile's plaque (a box of the editor's frame, its ends round): a
 // lozenge piped round in bronze, at its left end the dark the initials go
@@ -815,19 +815,13 @@ COIN_DEPTH :: 0.16     // a spinning coin's thickness, of its radius
 Coin_Edge_Params :: struct {
     box:   V4     // its face's middle, and its half size across and up (pixels, in its frame)
     turn:  V4     // its frame's angle's cosine and sine, how far back across its edge reaches (pixels), how much it shows
-    metal: V4     // its metal's colour (rgb), and 1 for it brushed (fine lines round the rim)
-    shine: V4     // its bright line's colour (rgb), then unused
+    silver: f32   // life tokens use brushed silver, commander coins use the table bronze
 }
-
-// The metals a coin's edge is: the commander coin's bronze (the piping's),
-// the life tokens' brushed silver.
-BRONZE_EDGE :: [2] V4⟨⟨0.55, 0.37, 0.19, 0⟩, ⟨1.0, 0.86, 0.62, 0⟩⟩
-SILVER_EDGE :: [2] V4⟨⟨0.66, 0.68, 0.72, 1⟩, ⟨1.0, 1.0, 1.0, 0⟩⟩
 
 // A coin's edge, behind its face: the face's ellipse swept back across,
 // its metal lit as a rim is, brightest along its top with a bright line
 // (brushed, fine lines round it).
-coin_edge_shade :: (from: Draw.Quad_Between, edge: Shader.Uniforms(Coin_Edge_Params) -> colour: V4) {
+coin_edge_shade :: (from: Draw.Quad_Between, edge: Shader.Uniforms(Coin_Edge_Params), atlas: Shader.Texture_2D, filtering: Shader.Sampler -> colour: V4) {
     p := from.pixel - edge.box.xy
     c := edge.turn.x
     s := edge.turn.y
@@ -839,13 +833,17 @@ coin_edge_shade :: (from: Draw.Quad_Between, edge: Shader.Uniforms(Coin_Edge_Par
     d := Math.max(Math.max(0 - half_width - local.x, local.x - half_width - edge.turn.z), Math.abs(local.y) - up)
     coverage := Math.clamp(0.5 - d, 0, 1) * edge.turn.w
     if coverage <= 0 then return ⟨0, 0, 0, 0⟩
+    if edge.silver == 0 {
+        bronze := bronze_finish(atlas, filtering, local / up, up, 0.5 + 0.5 * local.x / up, 0.5 + 0.5 * v, 0.9)
+        return V4⟨bronze.x, bronze.y, bronze.z, 1⟩ * coverage
+    }
     light := 0.5 - 0.5 * v
     shine := Math.pow(Math.max(0, 1 - Math.abs(v + 0.55) * 3), 2)
     // (brushed: each fine line round the rim a little lighter or darker)
     line := Math.floor(local.y * 0.9)
     grain := Math.fract(Math.sin(line * 12.9898) * 43758.547)
-    brushed := 1 + edge.metal.w * (grain - 0.5) * 0.3
-    rgb := edge.metal.xyz * ((0.3 + 0.8 * light) * brushed) + edge.shine.xyz * (shine * 0.55)
+    brushed := 1 + (grain - 0.5) * 0.3
+    rgb := V3⟨0.66, 0.68, 0.72⟩ * ((0.3 + 0.8 * light) * brushed) + V3⟨1, 1, 1⟩ * (shine * 0.55)
     colour = V4⟨rgb.x, rgb.y, rgb.z, 1⟩ * coverage
 }
 
@@ -853,12 +851,13 @@ Coin_Edge :: shader { vertex: Draw.quad_place; fragment: coin_edge_shade }
 COIN_EDGE :: Coin_Edge(Draw.SHADER_TARGET)
 
 // A coin's edge drawn behind its face (at face, half its size), reaching
-// back across its frame, in a metal (BRONZE_EDGE, SILVER_EDGE).
-draw_coin_edge :: (canvas: *Draw.Canvas, face: V2, half: V2, angle: f32, back: f32, shows: f32, metal: [2] V4 = BRONZE_EDGE) {
+// back across its frame, in bronze or silver.
+draw_coin_edge :: (canvas: *Draw.Canvas, face: V2, half: V2, angle: f32, back: f32, shows: f32, silver: bool = false) {
     if back <= 0.5 then return
-    params := Coin_Edge_Params⟨⟨face.x, face.y, half.x, half.y⟩, ⟨Math.cos(angle), Math.sin(angle), back, shows⟩, metal[0], metal[1]⟩
+    silver_finish: f32 = if silver then 1 else 0
+    params := Coin_Edge_Params⟨⟨face.x, face.y, half.x, half.y⟩, ⟨Math.cos(angle), Math.sin(angle), back, shows⟩, silver_finish⟩
     reach := Math.max(half.x + back, half.y) + 2
-    canvas.draw_shader(face - V2⟨reach, reach⟩, V2⟨reach, reach⟩ * 2, COIN_EDGE.code, COIN_EDGE.bindings.edge, params)
+    canvas.draw_shader_image(face - V2⟨reach, reach⟩, V2⟨reach, reach⟩ * 2, COIN_EDGE.code, COIN_EDGE.bindings.edge, params, material_image, COIN_EDGE.bindings.atlas, COIN_EDGE.bindings.filtering)
 }
 
 // A card as a rectangle, a box of the editor's frame: its shadow, its
@@ -1332,7 +1331,8 @@ draw_deck_undo_toast :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, cel
     left := box.x + 0.45 * cell
     canvas.draw_text(fonts.label, editor_place(layout, V2⟨left, base_y⟩), label, faded(PAGE_BUTTON_INK, shown), editor.angle)
     div_x := left + f32'fonts.label.text_width(label) + 0.27 * cell
-    fill_editor_box(canvas, layout, ⟨div_x, box.y + 0.22 * cell, Math.max(1.5, 0.02 * cell), box.w - 0.44 * cell⟩, 0, faded(ADD_RIM, shown))
+    divider := V2⟨Math.max(1.5, 0.02 * cell), box.w - 0.44 * cell⟩
+    draw_bronze(canvas, editor_place(layout, V2⟨div_x, box.y + 0.22 * cell⟩ + divider / 2), divider / 2, editor.angle, 0, 0.8 * shown)
     icon_s := 1.2 * f32'fonts.label.cap_height
     undo_x := div_x + 0.28 * cell
     draw_icon_at(canvas, UNDO_DECK_ICON, editor_place(layout, V2⟨undo_x + icon_s / 2, mid_y⟩), icon_s, faded(ADD_GOLD, shown), editor.angle)
@@ -1357,11 +1357,10 @@ ADD_INK  :: Draw.rgba(0xE9E4DA, 0.55)
 // face ringed in bronze, its icon and words gold, an invitation rather than
 // a slot switched off.
 ADD_GOLD :: Draw.rgb(0xE8C27A)
-ADD_RIM  :: Draw.rgba(0xC8955A, 0.8)
 
 draw_add_face :: (canvas: *Draw.Canvas, layout: Layout, box: V4, radius: f32, cell: f32) {
     fill_editor_box(canvas, layout, box, radius, Draw.rgba(0x0A0806, 0.42))
-    stroke_editor_box(canvas, layout, box, radius, Math.max(1.5, 0.03 * cell), ADD_RIM)
+    draw_bronze(canvas, editor_place(layout, box.xy + box.zw / 2), box.zw / 2, editor.angle, radius, 0.8, Math.max(1.5, 0.03 * cell))
 }
 
 // A round button of the pages, domed: a bronze rim lit from the top left
@@ -1376,16 +1375,8 @@ PAGE_BUTTON_FACE :: Draw.rgb(0x1C2026)
 draw_domed_pill :: (canvas: *Draw.Canvas, layout: Layout, box: V4, face: Draw.RGBA, cell: f32, shown: f32 = 1 -> face_box: V4) {
     radius := box.w / 2
     fill_editor_box(canvas, layout, ⟨box.x + 0.03 * cell, box.y + 0.06 * cell, box.z, box.w⟩, radius, Draw.rgba(0x000000, 0.5 * shown))
-    // (its rim as a round button's: a dark edge, the bronze inside it, its lit
-    // side nudged toward the light but inside the edge, and a small gleam)
-    fill_editor_box(canvas, layout, box, radius, faded(Draw.rgb(0x5A3B1C), shown))
-    inner := 0.04 * radius
-    fill_editor_box(canvas, layout, ⟨box.x + inner, box.y + inner, box.z - 2 * inner, box.w - 2 * inner⟩, radius - inner, faded(Draw.rgb(0x9A6A38), shown))
-    lit := 0.1 * radius
-    fill_editor_box(canvas, layout, ⟨box.x + lit - 0.035 * radius, box.y + lit - 0.045 * radius, box.z - 2 * lit, box.w - 2 * lit⟩, radius - lit,
-                    faded(Draw.rgb(0xC69657), shown))
-    canvas.fill_glow(editor_place(layout, box.xy + V2⟨0.37, 0.37⟩ * radius), radius * 0.1, Draw.rgba(0xFFE2A8, 0.5 * shown), 1)
-    rim := 0.16 * radius
+    rim := (1 - DOME_FACE) * radius
+    draw_bronze(canvas, editor_place(layout, box.xy + box.zw / 2), box.zw / 2, editor.angle, radius, shown, rim)
     face_box = ⟨box.x + rim, box.y + rim, box.z - 2 * rim, box.w - 2 * rim⟩
     fill_editor_box(canvas, layout, face_box, radius - rim, faded(face, shown))
     canvas.fill_glow(editor_place(layout, box.xy + V2⟨0.78, 0.7⟩ * radius), radius - rim, Draw.rgba(0x93A2B8, 0.24 * shown), 1)
@@ -1401,18 +1392,12 @@ draw_page_button :: (canvas: *Draw.Canvas, at: V2, radius: f32, drawn: Icons.Ico
 // A round button's dome, nothing on it: its shadow, its bronze rim lit from
 // the top left (as its angle turns it), its face (DOME_FACE of its radius) of
 // a colour catching the light.
-DOME_FACE :: 0.84
+DOME_FACE :: 0.864
 
 draw_dome :: (canvas: *Draw.Canvas, at: V2, radius: f32, angle: f32, face: Draw.RGBA = PAGE_BUTTON_FACE, shows: f32 = 1) {
     toward :: (local: V2 -> V2) { return placed(at, angle, local * radius) }
     canvas.fill_glow(toward(V2⟨0.06, 0.14⟩), radius * 1.4, Draw.rgba(0x000000, 0.6 * shows))
-    // (its rim: a dark edge, the bronze inside it, and its lit side a circle
-    // nudged toward the light but small enough to stay inside the edge, so
-    // the rim's outline stays a true circle; a small gleam on the rim itself)
-    canvas.fill_circle(at, radius, faded(Draw.rgb(0x5A3B1C), shows))
-    canvas.fill_circle(at, radius * 0.96, faded(Draw.rgb(0x9A6A38), shows))
-    canvas.fill_circle(toward(V2⟨-0.035, -0.045⟩), radius * 0.9, faded(Draw.rgb(0xC69657), shows))
-    canvas.fill_glow(toward(V2⟨-0.63, -0.63⟩), radius * 0.1, Draw.rgba(0xFFE2A8, 0.5 * shows), 1)
+    draw_bronze(canvas, at, V2⟨radius, radius⟩, angle, radius, shows, radius * (1 - DOME_FACE))
     canvas.fill_circle(at, radius * DOME_FACE, faded(face, shows))
     canvas.fill_glow(toward(V2⟨-0.22, -0.3⟩), radius * DOME_FACE, Draw.rgba(0x93A2B8, 0.24 * shows), 1)
 }

@@ -1071,7 +1071,6 @@ draw_lifelink :: (canvas: *Draw.Canvas, at: V2, angle: f32, em: f32, heart: Draw
 
 // Bronze for the profile and deck buttons, and each attack icon's, life
 // shortcut's and commander tax's semantic colour.
-COMMANDER_BRONZE     :: Draw.rgb(0xD09A5C)
 DAMAGE_STEEL         :: Draw.rgb(0xCEDDF0)
 COMMANDER_PARCHMENT  :: Draw.rgb(0xD9C59E)
 FIRST_STRIKE_SKY     :: Draw.rgb(0x6CC5EB)
@@ -2247,17 +2246,6 @@ PICK_BUTTON_TALL :: 0.8
 PICK_CROSS_TINT  :: V4⟨0.82, 0.16, 0.15, 0.56⟩
 PICK_TICK_TINT   :: V4⟨0.14, 0.68, 0.34, 0.56⟩
 PICK_CHOSEN      :: Draw.rgb(0x7CE08C)
-PICK_PILL        :: Draw.rgb(0x14774A)          // the chosen keys' pill: emerald (opaque: its rim's under it)
-PICK_PILL_RIM    :: Draw.rgba(0x7CE08C, 0.85)
-
-// A chosen key's pill, behind its number: emerald, rimmed in a lighter
-// green, a little narrower than its pitch.
-draw_chosen_key :: (canvas: *Draw.Canvas, origin: V2, angle: f32, middle: V2, pitch: f32, alpha: f32 = 1) {
-    half := V2⟨0.46, 0.38⟩ * pitch
-    rim := Math.max(1.5, 0.03 * pitch)
-    fill_turned_box(canvas, origin, angle, middle - half - V2⟨rim, rim⟩, 2 * half + V2⟨2 * rim, 2 * rim⟩, half.y + rim, faded(PICK_PILL_RIM, alpha))
-    fill_turned_box(canvas, origin, angle, middle - half, 2 * half, half.y, faded(PICK_PILL, alpha))
-}
 
 // The number grid's cross or tick, in its frame (x across as its player
 // sees it, y down from its keys' bottom): a glass button below the keys'
@@ -2475,21 +2463,20 @@ confirm_button_at :: (layout: Layout, confirm: Confirm, wide: f32, p: V2 -> Conf
     fail: absent
 }
 
-// Threads fan from the targeting arrow to the decisions in the attacker's frame.
-draw_confirm :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, confirm: Confirm) {
+confirm_palette :: (button: Confirm_Button, primary: bool -> Aurora_Palette) #pure {
+    return if primary then JADE_AURORA else if button.kind == .CANCEL then EMBER_AURORA else AMBER_AURORA
+}
+
+// The choices face the attacker at the release point.
+draw_confirm :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, confirm: Confirm, seconds: f32) {
     cell := cell_of(layout)
     buttons, count, origin, angle := confirm_buttons(layout, confirm, confirm_width(fonts, confirm, cell))
     icon_shadow := V2⟨0.04, 0.055⟩ * cell
     for button, i: buttons[:count] {
-        path := confirm_thread(layout, fonts, confirm, origin, angle, button)
-        light := if i == 0 then THREAD_MINT else if button.kind == .CANCEL then THREAD_RED else THREAD_GOLD
-        weight: f32 = if i == 0 then 1 else 0.70
-        size: f32 = if i == 0 then 0.115 else 0.065
-        thread_light(canvas, path.a, path.b, path.bend, cell, light, weight)
-        thread_mark(canvas, path.b, angle, size * cell, light)
-    }
-    for button, i: buttons[:count] {
         at := placed(origin, angle, button.middle)
+        palette := confirm_palette(button, i == 0)
+        emphasis: f32 = if i == 0 then 0.98 else 0.72
+        draw_miasma(canvas, at, angle, button.half, palette, emphasis, seconds + f32'i * 0.43)
         reach := Math.min(button.half.x, button.half.y)
         font := if i == 0 then fonts.confirming else fonts.output
         cap := f32'font.cap_height
@@ -2645,7 +2632,7 @@ capsule_part_at :: (layout: Layout, at: V2 -> Capsule_Part) [absent] {
 // away. Its shape is the pill, CAPSULE_REACH either way, CAPSULE_HALF up
 // and down, its ends round (in cells); the settings appear in it, in place
 // of its buttons.
-RECESS_WALL :: 0.06             // how wide its bronze piping is, round its edge
+RECESS_WALL :: 0.051             // how wide its bronze piping is, round its edge
 
 // How far a point is outside a box about 0, half its size each way, its
 // corners rounded by radius (negative inside).
@@ -2755,12 +2742,7 @@ recess_shade :: (from: Draw.Quad_Between, recess: Shader.Uniforms(Recess_Params)
     // The piping: a half round from its inner side (across 0) to its outer
     // (1), its surface turning from inward through up to outward.
     across := Math.clamp(1 + d / width, 0, 1)
-    t := 2 * across - 1
-    normal := V3⟨outward.x * t, outward.y * t, Math.sqrt(Math.max(1 - t * t, 0))⟩
-    light := Math.normalize(V3⟨PART_LIGHT.x, PART_LIGHT.y, 1⟩)
-    diffuse := Math.max(Math.dot(normal, light), 0)
-    gleam := Math.pow(Math.max(Math.dot(normal, Math.normalize(light + V3⟨0, 0, 1⟩)), 0), 24)
-    bronze := V3⟨0.62, 0.45, 0.26⟩ * (0.3 + 0.8 * diffuse) + V3⟨1, 0.9, 0.7⟩ * (gleam * 0.55)
+    bronze := bronze_bead(texture, filtering, p, width, across, toward)
     // The floor, its shadow from the piping along the edges facing the light.
     floor := control_material(texture, filtering, from.pixel / Math.max(recess.shape.z * 3, 1))
     within := Math.max(0 - d - width, 0)
@@ -2790,7 +2772,7 @@ draw_recess :: (canvas: *Draw.Canvas, layout: Layout, counts: f32) {
     }
     floor := V4⟨CAPSULE.r, CAPSULE.g, CAPSULE.b, 1⟩
     wall := V4⟨RECESS_WALL * cell_of(layout), 0, 0, 0⟩
-    canvas.draw_shader_image(low, high - low, RECESS.code, RECESS.bindings.recess, Recess_Params⟨shape, column, floor, wall⟩, control_image, RECESS.bindings.texture,
+    canvas.draw_shader_image(low, high - low, RECESS.code, RECESS.bindings.recess, Recess_Params⟨shape, column, floor, wall⟩, material_image, RECESS.bindings.texture,
                              RECESS.bindings.filtering)
 }
 
@@ -3068,9 +3050,10 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
             if lethal {
                 canvas.fill_glow(middle, CHIP_RADIUS * widget * 1.75, Draw.rgba(0xEF4540, 0.5 * chip_shows))
             }
-            rim := if lethal then Draw.rgb(0xEF4540) else CHIP_BRONZE
-            rim_width := if lethal then Math.max(2.5, 0.055 * widget) else Math.max(1, 0.022 * widget)
-            canvas.fill_circle(middle, CHIP_RADIUS * widget, faded(rim, chip_shows))
+            rim_width := if lethal then Math.max(2.5, 0.055 * widget) else Math.max(1, 0.019 * widget)
+            radius := CHIP_RADIUS * widget
+            if lethal { canvas.fill_circle(middle, radius, faded(Draw.rgb(0xEF4540), chip_shows)) }
+            else { draw_bronze(canvas, middle, V2⟨radius, radius⟩, seat.angle, radius, chip_shows, rim_width) }
             *theirs: [Draw.MAX_GRADIENT_COLOURS] Draw.RGBA
             their_n, their_pattern, their_surface := part_fill(game.identity[from], cell, from, time, seat.angle, theirs)
             draw_part_disc(canvas, layout, middle, CHIP_RADIUS * widget - rim_width, seat.angle, theirs[:their_n], their_pattern, their_surface,
@@ -3662,7 +3645,7 @@ MINUS_PAD     :: 0.02
 NEIGHBOUR_SHOWN :: 0.34
 SLOT_END      :: STRIP_GAP - SLOT_GAP
 SLOT_GAP      :: 0.035
-GROOVE_LIP    :: 0.05
+GROOVE_LIP    :: 0.043
 AXLE_HALF     :: 0.07
 COUNTER_GAP   :: 0.06
 
@@ -3777,8 +3760,7 @@ Drum_Params :: struct {
 DRUM_IVORY  :: V4⟨0.92, 0.87, 0.75, 0.34⟩
 DRUM_PEWTER :: V4⟨0.56, 0.54, 0.50, 0.10⟩
 DRUM_GOLD   :: V4⟨0.95, 0.77, 0.36, 0.50⟩
-COUNTER_DRUM :: V4⟨0.78, 0.56, 0.30, 0.60⟩
-COUNTER_INK  :: V4⟨0.44, 0.37, 0.29, 2⟩
+COUNTER_INK  :: V4⟨0, 0, 0, 2⟩
 ENAMEL_INK   :: V4⟨0.03, 0.025, 0.02, 1⟩
 
 register_travel :: (position: f32, pitch: f32, cap: f32 -> f32) #pure {
@@ -3862,6 +3844,20 @@ drum_shade :: (from: Draw.Quad_Between, drum: Shader.Uniforms(Drum_Params), laye
     }
     from_end := Math.min(within, width - within)
     ends := Math.smoothstep(0, width * 0.07, from_end)
+    if drum.ink.w > 1.5 {
+        // Etching shadows the actual rolling bronze beneath the glyph. The
+        // lower cut catches light and the upper cut casts a deeper shadow.
+        step_y := V2⟨0, Math.max(drum.row.y * 0.07, 1)⟩ / drum.turn.zw
+        above := Shader.sample_level(layer, filtering, at_layer - step_y, 0).x
+        below := Shader.sample_level(layer, filtering, at_layer + step_y, 0).x
+        wall := below - above
+        shadowed := Math.clamp(wall, 0, 1)
+        lit := Math.clamp(0 - wall, 0, 1)
+        coverage := parts.x * Math.clamp(Math.min(shown + 0.5 - Math.abs(held.y), from_end + 0.5), 0, 1)
+        shadow := 0.68 + 0.23 * shadowed
+        glint := 0.19 * lit
+        return V4⟨glint, glint * 0.9, glint * 0.74, shadow + glint * (1 - shadow)⟩ * coverage
+    }
     // (lit from above, and a little from its player's left: a hollow's right
     // side faces that way)
     diffuse := Math.max(Math.cos(facing + 0.5), 0) * (1 + 0.16 * across) * (1 - seam)
@@ -3869,24 +3865,7 @@ drum_shade :: (from: Draw.Quad_Between, drum: Shader.Uniforms(Drum_Params), laye
     gleam := Math.exp(0 - gleam_at * gleam_at) * drum.material.w * 0.45
     body := Math.clamp(drum.material.xyz * (0.28 + 0.78 * diffuse) + V3⟨1, 0.97, 0.90⟩ * gleam, 0, 0.97)
     *rgb := body
-    if drum.ink.w > 1.5 {
-        // (etched: a cut into the metal, not filled. Its floor matte, the
-        // metal a little darker without its gleam; its walls found from
-        // the digit's own edges a step above and below: the wall at the
-        // cut's top faces away from the light, in shadow, the one at its
-        // foot faces it, lit)
-        step_y := V2⟨0, Math.max(drum.row.y * 0.07, 1)⟩ / drum.turn.zw
-        above := Shader.sample_level(layer, filtering, at_layer - step_y, 0).x
-        below := Shader.sample_level(layer, filtering, at_layer + step_y, 0).x
-        wall := below - above
-        shadowed := Math.clamp(wall, 0, 1)
-        lit := Math.clamp(0 - wall, 0, 1)
-        floor := body * drum.ink.xyz
-        cut := Math.mix(Math.mix(floor, floor * 0.35, shadowed), body, lit * 0.48)
-        coverage := parts.x * Math.clamp(Math.min(shown + 0.5 - Math.abs(held.y), from_end + 0.5), 0, 1)
-        return V4⟨cut.x, cut.y, cut.z, 1⟩ * coverage
-    }
-    else if drum.ink.w > 0.5 {
+    if drum.ink.w > 0.5 {
         // (engraved, filled with enamel: the cut's lip below lit, its walls dark)
         rgb = Math.mix(rgb, Math.clamp(body * 1.15, 0, 1), parts.z * 0.5)
         rgb = Math.mix(rgb, body * 0.3, parts.y)
@@ -3920,7 +3899,7 @@ slot_distance :: (p: V2, middle: V4, size: V4 -> f32) #pure {
 // a dark floor, shadowed under the lining the light comes over; and down
 // on the floor along the slot's middle, the wheels' axle, a dim bronze rod
 // (seen past the wheels' ends).
-groove_shade :: (from: Draw.Quad_Between, groove: Shader.Uniforms(Groove_Params) -> colour: V4) {
+groove_shade :: (from: Draw.Quad_Between, groove: Shader.Uniforms(Groove_Params), atlas: Shader.Texture_2D, filtering: Shader.Sampler -> colour: V4) {
     d := slot_distance(from.pixel, groove.middle, groove.size)
     if d > 1 then return ⟨0, 0, 0, 0⟩
     lip := Math.max(groove.size.w, 1)
@@ -3931,9 +3910,7 @@ groove_shade :: (from: Draw.Quad_Between, groove: Shader.Uniforms(Groove_Params)
     // edge is away from the light)
     facing := Math.dot(V2⟨0, 0⟩ - outward, PART_LIGHT)
     lining := Math.clamp(1 + d / lip, 0, 1)
-    sheet := V3⟨0.62, 0.45, 0.26⟩ * (0.22 + 0.7 * Math.max(facing + 0.25, 0)) * (0.55 + 0.45 * lining)
-    rolled := Math.exp(0 - ((d + lip * 0.2) / (lip * 0.3)) * ((d + lip * 0.2) / (lip * 0.3)))
-    bronze := sheet + V3⟨1, 0.88, 0.66⟩ * (rolled * (0.25 + 0.4 * Math.max(0 - Math.dot(outward, PART_LIGHT), 0)))
+    bronze := bronze_bead(atlas, filtering, from.pixel - groove.middle.xy, lip, lining, facing)
     // (the floor: dark, darker still under the lining the light comes over;
     // the axle along it)
     under := Math.max(0 - facing, 0) * (1 - Math.smoothstep(0, lip * 2.5, 0 - d - lip)) * 0.5
@@ -3942,8 +3919,7 @@ groove_shade :: (from: Draw.Quad_Between, groove: Shader.Uniforms(Groove_Params)
         p := from.pixel - groove.middle.xy
         across := (p.y * groove.middle.z - p.x * groove.middle.w) / groove.axle.x
         if Math.abs(across) < 1 {
-            round := Math.sqrt(1 - across * across)
-            rod := V3⟨0.62, 0.45, 0.26⟩ * (0.12 + 0.28 * round) + V3⟨1, 0.88, 0.66⟩ * (Math.exp(0 - (across + 0.35) * (across + 0.35) * 18) * 0.12)
+            rod := bronze_bead(atlas, filtering, p, groove.axle.x * 2, 0.5 + across * 0.5, 0) * 0.45
             floor = Math.mix(floor, rod * (1 - under), Math.clamp((1 - Math.abs(across)) * groove.axle.x, 0, 1))
         }
     }
@@ -3971,7 +3947,7 @@ draw_groove :: (canvas: *Draw.Canvas, middle: V2, angle: f32, half: V2, radius: 
     out := half + V2⟨2, 2⟩
     low, high := turned_bounds(middle, angle, box_corners(V2⟨0, 0⟩ - out, out)[:])
     params := Groove_Params⟨V4⟨middle.x, middle.y, Math.cos(angle), Math.sin(angle)⟩, V4⟨half.x, half.y, radius, lip⟩, V4⟨axle, 0, 0, 0⟩⟩
-    canvas.draw_shader(Math.floor(low), Math.ceil(high) - Math.floor(low), GROOVE.code, GROOVE.bindings.groove, params)
+    canvas.draw_shader_image(Math.floor(low), Math.ceil(high) - Math.floor(low), GROOVE.code, GROOVE.bindings.groove, params, material_image, GROOVE.bindings.atlas, GROOVE.bindings.filtering)
 }
 
 // A row of wheels seen through their window: the number they show (base,
@@ -4126,8 +4102,7 @@ draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2
 // A thin bronze strip across a slot, between two wheels, about a point: a
 // rod lit along its side toward the light.
 draw_bronze_strip :: (canvas: *Draw.Canvas, middle: V2, angle: f32, half: V2) {
-    fill_box(canvas, middle, angle, half, half.x * 0.5, Draw.rgb(0x8E6A3A))
-    fill_box(canvas, placed(middle, angle, V2⟨0 - half.x * 0.3, 0⟩), angle, V2⟨half.x * 0.35, half.y * 0.96⟩, half.x * 0.3, Draw.rgb(0xE0BD84))
+    draw_bronze(canvas, middle, V2⟨half.y, half.x⟩, angle + f32'Math.PI / 2, half.x * 0.5, rim: half.x * 2)
 }
 
 // A player's life as its ivory wheels, ten-sided, each digit in a shallow
@@ -4138,9 +4113,9 @@ draw_bronze_strip :: (canvas: *Draw.Canvas, middle: V2, angle: f32, half: V2) {
 // their ends; centred on middle (the life's place), with the change's
 // odometer below them, turned as their text is. The wheels jolt as bolts
 // land, the slot still; a life below 0 has its minus on the tens' faces
-// (draw_wheel_row's). The odometer's a bronze roller,
-// its change on it, in a window of its own, lined as the slot is (blank at
-// 0).
+// (draw_wheel_row's). The odometer's a
+// bronze roller, its change etched, in a window of its own, lined as the
+// slot is (blank at 0).
 draw_life_wheels :: (canvas: *Draw.Canvas, source: *Kept_Canvas, middle: V2, angle: f32, fonts: Fonts, drum: Life_Drum, material: V4, recoil: V2 = ⟨0, 0⟩) {
     cap := life_cap(fonts)
     shape := drum_shape(fonts, drum)
@@ -4159,7 +4134,7 @@ draw_life_wheels :: (canvas: *Draw.Canvas, source: *Kept_Canvas, middle: V2, ang
     draw_wheel_row(canvas, source, row, row + jolt, angle, fonts, true, base, next, frac, shape.wheels, shape.left, shape.wheel_width,
                    shape.cylinder, shape.radius, shape.shown, FACE_TALL * cap, FACE_ANGLE, cap, material, ENAMEL_INK, false, face, below: shape.minus)
     // (a thin bronze strip between each two wheels, across the slot)
-    strip := V2⟨cap * WHEEL_STRIP / 2, shape.shown + gap + lip * 0.5⟩
+    strip := V2⟨cap * WHEEL_STRIP * 0.85 / 2, shape.shown + gap + lip * 0.5⟩
     for i: 1 < shape.wheels {
         x := shape.left + f32'i * shape.wheel_width - cap * WHEEL_SPLIT / 2
         draw_bronze_strip(canvas, placed(row, angle, V2⟨x, 0⟩), angle, strip)
@@ -4181,7 +4156,7 @@ draw_life_wheels :: (canvas: *Draw.Canvas, source: *Kept_Canvas, middle: V2, ang
     k := drum.player
     if k >= 0 and k < counter_sources.count {
         draw_wheel_row(canvas, counter_sources[k], counter_row, counter_row, angle, fonts, false, 0, 0, change, 1, 0 - roller / 2, roller, roller,
-                       shape.counter_radius, shape.counter_shown, shape.counter_pitch, 0, counter_cap, COUNTER_DRUM, COUNTER_INK, false, ⟨⟩, true)
+                       shape.counter_radius, shape.counter_shown, shape.counter_pitch, 0, counter_cap, ⟨⟩, COUNTER_INK, false, ⟨⟩, true)
     }
 }
 
@@ -4229,7 +4204,6 @@ draw_poison_badge :: (canvas: *Draw.Canvas, slot: V2, angle: f32, fonts: Fonts, 
 // beside each other (cells).
 CHIP_RADIUS :: 0.28
 CHIP_GAP    :: 0.06
-CHIP_BRONZE :: Draw.rgb(0xBA925A)
 CHIP_FEATURES :: 0.25     // a chip's surface's features, against their size on its commander's part
 CHIP_FACE   :: Draw.rgb(0x1A1D22)
 CHIP_SWEEP  :: 0.04       // radians a step, a chip moved round its life total
@@ -4410,7 +4384,7 @@ placed_chips :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_
 // meets the shield's centre, including as a wider count moves its far end.
 tax_capsule :: (cell: f32, text_width: f32 -> first: V2, last: V2, radius: f32, rim: f32) #pure {
     radius = 0.16 * cell
-    rim = Math.max(1, 0.022 * cell)
+    rim = Math.max(1, 0.019 * cell)
     corner := (radius + rim) * 0.707107
     first = ⟨corner, corner⟩
     last = first + V2⟨Math.max(0.16 * cell, text_width + 0.15 * cell - 2 * radius), 0⟩
@@ -4435,7 +4409,7 @@ draw_tax_button :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, cell
     b := placed(at, angle, last)
     badge := (a + b) / 2
     chip_alpha := shows
-    canvas.draw_line(a, b, radius * 2 + 2 * rim, faded(CHIP_BRONZE, chip_alpha))
+    draw_bronze(canvas, badge, V2⟨Math.length(b - a) / 2 + radius + rim, radius + rim⟩, angle, radius + rim, chip_alpha, rim)
     canvas.draw_line(a, b, radius * 2, faded(CHIP_FACE, chip_alpha))
     canvas.draw_text(font, placed(badge, angle, ⟨-badge_width / 2, f32'font.cap_height / 2⟩),
                      text, Draw.rgba(0xFFFFFF, chip_alpha), angle)
@@ -5030,19 +5004,18 @@ surfaces_kept_now: bool
 
 // The number grid, over the glass (scene: the table as it's drawn, blurred
 // where it holds it; else a plain dark pane).
-draw_picker :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, picker: Picker, scene: *Draw.Canvas, holds_table: bool) {
+draw_picker :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, picker: Picker, scene: *Draw.Canvas, holds_table: bool, seconds: f32) {
     cell := cell_of(layout)
     origin, angle, pitch := picker_frame(layout, picker)
     lit := picker.mode == .DEAL and self_life_delta(picker.kind) == 0
+    pad := GLASS_PAD * cell
+    tall := PICK_KEYS_TALL * pitch
+    middle_grid := V2⟨0, 0 - tall / 2⟩
+    half_grid := V2⟨f32'PICK_COLUMNS / 2 * pitch + pad, tall / 2 + pad⟩
     if lit {
-        for row: 0 < 3 {
-            y := pick_key_middle(row, 0, pitch).y + 0.32 * pitch
-            thread_light(canvas, placed(origin, angle, ⟨-2.47 * pitch, y⟩), placed(origin, angle, ⟨2.47 * pitch, y⟩), 0, cell, THREAD_MINT, 0.84)
-        }
+        draw_miasma(canvas, placed(origin, angle, middle_grid), angle, half_grid, JADE_AURORA, 0.82, seconds)
     } else {
-        pad := GLASS_PAD * cell
-        tall := PICK_KEYS_TALL * pitch
-        draw_pane(canvas, origin, angle, V2⟨0, 0 - tall / 2⟩, V2⟨f32'PICK_COLUMNS / 2 * pitch + pad, tall / 2 + pad⟩, 0.3 * cell, V4⟨0, 0, 0, 0⟩,
+        draw_pane(canvas, origin, angle, middle_grid, half_grid, 0.3 * cell, V4⟨0, 0, 0, 0⟩,
                   scene, holds_table, cell)
     }
     cap := f32'fonts.output.cap_height
@@ -5054,8 +5027,7 @@ draw_picker :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, picker: Pick
             middle := pick_key_middle(row, column, pitch)
             if pick_key(row, column, picker.tens_page) is units {
                 label := "«units»"
-                if lit { thread_key(canvas, origin, angle, middle, pitch, units == picker.units) }
-                else if units == picker.units then draw_chosen_key(canvas, origin, angle, middle, pitch)
+                draw_key_mark(canvas, origin, angle, middle, pitch, units == picker.units, lit, seconds, f32'units)
                 width := f32'fonts.output.text_width(label)
                 canvas.draw_text(fonts.output, placed(origin, angle, middle + V2⟨0 - width / 2, cap / 2⟩), label, Draw.rgb(0xFFFFFF), style, angle)
             }
@@ -5078,8 +5050,7 @@ draw_picker :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, picker: Pick
         if alpha <= 0.005 then continue
         tens := i32'(ten_idx * 10)
         middle := V2⟨(col - f32'(PICK_COLUMNS - 1) / 2) * pitch, tens_y⟩
-        if lit { thread_key(canvas, origin, angle, middle, pitch, tens == picker.tens, alpha) }
-        else if tens == picker.tens then draw_chosen_key(canvas, origin, angle, middle, pitch, alpha)
+        draw_key_mark(canvas, origin, angle, middle, pitch, tens == picker.tens, lit, seconds, 100 + f32'tens, alpha)
         label := if tens == 0 then "00" else "«tens»"
         width := f32'fonts.tens.text_width(label)
         key_style := Draw.Text_Style⟨outline: faded(Draw.rgb(0x000000), alpha), outline_width: style.outline_width,
@@ -5102,10 +5073,8 @@ draw_picker :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, picker: Pick
         middle, half := picker_button(layout, tick)
         tint := if tick then PICK_TICK_TINT else PICK_CROSS_TINT
         if lit {
-            foot := middle + V2⟨0, half.y * 0.73⟩
-            light := if tick then THREAD_MINT else THREAD_RED
-            thread_light(canvas, placed(origin, angle, foot - V2⟨half.x * 0.85, 0⟩), placed(origin, angle, foot + V2⟨half.x * 0.85, 0⟩), cell * 0.055, cell, light, 1)
-            thread_mark(canvas, placed(origin, angle, foot + V2⟨0, cell * 0.055⟩), angle, 0.08 * cell, light)
+            palette := if tick then JADE_AURORA else EMBER_AURORA
+            draw_miasma(canvas, placed(origin, angle, middle), angle, half, palette, 0.92, seconds)
         } else { draw_pane(canvas, origin, angle, middle, half, 0.2 * cell, tint, scene, holds_table, cell) }
         at := placed(origin, angle, middle)
         if tick {
@@ -5274,78 +5243,6 @@ draw_counts :: (canvas: *Draw.Canvas, layout: Layout, screen: Screen_State, game
 // The count bar's half width, in cells: a little inside the runner's.
 BAR_WIDTH :: 0.5
 
-Metal_Bar_Params :: struct {
-    box:  V4      // its middle, and its half width and half length (pixels)
-    more: V4      // how much it shows, its corners' radius (0: its ends rounded whole), then the screen's centre (pixels: where the room it reflects is centred)
-}
-
-// A bronze bar, rounded across like a rod, shaded as polished metal is:
-// metal has no colour of its own but what it reflects, tinted, so each
-// point shows the room above it in the direction its surface turns the
-// view. Its shape gives its light: the round edges catch the room's
-// darker sides, the spine looks up at the lamp. The room is fixed to the
-// screen, not the bar, so as the bar slides its highlights move over it as
-// a real one's do, rather than a streak painted on. Brushed along its
-// length; laid over what's under it (its colour premultiplied).
-metal_bar_shade :: (from: Draw.Quad_Between, bar: Shader.Uniforms(Metal_Bar_Params) -> colour: V4) {
-    p := from.pixel - bar.box.xy
-    // (its corners' radius: its half width, rounding its ends whole, unless
-    // more.y gives one)
-    *radius := bar.box.z
-    if bar.more.y > 0 { radius = bar.more.y }
-    d := round_box_distance(p, bar.box.zw, radius)
-    if d > 1 then return ⟨0, 0, 0, 0⟩
-    coverage := Math.clamp(0.5 - d, 0, 1) * bar.more.x
-    // (its surface's normal: the way out of it across the screen, and how
-    // far round its rounded section, 0 on its spine to nearly sideways at
-    // its edge)
-    gx := round_box_distance(p + V2⟨0.5, 0⟩, bar.box.zw, radius) - round_box_distance(p - V2⟨0.5, 0⟩, bar.box.zw, radius)
-    gy := round_box_distance(p + V2⟨0, 0.5⟩, bar.box.zw, radius) - round_box_distance(p - V2⟨0, 0.5⟩, bar.box.zw, radius)
-    outward := Math.normalize(V2⟨gx, gy⟩ + V2⟨0.00001, 0⟩)
-    across := Math.clamp(1 + d / Math.max(radius, 1), 0, 1)
-    bend := across * 1.35
-    side := Math.sin(bend)
-    facing := Math.cos(bend)
-    // (the view, straight down onto it, reflected: its x and y, where in the
-    // room it looks; z, how far up)
-    reflected := V3⟨outward.x * side, outward.y * side, facing⟩ * (2 * facing) - V3⟨0, 0, 1⟩
-    // (the room, fixed to the screen: a dim floor, brighter overhead, a lamp
-    // toward the top left and a dimmer window opposite)
-    look := V2⟨reflected.x, reflected.y⟩ * 0.8 + (from.pixel - bar.more.zw) * METAL_ROOM_DRIFT
-    overhead := Math.smoothstep(-0.3, 0.95, reflected.z)
-    to_lamp := look - METAL_LAMP
-    to_window := look - METAL_WINDOW
-    lamp := Math.exp(0 - Math.dot(to_lamp, to_lamp) * 5)
-    window := Math.exp(0 - Math.dot(to_window, to_window) * 5)
-    room := 0.08 + 0.6 * overhead + 1.3 * lamp + 0.35 * window
-    // (bronze tints what it reflects face on; toward grazing, at its edges,
-    // less: Schlick's Fresnel)
-    grazing := Math.pow(1 - Math.max(facing, 0), 5)
-    tint := Math.mix(METAL_BRONZE, V3⟨1, 1, 1⟩, grazing * 0.6)
-    brushed := Patterns.noise(V2⟨p.x * 2.3, p.y * 0.15⟩ + V2⟨3.1, 0⟩)
-    rgb := Math.clamp(tint * (room * (0.93 + 0.07 * brushed)) + V3⟨1, 0.95, 0.85⟩ * (lamp * 0.18), V3⟨0, 0, 0⟩, V3⟨1, 1, 1⟩)
-    colour = V4⟨rgb.x, rgb.y, rgb.z, 1⟩ * coverage
-}
-
-// The bar's metal and the room it reflects: bronze's colour face on; the
-// lamp's and the window's places in the reflected view (x, y of the room,
-// as the screen's axes); how far the room's drawn across the screen per
-// pixel the bar moves (so its highlights slide over it as it slides).
-METAL_BRONZE :: V3⟨0.86, 0.62, 0.38⟩
-METAL_LAMP :: V2⟨-0.25, -0.35⟩
-METAL_WINDOW :: V2⟨0.55, 0.45⟩
-METAL_ROOM_DRIFT :: 0.0005
-
-Metal_Bar :: shader { vertex: Draw.quad_place; fragment: metal_bar_shade }
-METAL_BAR :: Metal_Bar(Draw.SHADER_TARGET)
-
-// The count bar drawn about a middle, half a size each way, showing a share;
-// the room it reflects centred on the screen's centre.
-draw_metal_bar :: (canvas: *Draw.Canvas, middle: V2, half: V2, shows: f32, centre: V2) {
-    canvas.draw_shader(middle - half - V2⟨2, 2⟩, half * 2 + V2⟨4, 4⟩, METAL_BAR.code, METAL_BAR.bindings.bar,
-                       Metal_Bar_Params⟨V4⟨middle.x, middle.y, half.x, half.y⟩, V4⟨shows, 0, centre.x, centre.y⟩⟩)
-}
-
 // What's happening on the screen besides the game: what's being dragged,
 // and what's open.
 Screen_State :: struct {
@@ -5389,7 +5286,7 @@ Screen_State :: struct {
     hint_faded_at: f64 = -100    // ...when that touch came (it fades HINT_FADE seconds)
     profile_panels: Toggles = FOLDED_TOGGLES   // each part's profile panel: open or folded into its profile button
     deck_panels:    Toggles = FOLDED_TOGGLES   // each part's deck panel: open or folded into its commander button
-    thread_flash:  Confirm_Thread
+    confirm_puff:  Confirm_Puff
     confirms:      [MAX_PLAYERS] Confirm   // each player's damage being confirmed (confirms[k].from is k)
     start_spin:    Start_Spin    // Restart's anticlockwise spin choosing the starting player
     spin_waits:    bool          // ...waiting for the decks Restart shuffled (their toggles on) to land
@@ -5686,12 +5583,13 @@ draw_channel_slider :: (canvas: *Draw.Canvas, layout: Layout, from: f32, to: f32
     along := (high.x - low.x) / 2 + COUNT_GROOVE_RADIUS * cell
     bed := Count_Bed_Params⟨⟨middle.x, middle.y, along, COUNT_GROOVE_RADIUS * cell⟩, ⟨cell * 6, cell * 0.018, 0, 0⟩⟩
     reach := V2⟨along, COUNT_GROOVE_RADIUS * cell⟩ + V2⟨0.1, 0.1⟩ * cell
-    canvas.draw_shader_image(middle - reach, reach * 2, COUNT_BED.code, COUNT_BED.bindings.bed, bed, under_table_image,
+    canvas.draw_shader_image(middle - reach, reach * 2, COUNT_BED.code, COUNT_BED.bindings.bed, bed, material_image,
                              COUNT_BED.bindings.steel, COUNT_BED.bindings.filtering)
     // (the groove filled in warm bronze from its low end to the knob: how
     // far up it is, at a glance)
     if knob.x > low.x + 0.5 {
-        canvas.draw_line(low, knob, COUNT_GROOVE_RADIUS * cell * 1.1, Draw.rgba(0xBA925A, 0.85 * shown))
+        radius := COUNT_GROOVE_RADIUS * cell * 0.55
+        draw_bronze(canvas, (low + knob) / 2, V2⟨(knob.x - low.x) / 2 + radius, radius⟩, 0, radius, 0.85 * shown)
     }
     // (the knob: a dome, as the trench's buttons are; in S's old style, a
     // bronze bar, a close contact shadow under it)
@@ -5927,9 +5825,10 @@ draw_settings :: (canvas: *Draw.Canvas, layout: Layout, motion: Motion, shown: f
             if motion != .OFF then draw_ring(canvas, at, SETTINGS_BUTTON * DOME_FACE * cell, Math.max(1.5, 0.03 * cell), faded(ADD_GOLD, shown))
         }
         else {
-            rim := if motion != .OFF then Draw.rgb(0xBA925A) else lighter(CAPSULE, 0.18)
             canvas.fill_circle(at + V2⟨0.03, 0.05⟩ * cell, SETTINGS_BUTTON * cell, Draw.rgba(0x000000, 0.4 * shown))
-            canvas.fill_circle(at, SETTINGS_BUTTON * cell, faded(rim, shown))
+            radius := SETTINGS_BUTTON * cell
+            if motion == .OFF { canvas.fill_circle(at, radius, faded(lighter(CAPSULE, 0.18), shown)) }
+            else { draw_bronze(canvas, at, V2⟨radius, radius⟩, 0, radius, shown, 0.04 * cell) }
             canvas.fill_circle(at, (SETTINGS_BUTTON - 0.04) * cell, faded(CAPSULE, shown))
         }
         draw_motion(canvas, at - V2⟨0, 0.06 * cell⟩, motion, 0.5 * cell, ink)
@@ -5992,7 +5891,7 @@ WIZARDS_NOTICES :: [2] string⟨
 // The panel's corners' radius, its bronze piping's width, and the room
 // inside the piping round what's on it, in cells.
 INFO_RADIUS  :: 0.3
-INFO_PIPING  :: 0.12
+INFO_PIPING  :: 0.102
 INFO_PADDING :: 0.75
 
 Info_Panel_Params :: struct {
@@ -6020,7 +5919,7 @@ info_panel_shade :: (from: Draw.Quad_Between, panel: Shader.Uniforms(Info_Panel_
     }
     coverage := Math.clamp(0.5 - d, 0, 1) * panel.fade.x
     width := panel.more.y
-    *rgb := control_material(steel, filtering, from.pixel / panel.more.z) * 1.06
+    *rgb := control_material(steel, filtering, from.pixel / panel.more.z, true) * 1.06
     // (the tube's shadow on the steel, just inside it)
     within := 0 - d - width
     shadow := 0.45 * Math.exp(0 - Math.pow(Math.max(within, 0) / Math.max(width * 0.6, 1), 2))
@@ -6032,12 +5931,7 @@ info_panel_shade :: (from: Draw.Quad_Between, panel: Shader.Uniforms(Info_Panel_
         gy := round_box_distance(p + V2⟨0, 0.5⟩, panel.box.zw, radius) - round_box_distance(p - V2⟨0, 0.5⟩, panel.box.zw, radius)
         outward := Math.normalize(V2⟨gx * panel.turn.x - gy * panel.turn.y, gx * panel.turn.y + gy * panel.turn.x⟩ + V2⟨0.00001, 0⟩)
         // (across the tube, -1 inside to 1 outside, and its surface's way out there)
-        t := Math.clamp((d + width * 0.5) / (width * 0.5), -1, 1)
-        normal := V3⟨outward.x * t, outward.y * t, Math.sqrt(Math.max(1 - t * t, 0))⟩
-        light := Math.normalize(V3⟨PART_LIGHT.x, PART_LIGHT.y, 1.1⟩)
-        diffuse := Math.max(Math.dot(normal, light), 0)
-        shine := Math.pow(Math.max(Math.dot(normal, Math.normalize(light + V3⟨0, 0, 1⟩)), 0), 28)
-        tube := V3⟨0.55, 0.37, 0.19⟩ * (0.32 + 0.78 * diffuse) + V3⟨1.0, 0.86, 0.62⟩ * (shine * 0.7)
+        tube := bronze_bead(steel, filtering, p, width, Math.clamp(1 + d / width, 0, 1), Math.dot(outward, PART_LIGHT))
         rgb = Math.mix(rgb, tube, Math.clamp(d + width + 0.5, 0, 1))
     }
     // (its outer edge fading to black, not to what's under it, piped alone
@@ -6140,7 +6034,7 @@ draw_info :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, time: f32) {
     fill_box(canvas, layout.centre, 0, layout.size / 2, 0, Draw.rgba(0x000000, 0.45))
     fill_box(canvas, middle + V2⟨0.05, 0.08⟩ * cell, 0, half, INFO_RADIUS * cell, Draw.rgba(0x000000, 0.5))
     panel := Info_Panel_Params⟨V4⟨middle.x, middle.y, half.x, half.y⟩, V4⟨INFO_RADIUS * cell, INFO_PIPING * cell, cell * 6, 0⟩⟩
-    canvas.draw_shader_image(middle - half - V2⟨2, 2⟩, half * 2 + V2⟨4, 4⟩, INFO_PANEL.code, INFO_PANEL.bindings.panel, panel, under_table_image,
+    canvas.draw_shader_image(middle - half - V2⟨2, 2⟩, half * 2 + V2⟨4, 4⟩, INFO_PANEL.code, INFO_PANEL.bindings.panel, panel, material_image,
                              INFO_PANEL.bindings.steel, INFO_PANEL.bindings.filtering)
     // The name and its byline: on the left, or above the credits.
     group_left := inner.x + (inner_width - top_width) / 2
@@ -7742,7 +7636,7 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
     }
     screen.surface_time += seconds * MOTION_RATES[screen.motion]
     screen.foil_phase = Math.fract(screen.foil_phase + seconds * 0.65)
-    screen.thread_flash.left = Math.max(0, screen.thread_flash.left - seconds)
+    screen.confirm_puff.left = Math.max(0, screen.confirm_puff.left - seconds)
     screen.foil_time = Math.fract((screen.foil_time + seconds) / 600) * 600
 }
 
@@ -7846,10 +7740,7 @@ main :: (args: [] string) [failed: string] {
     *decoders: [Texture] Thread
     start_textures(decoders)
     defer material_image.destroy()
-    defer control_image.destroy()
-    defer under_table_image.destroy()
     defer five_colours_image.destroy()
-    defer register_bronze_image.destroy()
     defer raza_stamp_image.destroy()
     // (the commanders' catalog, and their art's pages read as they're
     // wanted, on a thread of their own)
