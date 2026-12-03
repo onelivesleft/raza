@@ -5315,6 +5315,12 @@ Screen_State :: struct {
 // read and made images), in seconds from the window's opening.
 SETTLED_AFTER :: 2.0
 
+// -quit_after's report's gaps between frames' starts, settled: one over
+// LONG_GAP is a refresh at 60 a second missed or waited out; one under
+// SHORT_GAP, a frame that didn't wait (the frames queued ahead caught up).
+LONG_GAP :: 0.025
+SHORT_GAP :: 0.008
+
 // -quit_after's report of the start: each frame's gap from the one before,
 // by what the start was showing (the logo whole while it loads, the logo
 // fading out, the decks thrown, the decks fading, the table's first
@@ -6719,7 +6725,19 @@ run: struct {
     fonts_players: i64
     layer:         Draw.Canvas
     failed:        String.Array_String(200)
+    gaps:          [STEP_FRAMES] f64   // the last frames' gaps from one start to the next (the step's)
+    gap_next:      i64
 }
+
+// How many frames' gaps a frame's step is the mean of. Presented in time
+// with the refresh (FIFO), with frames queued ahead, a frame often waits two
+// refreshes at present and the next none at all, in pairs: each refresh
+// still shows a new frame, but stepped by its own gap the table moved two
+// steps, then none, as if at 30 a second (2026-12-03: half of a moving
+// scene's gaps over 25 ms, half under 8). Their mean steps it evenly, as the
+// display shows it; the clock still keeps the real time, a frame or two
+// behind at most.
+STEP_FRAMES :: 4
 
 fail_frame :: (what: string, error: $E) {
     with scratch.rewind()
@@ -7297,6 +7315,11 @@ main :: (args: [] string) [failed: string] {
         present_slowest: f64
         settled_slowest: f64
         gpu:             Gpu_Report   // the GPU's own time on them, once settled
+        last_start:      f64          // the last frame's start, once settled...
+        short_gaps:      i64          // ...and the gaps from one to the next under SHORT_GAP (one caught up)
+        long_gaps:       i64          // ...and over LONG_GAP (a refresh missed, or waited for)
+        short_steps:     i64          // the table's steps (STEP_FRAMES' mean of the gaps) under SHORT_GAP...
+        long_steps:      i64          // ...and over LONG_GAP
     }
     *startup: Startup_Report
     defer if options.quit_after > 0 and times.frames > 0 {
@@ -7306,6 +7329,7 @@ main :: (args: [] string) [failed: string] {
             echo("after it, each frame's work «times.steady / f64'(times.frames - 1) * 1000, ⟨precision: 2⟩» ms on average, «times.steady_slowest * 1000, ⟨precision: 2⟩» ms at most")
             echo("present's wait (the GPU, the refresh) «times.presents / f64'(times.frames - 1) * 1000, ⟨precision: 2⟩» ms on average, «times.present_slowest * 1000, ⟨precision: 2⟩» ms at most")
             echo("settled («SETTLED_AFTER, ⟨precision: 0⟩» s on), the slowest frame, its work and present's wait, «times.settled_slowest * 1000, ⟨precision: 2⟩» ms")
+            echo("settled, the gaps between frames' starts: «times.long_gaps» over «LONG_GAP * 1000, ⟨precision: 0⟩» ms, «times.short_gaps» under «SHORT_GAP * 1000, ⟨precision: 0⟩» ms (as many short as long: frames queued and caught up, each refresh still a new frame; long alone: refreshes missed); the table's steps, the mean of «STEP_FRAMES» gaps: «times.long_steps» over, «times.short_steps» under")
             echo("«f64'(times.frames - 1) / (Time.since_launch().in_seconds() - times.first_shown), ⟨precision: 1⟩» frames a second after it")
             echo("«pages_taken» pages read, of «atlas_pages.count»")
         }
@@ -7471,7 +7495,11 @@ main :: (args: [] string) [failed: string] {
             // The frame: the table moved on by its input and seconds (live; or,
             // in Record's overlay, the frame it shows, replayed)
             now := Time.since_launch().in_seconds()
-            seconds := f32'Math.min(now - last_frame, 0.1)
+            run.gaps[run.gap_next % STEP_FRAMES] = Math.min(now - last_frame, 0.1)
+            run.gap_next += 1
+            *gaps_told: f64 = 0
+            for g: run.gaps { gaps_told += g }
+            seconds := f32'(gaps_told / f64'Math.min(run.gap_next, STEP_FRAMES))
             last_frame = now
             run.busy_frames = times.frames
             input_shut = splash_cover(splash, now) > 0
@@ -7568,6 +7596,14 @@ main :: (args: [] string) [failed: string] {
             // pages read and made images, left out)
             if Time.since_launch().in_seconds() - started >= SETTLED_AFTER {
                 times.settled_slowest = Math.max(times.settled_slowest, worked + presenting)
+                if times.last_start > 0 {
+                    gap := frame_start - times.last_start
+                    if gap > LONG_GAP then times.long_gaps += 1
+                    if gap < SHORT_GAP then times.short_gaps += 1
+                    if seconds > LONG_GAP then times.long_steps += 1
+                    if seconds < SHORT_GAP then times.short_steps += 1
+                }
+                times.last_start = frame_start
                 // (and the GPU's own time on them, a few frames behind)
                 if options.quit_after > 0 then take_gpu_frame(times.gpu, `scratch Draw.gpu_frame())
             }
