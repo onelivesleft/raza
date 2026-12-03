@@ -16,11 +16,15 @@ Scene :: enum u8 {
     NAMES        // every part's deck picked, its name shown, over and over
     SETTINGS     // the settings opening and closing
     COUNTS       // the count column held, the lines moving through the counts
+    NEW_COUNTS   // a new count chosen every two seconds, 2 to 6 and back
+    UNDOING      // some life changes undone one at a time, then redone, over and over
     SPIN         // Restart's spin, over and over
     DRUMS        // every part's life drum spinning
     VOLLEYS      // strikes of every kind (lifelink's tokens flipping, poison)
+    DRAGS        // two players dragging toward others, swaying, never let go (-busy's fingers, no strikes)
     GRIDS        // every part's number grid open
     LARGE        // the table at rest at the largest UI scale
+    SCALING      // the UI scale swept end to end and back, as its slider dragged would
     INFO         // the credits' panel open
     TURNED       // the table drawn turned onto the window
     RESIZE       // the window resized, back and forth
@@ -44,11 +48,15 @@ scene_named :: (name: string -> Scene) [absent] {
     case "names": .NAMES
     case "settings": .SETTINGS
     case "counts": .COUNTS
+    case "new_counts": .NEW_COUNTS
+    case "undoing": .UNDOING
     case "spin": .SPIN
     case "drums": .DRUMS
     case "volleys": .VOLLEYS
+    case "drags": .DRAGS
     case "grids": .GRIDS
     case "large": .LARGE
+    case "scaling": .SCALING
     case "info": .INFO
     case "turned": .TURNED
     case "resize": .RESIZE
@@ -108,12 +116,19 @@ play_scene :: (scene: Scene, now: f64, w: ^Window, game: *Game, screen: *Screen_
         case .LINES:
             end := layout.ends[0] - layout.centre
             s.line_angle = Math.atan2(end.y, end.x)
-        case .NONE, .TABLE, .COLOURS, .OPTIONS, .PROFILES, .PANELS, .SETTINGS, .COUNTS, .SPIN, .DRUMS, .VOLLEYS, .GRIDS, .LARGE, .INFO, .TURNED, .RESIZE: _
+        case .UNDOING:
+            // (a step each player, their life up or down, to undo and redo)
+            for k: 0 < game.players {
+                delta: i32 = if k % 2 == 0 then -3 else 2
+                apply_life_shortcut(timeline, game, splits, screen, k, delta)
+            }
+        case .NONE, .TABLE, .COLOURS, .OPTIONS, .PROFILES, .PANELS, .SETTINGS, .COUNTS, .NEW_COUNTS, .SPIN, .DRUMS, .VOLLEYS, .DRAGS, .GRIDS, .LARGE,
+             .SCALING, .INFO, .TURNED, .RESIZE: _
         }
     }
     due := now >= s.next_at
     if scene is {
-    case .NONE, .TABLE: _
+    case .NONE, .TABLE, .DRAGS: _
     case .INFO:
         screen.info_open = true
     case .COLOURS:
@@ -150,6 +165,24 @@ play_scene :: (scene: Scene, now: f64, w: ^Window, game: *Game, screen: *Screen_
         screen.counts.open = true
         screen.counts.held = true
         screen.counts.shown = 2 + 4 * (0.5 + 0.5 * Math.sin(f32'now * 0.9))
+    case .NEW_COUNTS:
+        // (as the count column let go on another count does)
+        if due {
+            s.next_at = now + 2.0
+            if game.players >= MAX_PLAYERS then s.flip = true
+            if game.players <= 2 then s.flip = false
+            count := if s.flip then game.players - 1 else game.players + 1
+            call_off_volleys(volleys)
+            game = game_for(game, count, splits[:], layout.size)
+        }
+    case .UNDOING:
+        // (undone a step at a time till there's none, then redone, as Undo
+        // and Redo pressed would)
+        if due {
+            s.next_at = now + 0.6
+            *lines := splits
+            if !step_history(screen, timeline, game, lines, again: s.flip) then s.flip = !s.flip
+        }
     case .SPIN:
         if !screen.start_spin.active then screen.start_spin = begin_start_spin(random, game.players)
     case .DRUMS:
@@ -183,6 +216,14 @@ play_scene :: (scene: Scene, now: f64, w: ^Window, game: *Game, screen: *Screen_
         }
     case .LARGE:
         screen.widget_scale = MAX_WIDGET_SCALE
+    case .SCALING:
+        // (as a finger sliding it would: a step at a time, end to end in a
+        // second and a half, scale_at's steps; the table showing, every
+        // widget drawn at each step, as they are faded in over the settings
+        // while it's held)
+        swing := 0.5 - 0.5 * Math.cos(f32'now * Math.PI / 1.5)
+        scale := Math.mix(MIN_WIDGET_SCALE, MAX_WIDGET_SCALE, swing)
+        screen.widget_scale = Math.clamp(Math.round(scale / WIDGET_SCALE_STEP) * WIDGET_SCALE_STEP, MIN_WIDGET_SCALE, MAX_WIDGET_SCALE)
     case .TURNED:
         // (the other way to the window, as a kept orientation draws it)
         screen.orientation = if w.size[1] > w.size[0] then .LANDSCAPE else .PORTRAIT
