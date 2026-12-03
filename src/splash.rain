@@ -1,71 +1,34 @@
-// The splash, One Lives Left's (biplanes' own): three mushrooms in pixel
-// art on white, faded in as Raza starts (nothing else under way meanwhile),
-// held whole while everything loads, then the whole of it faded out, over
-// what's under it, once that's done and the intro's decks are ready to throw
-// (or the table, on a warm start). Till the renderer's device is made (a second or
-// more) it's painted by GDI straight onto the window, on a thread of its
-// own, as the main thread is busy; from the first frame on, by Draw, over
-// the frame. Each art pixel is a whole number of the screen's, as many as
-// biplanes gives it on a screen of the same height (six on one 1080 high),
-// each a square: never scaled smoothly, so never blurred.
+// The splash: Raza's own antique-bronze portrait medallion and chiseled
+// wordmark on the intro's dark slate, faded in as Raza starts (nothing else
+// under way meanwhile), held whole while everything loads, then the whole of
+// it faded out, over what's under it, once that's done and the intro's decks
+// are ready to throw (or the table, on a warm start). Till the renderer's
+// device is made (a second or more) it's painted by GDI straight onto the
+// window, on a thread of its own, as the main thread is busy; from the first
+// frame on, by Draw, over the frame.
 
-// The art: '.' clear, '+' grey, '#' black.
-SPLASH_ART :: [16] string⟨
-    "....++++++++..........++++++++..........########....",
-    "..+++......+++......+++......+++......###......###..",
-    ".++..........++....++..........++....##..######..##.",
-    ".+............+....+............+....#.##########.#.",
-    "++............++..++............++..##.##########.##",
-    "+..............+..+..............+..#.############.#",
-    "+..............+..+..............+..#.############.#",
-    "+..............+..+..............+..#.############.#",
-    "+..............+..+..............+..#.############.#",
-    "++............++..++............++..##.....##.....##",
-    ".++++++..++++++....++++++..++++++....######..######.",
-    "....+......+..........+......+..........#......#....",
-    "...++......++........++......++........##......##...",
-    "...+........+........+........+........#........#...",
-    "...++......++........++......++........##......##...",
-    "....++++++++..........++++++++..........########...."⟩
-SPLASH_WIDTH  :: 52
-SPLASH_HEIGHT :: 16
-SPLASH_PAPER  :: 0xFFFFFF
-SPLASH_GREY   :: 0x808080
-SPLASH_BLACK  :: 0x000000
+RAZA_LOGO_BYTES :: #data "../textures/raza-logo.png"
+
+SPLASH_PAPER    :: 0x131318
 SPLASH_FADE_IN  :: 0.6      // seconds the logo takes to show, from the window's showing
 SPLASH_FADE_OUT :: 0.6      // seconds the whole takes to go, once what's under it is ready
 
-// A row's span of one colour, in art pixels: from to just before to.
-Splash_Run :: struct {
-    row:   i32
-    from:  i32
-    to:    i32
-    black: bool
-}
+// The logo's GPU image (shared by the splash and the credits panel).
+raza_logo_image: Draw.Image
 
-// The art as spans, each drawn as one rectangle.
-splash_runs :: (art: [16] string -> [] Splash_Run) #pure {
-    *runs: [..] Splash_Run
-    for line, row: art {
-        *x: i64 = 0
-        while x < line.count {
-            c := line[x]
-            // ('.': clear)
-            if c == 0x2E {
-                x += 1
-                continue
+ensure_raza_logo_image :: () {
+    if raza_logo_image.size[0] > 0 then return
+    *decoding := arena()
+    `decoding {
+        if size, pixels := Image_Files.decode_image(RAZA_LOGO_BYTES[:]) {
+            if image := Draw.image_from_pixels(size, pixels) {
+                raza_logo_image = image
             }
-            *end := x + 1
-            while end < line.count and line[end] == c { end += 1 }
-            // ('#': black, else '+': grey)
-            runs.add(⟨i32'row, i32'x, i32'end, c == 0x23⟩)
-            x = end
+            else if bad_image { }
         }
+        else if bad_image { }
     }
-    return runs
 }
-
-SPLASH_RUNS :: splash_runs(SPLASH_ART)
 
 // The splash as it is: whether it's shown at all (not for what's measured
 // or replayed), when its window was shown, and when it began to go (0 till
@@ -76,7 +39,7 @@ Splash :: struct {
     leaving: f64      // ...or 0
 }
 
-// How far the logo shows, toward its inks from the paper, at a time
+// How far the logo shows, toward its full colour from the slate, at a time
 // (Time.since_launch's).
 splash_logo :: (splash: Splash, now: f64 -> f32) #pure {
     return f32'Math.smoothstep(0, SPLASH_FADE_IN, now - splash.started)
@@ -90,46 +53,110 @@ splash_cover :: (splash: Splash, now: f64 -> f32) #pure {
     return 1 - f32'Math.smoothstep(0, SPLASH_FADE_OUT, now - splash.leaving)
 }
 
-// An art pixel's side, in whole screen pixels, on a screen of a size.
-splash_pixel :: (size: V2 -> f32) #pure {
-    return Math.max(1, Math.round(6 * Math.min(size.x, size.y) / 1080))
+// The logo's top-left corner and drawn size on a screen of a size, centred
+// on whole pixels with its aspect kept (balanced across landscape and portrait).
+splash_logo_box :: (size: V2, image_size: Wide.i32x2 -> at: V2, drawn: V2) #pure {
+    if size.x <= 0 or size.y <= 0 or image_size[0] <= 0 or image_size[1] <= 0 {
+        return V2⟨0, 0⟩, V2⟨0, 0⟩
+    }
+    src := V2⟨f32'image_size[0], f32'image_size[1]⟩
+    max_w := Math.min(size.x * 0.72, size.y * 0.85)
+    max_h := size.y * 0.32
+    scale := Math.min(max_w / src.x, max_h / src.y)
+    drawn = Math.max(V2⟨1, 1⟩, Math.round(src * scale))
+    at = Math.floor((size - drawn) / 2)
 }
 
-// The logo's top left corner, its middle the screen's, on whole pixels.
-splash_corner :: (size: V2, pixel: f32 -> V2) #pure {
-    return Math.floor((size - V2⟨SPLASH_WIDTH, SPLASH_HEIGHT⟩ * pixel) / 2)
-}
-
-// An ink, as far toward it from the paper as the logo shows (0xRRGGBB).
-splash_ink :: (ink: u32, shows: f32 -> u32) #pure {
+// A straight-alpha 0xAARRGGBB pixel blended over SPLASH_PAPER at opacity shows,
+// as 0x00RRGGBB (matching Windows 32-bit DIB_RGB_COLORS).
+splash_blend :: (pixel: u32, shows: f32 -> u32) #pure {
+    a := (f32'(pixel >> 24) / 255) * Math.clamp(shows, 0, 1)
+    if a <= 0 then return SPLASH_PAPER
     *mixed: u32 = 0
     for shift: [3] u32⟨0, 8, 16⟩ {
         paper := f32'((SPLASH_PAPER >> shift) & 0xFF)
-        own := f32'((ink >> shift) & 0xFF)
-        mixed |= u32'Math.round(paper + (own - paper) * Math.clamp(shows, 0, 1)) << shift
+        own := f32'((pixel >> shift) & 0xFF)
+        mixed |= u32'Math.round(paper + (own - paper) * a) << shift
     }
     return mixed
+}
+
+// Premultiplied bilinear sample of straight-alpha 0xAARRGGBB pixels, returning
+// straight-alpha 0xAARRGGBB without dark fringing at transparent edges.
+splash_sample_bilinear :: (pixels: [] u32, src_size: Wide.i32x2, sx: f32, sy: f32 -> u32) #pure {
+    w := i64'src_size[0]
+    h := i64'src_size[1]
+    x0 := Math.clamp(i64'Math.floor(sx), 0, w - 1)
+    y0 := Math.clamp(i64'Math.floor(sy), 0, h - 1)
+    x1 := Math.min(x0 + 1, w - 1)
+    y1 := Math.min(y0 + 1, h - 1)
+    fx := Math.clamp(sx - f32'x0, 0, 1)
+    fy := Math.clamp(sy - f32'y0, 0, 1)
+    weights := [4] f32⟨(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy⟩
+    samples := [4] u32⟨pixels[y0 * w + x0], pixels[y0 * w + x1], pixels[y1 * w + x0], pixels[y1 * w + x1]⟩
+    *pa: f32 = 0
+    *pr: f32 = 0
+    *pg: f32 = 0
+    *pb: f32 = 0
+    for s, k: samples {
+        wa := weights[k] * (f32'(s >> 24) / 255)
+        pa += wa
+        pr += wa * f32'((s >> 16) & 0xFF)
+        pg += wa * f32'((s >> 8) & 0xFF)
+        pb += wa * f32'(s & 0xFF)
+    }
+    if pa <= 0.001 then return 0
+    a := u32'Math.clamp(i64'Math.round(pa * 255), 0, 255)
+    r := u32'Math.clamp(i64'Math.round(pr / pa), 0, 255)
+    g := u32'Math.clamp(i64'Math.round(pg / pa), 0, 255)
+    b := u32'Math.clamp(i64'Math.round(pb / pa), 0, 255)
+    return (a << 24) | (r << 16) | (g << 8) | b
 }
 
 // Told to stop by the first frame, before the renderer's first present.
 splash_stop: Channel(bool) = ⟨max_count: 1⟩
 
 // The splash painted by GDI onto the window till the first frame's drawn,
-// a thread of its own: the paper over it all, once and again as the window's
-// sized, and the logo each time it's shown further (darker over lighter, so
-// with nothing cleared under it). Nothing, for a splash not shown, or on
-// Android (where Draw's first frame paints it).
+// a thread of its own: the slate over it all, once and again as the window's
+// sized, and the logo blitted cleanly through a DIB section each time it's
+// shown further. Nothing, for a splash not shown, or on Android (where
+// Draw's first frame paints it).
 paint_splash :: (window: Window.Window_Handle, splash: Splash) {
     if !splash.shown then return
     #if #program.os == .WINDOWS {
+        with scratch.rewind()
+        *decoding := arena()
+        *logo_size: Wide.i32x2
+        *logo_pixels: [] u32
+        `decoding {
+            if size, pixels := Image_Files.decode_image(RAZA_LOGO_BYTES[:]) {
+                logo_size = size
+                logo_pixels = pixels
+            }
+            else if bad_image { return }
+        }
+        if logo_pixels.count == 0 or logo_size[0] <= 0 or logo_size[1] <= 0 then return
         *papered := Wide.i32x2⟨0, 0⟩
         *shown_last: f32 = -1
+        *mem_dc: OS_Windows.Device_Context = null
+        *dib_bmp: OS_Windows.Bitmap_Handle = null
+        *dib_old: OS_Windows.Bitmap_Handle = null
+        *dib_bits: ^u32 = null
+        *dib_size := Wide.i32x2⟨0, 0⟩
+        *scaled: [..] u32
+        defer {
+            if mem_dc != null {
+                if dib_old != null then _ := OS_Windows.select_object(mem_dc, dib_old)
+                if dib_bmp != null then OS_Windows.delete_object(dib_bmp)
+                OS_Windows.delete_device_context(mem_dc)
+            }
+        }
         loop {
             if _, _ := splash_stop.receive() is not empty then return
             shows := splash_logo(splash, Time.since_launch().in_seconds())
             rect := window.client_rect()
             size := Wide.i32x2⟨rect.right - rect.left, rect.bottom - rect.top⟩
-            if size != papered or shows != shown_last {
+            if size[0] > 0 and size[1] > 0 and (size != papered or shows != shown_last) {
                 dc := window.device_context()
                 if size != papered {
                     if paper := OS_Windows.create_solid_brush(SPLASH_PAPER) {
@@ -139,23 +166,49 @@ paint_splash :: (window: Window.Window_Handle, splash: Splash) {
                     else if os_error { }
                     papered = size
                 }
-                pixel := splash_pixel(V2⟨f32'size[0], f32'size[1]⟩)
-                corner := splash_corner(V2⟨f32'size[0], f32'size[1]⟩, pixel)
-                if grey := OS_Windows.create_solid_brush(splash_ink(SPLASH_GREY, shows)) {
-                    if black := OS_Windows.create_solid_brush(splash_ink(SPLASH_BLACK, shows)) {
-                        for span_of: SPLASH_RUNS {
-                            left := i32'(corner.x + f32'span_of.from * pixel)
-                            top := i32'(corner.y + f32'span_of.row * pixel)
-                            span := OS_Windows.Rect⟨left, top, left + i32'(f32'(span_of.to - span_of.from) * pixel), top + i32'pixel⟩
-                            brush := if span_of.black then black else grey
-                            dc.fill_rect(span, brush)
+                at, drawn := splash_logo_box(V2⟨f32'size[0], f32'size[1]⟩, logo_size)
+                target := Wide.i32x2⟨i32'drawn.x, i32'drawn.y⟩
+                if target[0] > 0 and target[1] > 0 {
+                    if target != dib_size {
+                        if mem_dc != null {
+                            if dib_old != null then _ := OS_Windows.select_object(mem_dc, dib_old)
+                            if dib_bmp != null then OS_Windows.delete_object(dib_bmp)
+                            OS_Windows.delete_device_context(mem_dc)
+                            mem_dc = null
+                            dib_bmp = null
+                            dib_old = null
+                            dib_bits = null
                         }
-                        black.delete_object()
+                        if made_dc := OS_Windows.create_compatible_device_context(dc) {
+                            if bmp, bits := OS_Windows.create_dib_section(made_dc, target) {
+                                mem_dc = made_dc
+                                dib_bmp = bmp
+                                dib_bits = bits
+                                dib_old = OS_Windows.select_object(mem_dc, dib_bmp)
+                                dib_size = target
+                                `scratch {
+                                    scaled.clear()
+                                    sx_step := f32'logo_size[0] / f32'target[0]
+                                    sy_step := f32'logo_size[1] / f32'target[1]
+                                    for y: 0 < i64'target[1] {
+                                        sy := (f32'y + 0.5) * sy_step - 0.5
+                                        for x: 0 < i64'target[0] {
+                                            sx := (f32'x + 0.5) * sx_step - 0.5
+                                            scaled.add(splash_sample_bilinear(logo_pixels, logo_size, sx, sy))
+                                        }
+                                    }
+                                }
+                            }
+                            else if os_error { OS_Windows.delete_device_context(made_dc) }
+                        }
+                        else if os_error { }
                     }
-                    else if os_error { }
-                    grey.delete_object()
+                    if mem_dc != null and dib_bits != null and scaled.count == i64'dib_size[0] * i64'dib_size[1] {
+                        dst := view_from(dib_bits, scaled.count)
+                        for p, i: scaled { dst[i] = splash_blend(p, shows) }
+                        OS_Windows.bit_blt(dc, Wide.i32x2⟨i32'at.x, i32'at.y⟩, dib_size, mem_dc)
+                    }
                 }
-                else if os_error { }
                 window.release_device_context(dc)
                 shown_last = shows
             }
@@ -172,12 +225,8 @@ draw_splash :: (canvas: *Draw.Canvas, size: V2, splash: Splash, now: f64) {
     if cover <= 0 then return
     shows := splash_logo(splash, now)
     canvas.fill_rect(V2⟨0, 0⟩, size, Draw.rgba(SPLASH_PAPER, cover))
-    pixel := splash_pixel(size)
-    corner := splash_corner(size, pixel)
-    grey := Draw.rgba(splash_ink(SPLASH_GREY, shows), cover)
-    black := Draw.rgba(splash_ink(SPLASH_BLACK, shows), cover)
-    for span: SPLASH_RUNS {
-        ink := if span.black then black else grey
-        canvas.fill_rect(corner + V2⟨f32'span.from, f32'span.row⟩ * pixel, V2⟨f32'(span.to - span.from), 1⟩ * pixel, ink)
-    }
+    ensure_raza_logo_image()
+    if raza_logo_image.size[0] <= 0 or raza_logo_image.size[1] <= 0 then return
+    at, drawn := splash_logo_box(size, raza_logo_image.size)
+    canvas.draw_image(raza_logo_image, at, drawn, 0, Draw.rgba(0xFFFFFF, shows * cover))
 }
