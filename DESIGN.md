@@ -705,10 +705,15 @@ coin all take twice as long, along the same paths).
   more points. The life shown drops by the whole attack and the wheels
   roll to it. A combat attack also increases the commander damage chip.
   The wheels recoil inside their fixed opening and settle on a damped
-  spring. One coin flies from the slot edge toward open space on the display: "-27",
-  white on black with a brushed silver edge, as wide as its number needs.
-  A lifelink coin turns back to its attacker, flipping to its white "+27"
-  (showing its edge as it turns). The coin's out and faded 2.7 s after it
+  spring. One coin flies from the slot edge the way the hits were going,
+  its whole flight, bouncing off the display's edges where it meets them
+  (the user's "make the damage coin bounce off the screen edge"): "-27",
+  white on black with a brushed silver edge, as wide as its number needs,
+  a dark miasma about its black face (wisps of smoke over a dim violet
+  light, drifting round it). A lifelink coin turns back to its attacker,
+  flipping to its white "+27" (showing its edge as it turns), its miasma
+  fading to a light glow as it does (the user's "a dark miasma when its
+  black, and light glow when its white"). The coin's out and faded 2.7 s after it
   lands, and the volley's gone with it.
 
 The life spinner has two bronze pointers level with its reading row and a fine bronze line
