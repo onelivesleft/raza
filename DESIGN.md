@@ -89,9 +89,11 @@ stays behind what's on it.
   no further than either end (the user's "make the odometer a single
   roller, blank on the center line, extending from +99 at the top to -99 at
   the bottom"). Aged grey once the player's out, gold while they're immortal and
-  surviving a lethal total. An immortal's crest sits beside the wheels at
-  the action icons' size, level with their middle (the user's "make the
-  immortal icon next to the life total the same size as actions"); held
+  surviving a lethal total. An immortal's crest sits over the top right
+  corner of the wheels' slot, over any chip there (2026-12-03, the user's
+  "draw the immortal icon over the top right corner of the life totals"),
+  at the action icons' size (the user's "make the immortal icon next to
+  the life total the same size as actions"); held
   still, it shakes as a held deck does, then pops (a flash, a ring of its
   gold, sparks), their immortality ended, a step to undo (the user's "long
   press on the immortal icon causes it to shake then pop"). The wheels are one width whatever their digits:
@@ -134,8 +136,8 @@ stays behind what's on it.
   across the table so above the wheels' middle, the user's "the player
   directly opposites commander damage indicator *should* appear above the
   top of the life counter"); all clear of the wheels as they're drawn (a
-  wheel or a minus more while they're turned through 100 or below 0); an
-  immortal's crest goes past those on its side. Text a player reads across the table (a
+  wheel or a minus more while they're turned through 100 or below 0); the
+  life shortcuts' columns stand outside them. Text a player reads across the table (a
   card's name, a deck's count, a note, the search's match count) is never
   smaller than `CARD_EM` (0.26 cells) nor fainter than three quarters
   white. The commander tax uses the same 0.30-cell type as the other
@@ -316,10 +318,21 @@ throws**, each colour as its own element, as damage or commander damage.
   screen: where they'd be off it, the panel and Concede are moved onto it
   together, the options button staying where it is.
   Each is its symbol in a dark circle: tinted toward its colour and ringed in
-  warm white when it's on, dim when it's off. The life shortcuts stand by the
-  life total as hearts in columns (jade green for gains, coral red for losses,
-  their change in white at their lower right), the ones nearest it, then the
-  twos, then life+ and life- (a heart with + or -), which open the number grid, centred where
+  warm white when it's on, dim when it's off. The life shortcuts stand
+  either side of the life total as hearts (jade green for gains, coral red
+  for losses, their change in white at their lower right), outside its
+  commander damage chips: the losses down a column on its left, -1, -2,
+  then life-, the gains down one on its right, +1, +2, then life+, as the
+  options panel's rows have them, those turned on packed together about the
+  wheels' middle height (2026-12-03, the user's "draw the -life actions to
+  the left of the life totals, in a column in the same order as in the
+  options panel. draw the +life actions to the right of the life totals in
+  the same way", "they should be placed outside the commander damage
+  indicators"). A column moves up or down as little as keeps it inside the
+  part and clear of the colour toggles' pentagon and the corners' buttons;
+  where no move clears the open pentagon (a narrow part's corner), it keeps
+  clear of the buttons alone, the pentagon open over it only until the
+  colours are set. Life+ and life- (a heart with + or -) open the number grid, centred where
   they're touched, its tick adding its number to that player's life or
   taking it away.
   The button stays while they're open, and they stay open until it's
@@ -1091,7 +1104,9 @@ declaration's, shown on the credits; publishing other code under it is an
 error until `rain -bump:patch src/raza.rain` (or minor, or major) raises it.
 
 `Raza.exe -snapshot:folder` draws each count of players (`raza_2.png` to
-`raza_6.png`, a drag's arrow in each), `raza_confirm.png` and
+`raza_6.png`, a drag's arrow in each; `raza_2_shortcuts.png` to
+`raza_6_shortcuts.png` and the portraits' `_shortcuts`, every life shortcut
+on, the colours folded and the first player immortal), `raza_confirm.png` and
 `raza_confirm_portrait.png` (that drag let go, its damage asked for),
 `raza_spin.png`, `raza_spin_portrait.png`, `raza_spin_frames.png` and
 `raza_spin_fade.png` (a new game's starting-player spin landed, and halfway
