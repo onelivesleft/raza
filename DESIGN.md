@@ -174,11 +174,12 @@ stays behind what's on it.
   wheels read more than 0, while they're still turning (the user's "when a
   dead player moves the life spinner, show them as alive as soon as the
   spinner is non-zero"); one turned down to 0 is out only once it's let
-  go. A light flick (let go at up to about 11 rows a second) moves the
-  wheel one row: a flick spins on at 7 rows a second less than it was let
-  go at (2026-12-03, the user's "it's too hard to flick a single digit on
-  the life spinners: almost always it moves two"). A fast flick travels
-  further, and the higher places brake more firmly. The life
+  go. A light flick (let go under 7 rows a second) moves the wheel one row,
+  settling at once (2026-12-03, the user's "it's too hard to flick a single
+  digit on the life spinners: almost always it moves two"); a harder one
+  coasts on, two or more notches, as it always has (the user's "the only
+  change should have been the cutoff between moving one or two digits").
+  A fast flick travels further, and the higher places brake more firmly. The life
   is where the wheel settles. A tap does nothing. A touch more than 3 s after
   the last was let go (or a spin settled) turns the change's wheel quickly
   back to 0 (0.1 to 0.3 s), ready to count the drag, and one sooner leaves
