@@ -1,0 +1,156 @@
+// Builds and renders Raza's 1080p60 trailer video from the repository root:
+//
+//     rain -run src/media/build_trailer.rain
+//
+// Steps:
+//   1. Synthesizes the 104 s Gladiator-inspired orchestral score into
+//      build/trailer_score.wav (reused if present, or rebuilt with -score).
+//   2. Generates build/trailer_gen.rain by wrapping src/raza.rain with
+//      src/media/trailer_director.rain (leaving src/raza.rain untouched).
+//   3. Compiles build/trailer_gen.exe and renders build/raza_trailer.mp4
+//      (plus build/trailer_mix.wav, the score + offline Raza SFX mix).
+
+Build_Trailer :: program {
+    output_folder: "../../build/"
+}
+
+#import Arguments
+#import Console
+#import File
+#import String
+#import System
+
+Options :: struct {
+    rain:          string = "C:/rain/bin/rain.exe" ⟦help: "path to rain.exe"⟧
+    out:           string = "build/raza_trailer.mp4" ⟦help: "output MP4 path"⟧
+    score_wav:     string = "build/trailer_score.wav" ⟦help: "orchestral score WAV path"⟧
+    mix_wav:       string = "build/trailer_mix.wav" ⟦help: "mixed score + SFX WAV path"⟧
+    score:         bool ⟦help: "force regenerating the orchestral score WAV"⟧
+    only_generate: bool ⟦help: "only generate build/trailer_gen.rain and compile build/trailer_gen.exe, without rendering"⟧
+}
+
+// Find the first byte index of `needle` in `haystack` at or after `from`, or -1.
+find_from :: (haystack: string, needle: string, from: i64 = 0 -> i64) #pure {
+    if needle.count == 0 or from < 0 or from + needle.count > haystack.count then return -1
+    limit := haystack.count - needle.count
+    for i: from <= limit {
+        *match := true
+        for j: 0 < needle.count {
+            if haystack[i + j] != needle[j] {
+                match = false
+                break
+            }
+        }
+        if match then return i
+    }
+    return -1
+}
+
+// Run a command and fail with its output if it exits non-zero.
+run_checked :: (program: string, args: [] string) [failed: string] {
+    with scratch.rewind()
+    *err_msg := ""
+    `scratch {
+        if code, out, err, _, _ := System.run_with(⟨⟩, program, args..) {
+            if out.trim() != "" then echo(out.trim())
+            if err.trim() != "" then echo(err.trim())
+            if code != 0 then err_msg = `global "«program» exited with «code»"
+        }
+        else if absent { err_msg = `global "can't find «program»" }
+        else if os_error { err_msg = `global "can't run «program»: «os_error»" }
+    }
+    if err_msg != "" then fail: failed = err_msg
+}
+
+// Generate build/trailer_gen.rain from src/raza.rain + src/media/trailer_director.rain.
+generate_wrapper :: () [failed: string] {
+    with scratch.rewind()
+    *err_msg := ""
+    `scratch {
+        *src := ""
+        if read := File.read_file("src/raza.rain") {
+            src = read
+        }
+        else if absent or os_error {
+            err_msg = "can't read src/raza.rain (run from the Raza repository root)"
+        }
+        if err_msg == "" {
+            // 1. Cut off Raza's main :: (...) at the bottom.
+            main_idx := find_from(src, "\nmain :: (args: [] string)")
+            prog_start := find_from(src, "Raza :: program {")
+            prog_end := if prog_start >= 0 then find_from(src, "\n}\n", prog_start) else -1
+            if main_idx < 0 then err_msg = "can't find main :: in src/raza.rain"
+            else if prog_start < 0 or prog_end < 0 then err_msg = "can't find Raza :: program block in src/raza.rain"
+            else {
+                body := src[:main_idx]
+                *out: String.Builder
+                out.add(body[:prog_start])
+                out.add("Trailer :: program {\n    subsystem: .CONSOLE\n}\n")
+
+                // 2. Add #import Video and rewrite #include "x" -> #include "../src/x".
+                rest := body[prog_end + 3:]
+                *pos: i64 = 0
+                while pos < rest.count {
+                    nl := find_from(rest, "\n", pos)
+                    line_end := if nl >= 0 then nl + 1 else rest.count
+                    line := rest[pos:line_end]
+                    if line == "#import Audio_Files\n" {
+                        out.add("#import Audio_Files\n#import Video\n")
+                    }
+                    else if line.count > 10 and line[:10] == "#include \"" {
+                        out.add("#include \"../src/")
+                        out.add(line[10:])
+                    }
+                    else {
+                        out.add(line)
+                    }
+                    pos = line_end
+                }
+                out.add("\n#include \"../src/media/trailer_director.rain\"\n")
+
+                if File.create_folder("build") is os_error { }
+                if File.write_file("build/trailer_gen.rain", out) is absent or os_error {
+                    err_msg = "can't write build/trailer_gen.rain"
+                }
+            }
+        }
+    }
+    if err_msg != "" then fail: failed = err_msg
+}
+
+main :: (args: [] string) [failed: string] {
+    *opts: Options
+    if parsed := args.parse(Options, about: "Build and render Raza's 1080p60 trailer.") {
+        opts = parsed
+    }
+    else if help { fail: failed = help }
+    else if bad_arguments { fail: failed = bad_arguments }
+
+    // 1. Score WAV (synthesize with LLVM optimization if missing or requested)
+    *have_score := false
+    if _ := File.file_info(opts.score_wav) { have_score = true } else if absent or os_error { }
+    if !opts.only_generate and (opts.score or !have_score) {
+        echo("Synthesizing orchestral score -> «opts.score_wav»...")
+        if run_checked(opts.rain, [] string⟨"-optimization:speed", "-run", "src/media/trailer_score.rain", opts.score_wav⟩) is failed {
+            fail: failed
+        }
+    }
+
+    // 2. Generate build/trailer_gen.rain & compile build/trailer_gen.exe
+    echo("Generating build/trailer_gen.rain...")
+    if generate_wrapper() is failed then fail: failed
+    echo("Compiling build/trailer_gen.exe...")
+    if run_checked(opts.rain, [] string⟨"build/trailer_gen.rain", "-out:build/trailer_gen.exe"⟩) is failed {
+        fail: failed
+    }
+    if opts.only_generate {
+        echo("Generated and compiled build/trailer_gen.exe.")
+        return
+    }
+
+    // 3. Render 1080p60 MP4 + mixed WAV
+    echo("Rendering trailer -> «opts.out»...")
+    if run_checked("build/trailer_gen.exe", [] string⟨opts.score_wav, opts.out, opts.mix_wav⟩) is failed {
+        fail: failed
+    }
+}
