@@ -103,7 +103,6 @@ Raza :: program {
 #include "profile_share.rain"
 #include "tips.rain"
 #include "sounds.rain"
-#include "sounds_g.rain"
 #include "keyboard.rain"
 #include "scenes.rain"
 #include "intro.rain"
@@ -1858,7 +1857,7 @@ follow_start_spin :: (spin: *Start_Spin, moments: i64) {
     }
     if moments != spin.moments {
         spin.released = true
-        cue_g_sound(.PIPING_LOWER)
+        cue_x(.SPIN_RELEASE)
     }
 }
 
@@ -1972,30 +1971,27 @@ step_start_spin :: (spin: *Start_Spin, seconds: f32, layout: Layout = ⟨⟩) {
         if spin.elapsed < duration then return
         spin.elapsed -= duration
         spin.step += 1
-        // (each step heard; the last, its landing)
-        stepped := if spin.step == spin.steps then Sound_Kind.SPIN_LAND else Sound_Kind.SPIN_TICK
-        cue_sound(stepped, volume: 0.7)
-        if stepped == .SPIN_LAND {
-            suppress_g_shared(.SPIN_LAND)
+        // (each step heard where the light is, rising as it slows; the
+        // last, its landing, at the winner's part)
+        if spin.step == spin.steps {
             win_at := if layout.count > spin.winner and spin.winner >= 0 then layout.seats[spin.winner].middle else V2⟨-1, -1⟩
-            cue_g_sound(.SPIN_LAND, win_at, volume: 0.86)
+            cue_x(.SPIN_LAND, win_at, 0.86)
             before_elapsed = 0
         }
         else {
-            suppress_g_shared(.SPIN_TICK)
             lit, _ := spin_light(spin, layout.count)
             lit_at := if lit >= 0 and lit < layout.count then layout.seats[lit].middle else V2⟨-1, -1⟩
             progress := f32'spin.step / f32'Math.max(spin.steps - 1, 1)
-            cue_g_sound(.SPIN_TICK, lit_at, volume: 0.72, pitch: 0.94 + 0.20 * progress)
+            cue_x(.SPIN_TICK, lit_at, 0.72, pitch: 0.94 + 0.20 * progress)
         }
     }
-    // (Set G: crystalline channel ricochet ping on each settle bounce)
+    // (a ping as it bounces off a channel, settling)
     if spin.step >= spin.steps and before_elapsed < SPIN_SETTLE {
         win_at := if layout.count > spin.winner and spin.winner >= 0 then layout.seats[spin.winner].middle else V2⟨-1, -1⟩
         for k: 1 <= SPIN_BOUNCES {
             bt := spin_bounce_time(k)
             if before_elapsed < bt and spin.elapsed >= bt {
-                cue_g_sound(.SPIN_BOUNCE, win_at, volume: 0.76 - 0.14 * f32'(k - 1), pitch: 1.0 + 0.07 * f32'(k - 1))
+                cue_x(.SPIN_BOUNCE, win_at, 0.76 - 0.14 * f32'(k - 1), pitch: 1.0 + 0.07 * f32'(k - 1))
             }
         }
     }
@@ -3372,7 +3368,7 @@ move_drum :: (drum: *Life_Drum, at: V2, cap: f32) {
     if drum.turned < lowest {
         drum.touched.y = at.y - (lowest - drum.grabbed) * pitch
         drum.turned = lowest
-        if was_above then cue_g_sound(.DRUM_FLOOR)
+        if was_above then cue_x(.FLOOR_STOP)
     }
     if drum.turned > highest {
         drum.touched.y = at.y - (highest - drum.grabbed) * pitch
@@ -3466,7 +3462,7 @@ step_drum :: (drum: *Life_Drum, game: Game, seconds: f32) {
         if drum.turned <= lowest {
             drum.turned = lowest
             drum.speed = 0
-            if was_above then cue_g_sound(.DRUM_FLOOR)
+            if was_above then cue_x(.FLOOR_STOP)
         }
         // (and a spin on stops at MAX_LIFE)
         highest := drum_highest(drum)
@@ -3475,9 +3471,7 @@ step_drum :: (drum: *Life_Drum, game: Game, seconds: f32) {
             drum.speed = 0
         }
         if Math.round(drum.turned) != was_row {
-            notch_pitch: f32 = if drum.place >= 100 then 1.30 else if drum.place >= 10 then 1.16 else 1.0
             cue_sound(.TICK, volume: 0.78, x_voice: .NOTCH, only_x: true, seat: drum.player)
-            cue_g_sound(.DRUM_NOTCH, volume: 0.78, pitch: notch_pitch, seat: drum.player)
         }
         if Math.abs(drum.speed) <= DRUM_SETTLE + 0.0001 {
             drum.spinning = false
@@ -5266,7 +5260,7 @@ Screen_State :: struct {
     custom_lines:  Lines         // the lines last moved by hand, kept as the lines' button went on from them
     custom_other:  Lines         // ...the other orientation's
     custom_kept:   bool          // ...and whether there are: the button comes back round to them
-    sound_set:     Sound_Set     // which sound effects play (the settings' choice)
+    sound_on:      bool          // whether sounds play (the settings' choice)
     previewing:    bool          // the lines are another count's, or moving to one
     settings_open: bool
     settings_shown: f32          // how far the settings have come into the pill, 0 to 1
@@ -5383,7 +5377,6 @@ TABLET_ICON    :: icon(Mdi.TABLET)
 // (the sound's: a speaker, struck through when off; the set's letter by it)
 SOUND_ON_ICON  :: icon(Mdi.VOLUME_HIGH)
 SOUND_OFF_ICON :: icon(Mdi.VOLUME_OFF)
-SOUND_SET_ICONS :: [3] Icons.Icon⟨icon(Mdi.ALPHA_C), icon(Mdi.ALPHA_G), icon(Mdi.ALPHA_X)⟩
 
 Settings_Part :: union {
     motion_cycle        // the motion button, cycling to the next speed
@@ -5758,7 +5751,7 @@ lines_detail :: (shown: Lines_Shown, custom_kept: bool -> u8) #pure {
 // widgets' scale slider left of the motion's, its bar engraved with
 // resizing's arrows (draw_channel_slider's, each).
 draw_settings :: (canvas: *Draw.Canvas, layout: Layout, motion: Motion, shown: f32, brightness: f32 = 1, orientation := Orientation.AUTO,
-                  widget_scale: f32 = 1, lines_style := Lines_Style.ANGLED, custom_kept := false, sound_set := Sound_Set.OFF) {
+                  widget_scale: f32 = 1, lines_style := Lines_Style.ANGLED, custom_kept := false, sound_on := false) {
     cell := cell_of(layout)
     pitch := CAPSULE_PITCH * cell
     c := layout.centre
@@ -5807,19 +5800,9 @@ draw_settings :: (canvas: *Draw.Canvas, layout: Layout, motion: Motion, shown: f
     case .LANDSCAPE: draw_icon_at(canvas, TABLET_ICON, turning, size, ink)
     case .PORTRAIT: draw_icon_at(canvas, TABLET_ICON, turning, size, ink, f32'Math.TAU / 4)
     }
-    // (the sound's button: a speaker, struck through when off, else the set's
-    // letter by it, gold where its set has sounds)
-    {
-        at := c + sound_at * pitch
-        if sound_set == .OFF {
-            draw_icon_at(canvas, SOUND_OFF_ICON, at, size, ink)
-        }
-        else {
-            draw_icon_at(canvas, SOUND_ON_ICON, at - V2⟨0.09, 0⟩ * cell, 0.5 * cell, ink)
-            letter_ink := faded(ADD_GOLD, shown)
-            draw_icon_at(canvas, SOUND_SET_ICONS[i64'u8'sound_set - 1], at + V2⟨0.21, 0.15⟩ * cell, 0.38 * cell, letter_ink)
-        }
-    }
+    // (the sound's button: a speaker, struck through when off)
+    sound_icon := if sound_on then SOUND_ON_ICON else SOUND_OFF_ICON
+    draw_icon_at(canvas, sound_icon, c + sound_at * pitch, size, ink)
     {
         at := c + grouped_motion_place(layout) * pitch
         if domed {
@@ -5860,7 +5843,7 @@ draw_settings :: (canvas: *Draw.Canvas, layout: Layout, motion: Motion, shown: f
         button_tip(.QUIT, c + quit * pitch, button, 0)
         if has_info then button_tip(.INFO, c + info * pitch, button, 0)
         button_tip(.MOTION, c + grouped_motion_place(layout) * pitch, button, 0, u8'motion)
-        button_tip(.SOUND, c + sound_at * pitch, button, 0, u8'sound_set)
+        button_tip(.SOUND, c + sound_at * pitch, button, 0, u8'sound_on)
     }
 }
 
@@ -7175,7 +7158,7 @@ Options :: struct {
     intro: bool ⟦help: "play the intro the decks are thrown in while the shaders are made, though they're made already"⟧
     intro_frames: string ⟦help: "render the intro as PNG frames in this folder, without opening a window"⟧
     life_shots: string ⟦help: "render the life wheels on a busy six-player table (rolling, gains, losses, poison, out, immortal) into this folder as life_wheels.png, and quit"⟧
-    bake_sounds: string ⟦help: "write every set's sounds into this folder as WAVs, and its baked.rain, which the program carries (-bake_sounds:src/sounds, after changing a sound), and quit"⟧
+    bake_sounds: string ⟦help: "write the sounds into this folder as WAVs, and its baked.rain, which the program carries (-bake_sounds:src/sounds, after changing a sound), and quit"⟧
     scene: string ⟦help: "play a scene, to measure it (with -quit_after; nothing's stored): table, colours, options, profiles, decks, panels, shuffle, names, settings, counts, new_counts, undoing, spin, drums, volleys, drags, grids, large, scaling, info, turned, resize, editor, editor_decks, adding, typing, scrolling, lines"⟧
 }
 
@@ -7183,10 +7166,6 @@ apply_life_shortcut :: (timeline: *Timeline, game: *Game, lines: Lines, screen: 
     timeline.remember(game, lines)
     changed := if delta > 0 then Sound_Kind.GAIN else Sound_Kind.LOSE
     cue_sound(changed, magnitude: Math.abs(delta))
-    suppress_g_shared(changed)
-    g_life := if delta > 0 then G_Sound_Kind.GAIN else G_Sound_Kind.LOSE
-    g_vol: f32 = if Math.abs(delta) >= 2 then 0.96 else 0.78
-    cue_g_sound(g_life, volume: g_vol)
     // (no higher than MAX_LIFE)
     game.life[player] = if delta > 0 then Math.max(game.life[player], Math.min(game.life[player] + delta, MAX_LIFE)) else game.life[player] + delta
     total := game.life[player]
@@ -7686,7 +7665,7 @@ main :: (args: [] string) [failed: string] {
     // profiles, the lines or the settings it plays with, nor as it quits;
     // the player's own are as they left them)
     storing := scene == .NONE and !options.busy
-    // (every set's sounds made ahead into files, and nothing else)
+    // (the sounds made ahead into files, and nothing else)
     if options.bake_sounds != "" {
         if bake_sounds(options.bake_sounds) is failed then fail: failed
         return
@@ -7795,7 +7774,7 @@ main :: (args: [] string) [failed: string] {
     world.screen.orientation = Storage.get("orientation", Orientation.AUTO)
     world.screen.motion = Storage.get("motion", Motion.SLOW)
     world.screen.lines_style = Storage.get("lines_style", Lines_Style.ANGLED)
-    world.screen.sound_set = Storage.get("sound", Sound_Set.OFF)
+    world.screen.sound_on = Storage.get("sound_on", true)
     world.screen.brightness = Math.clamp(Storage.get("brightness", f32'1), MIN_BRIGHTNESS, 1)
     world.screen.widget_scale = Math.clamp(Storage.get("widget_scale", f32'DEFAULT_WIDGET_SCALE), MIN_WIDGET_SCALE, MAX_WIDGET_SCALE)
     _ := Window.keep_orientation(display_orientation(world.screen.orientation))
@@ -7870,11 +7849,11 @@ main :: (args: [] string) [failed: string] {
         game:         Game
         motion:       Motion
         lines_style:  Lines_Style
-        sound_set:    Sound_Set
+        sound_on:     bool
         brightness:   f32
         widget_scale: f32
         orientation:  Orientation
-    } = ⟨world.game, world.screen.motion, world.screen.lines_style, world.screen.sound_set, world.screen.brightness, world.screen.widget_scale,
+    } = ⟨world.game, world.screen.motion, world.screen.lines_style, world.screen.sound_on, world.screen.brightness, world.screen.widget_scale,
         world.screen.orientation⟩
     *last_frame := Time.since_launch().in_seconds()
     // (the game carried on from the last run: its colours set, so each
@@ -8035,7 +8014,7 @@ main :: (args: [] string) [failed: string] {
                     startup.table_drawn = true
                 }
                 canvas.clear(INTRO_BACKDROP)
-                play_sound_cues(world.screen.sound_set, !Record.replaying(), window_size.x, frame_start)
+                play_sound_cues(world.screen.sound_on, !Record.replaying(), window_size.x, frame_start)
                 if startup.cell_for != w.size {
                     startup.cell = cell_of(layout_for(world, w.size))
                     startup.cell_for = w.size
@@ -8073,7 +8052,7 @@ main :: (args: [] string) [failed: string] {
             put_globals(world)
             reviewing := Record.reviewing()
             // (the frame's sounds, live: not the overlay's, nor a replay's)
-            play_sound_cues(world.screen.sound_set, !reviewing and !Record.replaying(), world.layout.size.x)
+            play_sound_cues(world.screen.sound_on, !reviewing and !Record.replaying(), world.layout.size.x)
             if world.input.quitting and !reviewing {
                 w.destroy()
                 break
@@ -8114,9 +8093,9 @@ main :: (args: [] string) [failed: string] {
                     if Storage.set("lines_style", world.screen.lines_style) is os_error { }
                     stored.lines_style = world.screen.lines_style
                 }
-                if world.screen.sound_set != stored.sound_set {
-                    if Storage.set("sound", world.screen.sound_set) is os_error { }
-                    stored.sound_set = world.screen.sound_set
+                if world.screen.sound_on != stored.sound_on {
+                    if Storage.set("sound_on", world.screen.sound_on) is os_error { }
+                    stored.sound_on = world.screen.sound_on
                 }
                 if world.screen.brightness != stored.brightness and !world.input.brightness.held {
                     if Storage.set("brightness", world.screen.brightness) is os_error { }

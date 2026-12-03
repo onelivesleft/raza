@@ -1,46 +1,27 @@
-// Bake the three banks offline at the device mix rate.
+// The sounds baked offline at the device mix rate.
 BAKED_RATE :: 48000
 
-// What's baked is what the sounds' code makes now: each of set C's and set
-// G's the same length and, but for 16 bits' rounding, the same samples as
-// synthesized at BAKED_RATE (a sound changed and not baked again fails
-// here); each of set X's at BAKED_RATE. (Run raza -bake_sounds:src/sounds.)
+// What's baked is what the sounds' code makes now: each sample the same
+// length and, but for 16 bits' rounding, the same samples as synthesized at
+// BAKED_RATE (a sound changed and not baked again fails here). (Run raza
+// -bake_sounds:src/sounds.)
 baked_sounds_are_current :: () #test {
-    same :: (bytes: [] u8, made: Audio_Files.Sound, what: string) {
-        `scratch {
-            if baked := Audio_Files.decode_sound(bytes) {
-                assert(baked.rate == BAKED_RATE and baked.channels == made.channels and baked.samples.count == made.samples.count,
-                       "«what» baked as it's made: «baked.samples.count» samples, made «made.samples.count»")
-                for s, i: baked.samples {
-                    assert(Math.abs(s - Math.clamp(made.samples[i], -1, 1)) <= 2.0 / 32767, "«what»'s sample «i» as it's made")
-                }
-            }
-            else if bad_sound {
-                assert(false, "«what» baked")
-            }
-        }
-    }
-    for k: 0 < #values_of(Sound_Kind).count {
-        with scratch.rewind()
-        kind := Sound_Kind'k
-        `scratch {
-            if sound_voices(kind).count > 0 {
-                same(baked_c(kind), synthesize(kind, BAKED_RATE), "C's «kind»")
-            }
-            else {
-                assert(baked_c(kind).count == 0, "C's «kind» silent")
-            }
-        }
-    }
     for k: 0 < #values_of(X_Sample).count {
         with scratch.rewind()
         kind := X_Sample'k
-        `scratch { same(baked_x(kind), synthesize_x(kind, BAKED_RATE), "X's «kind»") }
-    }
-    for k: 0 < #values_of(G_Sound_Kind).count {
-        with scratch.rewind()
-        kind := G_Sound_Kind'k
-        `scratch { same(baked_g(kind), synthesize_g(kind, BAKED_RATE), "G's «kind»") }
+        `scratch {
+            made := synthesize_x(kind, BAKED_RATE)
+            if baked := Audio_Files.decode_sound(baked_x(kind)) {
+                assert(baked.rate == BAKED_RATE and baked.channels == made.channels and baked.samples.count == made.samples.count,
+                       "«kind» baked as it's made: «baked.samples.count» samples, made «made.samples.count»")
+                for s, i: baked.samples {
+                    assert(Math.abs(s - Math.clamp(made.samples[i], -1, 1)) <= 2.0 / 32767, "«kind»'s sample «i» as it's made")
+                }
+            }
+            else if bad_sound {
+                assert(false, "«kind» baked")
+            }
+        }
     }
 }
 
@@ -50,72 +31,34 @@ baked_name :: (printed: string -> string) {
     return String.to_lower(bare)
 }
 
-// A sound written as <folder>/<set>/<name>.wav, and its constant declared:
-// its name, BAKED_<SET>_<NAME>.
-// (in the current arena: the bake's scratch)
-write_baked :: (folder: string, set: string, name: string, sound: Audio_Files.Sound, constants: *String.Builder -> constant: string) [failed: string] {
-    constant = ""
-    path := `scratch File.join_path(folder, set, "«name».wav")
-    wav := `scratch Audio_Files.encode_wav(sound)
-    if File.write_file(path, string'wav) is absent or os_error { fail: failed = `global "can't write «path»" }
-    constant = "BAKED_«String.to_upper(set)»_«String.to_upper(name)»"
-    constants.add(constant, " :: #data \"", set, "/", name, ".wav\"\n")
-}
-
-// Every set's sounds baked into `folder` (src/sounds), and its baked.rain.
+// Every sample baked into `folder` (src/sounds) as x/<name>.wav, and its
+// baked.rain, declaring each as BAKED_X_<NAME>.
 bake_sounds :: (folder: string) [failed: string] {
     with scratch.rewind()
     `scratch {
-        for set: [3] string⟨"c", "g", "x"⟩ {
-            if File.create_folder(File.join_path(folder, set)) is os_error { fail: failed = `global "can't make «folder»/«set»" }
-        }
+        if File.create_folder(File.join_path(folder, "x")) is os_error { fail: failed = `global "can't make «folder»/x" }
         *constants: String.Builder
-        *c_cases: String.Builder
-        *g_cases: String.Builder
-        *x_cases: String.Builder
-        // (set C's: each kind with voices, synthesized; one without, silent)
-        for k: 0 < #values_of(Sound_Kind).count {
-            kind := Sound_Kind'k
+        *cases: String.Builder
+        for i: 0 < #values_of(X_Sample).count {
+            kind := X_Sample'i
             name := baked_name("«kind»")
-            c_cases.add("        case .", String.to_upper(name), ": ")
-            if sound_voices(kind).count == 0 {
-                c_cases.add("⟨⟩\n")
-                continue
-            }
-            if constant := write_baked(folder, "c", name, synthesize(kind, BAKED_RATE), constants) { c_cases.add(constant, "[:]\n") } else if failed { fail: failed }
+            path := File.join_path(folder, "x", "«name».wav")
+            wav := Audio_Files.encode_wav(synthesize_x(kind, BAKED_RATE))
+            if File.write_file(path, string'wav) is absent or os_error { fail: failed = `global "can't write «path»" }
+            constant := "BAKED_X_«String.to_upper(name)»"
+            constants.add(constant, " :: #data \"x/", name, ".wav\"\n")
+            cases.add("        case .", String.to_upper(name), ": ", constant, "[:]\n")
         }
-        // (set G's: each kind, synthesized in stereo)
-        for k: 0 < #values_of(G_Sound_Kind).count {
-            kind := G_Sound_Kind'k
-            name := baked_name("«kind»")
-            g_cases.add("        case .", String.to_upper(name), ": ")
-            if constant := write_baked(folder, "g", name, synthesize_g(kind, BAKED_RATE), constants) { g_cases.add(constant, "[:]\n") } else if failed { fail: failed }
-        }
-        if bake_x(folder, constants, x_cases) is failed then fail: failed
         *file: String.Builder
         file.add(#"END
-// Generated by raza -bake_sounds:src/sounds (sound_bake.rain) from set C's
-// voices (sounds.rain), set G's (sounds_g.rain) and set X's guildhall recipes (sounds_x_bake.rain),
-// each at BAKED_RATE: don't edit it; run that again after changing a sound.
+// Generated by raza -bake_sounds:src/sounds (sound_bake.rain) from the
+// guildhall recipes (sounds_x_bake.rain), each at BAKED_RATE: don't edit it;
+// run that again after changing a sound.
 
 END"#)
-        file.add("\n", constants.build_and_reset())
-        file.add("\n// Set C's sound for each kind (none: silent in set C).\nbaked_c :: (kind: Sound_Kind -> [] u8) {\n    return if kind is {\n", c_cases.build_and_reset(), "    }\n}\n")
-        file.add("\n// Set G's sound for each kind.\nbaked_g :: (kind: G_Sound_Kind -> [] u8) {\n    return if kind is {\n", g_cases.build_and_reset(), "    }\n}\n")
-        file.add("\n// Set X's sound for each kind.\nbaked_x :: (kind: X_Sample -> [] u8) {\n    return if kind is {\n", x_cases.build_and_reset(), "    }\n}\n")
+        file.add(constants.build_and_reset())
+        file.add("\n// Each sample's sound.\nbaked_x :: (kind: X_Sample -> [] u8) {\n    return if kind is {\n", cases.build_and_reset(), "    }\n}\n")
         path := File.join_path(folder, "baked.rain")
         if File.write_file(path, file) is absent or os_error { fail: failed = `global "can't write «path»" }
-    }
-}
-
-// Append X's embedded assets and lookup to the same manifest as C and G.
-bake_x :: (folder: string, constants: *String.Builder, cases: *String.Builder) [failed: string] {
-    for i: 0 < #values_of(X_Sample).count {
-        kind := X_Sample'i
-        name := baked_name("«kind»")
-        sound := `scratch synthesize_x(kind, BAKED_RATE)
-        if constant := write_baked(folder, "x", name, sound, constants) {
-            cases.add("        case .", String.to_upper(name), ": ", constant, "[:]\n")
-        } else if failed { fail: failed }
     }
 }

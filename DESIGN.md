@@ -94,11 +94,16 @@ stays behind what's on it.
   a wheel of its own: the user's "ditch the - spinner"), so its chips,
   shortcuts and tax don't move as it goes from 40 to 39 or 9 or -9, only
   past 99 (life_area_width); the chips, poison and tax go round the
-  wheels and the odometer together. Every life total is one size, locked
-  for its count, its way up and its lines' style (table_layout's): what
-  that count's standard lines fit, as big as their smallest part's room
-  allows (so each fits its part, the odometer too), from 0.7 of a cell
-  (where a part's too shallow for a cell's) up to six cells; dragging a
+  wheels and the odometer together. Every life total is one size, six
+  players' at every count (the user's "use the lifetotal size from 6
+  player for all player counts"), locked for its way up and its lines'
+  style (table_layout's): what six players' standard lines fit, as big as
+  their smallest part's room allows (so each fits its part, the odometer
+  too), from 0.7 of a cell (where a part's too shallow for a cell's) up to
+  six cells, then nudged down as much as 3 pixels to the nearest size whose
+  capitals stand an even number of pixels tall, so the digits' middle and
+  baseline land on whole pixels (the user's "if there is a magic number
+  size nearby that will make it render better, use that"); dragging a
   line or turning the lines never changes it. Each attack spot is far
   enough above its wheels for a commander chip between them (in the
   standard lines); where the controls in the middle hold it back, the life
@@ -909,10 +914,11 @@ motion button and the orientation's button above the sound's button and
 the widgets' scale slider on the left, and the lines' button, Reset and
 Quit above the brightness slider on the right.
 
-The sound's button goes round Off, C, G and X (a speaker, struck through
-when off, else the set's letter by it in gold), kept between runs. Each
-letter selects a bank of embedded 48 kHz PCM sounds. C uses short pitch
-sweeps and filtered noise baked from its recipes in sounds.rain. X is the guildhall table. Short dry oak, slate, sleeve and bronze
+The sound's button turns the sound on and off (a speaker, struck through
+when off), kept between runs and on until it's turned off (the user's "use
+the X sfx. delete the c and g sfx. The setting button should just be an
+on/off toggle, default to on"). The sounds are embedded 48 kHz PCM, the
+guildhall table's (sounds_x_bake.rain's recipes). Short dry oak, slate, sleeve and bronze
 sounds mark touches. Repeated notches are gated per seat, with three
 rotating grains for frequent taps. A volley sweeps from its attack icon
 to the defender. Hits of 1–3, 4–7, 8–14 and 15 or more points have
@@ -933,8 +939,8 @@ impact steps from a 180 Hz, 240 ms knock at −7 dBFS to a 114 Hz, 780 ms
 crash at −1.5 dBFS before mixing. Room reflections start at 14 ms and
 are filtered between 180 Hz and 3.6 kHz. Input takes place close to the
 listener. Major impacts get more of that same room. The 24-voice mixer
-reserves headroom for simultaneous layers. Playback reads embedded PCM
-for every bank. The explicit developer bake and tests run the synthesis.
+reserves headroom for simultaneous layers. Playback reads the embedded
+PCM. The explicit developer bake and tests run the synthesis.
 
 Blizzard's sound team times Hearthstone's card drag and drop to the pace
 of the gesture. Raza likewise gives an attack a pickup, target latch,
@@ -945,22 +951,17 @@ designs for individual characters and locations. On Raza's shared tablet,
 short elemental sounds give the attacker an identity while leaving
 conversation audible. [Arena developer diary](https://magic.wizards.com/en/news/mtg-arena/dev-diary-creating-arena-powered-cube) · [Snap sound designers](https://cleancutsinteractive.com/work/marvel-snap/)
 
-Master Duel pairs attack attributes with light and heavy variants. In X,
-the pitch and weight tell the table how much damage landed, and a separate
-colour accent identifies the source. [Recorded Master Duel attack comparison](https://www.reddit.com/r/masterduel/comments/1ugcy15/heres_every_visual_and_sound_for_monster_attacks/)
+Master Duel pairs attack attributes with light and heavy variants. In
+Raza, the pitch and weight tell the table how much damage landed, and a
+separate colour accent identifies the source. [Recorded Master Duel attack comparison](https://www.reddit.com/r/masterduel/comments/1ugcy15/heres_every_visual_and_sound_for_monster_attacks/)
 
-G plays a bank of pre-rendered MTG Arena-inspired foley
-(sounds_g.rain: carved-stone thuds, sleeved card snaps, parchment whips,
-forged-steel glints, five elemental land textures for W/U/B/R/G, and
-cinematic brass/hall impacts) across combat, life drums, mana colours,
-concede/immortal states, spin bounces, divider snaps, sliders, deck
-shuffles, profile editor actions, QR scans, and help tips. What the
-table does cues a sound, panned toward where on the table it happened: a
-volley landing (a thud; commander damage's rings, poison bubbles, lifelink
-chimes), louder the more it does; a player out; each step of the restart's
-spin, and its landing chord; a life's turn kept and a life shortcut (up or
-down); undo and redo; the table splitting open (the settings, the count);
-a count passed on the count runner; a button. Played live only: not
+What the table does cues a sound, panned toward where on the table it
+happened: a volley's flight and landing, louder the more it does; a
+player out; each step of the restart's spin, its bounces and its landing;
+a wheel's notches and a life shortcut (up or down); undo and redo; the
+table splitting open (the settings, the count); mana colours, concede and
+immortality, divider snaps, sliders, deck shuffles, the profile editor's
+actions, QR scans and help tips; a button. Played live only: not
 Record's overlay or a replay. Audio's device is held while the frames run
 (main's with); with none, it's silent. The players' button,
 pressed while the settings are open, closes them and takes the count, as
