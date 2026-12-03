@@ -17,13 +17,15 @@
 // (tools/github_release.rain makes one as each version's published, the
 // published folder zipped onto it); a later version than this one's is
 // downloaded into the install's update\ folder and unzipped into
-// update\next\; then this Raza's own exe is copied into update\ and started
-// with -finish_update, and this one quits. That copies next\ over the
-// install (retrying while this one's files are still held as it ends),
-// starts the installed Raza, and ends: the copy that updates finishes it,
-// so a release made before this was written is updated to as well as any.
-// The installed Raza deletes update\ once it's started, where it knows to
-// (or the next update does, before it downloads).
+// update\next\; then that new Raza is started with -finish_update, and this
+// one quits. The new one makes the install its own release, copying its
+// files over the install's (retrying while this one's are still held as it
+// ends) and deleting what its release doesn't have, starts the installed
+// Raza, and ends; the installed Raza deletes update\ once it's started.
+// The new version finishes, so a bug in finishing is mended by publishing
+// a mended release, and a release that changes what it ships, or how,
+// installs as it should (the user's choice, 1655). So -finish_update is a
+// promise every release keeps: finish_update_stays_an_option checks it.
 //
 // The work is a thread's (install_work), so frames go on: it says how it's
 // going through install_reports, which the main thread reads each frame
@@ -39,7 +41,6 @@ INSTALL_FOLDER :: "Raza"
 INSTALL_EXE    :: "Raza.exe"
 INSTALL_AGENT  :: "Raza/" + #program.version
 INSTALL_SHOWN  :: 4.0       // seconds "Up to date" or a failure shows before the button's itself again
-FINISHER_EXE   :: "Raza-finish.exe"   // the updating Raza's own exe, copied into update\ to finish it
 
 // Where the button's work is.
 Install_Phase :: enum u8 {
@@ -424,21 +425,14 @@ update_copy :: () [failed: string] {
     next := "«update»\\next"
     if unzip(zip, next) is failed { fail: failed = "can't unzip «zip»" }
     if !File.file_exists("«next»\\«INSTALL_EXE»") { fail: failed = "the release has no «INSTALL_EXE»" }
-    // This Raza's own exe, copied into update\ (the installed one can't be
-    // written over while it runs), started to finish it: to copy next\ over
-    // the install once this one's quit. (Not the new Raza: one released
-    // before this was written doesn't know how.)
-    *exe := ""
-    `scratch { if _, path := running_from() { exe = path } else if absent { fail: failed = "can't tell where Raza is" } }
-    finisher := "«update»\\«FINISHER_EXE»"
-    if File.copy_file(exe, finisher) is absent or os_error { fail: failed = "can't copy Raza into «update»" }
-    command := "\"«finisher»\" \"-finish_update:«installed»\""
-    if process, thread_handle := OS_Windows.create_process(command, null, null, null, folder: update) {
+    // The new Raza started to finish it, once this one's quit.
+    command := "\"«next»\\«INSTALL_EXE»\" \"-finish_update:«installed»\""
+    if process, thread_handle := OS_Windows.create_process(command, null, null, null, folder: next) {
         OS_Windows.close_handle(thread_handle)
         OS_Windows.close_handle(process)
     }
     else if absent or os_error {
-        fail: failed = "can't start Raza to finish the update"
+        fail: failed = "can't start the new Raza"
     }
     report_install(.RESTARTING)
 }
@@ -484,15 +478,18 @@ unzip :: (zip: string, into: string) [failed] {
     }
 }
 
-// Run (as update\Raza-finish.exe) with -finish_update: the new copy's files,
-// update\next\'s, copied over the install's (tried again for 30 s while the
-// copy that updated holds them as it ends), then the installed Raza started.
+// Run as the new copy, update\next\'s, with -finish_update: the install
+// made this release (tried again for 30 s while the copy that updated holds
+// its files as it ends), then the installed Raza started. Only from the
+// install's own update\next\: run from anywhere else, it does nothing.
 finish_update :: (installed: string) {
     with scratch.rewind()
-    next := `scratch "«installed»\\update\\next"
+    *here := ""
+    `scratch { if running, _ := running_from() { here = running } else if absent { return } }
+    if !same_path(here, `scratch "«installed»\\update\\next") then return
     started := Time.since_launch().in_seconds()
     loop {
-        if copy_folder(next, installed) is failed {
+        if mirror_release(here, installed) is failed {
             if Time.since_launch().in_seconds() - started > 30 then return
             System.sleep(250)
             continue
@@ -505,6 +502,77 @@ finish_update :: (installed: string) {
         OS_Windows.close_handle(process)
     }
     else if absent or os_error { }
+}
+
+// The install made a release's: each of its files copied over the
+// install's, then what the install has that the release doesn't deleted
+// (but its update\ folder, which the release is in).
+mirror_release :: (released: string, installed: string) [failed] {
+    if copy_folder(released, installed) is failed then fail: failed
+    if delete_extras(released, installed, top: true) is failed then fail: failed
+}
+
+// What's in a folder (`ours`) that isn't in another (`theirs`) deleted, in
+// each folder both have too; at the top, update\ left.
+delete_extras :: (theirs: string, ours: string, top := false) [failed] {
+    with scratch.rewind()
+    *entries: [] File.Entry
+    `scratch { if listed := File.files_in(ours) { entries = listed } else if absent { return } else if os_error { fail: failed } }
+    for e: entries {
+        if top and e.is_folder and same_path(e.name, "update") then continue
+        mine := `scratch "«ours»\\«e.name»"
+        kept := `scratch "«theirs»\\«e.name»"
+        if e.is_folder {
+            if File.folder_exists(kept) {
+                if delete_extras(kept, mine) is failed then fail: failed
+            }
+            else if File.delete_folder(mine, everything: true) is absent or os_error {
+                fail: failed
+            }
+        }
+        else if !File.file_exists(kept) {
+            if File.delete_file(mine) is absent or os_error then fail: failed
+        }
+    }
+}
+
+// -finish_update is how every release, the next to be updated to, is told
+// to finish: Raza's command line must always take it.
+finish_update_stays_an_option :: () #test {
+    *args := [] string⟨"Raza.exe", "-finish_update:C:\\Users\\Ann Lee\\AppData\\Local\\Programs\\Raza"⟩
+    if options := args.parse(Options) {
+        assert(options.finish_update == "C:\\Users\\Ann Lee\\AppData\\Local\\Programs\\Raza", "read as «options.finish_update»")
+    }
+    else if help or bad_arguments { assert(false, "-finish_update isn't an option") }
+}
+
+// An install made a release's: its files replaced, what the release doesn't
+// have deleted (a folder too), update\ left, what's new added.
+finishing_mirrors_the_release :: () #test {
+    *temp := ""
+    if found := System.environment("TEMP") { temp = found } else if absent or os_error { assert(false, "no TEMP"); return }
+    root := "«temp»\\raza_mirror_test"
+    if File.folder_exists(root) {
+        if File.delete_folder(root, everything: true) is absent or os_error { assert(false, "can't clear «root»"); return }
+    }
+    installed := "«root»\\Raza"
+    next_folder := "«installed»\\update\\next"
+    for folder: [] string⟨root, installed, "«installed»\\notices", "«installed»\\old", "«installed»\\update", next_folder, "«next_folder»\\notices"⟩ {
+        if File.create_folder(folder) is os_error { assert(false, "can't make «folder»"); return }
+    }
+    put :: (path: string, text: string) { if File.write_file(path, text) is absent or os_error { assert(false, "can't write «path»") } }
+    put("«installed»\\Raza.exe", "old")
+    put("«installed»\\gone.txt", "old")
+    put("«installed»\\notices\\Old.txt", "old")
+    put("«installed»\\old\\a.txt", "old")
+    put("«next_folder»\\Raza.exe", "new")
+    put("«next_folder»\\notices\\New.txt", "new")
+    if mirror_release(next_folder, installed) is failed { assert(false, "couldn't mirror") }
+    if bytes := File.read_file("«installed»\\Raza.exe") { assert(bytes == "new", "Raza.exe replaced") } else if absent or os_error { assert(false, "no Raza.exe") }
+    assert(File.file_exists("«installed»\\notices\\New.txt") and !File.file_exists("«installed»\\notices\\Old.txt"), "the notices the release's")
+    assert(!File.file_exists("«installed»\\gone.txt") and !File.folder_exists("«installed»\\old"), "what it hasn't, deleted")
+    assert(File.file_exists("«next_folder»\\Raza.exe"), "update\\ left")
+    if File.delete_folder(root, everything: true) is { case absent, os_error: _ }
 }
 
 // The update's folder deleted, tried again for 30 s while the copy that

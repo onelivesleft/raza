@@ -892,11 +892,16 @@ installed for its user alone, no administrator), with a shortcut to it on
 the Start menu and the desktop; it's then Check for Update..., which asks
 GitHub for the latest release (tools/github_release.rain's) and, where
 it's a later version, downloads its zip into the install's update\ folder
-(the button filling with its share, "Downloading 45%"), unzips it, and
-starts this Raza's own exe, copied into update\, with -finish_update: this
-one quits, that one copies the new files over the install once they're no
-longer held, starts the installed Raza, and ends. "Up to date", or why it
-couldn't, shows for 4 s. The work is a thread's, the frames going on.
+(the button filling with its share, "Downloading 45%"), unzips it into
+update\next\, and starts that new Raza with -finish_update: this one quits,
+and the new one makes the install its release (its files copied over the
+install's once they're no longer held, what it doesn't ship deleted),
+starts the installed Raza, and ends; that one deletes update\. The new
+version finishes, so a bug in finishing is mended by publishing, and a
+release that changes what it ships installs as it should (the user's
+choice, 1655, once every release has the updater): -finish_update is a
+promise each keeps, which a test holds. "Up to date", or why it couldn't,
+shows for 4 s. The work is a thread's, the frames going on.
 
 The orientation's button, a place left of the lines' (right of the motion's),
 goes round auto,
