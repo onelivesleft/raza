@@ -1,0 +1,1469 @@
+// Cinematic 1080p60 Trailer Director for Raza.
+// Driven by Raza's real Vulkan renderer + real 48kHz offline SFX mixer + Gladiator orchestral score.
+
+TRAILER_W :: 1920
+TRAILER_H :: 1080
+TRAILER_FPS :: 60
+TRAILER_SECONDS :: 104.0
+TRAILER_FRAMES :: i64'(TRAILER_SECONDS * f64'TRAILER_FPS)
+TRAILER_DT :: f32'(1.0 / f64'TRAILER_FPS)
+AUDIO_SPF :: 48000 / TRAILER_FPS   // 800 stereo frames per video frame (exact!)
+
+// Smoothstep helper
+t_smooth :: (a: f64, b: f64, x: f64 -> f32) #pure {
+    if b <= a then return if x >= b then 1 else 0
+    u := Math.clamp((x - a) / (b - a), 0.0, 1.0)
+    return f32'(u * u * (3.0 - 2.0 * u))
+}
+
+// Linear ramp 0..1
+t_ramp :: (a: f64, b: f64, x: f64 -> f32) #pure {
+    if b <= a then return if x >= b then 1 else 0
+    return f32'Math.clamp((x - a) / (b - a), 0.0, 1.0)
+}
+
+// Fade in and out envelope for a callout or scene segment
+t_window :: (start: f64, end: f64, fin: f64, fout: f64, t: f64 -> f32) #pure {
+    if t <= start or t >= end then return 0
+    a := t_smooth(start, start + fin, t)
+    b := 1.0 - t_smooth(end - fout, end, t)
+    return a * b
+}
+
+// Draw a sleek luminous bronze-gold touch indicator so viewers immediately read every gesture
+draw_touch :: (canvas: *Draw.Canvas, at: V2, strength: f32, pulse: f32 = 0) {
+    if strength <= 0.01 then return
+    // Warm soft ambient halo
+    canvas.fill_glow(at, 44.0 + 18.0 * pulse, Draw.rgba(0xF5D08A, 0.36 * strength), 1)
+    // Expanding tap ripple ring
+    if pulse > 0.01 {
+        rr := 22.0 + 36.0 * pulse
+        ra := (1.0 - pulse) * 0.72 * strength
+        draw_ring(canvas, at, rr, 3.0 * (1.0 - pulse * 0.5), Draw.rgba(0xFFE5AD, ra))
+    }
+    // Tactile frosted fingertip ring & core
+    canvas.fill_circle(at, 19.0, Draw.rgba(0x161412, 0.42 * strength))
+    draw_ring(canvas, at, 19.0, 3.2, Draw.rgba(0xF7D794, 0.92 * strength))
+    canvas.fill_circle(at, 7.0, Draw.rgba(0xFFF6DF, 0.95 * strength))
+}
+
+// Draw a cinematic bronze-accented feature callout ribbon (sleek 76px bar, bottom / top / mid)
+draw_callout :: (canvas: *Draw.Canvas, size: V2, title_font: Draw.Font, sub_font: Draw.Font,
+                 title: string, subtitle: string, alpha: f32, top := false, custom_y: f32 = -1) {
+    if alpha <= 0.005 then return
+    cx := size.x * 0.5
+    bar_h: f32 = if subtitle != "" then 82.0 else 58.0
+    *cy: f32 = if top then 48.0 else size.y - 48.0
+    if custom_y > 0 then cy = custom_y
+
+    // Soft smoked obsidian band with rounded bronze-rimmed card feel
+    tw := f32'title_font.text_width(title)
+    sw := if subtitle != "" then f32'sub_font.text_width(subtitle) else f32'0
+    card_w := Math.max(Math.max(tw, sw) + 100.0, 500.0)
+    half := V2⟨card_w * 0.5, bar_h * 0.5⟩
+
+    // Soft drop shadow
+    fill_box(canvas, ⟨cx, cy + 4.0⟩, 0, half + V2⟨5, 5⟩, 14, Draw.rgba(0x000000, 0.50 * alpha))
+    // Deep obsidian glass plate
+    fill_box(canvas, ⟨cx, cy⟩, 0, half, 12, Draw.rgba(0x0C0D12, 0.86 * alpha))
+    // Subtle top & bottom warm bronze rules
+    rule_w := card_w * 0.45
+    fill_box(canvas, ⟨cx, cy - half.y + 1.5⟩, 0, ⟨rule_w, 1.3⟩, 1, Draw.rgba(0xD8B06A, 0.82 * alpha))
+    fill_box(canvas, ⟨cx, cy + half.y - 1.5⟩, 0, ⟨rule_w * 0.72, 1.1⟩, 1, Draw.rgba(0xB88E4A, 0.55 * alpha))
+
+    if subtitle != "" {
+        ty := cy - 5.0
+        sy := cy + 23.0
+        canvas.draw_text(title_font, ⟨cx - tw * 0.5 + 1.5, ty + 1.8⟩, title, Draw.rgba(0x000000, 0.65 * alpha))
+        canvas.draw_text(title_font, ⟨cx - tw * 0.5, ty⟩, title, Draw.rgba(0xF8E7C2, alpha))
+        canvas.draw_text(sub_font, ⟨cx - sw * 0.5 + 1.0, sy + 1.2⟩, subtitle, Draw.rgba(0x000000, 0.55 * alpha))
+        canvas.draw_text(sub_font, ⟨cx - sw * 0.5, sy⟩, subtitle, Draw.rgba(0xC9B99B, 0.90 * alpha))
+    }
+    else {
+        ty := cy + f32'title_font.cap_height * 0.42
+        canvas.draw_text(title_font, ⟨cx - tw * 0.5 + 1.5, ty + 1.8⟩, title, Draw.rgba(0x000000, 0.65 * alpha))
+        canvas.draw_text(title_font, ⟨cx - tw * 0.5, ty⟩, title, Draw.rgba(0xF8E7C2, alpha))
+    }
+}
+
+// Hero Title Screen (opening 0-5s & closing 96.5-104s) with Raza's official brushed-bronze logo + warm glow + dust motes
+draw_hero_title :: (canvas: *Draw.Canvas, size: V2, sub_font: Draw.Font, tiny_font: Draw.Font,
+                    local_t: f64, alpha: f32, closing: bool) {
+    canvas.clear(Draw.rgb(0x0D0E13))
+    centre := size * 0.5
+    // Warm candlelight radial bronze glow behind logo
+    glow_pulse := 0.88 + 0.12 * Math.sin(f32'local_t * 1.4)
+    canvas.fill_glow(centre - V2⟨0, 30⟩, size.y * 0.82, Draw.rgba(0x4E3519, 0.58 * alpha * glow_pulse), 1)
+    canvas.fill_glow(centre - V2⟨0, 30⟩, size.y * 0.40, Draw.rgba(0xB88642, 0.22 * alpha * glow_pulse), 1)
+
+    // Drifting golden dust motes
+    for m: 0 < 42 {
+        fm := f32'm
+        sx := Math.fract(Math.sin(fm * 12.9898 + 1.3) * 43758.545)
+        sy := Math.fract(Math.sin(fm * 78.233 + 2.7) * 24634.634)
+        spd := 0.015 + 0.025 * Math.fract(fm * 0.618)
+        px := Math.fract(sx + f32'local_t * spd * 0.45) * size.x
+        py := Math.fract(sy - f32'local_t * spd) * size.y
+        tw := 0.45 + 0.55 * Math.sin(f32'local_t * (2.0 + Math.fract(fm * 0.37) * 3.0) + fm)
+        rad := 1.8 + 2.6 * Math.fract(fm * 0.43)
+        canvas.fill_glow(⟨px, py⟩, rad * 3.5, Draw.rgba(0xFFE0A3, 0.30 * tw * alpha), 1)
+        canvas.fill_circle(⟨px, py⟩, rad, Draw.rgba(0xFFF2CF, 0.62 * tw * alpha))
+    }
+
+    // Official brushed-bronze Raza medallion & wordmark
+    ensure_raza_logo_image()
+    if raza_logo_image.size[0] > 0 {
+        drift := if closing then 0.96 + 0.04 * t_smooth(0.0, 6.0, local_t) else 0.93 + 0.07 * t_smooth(0.0, 4.8, local_t)
+        base_at, base_drawn := splash_logo_box(size, raza_logo_image.size)
+        _ := base_at
+        drawn := base_drawn * (1.16 * drift)
+        at := (size - drawn) * 0.5 - V2⟨0, 48⟩
+        canvas.draw_image(raza_logo_image, at, drawn, 0, Draw.rgba(0xFFFFFF, alpha))
+    }
+
+    // Crisp Crimson Pro tagline below logo
+    tag_alpha := alpha * t_smooth(0.7, 1.9, local_t)
+    if tag_alpha > 0.01 {
+        line1 := "THE COMMANDER TABLE  ·  FORGED IN BRONZE & LIGHT"
+        w1 := f32'sub_font.text_width(line1)
+        y1 := centre.y + 188.0
+        fill_box(canvas, ⟨centre.x, y1 - 44.0⟩, 0, ⟨240.0 * tag_alpha, 1.2⟩, 1, Draw.rgba(0xD4AC64, 0.65 * tag_alpha))
+        canvas.draw_text(sub_font, ⟨centre.x - w1 * 0.5, y1⟩, line1, Draw.rgba(0xF5E3BD, tag_alpha))
+
+        if closing {
+            line2 := "2 – 6 PLAYERS   ·   MULTI-TOUCH   ·   WINDOWS & ANDROID"
+            w2 := f32'tiny_font.text_width(line2)
+            a2 := alpha * t_smooth(1.5, 2.7, local_t)
+            canvas.draw_text(tiny_font, ⟨centre.x - w2 * 0.5, y1 + 48.0⟩, line2, Draw.rgba(0xB8A689, 0.92 * a2))
+        }
+    }
+}
+
+// Setup curated iconic player profiles for the trailer (Vespera, Marcus, Lyra, Kael)
+setup_trailer_profiles :: () {
+    profiles = ⟨⟩
+    if catalog.commanders.count == 0 then return
+
+    add_named_deck :: (p: *Profile, name: string, fallback_idx: i64) {
+        if found := commander_named(name) is not absent {
+            toggle_deck(p, i32'found)
+        }
+        else {
+            toggle_deck(p, i32'(fallback_idx % catalog.commanders.count))
+        }
+    }
+
+    // Seat 0: Vespera (VS) - featured in Profile Editor & QR Share
+    p0 := new_profile()
+    if p0 >= 0 {
+        set_name(profiles.list[p0], "Vespera")
+        set_initials(profiles.list[p0], "VS")
+        add_named_deck(profiles.list[p0], "Atraxa, Praetors' Voice", 11)
+        add_named_deck(profiles.list[p0], "The Ur-Dragon", 23)
+        add_named_deck(profiles.list[p0], "Edgar Markov", 47)
+        add_named_deck(profiles.list[p0], "Krenko, Mob Boss", 89)
+        add_named_deck(profiles.list[p0], "Kenrith, the Returned King", 131)
+        add_named_deck(profiles.list[p0], "Aang and Katara", 173)
+        if profiles.list[p0].deck_count >= 2 {
+            profiles.list[p0].decks[0].enabled = true
+            profiles.list[p0].decks[1].enabled = true
+            profiles.list[p0].decks[1].title.set("Praetor's Reign")
+        }
+    }
+
+    // Seat 1: Marcus (MC)
+    p1 := new_profile()
+    if p1 >= 0 {
+        set_name(profiles.list[p1], "Marcus")
+        set_initials(profiles.list[p1], "MC")
+        add_named_deck(profiles.list[p1], "Krenko, Mob Boss", 201)
+        add_named_deck(profiles.list[p1], "Meren of Clan Nel Toth", 257)
+        add_named_deck(profiles.list[p1], "Yuriko, the Tiger's Shadow", 311)
+        add_named_deck(profiles.list[p1], "Korvold, Fae-Cursed King", 367)
+    }
+
+    // Seat 2: Lyra (LY)
+    p2 := new_profile()
+    if p2 >= 0 {
+        set_name(profiles.list[p2], "Lyra")
+        set_initials(profiles.list[p2], "LY")
+        add_named_deck(profiles.list[p2], "Teysa Karlov", 419)
+        add_named_deck(profiles.list[p2], "Lathril, Blade of the Elves", 479)
+        add_named_deck(profiles.list[p2], "Nekusar, the Mindrazer", 521)
+        add_named_deck(profiles.list[p2], "The Ur-Dragon", 577)
+    }
+
+    // Seat 3: Kael (KL)
+    p3 := new_profile()
+    if p3 >= 0 {
+        set_name(profiles.list[p3], "Kael")
+        set_initials(profiles.list[p3], "KL")
+        add_named_deck(profiles.list[p3], "Edgar Markov", 613)
+        add_named_deck(profiles.list[p3], "Kenrith, the Returned King", 677)
+        add_named_deck(profiles.list[p3], "Atraxa, Praetors' Voice", 733)
+        add_named_deck(profiles.list[p3], "Aang and Katara", 797)
+    }
+
+    for k: 0 < 4 {
+        profiles.seat[k] = k
+        if k < profiles.count and profiles.list[k].deck_count > 0 {
+            profiles.deck[k] = profiles.list[k].decks[0].commander
+        }
+    }
+    profiles.changed = false
+}
+
+// Compute a clean drag finger point along the line from attacker's attack icon into target's part
+drag_target_point :: (layout: Layout, game: Game, from: i64, to: i64, kind: Action, along: f32 -> V2) #pure {
+    atk_pt := attack_icon(layout, game, from, kind)
+    target := layout.seats[to]
+    entry := entry_point(atk_pt, target.middle, target.outline[:target.count])
+    inner := Math.dot(entry - layout.centre, target.toward)
+    end_pt := entry + target.toward * (target.reach - inner) * 0.56
+    return Math.mix(atk_pt, end_pt, Math.clamp(along, 0, 1))
+}
+
+// Find keyboard index for a lowercase ASCII character
+find_board_key :: (keys: [] Board_Key, ch: u8 -> i64) #pure {
+    for k, i: keys {
+        if k.kind == .CHARACTER and k.character == ch then return i
+    }
+    return -1
+}
+
+main :: (args: [] string) [failed: string] {
+    score_path := if args.count > 1 then args[1] else "gladiator_score.wav"
+    video_path := if args.count > 2 then args[2] else "raza_trailer.mp4"
+    mix_wav_path := if args.count > 3 then args[3] else ""
+
+    echo("Loading Gladiator orchestral score: «score_path»")
+    *music: Audio_Files.Sound
+    if raw := File.read_file(score_path) {
+        if decoded := Audio_Files.decode_sound([] u8'raw) {
+            music = decoded
+        }
+        else if bad_sound { fail: failed = "bad score wav" }
+    }
+    else if absent or os_error { fail: failed = "can't read score wav: «score_path»" }
+    echo("Score loaded: «Audio_Files.seconds_of(music), ⟨precision: 2⟩»s @ «music.rate» Hz")
+
+    // Load Raza fonts, textures, catalog, and commander pages
+    if Draw.add_font(MANA) is bad_font then fail: failed = "bad Mana font"
+    if Draw.add_font(CRIMSON_PRO) is bad_font then fail: failed = "bad Crimson Pro font"
+    if Draw.add_font(REGISTER_FONT) is bad_font then fail: failed = "bad Register font"
+
+    *decoders: [Texture] Thread
+    start_textures(decoders)
+    defer material_image.destroy()
+    defer five_colours_image.destroy()
+    defer raza_stamp_image.destroy()
+    defer raza_logo_image.destroy()
+
+    ensure_catalog()
+    for _: catalog.pages { `global atlas_pages.add(⟨⟩) }
+    atlas_path = `global atlas_folder(args[0])
+    atlas_pack = `global open_atlas_pack(args[0])
+
+    *loaders: [PAGE_LOADERS] Thread
+    for *l: loaders { l = thread(load_pages()) }
+    defer {
+        page_requests.close()
+        decoded_pages.close()
+        for *l: loaders { l.join() }
+        release_pages()
+    }
+
+    *life_maker := thread(make_lives())
+    defer {
+        life_requests.close()
+        made_lives.close()
+        life_maker.join()
+    }
+
+    if take_textures(decoders) is failed then fail: failed
+    decode_raza_logo()
+
+    size_i := Wide.i32x2⟨TRAILER_W, TRAILER_H⟩
+    size := V2⟨f32'TRAILER_W, f32'TRAILER_H⟩
+
+    *canvas: Draw.Canvas
+    if c := Draw.create_canvas(size_i) { canvas = c } else if os_error { fail: failed = "no canvas: «os_error»" }
+    defer canvas.destroy()
+    *layer: Draw.Canvas
+    if l := Draw.create_canvas(size_i) { layer = l } else if os_error { fail: failed = "no layer: «os_error»" }
+    defer layer.destroy()
+
+    defer {
+        count_table.release()
+        player_ui.release()
+        pill_layer.release()
+        for *source: drum_sources { source.release() }
+        for *source: counter_sources { source.release() }
+        loss_faces.release()
+        kept_surfaces.kept.release()
+    }
+
+    // Load custom cinematic title fonts (Crimson Pro!)
+    *title_font: Draw.Font
+    if tf := Draw.load_font(TEXT_FAMILY, 30, weight: 600) { title_font = tf } else if os_error { fail: failed = "no title font" }
+    *sub_font: Draw.Font
+    if sf := Draw.load_font(TEXT_FAMILY, 19, weight: 400) { sub_font = sf } else if os_error { fail: failed = "no sub font" }
+    *hero_sub_font: Draw.Font
+    if hsf := Draw.load_font(TEXT_FAMILY, 30, weight: 500) { hero_sub_font = hsf } else if os_error { fail: failed = "no hero sub font" }
+    *hero_tiny_font: Draw.Font
+    if htf := Draw.load_font(TEXT_FAMILY, 22, weight: 400) { hero_tiny_font = htf } else if os_error { fail: failed = "no hero tiny font" }
+
+    // Preload all thumbnails & profile pages so EVERY commander card is crystal sharp!
+    setup_trailer_profiles()
+    keep_thumb_pages()
+    keep_profile_pages()
+    settle_pages()
+
+    // Intro decks ready for Scene 16
+    *intro: Intro
+    intro.forced = true
+    choose_intro_decks(intro)
+    settle_pages()
+    intro.phase = .PLAYING
+    intro.time = 0
+
+    // Precompute standard layouts & fonts
+    *fonts: Fonts
+    *splits: Lines
+    for n: 2 <= MAX_PLAYERS { splits[n] = equal_splits(n, size) }
+    *layout := table_layout(size, splits[4], DEFAULT_WIDGET_SCALE)
+    if fonts.reload_fonts(TEXT_FAMILY, layout) is os_error then fail: failed = "no fonts"
+    if fonts.resize_widget_fonts(layout) is os_error then fail: failed = "no widget fonts"
+    if fonts.resize_life(TEXT_FAMILY, layout, wait: true) is os_error then fail: failed = "no life fonts"
+
+    *game := new_game(4)
+    *screen: Screen_State
+    *volleys: Volleys
+    *timeline: Timeline
+    *random := Random.generator(seed: 0xC0A4D3E1)
+
+    // Helper: reset clean scene state when switching acts/scenes
+    *last_scene_id: i64 = -1
+    *last_players: i64 = 4
+    *last_scale: f32 = DEFAULT_WIDGET_SCALE
+
+    sync_fonts :: (lay: Layout, players: i64, scale: f32) {
+        if players != last_players {
+            if fonts.reload_fonts(TEXT_FAMILY, lay) is os_error { }
+            last_players = players
+            last_scale = scale
+        }
+        if Math.abs(scale - last_scale) > 0.005 {
+            if fonts.resize_widget_fonts(lay) is os_error { }
+            last_scale = scale
+        }
+        fonts.take_lives()
+        if fonts.resize_life(TEXT_FAMILY, lay, wait: true) is os_error { }
+    }
+
+    reset_drums_to :: (g: Game, scr: *Screen_State) {
+        scr.drums = ⟨⟩
+        for k: 0 < g.players { scr.drums[k] = resting_drum(k, g.life[k]) }
+    }
+
+    // Frame pixel buffer (1920*1080) & mixed audio buffer
+    *pixels: [TRAILER_W * TRAILER_H] u32 in #arena
+    *sfx_block: [AUDIO_SPF * 2] f32
+    *mix_block: [AUDIO_SPF * 2] f32
+    *all_mix: [TRAILER_FRAMES * AUDIO_SPF * 2] f32 in #arena
+
+    // Event flags so one-shot choreography triggers fire on their exact frame once
+    *ev_s2_hybrid := false
+    *ev_s2_fold := false
+    *ev_s3_square := false
+    *ev_s3_angled := false
+    *ev_s4_add := false
+    *ev_s4_typed: i64 = 0
+    *ev_s4_key_off_at: f64 = -1
+    *ev_s6_shuffled := false
+    *ev_s8_wheel_done := false
+    *ev_s8_tax1 := false
+    *ev_s8_tax2 := false
+    *ev_s8_undo1 := false
+    *ev_s8_undo2 := false
+    *ev_s8_redo1 := false
+    *ev_s9_toggled: i64 = 0
+    *ev_s9_grid_open := false
+    *ev_s9_grid_20 := false
+    *ev_s9_grid_5 := false
+    *ev_s9_grid_apply := false
+    *ev_s10_close := false
+    *ev_s11_confirm := false
+    *ev_s11_strike := false
+    *ev_s12_wave1 := false
+    *ev_s12_wave2 := false
+    *ev_s12_lifelink := false
+    *ev_s13_poison := false
+    *ev_s13_cmd := false
+    *ev_s13_concede_arm := false
+    *ev_s13_concede := false
+    *ev_s14_pop := false
+    *ev_s15_wave: i64 = 0
+
+    // Saved base splits for Scene 3 dragging/rotating
+    *s3_base_splits: Splits
+
+    *read_failed := false
+    echo("Rendering «TRAILER_FRAMES» frames (1920x1080 @ 60fps) to «video_path»...")
+
+    with Audio.start_offline(48000) {
+        make_sounds()
+        with *video := Video.create(video_path, ⟨size: size_i, frame_rate: TRAILER_FPS, bitrate: 22_000_000,
+                                                 audio: ⟨sample_rate: 48000, channels: 2, bitrate: 192_000⟩⟩) {
+            for frame: 0 < TRAILER_FRAMES {
+                t := f64'frame / f64'TRAILER_FPS
+                table_clock = t
+
+                // Identify current scene (1..17)
+                *sid: i64 = 1
+                if t < 5.0 then sid = 1
+                else if t < 13.5 then sid = 2
+                else if t < 22.0 then sid = 3
+                else if t < 29.0 then sid = 4
+                else if t < 34.0 then sid = 5
+                else if t < 39.5 then sid = 6
+                else if t < 44.0 then sid = 7
+                else if t < 51.0 then sid = 8
+                else if t < 57.5 then sid = 9
+                else if t < 63.0 then sid = 10
+                else if t < 68.0 then sid = 11
+                else if t < 75.0 then sid = 12
+                else if t < 81.5 then sid = 13
+                else if t < 87.5 then sid = 14
+                else if t < 92.5 then sid = 15
+                else if t < 96.8 then sid = 16
+                else sid = 17
+
+                entering := sid != last_scene_id
+                if entering {
+                    last_scene_id = sid
+                    // Reset per-scene overlays cleanly
+                    editor.open = false
+                    sharing.panel = .NONE
+                    sharing.live = false
+                    sharing.offering = false
+                    no_keyboard_pretended = false
+                    tooltips = ⟨⟩
+                    kept_surfaces.key = ⟨⟩
+                    call_off_volleys(volleys)
+                    shuffles = ⟨⟩
+                    deck_named_at = ⟨-100, -100, -100, -100, -100, -100⟩
+                    screen.show_fps = false
+                    screen.brightness = 1
+                    screen.settings_open = false
+                    screen.settings_shown = 0
+                    screen.counts = ⟨⟩
+                    screen.counts_shown = 0
+                    screen.count_ui_visible = 1
+                    screen.scale_preview = 0
+                    screen.slider_held = 0
+                    screen.info_open = false
+                    screen.moving_end = -1
+                    screen.turning = false
+                    screen.drags = ⟨⟩
+                    screen.confirms = ⟨⟩
+                    screen.pickers = ⟨⟩
+                    screen.crest_shake = ⟨⟩
+                    screen.crest_pops = ⟨⟩
+                    screen.concede_armed = ⟨-100, -100, -100, -100, -100, -100⟩
+                    screen.start_spin = ⟨⟩
+                    screen.hint_shown = false
+                    screen.keep_surfaces = true
+                }
+
+                // Touch indicator state for this frame (drawn on top of Raza)
+                *touch_on := false
+                *touch_at := V2⟨0, 0⟩
+                *touch_pulse: f32 = 0
+                *touch2_on := false
+                *touch2_at := V2⟨0, 0⟩
+
+                // Callout state for this frame
+                *call_title := ""
+                *call_sub := ""
+                *call_alpha: f32 = 0
+                *call_top := false
+                *call_y: f32 = -1
+
+                // =============================================================
+                // SCENE CHOREOGRAPHY
+                // =============================================================
+                if sid == 1 {
+                    // 0.0 - 5.0s: Opening Hero Title Reveal
+                    if frame == 18 then cue_x(.GOLD, size * 0.5, 0.35)
+                    a := t_window(0.0, 5.0, 1.0, 0.65, t)
+                    draw_hero_title(canvas, size, hero_sub_font, hero_tiny_font, t, a, closing: false)
+                }
+                else if sid == 2 {
+                    // 5.0 - 13.5s: Six Living Elemental Surfaces + Colour Identity Toggles
+                    lt := t - 5.0
+                    if entering {
+                        // Unseat profiles so pure colour toggles shine!
+                        for k: 0 < MAX_PLAYERS { profiles.seat[k] = -1 }
+                        game = new_game(6)
+                        game.identity[0] = mono(.WHITE)
+                        game.identity[1] = mono(.BLUE)
+                        game.identity[2] = mono(.BLACK)
+                        game.identity[3] = mono(.RED)
+                        game.identity[4] = mono(.GREEN)
+                        game.identity[5] = 0x1F // 5-colour polished gold!
+                        screen.motion = .MEDIUM
+                        screen.widget_scale = DEFAULT_WIDGET_SCALE
+                        screen.toggles = ⟨⟩
+                        open_toggles(screen.toggles)
+                        screen.options = FOLDED_TOGGLES
+                        screen.profile_panels = FOLDED_TOGGLES
+                        screen.deck_panels = FOLDED_TOGGLES
+                        splits[6] = equal_splits(6, size)
+                        layout = table_layout(size, splits[6], screen.widget_scale)
+                        sync_fonts(layout, 6, screen.widget_scale)
+                        reset_drums_to(game, screen)
+                    }
+                    // At 8.5s: showcase colourless rusted metal + 2-colour hybrids!
+                    if lt >= 3.5 and !ev_s2_hybrid {
+                        ev_s2_hybrid = true
+                        game.identity[5] = 0 // colourless artifact brushed/rusted metal!
+                        game.identity[1] = mono(.BLUE) | mono(.RED)
+                        game.identity[4] = mono(.GREEN) | mono(.WHITE)
+                        cue_x(.MANA_R, layout.seats[1].middle, 0.65)
+                        cue_x(.MANA_W, layout.seats[4].middle, 0.65)
+                    }
+                    // At 10.6s: fold all colour pentagons smoothly into 5-colour icons!
+                    if lt >= 5.6 and !ev_s2_fold {
+                        ev_s2_fold = true
+                        for k: 0 < 6 { fold_now(screen.toggles, k) }
+                        cue_x(.PANEL_CLOSE, size * 0.5, 0.55)
+                    }
+                    step_toggles(screen.toggles, TRAILER_DT)
+                    for *d: screen.drums[:6] { step_drum(d, game, TRAILER_DT) }
+                    screen.surface_time += TRAILER_DT * MOTION_RATES[.FAST] * 0.85
+                    draw(canvas, layer, layout, game, fonts, screen, volleys)
+                    call_title = "SIX LIVING SURFACES"
+                    call_sub = "Marble · Ocean · Obsidian · Volcanic Stone · Forest · Gold"
+                    call_alpha = t_window(5.3, 9.2, 0.5, 0.5, t)
+                }
+                else if sid == 3 {
+                    // 13.5 - 22.0s: 2 to 6 Players, Vertical Split Count Runner, Pie/Grid & Custom Dragged/Rotated Lines!
+                    lt := t - 13.5
+                    if entering {
+                        for k: 0 < MAX_PLAYERS { profiles.seat[k] = -1 }
+                        for n: 2 <= MAX_PLAYERS { splits[n] = equal_splits(n, size) }
+                        game = new_game(4)
+                        game.identity[0] = mono(.BLUE) | mono(.RED)
+                        game.identity[1] = mono(.GREEN)
+                        game.identity[2] = mono(.WHITE) | mono(.BLACK) | mono(.GREEN)
+                        game.identity[3] = mono(.BLACK) | mono(.RED)
+                        screen.motion = .SLOW
+                        screen.widget_scale = DEFAULT_WIDGET_SCALE
+                        screen.toggles = FOLDED_TOGGLES
+                        screen.options = FOLDED_TOGGLES
+                        screen.lines_style = .ANGLED
+                        layout = table_layout(size, splits[4], screen.widget_scale)
+                        sync_fonts(layout, 4, screen.widget_scale)
+                        reset_drums_to(game, screen)
+                        cue_sound(.OPEN, layout.centre, 0.75)
+                    }
+                    // 0.0 -> 4.2s: Sweep Player Count Runner (4 -> 2 -> 6 -> 4)
+                    if lt < 4.2 {
+                        screen.counts.open = true
+                        screen.counts.held = true
+                        *shown_n: f32 = 4.0
+                        if lt < 1.2 {
+                            shown_n = Math.mix(4.0, 2.0, t_smooth(0.25, 1.15, lt))
+                        }
+                        else if lt < 3.0 {
+                            shown_n = Math.mix(2.0, 6.0, t_smooth(1.3, 2.9, lt))
+                        }
+                        else {
+                            shown_n = Math.mix(6.0, 4.0, t_smooth(3.05, 3.95, lt))
+                        }
+                        prev_r := i64'Math.round(screen.counts.shown)
+                        screen.counts.shown = shown_n
+                        curr_r := i64'Math.round(shown_n)
+                        if prev_r != curr_r and lt > 0.25 {
+                            cue_x(.COUNT_NOTCH, layout.centre, 0.7)
+                        }
+                        screen.counts.move_lines(curr_r, TRAILER_DT)
+                        screen.counts_shown = step_count_opening(screen.counts_shown, true, TRAILER_DT)
+                        screen.count_ui_visible = step_count_player_ui(screen.count_ui_visible, screen.counts_shown, true, TRAILER_DT)
+                        screen.previewing = lines_moving(screen.counts, game.players) or curr_r != game.players
+                        layout = table_layout(size, shown_splits(screen.counts, splits[:], size), screen.widget_scale)
+                        shown := game_for(game, layout.count, splits[:], size)
+                        sync_fonts(layout, layout.count, screen.widget_scale)
+                        touch_on = true
+                        // Finger tracks count runner vertically
+                        touch_at = layout.centre + V2⟨0, (4.0 - shown_n) * cell_of(layout) * 0.75⟩
+                        screen.surface_time += TRAILER_DT * MOTION_RATES[.MEDIUM]
+                        draw(canvas, layer, layout, shown, fonts, screen, volleys)
+                    }
+                    else {
+                        // Close count runner
+                        screen.counts.held = false
+                        screen.counts.open = false
+                        screen.counts.move_lines(4, TRAILER_DT)
+                        screen.counts_shown = step_count_opening(screen.counts_shown, false, TRAILER_DT)
+                        screen.count_ui_visible = step_count_player_ui(screen.count_ui_visible, screen.counts_shown, false, TRAILER_DT)
+                        screen.previewing = false
+
+                        // At 4.7s: Switch to SQUARE grid!
+                        if lt >= 4.7 and !ev_s3_square {
+                            ev_s3_square = true
+                            screen.lines_style = .SQUARE
+                            splits[4] = square_splits(4, size)
+                            cue_x(.LINE_SNAP, layout.centre, 0.85)
+                            kept_surfaces.key = ⟨⟩
+                        }
+                        // At 6.0s: Back to ANGLED and hand-drag + two-finger rotate!
+                        if lt >= 6.0 and !ev_s3_angled {
+                            ev_s3_angled = true
+                            screen.lines_style = .ANGLED
+                            splits[4] = equal_splits(4, size)
+                            s3_base_splits = splits[4]
+                            cue_x(.LINE_SNAP, layout.centre, 0.85)
+                            kept_surfaces.key = ⟨⟩
+                        }
+                        if lt >= 6.2 and lt < 7.3 {
+                            // Drag line 0 along the top edge!
+                            u := Math.sin(t_smooth(6.2, 7.3, lt) * f32'Math.PI)
+                            splits[4] = s3_base_splits
+                            move_split(splits[4], 0, wrapped_share(s3_base_splits.at[0] + 0.085 * u), size)
+                            layout = table_layout(size, splits[4], screen.widget_scale)
+                            screen.moving_end = 0
+                            screen.line_finger = layout.ends[0]
+                            touch_on = true
+                            touch_at = layout.ends[0]
+                        }
+                        else if lt >= 7.3 {
+                            // Two-finger rotation of all divider lines together!
+                            rot := 0.095 * t_smooth(7.3, 8.3, lt)
+                            splits[4] = s3_base_splits
+                            for k: 0 < 4 { splits[4].at[k] = wrapped_share(s3_base_splits.at[k] + rot) }
+                            layout = table_layout(size, splits[4], screen.widget_scale)
+                            screen.moving_end = 0
+                            screen.line_finger = layout.ends[0]
+                            screen.turning = true
+                            touch_on = true
+                            touch_at = layout.ends[0]
+                            touch2_on = true
+                            touch2_at = layout.ends[2]
+                        }
+                        else {
+                            screen.moving_end = -1
+                            screen.turning = false
+                            layout = table_layout(size, splits[4], screen.widget_scale)
+                        }
+                        sync_fonts(layout, 4, screen.widget_scale)
+                        for *d: screen.drums[:4] { step_drum(d, game, TRAILER_DT) }
+                        screen.surface_time += TRAILER_DT * MOTION_RATES[.MEDIUM]
+                        draw(canvas, layer, layout, game, fonts, screen, volleys)
+                    }
+                    call_title = "2 TO 6 PLAYERS  ·  ANY LAYOUT"
+                    call_sub = "Pie, Grid, Hand-Dragged Dividers & Two-Finger Table Rotation"
+                    call_alpha = t_window(13.9, 21.6, 0.5, 0.5, t)
+                }
+                else if sid == 4 {
+                    // 22.0 - 29.0s: Profiles, Commander Catalog & Built-In Bronze Typewriter Keyboard!
+                    lt := t - 22.0
+                    if entering {
+                        setup_trailer_profiles()
+                        layout = table_layout(size, equal_splits(4, size), DEFAULT_WIDGET_SCALE)
+                        sync_fonts(layout, 4, DEFAULT_WIDGET_SCALE)
+                        open_editor(layout, 1, 0) // seat 1 -> upright landscape (angle = 0)!
+                        editor.angle = 0
+                        editor.mode = .DECKS
+                        editor.field = .NONE
+                        editor.edit_names = false
+                        no_keyboard_pretended = false
+                        settle_pages()
+                        cue_x(.PROFILE_OPEN, size * 0.5, 0.75)
+                    }
+                    // At 2.3s into scene (24.3s): Enter Add Deck mode with Bronze Typewriter Keyboard!
+                    if lt >= 2.3 and !ev_s4_add {
+                        ev_s4_add = true
+                        editor.mode = .ADD
+                        editor.filter.set("")
+                        no_keyboard_pretended = true
+                        focus_field(null, .FILTER)
+                        cue_x(.PANEL_OPEN, size * 0.5, 0.7)
+                    }
+                    // Type "atraxa" one key every 0.48s starting at lt = 2.8s!
+                    if ev_s4_add {
+                        word := "atraxa"
+                        target_n := Math.min(i64'Math.floor((lt - 2.8) / 0.48) + 1, word.count)
+                        if lt >= 2.8 and target_n > ev_s4_typed and ev_s4_typed < word.count {
+                            ch := word[ev_s4_typed]
+                            *one: [1] u8
+                            one[0] = ch
+                            field_type(one[:], t, capitalise: false)
+                            // Sink the exact bronze key on the typewriter!
+                            box := keyboard_box(size, cell_of(layout))
+                            keys, kcount := board_keys(box, cell_of(layout))
+                            kidx := find_board_key(keys[:kcount], ch)
+                            editor.board_key = kidx
+                            ev_s4_key_off_at = t + 0.14
+                            cue_x(.TYPE_TICK, size * 0.5, 0.85)
+                            ev_s4_typed += 1
+                            settle_pages()
+                        }
+                        if editor.board_key >= 0 and t >= ev_s4_key_off_at {
+                            let_go_of_key(t)
+                        }
+                        // Show glowing touch dot on active key while depressed!
+                        if editor.board_key >= 0 {
+                            box := keyboard_box(size, cell_of(layout))
+                            keys, kcount := board_keys(box, cell_of(layout))
+                            if editor.board_key < kcount {
+                                kb := keys[editor.board_key].box
+                                touch_on = true
+                                touch_at = kb.xy + kb.zw * 0.5
+                                touch_pulse = t_ramp(ev_s4_key_off_at - 0.14, ev_s4_key_off_at, t)
+                            }
+                        }
+                    }
+                    draw(canvas, layer, layout, game, fonts, screen, volleys)
+                    call_title = "PROFILES & COMMANDER CATALOG"
+                    call_sub = "Thousands of Commanders · Fuzzy Search · Bronze Touch Keyboard"
+                    call_alpha = t_window(22.3, 28.6, 0.45, 0.45, t)
+                    call_y = if ev_s4_add then 580.0 else 1020.0
+                }
+                else if sid == 5 {
+                    // 29.0 - 34.0s: Instant QR Profile Sharing!
+                    if entering {
+                        setup_trailer_profiles()
+                        layout = table_layout(size, equal_splits(4, size), DEFAULT_WIDGET_SCALE)
+                        sync_fonts(layout, 4, DEFAULT_WIDGET_SCALE)
+                        open_editor(layout, 1, 0)
+                        editor.angle = 0
+                        editor.mode = .DECKS
+                        editor.field = .NONE
+                        no_keyboard_pretended = false
+                        // Prepare clipboard offer from Marcus's profile so right pane shines!
+                        `scratch {
+                            if read := profile_of_code(code_of_profile(^profiles.list[1])) {
+                                clipboard_offer = ⟨valid: true, checked: true, code: read⟩
+                            }
+                            else if fault { _ := fault }
+                        }
+                        sharing.panel = .CODE
+                        sharing.live = false
+                        sharing.offering = false
+                        settle_pages()
+                        cue_x(.QR_SCAN, size * 0.5, 0.82)
+                    }
+                    draw(canvas, layer, layout, game, fonts, screen, volleys)
+                    call_title = "INSTANT QR PROFILE SHARING"
+                    call_sub = "Scan by Camera or Clipboard · Add or Replace Decks in Seconds"
+                    call_alpha = t_window(29.3, 33.6, 0.45, 0.45, t)
+                }
+                else if sid == 6 {
+                    // 34.0 - 39.5s: Seated Profiles, Deck Panel & Coin-Flip Animated Shuffle!
+                    lt := t - 34.0
+                    if entering {
+                        setup_trailer_profiles()
+                        splits[4] = equal_splits(4, size)
+                        layout = table_layout(size, splits[4], DEFAULT_WIDGET_SCALE)
+                        sync_fonts(layout, 4, DEFAULT_WIDGET_SCALE)
+                        game = new_game(4)
+                        for k: 0 < 4 {
+                            d := seat_deck(k)
+                            if d >= 0 and i64'd < catalog.commanders.count {
+                                game.identity[k] = catalog.commanders[d].identity
+                            }
+                        }
+                        screen.toggles = FOLDED_TOGGLES
+                        screen.options = FOLDED_TOGGLES
+                        screen.profile_panels = FOLDED_TOGGLES
+                        screen.deck_panels = FOLDED_TOGGLES
+                        open_options(screen.deck_panels, 1) // Show Seat 1's circular framed decks!
+                        screen.motion = .MEDIUM
+                        reset_drums_to(game, screen)
+                        settle_pages()
+                        cue_x(.PANEL_OPEN, layout.seats[1].middle, 0.72)
+                    }
+                    // At 1.5s into scene (35.5s): Trigger Coin-Flip Shuffle across ALL 4 seats!
+                    if lt >= 1.5 and !ev_s6_shuffled {
+                        ev_s6_shuffled = true
+                        fold_now(screen.deck_panels, 1)
+                        for k: 0 < 4 { begin_shuffle(random, k, 4) }
+                        cue_x(.SHUFFLE_FLICK, layout.centre, 0.85)
+                    }
+                    step_toggles(screen.deck_panels, TRAILER_DT)
+                    step_shuffles(game, timeline, splits, TRAILER_DT)
+                    *shown := game
+                    show_shuffling_colours(shown)
+                    for *d: screen.drums[:4] { step_drum(d, shown, TRAILER_DT) }
+                    screen.surface_time += TRAILER_DT * MOTION_RATES[.MEDIUM]
+                    settle_pages()
+                    draw(canvas, layer, layout, shown, fonts, screen, volleys)
+                    call_title = "COIN-FLIP DECK SHUFFLE"
+                    call_sub = "Randomise From Session Decks · Live Surface Colour Identity"
+                    call_alpha = t_window(34.2, 37.6, 0.4, 0.45, t)
+                }
+                else if sid == 7 {
+                    // 39.5 - 44.0s: Starting-Player Solar Spotlight Spin & Raised 3D Bronze Piping!
+                    if entering {
+                        // Keep seated profiles & commanders from Scene 6!
+                        game = new_game(4)
+                        game.identity[0] = mono(.BLUE) | mono(.RED)
+                        game.identity[1] = mono(.GREEN)
+                        game.identity[2] = mono(.WHITE) | mono(.BLACK) | mono(.GREEN)
+                        game.identity[3] = mono(.RED)
+                        splits[4] = equal_splits(4, size)
+                        layout = table_layout(size, splits[4], DEFAULT_WIDGET_SCALE)
+                        sync_fonts(layout, 4, DEFAULT_WIDGET_SCALE)
+                        screen.toggles = FOLDED_TOGGLES
+                        screen.options = FOLDED_TOGGLES
+                        screen.deck_panels = FOLDED_TOGGLES
+                        screen.motion = .MEDIUM
+                        reset_drums_to(game, screen)
+                        screen.start_spin = begin_start_spin(random, 4)
+                        cue_x(.RESTART, layout.centre, 0.85)
+                    }
+                    step_start_spin(screen.start_spin, TRAILER_DT, layout)
+                    for *d: screen.drums[:4] { step_drum(d, game, TRAILER_DT) }
+                    screen.surface_time += TRAILER_DT * MOTION_RATES[.MEDIUM]
+                    draw(canvas, layer, layout, game, fonts, screen, volleys)
+                    call_title = "CHOOSE FIRST PLAYER"
+                    call_sub = "Raking Solar Spotlight · Relief Shadows · Raised Bronze Piping"
+                    call_alpha = t_window(39.7, 42.6, 0.35, 0.4, t)
+                }
+                else if sid == 8 {
+                    // 44.0 - 51.0s: ACT III DROP! Tactile Ivory Life Wheels, Bronze Odometer, Tax & Undo/Redo!
+                    lt := t - 44.0
+                    if entering {
+                        for k: 0 < MAX_PLAYERS { profiles.seat[k] = -1 }
+                        timeline = ⟨⟩
+                        game = new_game(4)
+                        game.identity[0] = mono(.BLUE) | mono(.RED)
+                        game.identity[1] = mono(.GREEN)
+                        game.identity[2] = mono(.WHITE) | mono(.BLACK) | mono(.GREEN)
+                        game.identity[3] = mono(.BLACK)
+                        splits[4] = equal_splits(4, size)
+                        layout = table_layout(size, splits[4], DEFAULT_WIDGET_SCALE)
+                        sync_fonts(layout, 4, DEFAULT_WIDGET_SCALE)
+                        screen.toggles = FOLDED_TOGGLES
+                        screen.options = FOLDED_TOGGLES
+                        screen.motion = .MEDIUM
+                        reset_drums_to(game, screen)
+                        // Start dragging Seat 1's (bottom upright seat!) ivory units wheel smoothly!
+                        timeline.remember(game, splits)
+                        screen.drums[1] = ⟨player: 1, start: 40, seen: 40, from: 40, place: 1, handled: true, pressed: true⟩
+                        cue_x(.DRUM_OPEN, layout.seats[1].middle, 0.8)
+                    }
+                    // 0.0 -> 2.4s: Finger drags Seat 1's units wheel smoothly down from 40 -> 28 (-12 on bronze odometer!)
+                    if lt < 2.4 {
+                        u := t_smooth(0.15, 2.25, lt)
+                        prev_whole := i64'Math.round(screen.drums[1].turned)
+                        screen.drums[1].turned = -12.0 * u
+                        curr_whole := i64'Math.round(screen.drums[1].turned)
+                        if prev_whole != curr_whole {
+                            cue_x(.DRUM_NOTCH, layout.seats[1].middle, 0.85, seat: 1)
+                        }
+                        touch_on = true
+                        touch_at = layout.seats[1].middle + V2⟨32, -35 + 110 * u⟩
+                    }
+                    else if !ev_s8_wheel_done {
+                        ev_s8_wheel_done = true
+                        screen.drums[1].pressed = false
+                        screen.drums[1].handled = false
+                        game.life[1] = 28
+                        screen.drums[1].from = 28
+                        screen.drums[1].seen = 28
+                        screen.drums[1].turned = 0
+                        screen.drums[1].idle = 0.0
+                        screen.drums[1].quiet = 0.0
+                        cue_x(.TICK, layout.seats[1].middle, 0.7)
+                    }
+                    // 2.9s & 3.5s: Tap Commander Tax (+0 -> +2 -> +4)
+                    if lt >= 2.9 and !ev_s8_tax1 {
+                        ev_s8_tax1 = true
+                        timeline.remember(game, splits)
+                        game.tax[1] = 2
+                        cue_sound(.TAX_UP, layout.seats[1].middle, 0.85)
+                    }
+                    if lt >= 3.5 and !ev_s8_tax2 {
+                        ev_s8_tax2 = true
+                        timeline.remember(game, splits)
+                        game.tax[1] = 4
+                        cue_sound(.TAX_UP, layout.seats[1].middle, 0.85)
+                    }
+                    // 4.4s & 5.2s: Tap UNDO twice (watch tax drop & wheels roll back up to 40!)
+                    if lt >= 4.4 and !ev_s8_undo1 {
+                        ev_s8_undo1 = true
+                        before := game
+                        if timeline.undo(game, splits) {
+                            show_history_changes(screen, before, game, undone: true)
+                            cue_sound(.UNDO, layout.centre, 0.85)
+                        }
+                    }
+                    if lt >= 5.2 and !ev_s8_undo2 {
+                        ev_s8_undo2 = true
+                        before := game
+                        if timeline.undo(game, splits) {
+                            show_history_changes(screen, before, game, undone: true)
+                            cue_sound(.UNDO, layout.centre, 0.85)
+                        }
+                        // Pop one more to undo life back to 40!
+                        before2 := game
+                        if timeline.undo(game, splits) {
+                            show_history_changes(screen, before2, game, undone: true)
+                        }
+                    }
+                    // 6.1s: Tap REDO (wheels roll right back down!)
+                    if lt >= 6.1 and !ev_s8_redo1 {
+                        ev_s8_redo1 = true
+                        before := game
+                        if timeline.redo(game, splits) {
+                            show_history_changes(screen, before, game, undone: false)
+                            cue_sound(.REDO, layout.centre, 0.85)
+                        }
+                    }
+                    screen.can_undo = timeline.past.count > 0
+                    screen.can_redo = timeline.future.count > 0
+                    for *d, k: screen.drums[:4] {
+                        if !(k == 1 and lt < 2.4) then step_drum(d, game, TRAILER_DT)
+                    }
+                    screen.surface_time += TRAILER_DT * MOTION_RATES[.MEDIUM]
+                    draw(canvas, layer, layout, game, fonts, screen, volleys)
+                    call_title = "IVORY LIFE WHEELS  ·  BRONZE ODOMETER"
+                    call_sub = "Tactile Spinning Cylinders · Commander Tax · Instant Undo & Redo"
+                    call_alpha = t_window(44.3, 50.6, 0.4, 0.4, t)
+                    call_top = true
+                }
+                else if sid == 9 {
+                    // 51.0 - 57.5s: Player Options Panel, Heart Life Shortcuts & Glowing Number Grid!
+                    lt := t - 51.0
+                    if entering {
+                        game = new_game(4)
+                        game.identity[0] = mono(.BLUE) | mono(.RED)
+                        game.identity[1] = mono(.GREEN)
+                        game.identity[2] = mono(.WHITE) | mono(.BLACK) | mono(.GREEN)
+                        game.identity[3] = mono(.RED)
+                        game.life[1] = 28
+                        splits[4] = equal_splits(4, size)
+                        layout = table_layout(size, splits[4], DEFAULT_WIDGET_SCALE)
+                        sync_fonts(layout, 4, DEFAULT_WIDGET_SCALE)
+                        screen.toggles = FOLDED_TOGGLES
+                        screen.options = FOLDED_TOGGLES
+                        open_options(screen.options, 1) // Bottom upright seat!
+                        screen.motion = .MEDIUM
+                        reset_drums_to(game, screen)
+                        cue_x(.PANEL_OPEN, layout.seats[1].middle, 0.78)
+                    }
+                    // Toggle life shortcuts + lifelink + poison one by one!
+                    opts_seq := [6] Action⟨.GAIN_ONE, .LOSE_ONE, .GAIN_TWO, .LOSE_TWO, .LIFE_UP, .LIFELINK⟩
+                    want_opt := Math.min(i64'Math.floor((lt - 0.5) / 0.30) + 1, opts_seq.count)
+                    if lt >= 0.5 and want_opt > ev_s9_toggled and ev_s9_toggled < opts_seq.count {
+                        toggle_attack(game, 1, opts_seq[ev_s9_toggled])
+                        cue_x(.TOGGLE_ON, layout.seats[1].middle, 0.75)
+                        ev_s9_toggled += 1
+                    }
+                    // At 2.7s: Fold options & open glowing Number Grid keypad (Heal +25)!
+                    if lt >= 2.7 and !ev_s9_grid_open {
+                        ev_s9_grid_open = true
+                        fold_now(screen.options, 1)
+                        screen.pickers[1] = ⟨open: true, from: 1, to: 1, kind: .LIFE_UP, at: layout.seats[1].middle - V2⟨0, 90⟩, tens: 0, units: 0⟩
+                        cue_x(.PANEL_OPEN, layout.seats[1].middle, 0.8)
+                    }
+                    if lt >= 3.5 and !ev_s9_grid_20 {
+                        ev_s9_grid_20 = true
+                        screen.pickers[1].tens = 20
+                        cue_x(.KEY_TAP, layout.seats[1].middle, 0.85)
+                    }
+                    if lt >= 4.2 and !ev_s9_grid_5 {
+                        ev_s9_grid_5 = true
+                        screen.pickers[1].units = 5
+                        cue_x(.KEY_TAP, layout.seats[1].middle, 0.85)
+                    }
+                    if lt >= 5.1 and !ev_s9_grid_apply {
+                        ev_s9_grid_apply = true
+                        screen.pickers[1].open = false
+                        game.life[1] += 25
+                        cue_sound(.GAIN, layout.seats[1].middle, 0.9, magnitude: 25)
+                    }
+                    step_toggles(screen.options, TRAILER_DT)
+                    for *p: screen.pickers { step_picker(p, TRAILER_DT) }
+                    for *d: screen.drums[:4] { step_drum(d, game, TRAILER_DT) }
+                    screen.surface_time += TRAILER_DT * MOTION_RATES[.MEDIUM]
+                    draw(canvas, layer, layout, game, fonts, screen, volleys)
+                    call_title = "CUSTOM SHORTCUTS  ·  NUMBER GRID"
+                    call_sub = "Per-Seat Options · One-Tap Hearts · Glowing Miasma Keypad"
+                    call_alpha = t_window(51.3, 57.1, 0.4, 0.4, t)
+                    call_top = true
+                }
+                else if sid == 10 {
+                    // 57.5 - 63.0s: Split-Table Settings (Widget Scale Live Preview, Brightness) + Hold-Anywhere Tooltips!
+                    lt := t - 57.5
+                    if entering {
+                        game = new_game(4)
+                        game.identity[0] = mono(.BLUE) | mono(.RED)
+                        game.identity[1] = mono(.GREEN)
+                        game.identity[2] = mono(.WHITE) | mono(.BLACK) | mono(.GREEN)
+                        game.identity[3] = mono(.BLACK) | mono(.RED)
+                        game.commander[0][1] = 7
+                        game.commander[1][2] = 12
+                        splits[4] = equal_splits(4, size)
+                        screen.toggles = FOLDED_TOGGLES
+                        screen.options = FOLDED_TOGGLES
+                        screen.settings_open = true
+                        screen.settings_shown = 0
+                        screen.widget_scale = DEFAULT_WIDGET_SCALE
+                        screen.motion = .MEDIUM
+                        layout = table_layout(size, splits[4], screen.widget_scale)
+                        sync_fonts(layout, 4, screen.widget_scale)
+                        reset_drums_to(game, screen)
+                        cue_sound(.OPEN, layout.centre, 0.85)
+                    }
+                    // 0.0 -> 3.0s: Open horizontal steel settings channel & sweep Widget Scale slider!
+                    if lt < 3.0 {
+                        screen.settings_open = true
+                        screen.settings_shown = Math.clamp(screen.settings_shown + TRAILER_DT / SETTINGS_TIME, 0, 1)
+                        if lt >= 0.45 and lt < 2.6 {
+                            swing := 0.5 - 0.5 * Math.cos(t_ramp(0.45, 2.55, lt) * f32'Math.TAU)
+                            sc := Math.mix(MIN_WIDGET_SCALE, MAX_WIDGET_SCALE, swing)
+                            screen.widget_scale = Math.clamp(Math.round(sc / WIDGET_SCALE_STEP) * WIDGET_SCALE_STEP, MIN_WIDGET_SCALE, MAX_WIDGET_SCALE)
+                            screen.slider_held = 2
+                            screen.scale_preview = Math.clamp(screen.scale_preview + TRAILER_DT / SCALE_PREVIEW_TIME, 0, 1)
+                            layout = table_layout(size, splits[4], screen.widget_scale)
+                            sync_fonts(layout, 4, screen.widget_scale)
+                            low_x, high_x, _ := scale_track(layout)
+                            low, high := slider_ends(layout, low_x, high_x)
+                            touch_on = true
+                            touch_at = Math.mix(low, high, (screen.widget_scale - MIN_WIDGET_SCALE) / (MAX_WIDGET_SCALE - MIN_WIDGET_SCALE))
+                        }
+                        else {
+                            screen.slider_held = 0
+                            screen.scale_preview = Math.clamp(screen.scale_preview - TRAILER_DT / SCALE_PREVIEW_TIME, 0, 1)
+                        }
+                        screen.count_ui_visible = step_count_player_ui(screen.count_ui_visible, screen.settings_shown, true, TRAILER_DT)
+                        screen.surface_time += TRAILER_DT * MOTION_RATES[.MEDIUM]
+                        draw(canvas, layer, layout, game, fonts, screen, volleys)
+                    }
+                    else {
+                        // 3.0 -> 5.5s: Close settings & show HOLD-ANYWHERE TOOLTIPS!
+                        if !ev_s10_close {
+                            ev_s10_close = true
+                            screen.settings_open = false
+                            screen.slider_held = 0
+                            screen.widget_scale = DEFAULT_WIDGET_SCALE
+                            layout = table_layout(size, splits[4], screen.widget_scale)
+                            sync_fonts(layout, 4, screen.widget_scale)
+                            cue_x(.CLOSE, layout.centre, 0.75)
+                        }
+                        screen.settings_shown = Math.clamp(screen.settings_shown - TRAILER_DT / SETTINGS_TIME, 0, 1)
+                        screen.scale_preview = Math.clamp(screen.scale_preview - TRAILER_DT / SCALE_PREVIEW_TIME, 0, 1)
+                        screen.count_ui_visible = step_count_player_ui(screen.count_ui_visible, screen.settings_shown, false, TRAILER_DT)
+                        // Activate contextual Hold-Anywhere Tooltips near Seat 1's controls & center pill!
+                        if lt >= 3.45 {
+                            begin_tips()
+                            tooltips.showing = true
+                            tooltips.since = t - 1.0
+                            // Press starts inside Seat 1's upright part so the tooltip faces the viewer horizontally!
+                            p_start := Math.mix(layout.centre, layout.seats[1].middle, 0.48)
+                            p_end := layout.seats[1].icon
+                            tooltips.pressed = p_start
+                            tooltips.finger = Math.mix(p_start, p_end, t_smooth(3.7, 4.4, lt))
+                            touch_on = true
+                            touch_at = tooltips.finger
+                            if lt < 3.50 then cue_x(.TIP_SHOW, tooltips.finger, 0.75)
+                        }
+                        screen.surface_time += TRAILER_DT * MOTION_RATES[.MEDIUM]
+                        draw(canvas, layer, layout, game, fonts, screen, volleys)
+                    }
+                    call_title = if lt < 3.2 then "SPLIT-TABLE SETTINGS" else "HOLD ANYWHERE FOR HELP"
+                    call_sub = if lt < 3.2 then "Live Widget Scaling · Brightness · Motion · Orientation" else "Instant Contextual Tooltips Facing Every Player"
+                    call_alpha = t_window(57.8, 62.7, 0.35, 0.35, t)
+                    call_top = true
+                }
+                else if sid == 11 {
+                    // 63.0 - 68.0s: FIRST BLOOD — Drag, Aim, Foil Preview, Miasma Confirm, Elemental Volley!
+                    lt := t - 63.0
+                    if entering {
+                        game = new_game(4)
+                        game.identity[0] = mono(.BLUE) | mono(.RED)
+                        game.identity[1] = mono(.GREEN)
+                        game.identity[2] = mono(.WHITE) | mono(.BLACK) | mono(.GREEN)
+                        game.identity[3] = mono(.RED)
+                        splits[4] = equal_splits(4, size)
+                        layout = table_layout(size, splits[4], DEFAULT_WIDGET_SCALE)
+                        sync_fonts(layout, 4, DEFAULT_WIDGET_SCALE)
+                        screen.toggles = FOLDED_TOGGLES
+                        screen.options = FOLDED_TOGGLES
+                        screen.motion = .MEDIUM
+                        reset_drums_to(game, screen)
+                        cue_x(.DRAG_GRAB, layout.seats[1].icon, 0.85)
+                    }
+                    // 0.0 -> 1.6s: Drag curved targeting arrow from Seat 1 (Green) -> Seat 0 (Blue/Red)!
+                    if lt < 1.6 {
+                        u := t_smooth(0.1, 1.45, lt)
+                        pt := drag_target_point(layout, game, 1, 0, .COMMANDER, u)
+                        screen.drags[1] = ⟨active: true, from: 1, kind: .COMMANDER, finger: pt⟩
+                        touch_on = true
+                        touch_at = pt
+                    }
+                    // 1.6 -> 2.65s: Release into glowing Miasma Confirm Buttons (red 7, amber 6/8/9+, grey X)!
+                    else if lt < 2.65 {
+                        if !ev_s11_confirm {
+                            ev_s11_confirm = true
+                            pt := drag_target_point(layout, game, 1, 0, .COMMANDER, 1.0)
+                            screen.drags[1].active = false
+                            screen.confirms[1] = ⟨open: true, from: 1, to: 0, kind: .COMMANDER, amount: 7, at: pt⟩
+                            cue_x(.CONFIRM_OPEN, pt, 0.85)
+                        }
+                        if lt >= 2.35 {
+                            touch_on = true
+                            touch_at = screen.confirms[1].at
+                            touch_pulse = t_ramp(2.35, 2.65, lt)
+                        }
+                    }
+                    // 2.65s (65.65s -> lands right near 67.2s!): Confirm 7 Commander Damage!
+                    else if !ev_s11_strike {
+                        ev_s11_strike = true
+                        at := screen.confirms[1].at
+                        screen.confirms[1].open = false
+                        screen.confirm_puff = ⟨at, V2⟨56, 56⟩, 0, CONFIRM_PUFF_TIME⟩
+                        cue_x(.CONFIRM, at, 0.9)
+                        strike(game, volleys, layout, 1, 0, 7, .COMMANDER)
+                    }
+                    steer_volleys(volleys, TRAILER_DT)
+                    shown := shown_game(game, volleys)
+                    for *d: screen.drums[:4] { step_drum(d, shown, TRAILER_DT) }
+                    screen.confirm_puff.left = Math.max(0, screen.confirm_puff.left - TRAILER_DT)
+                    screen.surface_time += TRAILER_DT * MOTION_RATES[.MEDIUM]
+                    screen.foil_time = Math.fract((screen.foil_time + TRAILER_DT) / 600) * 600
+                    screen.foil_phase = Math.fract(screen.foil_phase + TRAILER_DT * 0.65)
+                    draw(canvas, layer, layout, shown, fonts, screen, volleys)
+                    call_title = "DRAG TO AIM  ·  ELEMENTAL VOLLEYS"
+                    call_sub = "Foil Preview · Miasma Confirm · Bloom Trails & Wheel Recoil"
+                    call_alpha = t_window(63.2, 67.7, 0.35, 0.35, t)
+                    call_top = true
+                }
+                else if sid == 12 {
+                    // 68.0 - 75.0s: ACT IV WAR! Multi-Touch Simultaneous Arrows + Overlapping Volleys + LIFELINK Coin Flip!
+                    lt := t - 68.0
+                    if entering {
+                        game = new_game(4)
+                        game.identity[0] = mono(.BLUE) | mono(.RED)
+                        game.identity[1] = mono(.WHITE) | mono(.BLACK) | mono(.GREEN)
+                        game.identity[2] = mono(.RED) | mono(.GREEN)
+                        game.identity[3] = mono(.WHITE) | mono(.BLUE)
+                        for k: 0 < 4 {
+                            toggle_attack(game, k, .LIFELINK)
+                            toggle_attack(game, k, .COMMANDER_LIFELINK)
+                            toggle_attack(game, k, .POISON)
+                        }
+                        splits[4] = equal_splits(4, size)
+                        layout = table_layout(size, splits[4], DEFAULT_WIDGET_SCALE)
+                        sync_fonts(layout, 4, DEFAULT_WIDGET_SCALE)
+                        screen.toggles = FOLDED_TOGGLES
+                        screen.options = FOLDED_TOGGLES
+                        screen.motion = .FAST
+                        reset_drums_to(game, screen)
+                    }
+                    // 0.0 -> 1.3s: THREE players drag arrows simultaneously! (Commander, Lifelink, Poison!)
+                    if lt < 1.3 {
+                        u := t_smooth(0.05, 1.15, lt)
+                        p0 := drag_target_point(layout, game, 0, 2, .COMMANDER, u)
+                        p1 := drag_target_point(layout, game, 1, 3, .COMMANDER_LIFELINK, u)
+                        p2 := drag_target_point(layout, game, 2, 0, .POISON, u)
+                        screen.drags[0] = ⟨active: true, from: 0, kind: .COMMANDER, finger: p0⟩
+                        screen.drags[1] = ⟨active: true, from: 1, kind: .COMMANDER_LIFELINK, finger: p1⟩
+                        screen.drags[2] = ⟨active: true, from: 2, kind: .POISON, finger: p2⟩
+                        touch_on = true; touch_at = p1
+                        touch2_on = true; touch2_at = p0
+                    }
+                    else if !ev_s12_wave1 {
+                        ev_s12_wave1 = true
+                        screen.drags = ⟨⟩
+                        strike(game, volleys, layout, 0, 2, 9, .COMMANDER)
+                        strike(game, volleys, layout, 1, 3, 12, .COMMANDER_LIFELINK) // Huge Lifelink coin flip!
+                        strike(game, volleys, layout, 2, 0, 3, .POISON)
+                    }
+                    // 2.65s (70.65s): Second overlapping wave!
+                    if lt >= 2.65 and !ev_s12_wave2 {
+                        ev_s12_wave2 = true
+                        strike(game, volleys, layout, 3, 1, 8, .DAMAGE)
+                        strike(game, volleys, layout, 2, 3, 11, .COMMANDER)
+                    }
+                    // 4.1s (72.1s): Big Lifelink counterstrike so viewers watch the -14 coin flip to white +14!
+                    if lt >= 4.1 and !ev_s12_lifelink {
+                        ev_s12_lifelink = true
+                        strike(game, volleys, layout, 0, 1, 14, .LIFELINK)
+                        strike(game, volleys, layout, 1, 2, 7, .COMMANDER)
+                    }
+                    steer_volleys(volleys, TRAILER_DT)
+                    shown := shown_game(game, volleys)
+                    for *d: screen.drums[:4] { step_drum(d, shown, TRAILER_DT) }
+                    screen.surface_time += TRAILER_DT * MOTION_RATES[.FAST]
+                    screen.foil_time = Math.fract((screen.foil_time + TRAILER_DT) / 600) * 600
+                    screen.foil_phase = Math.fract(screen.foil_phase + TRAILER_DT * 0.65)
+                    draw(canvas, layer, layout, shown, fonts, screen, volleys)
+                    call_title = "SIMULTANEOUS MULTI-TOUCH  ·  LIFELINK  ·  POISON"
+                    call_sub = "Everyone Acts At Once · Mid-Air Lifelink Coin Flip"
+                    call_alpha = t_window(68.2, 71.5, 0.3, 0.4, t)
+                }
+                else if sid == 13 {
+                    // 75.0 - 81.5s: Poison Lethal (10+), Commander Lethal (21+), & Concede on 6-Player Arena!
+                    lt := t - 75.0
+                    if entering {
+                        game = new_game(6)
+                        game.identity[0] = mono(.WHITE)
+                        game.identity[1] = mono(.BLUE) | mono(.RED)
+                        game.identity[2] = mono(.BLACK)
+                        game.identity[3] = mono(.RED)
+                        game.identity[4] = mono(.GREEN)
+                        game.identity[5] = mono(.WHITE) | mono(.BLACK) | mono(.GREEN)
+                        for k: 0 < 6 { toggle_attack(game, k, .POISON) }
+                        game.poison[2] = 7          // 3 more poison -> LETHAL 10!
+                        game.commander[4][3] = 17   // 5 more commander -> LETHAL 22!
+                        game.life[1] = 24
+                        game.life[4] = 29
+                        splits[6] = equal_splits(6, size)
+                        layout = table_layout(size, splits[6], DEFAULT_WIDGET_SCALE)
+                        sync_fonts(layout, 6, DEFAULT_WIDGET_SCALE)
+                        screen.toggles = FOLDED_TOGGLES
+                        screen.options = FOLDED_TOGGLES
+                        screen.motion = .FAST
+                        reset_drums_to(game, screen)
+                    }
+                    // 0.3s: Launch Lethal Poison Volley onto Seat 2!
+                    if lt >= 0.3 and !ev_s13_poison {
+                        ev_s13_poison = true
+                        strike(game, volleys, layout, 4, 2, 3, .POISON)
+                    }
+                    // 2.2s: Launch Lethal Commander Damage Volley onto Seat 4!
+                    if lt >= 2.2 and !ev_s13_cmd {
+                        ev_s13_cmd = true
+                        strike(game, volleys, layout, 3, 4, 6, .COMMANDER)
+                    }
+                    // 4.3s: Seat 5 opens options & arms Concede -> 5.1s Concedes!
+                    if lt >= 4.3 and !ev_s13_concede_arm {
+                        ev_s13_concede_arm = true
+                        open_options(screen.options, 5)
+                        screen.concede_armed[5] = t
+                        cue_x(.CONCEDE_ARM, layout.seats[5].middle, 0.85)
+                    }
+                    if lt >= 5.15 and !ev_s13_concede {
+                        ev_s13_concede = true
+                        set_conceded(game, 5, true)
+                        fold_now(screen.options, 5)
+                        cue_x(.CONCEDE, layout.seats[5].middle, 0.9)
+                    }
+                    step_toggles(screen.options, TRAILER_DT)
+                    steer_volleys(volleys, TRAILER_DT)
+                    shown := shown_game(game, volleys)
+                    for *d: screen.drums[:6] { step_drum(d, shown, TRAILER_DT) }
+                    screen.surface_time += TRAILER_DT * MOTION_RATES[.FAST]
+                    draw(canvas, layer, layout, shown, fonts, screen, volleys)
+                    call_title = "POISON  ·  21 COMMANDER  ·  ELIMINATIONS"
+                    call_sub = "Directional Damage Chips · Crimson Death Plates · Two-Tap Concede"
+                    call_alpha = t_window(75.2, 78.6, 0.3, 0.45, t)
+                    call_top = true
+                }
+                else if sid == 14 {
+                    // 81.5 - 87.5s: IMMORTALITY SHATTERED! Golden wheels at -6 life -> Shake -> GOLDEN POP -> Eliminated!
+                    lt := t - 81.5
+                    if entering {
+                        game = new_game(4)
+                        game.identity[0] = mono(.WHITE) | mono(.BLACK) | mono(.RED)
+                        game.identity[1] = mono(.BLUE) | mono(.GREEN)
+                        game.identity[2] = mono(.BLACK)
+                        game.identity[3] = mono(.RED)
+                        game.life[1] = -6          // Bottom upright seat surviving at -6 life!
+                        set_immortal(game, 1, true)
+                        game.life[0] = 19
+                        game.life[2] = 14
+                        game.life[3] = 27
+                        splits[4] = equal_splits(4, size)
+                        layout = table_layout(size, splits[4], DEFAULT_WIDGET_SCALE)
+                        sync_fonts(layout, 4, DEFAULT_WIDGET_SCALE)
+                        screen.toggles = FOLDED_TOGGLES
+                        screen.options = FOLDED_TOGGLES
+                        screen.motion = .FAST
+                        reset_drums_to(game, screen)
+                        cue_x(.IMMORTAL_ON, layout.seats[1].middle, 0.85)
+                    }
+                    // 0.8s -> 2.8s: Hold on Seat 1's golden Immortal Crest -> violent shake building up!
+                    if lt >= 0.8 and lt < 2.8 {
+                        if at, _ := crest_place(layout, fonts, game, 1) is not absent {
+                            u := t_ramp(0.8, 2.8, lt)
+                            screen.crest_shake[1] = u
+                            touch_on = true
+                            touch_at = at
+                            touch_pulse = Math.fract(u * 3.0)
+                            if (frame % 7) == 0 then cue_x(.RATCHET, at, 0.45 + 0.4 * u)
+                        }
+                    }
+                    // 2.8s (84.3s — right on the musical climax bar!): POP THE CREST!
+                    else if lt >= 2.8 and !ev_s14_pop {
+                        ev_s14_pop = true
+                        screen.crest_shake[1] = 0
+                        if at, half := crest_place(layout, fonts, game, 1) is not absent {
+                            set_immortal(game, 1, false)
+                            screen.crest_pops[1] = ⟨at, half, t, layout.seats[1].angle⟩
+                            cue_x(.IMMORTAL_OFF, at, 1.0)
+                            cue_sound(.ELIMINATED, layout.seats[1].middle, 0.95, reason: .LIFE)
+                        }
+                    }
+                    for *d: screen.drums[:4] { step_drum(d, game, TRAILER_DT) }
+                    screen.surface_time += TRAILER_DT * MOTION_RATES[.FAST]
+                    draw(canvas, layer, layout, game, fonts, screen, volleys)
+                    call_title = "IMMORTALITY  ·  DEFY DEATH"
+                    call_sub = "Survive Lethal Life Totals · Hold Crest to Shatter"
+                    call_alpha = t_window(81.8, 87.2, 0.35, 0.35, t)
+                    call_top = true
+                }
+                else if sid == 15 {
+                    // 87.5 - 92.5s: THE FINAL BARRAGE! Blazing 6-Player Full-WUBRG Grand Crescendo!
+                    lt := t - 87.5
+                    if entering {
+                        game = new_game(6)
+                        game.identity[0] = mono(.WHITE)
+                        game.identity[1] = mono(.BLUE)
+                        game.identity[2] = mono(.BLACK)
+                        game.identity[3] = mono(.RED)
+                        game.identity[4] = mono(.GREEN)
+                        game.identity[5] = 0x1F // 5-colour Gold!
+                        for k: 0 < 6 {
+                            game.life[k] = 85
+                            toggle_attack(game, k, .LIFELINK)
+                            toggle_attack(game, k, .POISON)
+                        }
+                        splits[6] = equal_splits(6, size)
+                        layout = table_layout(size, splits[6], DEFAULT_WIDGET_SCALE)
+                        sync_fonts(layout, 6, DEFAULT_WIDGET_SCALE)
+                        screen.toggles = FOLDED_TOGGLES
+                        screen.options = FOLDED_TOGGLES
+                        screen.motion = .FAST
+                        reset_drums_to(game, screen)
+                    }
+                    // Beat-locked colossal multi-colour volleys every 0.42s!
+                    want_w := i64'Math.floor(lt / 0.42) + 1
+                    if want_w > ev_s15_wave and lt < 4.2 {
+                        ev_s15_wave += 1
+                        from := (ev_s15_wave * 2) % 6
+                        to := (from + 2 + (ev_s15_wave % 3)) % 6
+                        amt: i32 = if ev_s15_wave % 3 == 0 then 27 else if ev_s15_wave % 2 == 0 then 16 else 11
+                        kind := if ev_s15_wave % 4 == 0 then Action.LIFELINK else if ev_s15_wave % 5 == 0 then Action.POISON else Action.COMMANDER
+                        strike(game, volleys, layout, from, to, amt, kind)
+                        // Second simultaneous cross-table bolt!
+                        from2 := (from + 3) % 6
+                        to2 := (to + 3) % 6
+                        strike(game, volleys, layout, from2, to2, 14, .DAMAGE)
+                    }
+                    steer_volleys(volleys, TRAILER_DT)
+                    shown := shown_game(game, volleys)
+                    for *d: screen.drums[:6] { step_drum(d, shown, TRAILER_DT) }
+                    screen.surface_time += TRAILER_DT * MOTION_RATES[.FAST] * 1.4
+                    draw(canvas, layer, layout, shown, fonts, screen, volleys)
+                    // Bright golden flash build right into the 92.5s colossal impact!
+                    flash := t_smooth(92.15, 92.50, t)
+                    if flash > 0.01 {
+                        fill_box(canvas, size * 0.5, 0, size * 0.5, 0, Draw.rgba(0xFFF0CC, flash * 0.75))
+                    }
+                }
+                else if sid == 16 {
+                    // 92.5 - 96.8s: ACT V AFTERMATH — Spinning Commander Coin Burst!
+                    lt := t - 92.5
+                    if entering {
+                        intro.phase = .PLAYING
+                        intro.time = 0.05
+                        intro.sound_stage = -1
+                        cue_x(.INTRO_THROW, size * 0.5, 0.85)
+                    }
+                    intro.time = f32'lt
+                    canvas.clear(INTRO_BACKDROP)
+                    shows := t_window(92.5, 96.8, 0.2, 0.7, t)
+                    draw_intro(canvas, size, cell_of(layout), intro, 0, shows)
+                    // Brief impact bloom dissipating right after 92.5s
+                    imp := 1.0 - t_smooth(92.5, 93.0, t)
+                    if imp > 0.01 {
+                        fill_box(canvas, size * 0.5, 0, size * 0.5, 0, Draw.rgba(0xFFF0CC, imp * 0.65))
+                    }
+                }
+                else {
+                    // 96.8 - 104.0s: Closing Hero Logo & Tagline
+                    lt := t - 96.8
+                    a := t_window(96.8, 104.0, 0.85, 1.1, t)
+                    draw_hero_title(canvas, size, hero_sub_font, hero_tiny_font, lt, a, closing: true)
+                }
+
+                // Draw touch indicators & callout banners on top
+                if touch_on then draw_touch(canvas, touch_at, 1.0, touch_pulse)
+                if touch2_on then draw_touch(canvas, touch2_at, 1.0, 0)
+                if call_alpha > 0.005 then draw_callout(canvas, size, title_font, sub_font, call_title, call_sub, call_alpha, top: call_top, custom_y: call_y)
+
+                // Clean subtle dip-to-black at major act/scene cuts (never on the 92.5s flash cut!)
+                cuts := [14] f64⟨5.0, 13.5, 22.0, 29.0, 34.0, 39.5, 44.0, 51.0, 57.5, 63.0, 68.0, 75.0, 81.5, 87.5⟩
+                *dip: f32 = 0
+                for cut_t: cuts {
+                    dist := Math.abs(t - cut_t)
+                    if dist < 0.20 {
+                        d := 1.0 - f32'(dist / 0.20)
+                        dip = Math.max(dip, d * d)
+                    }
+                }
+                if dip > 0.005 {
+                    fill_box(canvas, size * 0.5, 0, size * 0.5, 0, Draw.rgba(0x0B0C10, dip * 0.94))
+                }
+
+                // Render Raza's real offline 48kHz stereo SFX for this exact 1/60th second!
+                play_sound_cues(true, true, size.x, t)
+                Audio.render(sfx_block[:])
+
+                // Mix Gladiator orchestral score + real Raza SFX cleanly!
+                base_idx := frame * AUDIO_SPF * 2
+                for k: 0 < AUDIO_SPF * 2 {
+                    m := if base_idx + k < music.samples.count then music.samples[base_idx + k] else f32'0
+                    s := sfx_block[k]
+                    // Gentle soft-clip blend: music proud & cinematic, Raza tactile SFX crisp on top!
+                    v := m * 0.84 + s * 0.72
+                    *clipped := v
+                    if v > 0.92 {
+                        ex := (v - 0.92) * 4.0
+                        clipped = 0.92 + 0.06 * (ex / (1.0 + ex))
+                    }
+                    else if v < -0.92 {
+                        ex := (-0.92 - v) * 4.0
+                        clipped = -0.92 - 0.06 * (ex / (1.0 + ex))
+                    }
+                    out_s := f32'Math.clamp(clipped, -0.98, 0.98)
+                    mix_block[k] = out_s
+                    all_mix[base_idx + k] = out_s
+                }
+
+                // Read Vulkan GPU framebuffer & write video + audio frame!
+                if canvas.read_pixels(pixels[:]) is os_error {
+                    read_failed = true
+                    break
+                }
+                video.write_frame(pixels[:])
+                video.write_audio(mix_block[:])
+
+                if frame % 300 == 0 {
+                    pct := frame * 100 / TRAILER_FRAMES
+                    echo("  Frame «frame» / «TRAILER_FRAMES» («pct»%, t=«t, ⟨precision: 1⟩»s, scene «sid»)")
+                }
+                scratch.reset()
+            }
+        }
+        else if os_error or unsupported {
+            fail: failed = "Video.create failed"
+        }
+    }
+    if read_failed then fail: failed = "read_pixels failed"
+
+    if mix_wav_path != "" {
+        mixed_sound := Audio_Files.Sound⟨rate: 48000, channels: 2, samples: all_mix[:]⟩
+        wav := Audio_Files.encode_wav(mixed_sound)
+        if File.write_file(mix_wav_path, string'wav) is absent or os_error {
+            echo("Warning: could not write mixed wav «mix_wav_path»")
+        }
+    }
+    echo("Done! Rendered «video_path»!")
+}
