@@ -1139,7 +1139,11 @@ asked for, as it begins, so it's there as it lands (2026-12-03: each flick
 a page read and made an image, more pages than ATLAS_PAGES_KEPT, so they
 were read over and over, 158 a scene's 8 s and a debug frame's work 24 ms).
 The light layer and its bloom are drawn only while something's lit (a
-volley). Draw_Vulkan keeps the driver's compiled pipelines in
+volley). The volleys are drawn twice, every one onto the table and then
+every one's light into the layer, so each canvas's draws come together
+(2026-12-03: each glow drawn onto one then the other by turns was a run of
+draws a canvas each time, 900 renderings in a busy frame, its work 5 ms
+rather than 1). Draw_Vulkan keeps the driver's compiled pipelines in
 %LOCALAPPDATA%\Raza\vulkan_pipelines\, a file a shader (by its code's hash,
 the newest 32 kept), each saved only when the driver compiled it. The part
 shader asks Patterns for marble by name, the only kind that reaches it, so
@@ -1214,10 +1218,8 @@ work after it (to its drawing given to the GPU), present's wait after that
 settled (two seconds on, the art's pages read). Then the GPU's own time on
 the settled frames (Draw's `gpu_frame`, timestamps the GPU writes as it
 works, read back a few frames behind): how many were timed and how many
-between weren't seen (a frame of more than Draw's 512 marks isn't timed,
-as most of `-busy`'s aren't, its volleys switching between the window and
-the light layer each draw; and gpu_frame gives only the last of those read
-back at once), the GPU's busy time a frame against the frame's length, and
+between weren't seen (a frame of more marks than Draw keeps isn't timed;
+and gpu_frame gives only the last of those read back at once), the GPU's busy time a frame against the frame's length, and
 what it went to, on average and in the busiest frame: each canvas's runs of
 draws by its label (Raza labels each canvas it makes: window, light layer,
 part surfaces, count table, pill, player ui, life wheels, change wheels,
@@ -1227,7 +1229,9 @@ as Draw's own glow canvases are), each shader's draws by its name
 set again where its canvas is made ready or resized, as a resize makes the
 canvas anew. On an RTX 4070 (2026-12-03) the GPU's busy about 2 ms of each
 16 ms frame; a new count's busiest frame 8 ms, Part_Surface drawing every
-new part. `-busy` (with it) is a busy
+new part, and a busy table's 5 ms, Part_Surface drawing the parts a drag's
+new aim lights (Intel's GPU is many times slower: the parts' redraws are
+what to watch there). `-busy` (with it) is a busy
 table to measure: a strike between two players every half second and two
 players dragging, nothing stored. `-scene:name` (scenes.rain) plays one
 screen or animation to measure the same way, nothing stored, the display

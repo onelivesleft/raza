@@ -48,8 +48,15 @@ draw_elements :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, gam
     if volleys.list.count == 0 then return
     cell := cell_of(layout)
     layer.clear(Draw.rgb(0x000000))
-    for v: volleys.list {
-        if v.kind == .POISON { draw_poison_volley(canvas, layer, layout, fonts, v) } else { draw_volley(canvas, layer, layout, game, fonts, v) }
+    // (twice: every volley onto the table, then every volley's light into
+    // the layer, each canvas's draws together, as the layer's only added at
+    // the end. Each drawn into both by turns, a glow onto one then the
+    // other, was a run of draws a canvas each time: 900 in a busy frame,
+    // each its own rendering on the GPU)
+    for light: [2] bool⟨false, true⟩ {
+        for v: volleys.list {
+            if v.kind == .POISON { draw_poison_volley(canvas, layer, layout, fonts, v, light) } else { draw_volley(canvas, layer, layout, game, fonts, v, light) }
+        }
     }
     canvas.add_light(layer, BLOOM_CELLS * cell, BLOOM_STRENGTH)
 }
@@ -101,8 +108,9 @@ across_path :: (start: V2, end: V2 -> V2) #pure {
 // elements' colours in turn, sized by its points: bolt_scale's) gathers at
 // the attacker's icon, swings back and out its own way, then sweeps in on
 // its wide curve trailing a long ribbon of its light and shedding sparkles,
-// every orb meeting the others on the life total at once in a flare.
-draw_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, v: Volley) {
+// every orb meeting the others on the life total at once in a flare. Onto
+// the table, or (light) what of it gives light, into the layer.
+draw_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, v: Volley, light_pass: bool) {
     cell := cell_of(layout)
     *list: [6] Element
     n := elements_of(game.identity[v.from], list)
@@ -142,8 +150,8 @@ draw_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game:
             at := bolt_at(v, j, cell, bolt_eased(along)) + drift
             left := 1 - since / SPARK_LIFE
             twinkle := 0.65 + 0.35 * Math.sin(since * 38 + f32's * 2.1)
-            canvas.fill_glow(at, cell * 0.11 * size * left, faded(hot, left * twinkle), add)
-            layer.fill_glow(at, cell * 0.06 * size * left, faded(colour, left * twinkle * light), 1)
+            if light_pass { layer.fill_glow(at, cell * 0.06 * size * left, faded(colour, left * twinkle * light), 1) }
+            else { canvas.fill_glow(at, cell * 0.11 * size * left, faded(hot, left * twinkle), add) }
         }
         if p >= 1 then continue
         if p < 0 {
@@ -151,10 +159,13 @@ draw_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game:
             // each the fainter the more there are, so they don't add up to white)
             swell := Math.smoothstep(0, VOLLEY_GATHER, v.age) / Math.sqrt(f32'bolts)
             at := bolt_at(v, j, cell, 0.04)
+            if light_pass {
+                layer.fill_glow(at, cell * 0.3 * size, faded(colour, swell * light), 1)
+                continue
+            }
             if dark then canvas.fill_glow(at, cell * 0.6 * size, faded(OIL_SHEEN, swell * 0.15), 1)
             canvas.fill_glow(at, cell * 0.5 * size, faded(colour, swell * gather), add)
             canvas.fill_glow(at, cell * 0.22 * size, faded(hot, swell), add)
-            layer.fill_glow(at, cell * 0.3 * size, faded(colour, swell * light), 1)
             canvas.fill_glow(at, cell * 0.08 * size, faded(heart, swell), add)
             continue
         }
@@ -167,8 +178,8 @@ draw_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game:
             if back <= -0.01 then break
             left := 1 - behind
             at := bolt_at(v, j, cell, bolt_eased(back))
-            canvas.fill_glow(at, cell * 0.24 * size * (0.25 + 0.75 * left), faded(colour, left * body), add)
-            layer.fill_glow(at, cell * 0.14 * size * (0.25 + 0.75 * left), faded(colour, left * 0.7 * light), 1)
+            if light_pass { layer.fill_glow(at, cell * 0.14 * size * (0.25 + 0.75 * left), faded(colour, left * 0.7 * light), 1) }
+            else { canvas.fill_glow(at, cell * 0.24 * size * (0.25 + 0.75 * left), faded(colour, left * body), add) }
         }
         width := cell * 0.09 * size
         *ahead := bolt_at(v, j, cell, bolt_eased(p))
@@ -178,8 +189,8 @@ draw_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game:
             if back <= -0.01 then break
             *point := bolt_at(v, j, cell, bolt_eased(back))
             left := 1 - behind
-            canvas.draw_line(ahead, point, width * left, faded(hot, left))
-            layer.draw_line(ahead, point, width * 1.4 * left, faded(colour, left * light))
+            if light_pass { layer.draw_line(ahead, point, width * 1.4 * left, faded(colour, left * light)) }
+            else { canvas.draw_line(ahead, point, width * left, faded(hot, left)) }
             ahead = point
         }
         // (its head: a wide halo of its colour, then hot, then white at its
@@ -189,13 +200,16 @@ draw_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game:
         at := bolt_at(v, j, cell, bolt_eased(p))
         heading := bolt_at(v, j, cell, bolt_eased(Math.min(p + 0.02, 1))) - at
         axis := if Math.length(heading) > 0.001 then Math.normalize(heading) * 1.45 else V2⟨0, 0⟩
+        if light_pass {
+            layer.fill_glow(at, cell * 0.45 * head, faded(colour, light), 1, axis)
+            continue
+        }
         if dark then canvas.fill_glow(at, cell * 0.8 * head, faded(OIL_SHEEN, 0.2), 1, axis)
         canvas.fill_glow(at, cell * 0.7 * head, faded(colour, halo), add, axis)
         canvas.fill_glow(at, cell * 0.32 * head, hot, add, axis)
-        layer.fill_glow(at, cell * 0.45 * head, faded(colour, light), 1, axis)
         canvas.fill_glow(at, cell * 0.15 * head, heart, add, axis)
     }
-    draw_flare(canvas, layer, layout, fonts, v, list[0])
+    draw_flare(canvas, layer, layout, fonts, v, list[0], light_pass)
 }
 
 // Each element's colour: white's pale gold, blue's water, black's black (its
@@ -210,7 +224,7 @@ OIL_SHEEN :: Draw.rgb(0x8E98AC)
 FLARE_TIME :: 0.32
 FLARE_RAYS :: 10
 
-draw_flare :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, fonts: Fonts, v: Volley, element: Element) {
+draw_flare :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, fonts: Fonts, v: Volley, element: Element, light_pass: bool) {
     age := v.age - volley_landing(v)
     if age < 0 or age >= FLARE_TIME then return
     cell := cell_of(layout)
@@ -228,11 +242,14 @@ draw_flare :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, fonts:
     colour := if poison then POISON_GREEN else ELEMENT_COLOURS[element]
     spark := if dark then OIL_SHEEN else Math.mix(colour, Draw.rgb(0xFFF1C8), 0.48)
     add: f32 = if dark then 0 else 1
+    if light_pass {
+        if !dark then layer.fill_glow(lip, cell * 0.21 * scale, faded(colour, left * left * 0.7), 1)
+        return
+    }
     contact := 1 - Math.smoothstep(0, 0.065, age)
     canvas.fill_glow(v.end, cell * 0.18, faded(spark, contact * 0.65), add)
     canvas.fill_glow(lip, cell * 0.32 * scale, faded(colour, left * left), add)
     canvas.fill_glow(lip, cell * 0.15 * scale, faded(spark, left), 1)
-    if !dark then layer.fill_glow(lip, cell * 0.21 * scale, faded(colour, left * left * 0.7), 1)
     for r: 0 < FLARE_RAYS {
         angle := ((f32'r + scatter(f32'v.id, f32'r)) / f32'FLARE_RAYS - 0.5) * 2.45
         way := outward * Math.cos(angle) + tangent * Math.sin(angle)
@@ -250,7 +267,7 @@ POISON_INK   :: Draw.rgb(0x10200A)
 // A poison volley: a poison token a point (a green counter with poison's
 // symbol, facing its attacker), each flying its curve as a damage orb
 // does, all landing at once with a green flash.
-draw_poison_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, fonts: Fonts, v: Volley) {
+draw_poison_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, fonts: Fonts, v: Volley, light_pass: bool) {
     cell := cell_of(layout)
     r := 0.2 * cell
     angle := layout.seats[v.from].angle
@@ -259,13 +276,16 @@ draw_poison_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout
         p := bolt_along(v.age, j, bolts)
         if p < 0 or p >= 1 then continue
         at := bolt_at(v, j, cell, bolt_eased(Math.max(p, 0)))
+        if light_pass {
+            layer.fill_glow(at, r * 1.2, faded(POISON_GREEN, 0.5), 1)
+            continue
+        }
         canvas.fill_glow(at + V2⟨0.06, 0.09⟩ * cell, r * 1.5, Draw.rgba(0x000000, 0.35))
         canvas.fill_circle(at, r + Math.max(1.5, cell * 0.025), POISON_INK)
         canvas.fill_circle(at, r, POISON_GREEN)
-        layer.fill_glow(at, r * 1.2, faded(POISON_GREEN, 0.5), 1)
         draw_centred(canvas, fonts.commander_badge, at, angle, POISON_GLYPH, POISON_INK)
     }
-    draw_flare(canvas, layer, layout, fonts, v, .WIND)
+    draw_flare(canvas, layer, layout, fonts, v, .WIND, light_pass)
 }
 
 // The coins' labels share a small texture: LABEL_SLOTS slots, each a
