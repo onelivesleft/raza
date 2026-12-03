@@ -33,6 +33,7 @@ build/raza_debug.exe -snapshot:folder    about 30 PNGs of known states (DESIGN.m
 rain -profile src/raza.rain -quit_after:25    a profile, the window open 25 s (drag or play meanwhile)
 build/raza_debug.exe -intro_frames:folder    the intro's frames (the decks thrown while the shaders are made); -intro plays it live
 build/raza_debug.exe -quit_after:8 -busy           a busy table, its frames' work printed
+build/raza_debug.exe -scene:table -quit_after:6 -live_shot:folder    the live window as drawn, 4 s on, as live.png (what the snapshots' offscreen drawing may not show)
 ```
 
 - Close a running Raza before building: the build can't overwrite an
