@@ -355,34 +355,21 @@ lifelink_disc_facing :: (pivot: V2, return_travel: V2, attacker: V2 -> f32) #pur
     return Math.cos(f32'Math.PI * flip)
 }
 
-// The least of a coin's flight that keeps it on its impact's way: less room
-// than that, and it turns aside into the open.
-LOSS_LEAST_FLIGHT :: 0.3
-
-// How far the coin centre can travel before its rim reaches a screen edge.
-loss_room :: (origin: V2, direction: V2, size: V2, radius: f32 -> f32) #pure {
-    *room: f32 = 1e20
-    if direction.x > 0.0001 then room = Math.min(room, (size.x - radius - origin.x) / direction.x)
-    if direction.x < -0.0001 then room = Math.min(room, (radius - origin.x) / direction.x)
-    if direction.y > 0.0001 then room = Math.min(room, (size.y - radius - origin.y) / direction.y)
-    if direction.y < -0.0001 then room = Math.min(room, (radius - origin.y) / direction.y)
-    return Math.max(room, 0)
-}
-
-// Follow the impact if it fits. Otherwise choose the smallest turn into open space.
-loss_direction :: (desired: V2, origin: V2, size: V2, radius: f32, travel: f32 -> V2) #pure {
-    *best := desired
-    *score := loss_room(origin, desired, size, radius)
-    if score >= travel then return desired
-    side := V2⟨0 - desired.y, desired.x⟩
-    for step, i: [7] V2⟨⟨0.7071, 0.7071⟩, ⟨0.7071, -0.7071⟩, ⟨0, 1⟩, ⟨0, -1⟩,
-                              ⟨-0.7071, 0.7071⟩, ⟨-0.7071, -0.7071⟩, ⟨-1, 0⟩⟩ {
-        direction := desired * step.x + side * step.y
-        room := Math.min(travel, loss_room(origin, direction, size, radius))
-        value := room - travel * 0.065 * f32'(1 + i / 2)
-        if value > score { score = value; best = direction }
+// A coin's place on its straight way out, bounced off the screen's edges
+// (its rim kept inside, each edge a mirror it comes back from, as often as
+// its flight takes it there): the user's "make the damage coin bounce off
+// the screen edge, instead of changing its motion based on how near the
+// edge is".
+loss_bounced :: (p: V2, size: V2, radius: f32 -> V2) #pure {
+    // (along one axis: folded back and forth between lo and hi)
+    fold :: (x: f32, lo: f32, hi: f32 -> f32) {
+        span := hi - lo
+        if span <= 0 then return (lo + hi) / 2
+        u := Math.fract((x - lo) / (2 * span)) * 2 * span
+        back := if u > span then 2 * span - u else u
+        return lo + back
     }
-    return best
+    return V2⟨fold(p.x, radius, size.x - radius), fold(p.y, radius, size.y - radius)⟩
 }
 
 // A landed volley's coin flies out along its impact (where its hits, all
@@ -411,19 +398,18 @@ draw_bolt_losses :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, volleys
         spread := 2 * Math.fract(f32'v.id * 0.381966) - 1
         brake: f32 = if link then LIFELINK_TURN else LOSS_OUTWARD
         flight := cell * (10 * brake * EFFECT_PACE / 3)   // (as far as at its old pace: its times are twice what they were)
-        // (along its impact while there's room for some of its flight past
-        // the life's wheels, the flight cut short at the screen's edge; turned
-        // aside only where there's less: the user's "the damage coin is not
-        // flying off in the correct direction", the wheels' area having
-        // grown past room for its whole flight near an edge)
-        way := loss_direction(impact, v.end, layout.size, radius, flight * LOSS_LEAST_FLIGHT + radius + Math.max(digits.x, digits.y))
+        // (always along its impact, from the life wheels' edge, its whole
+        // flight; bounced off the screen's edges where it meets them,
+        // loss_bounced's: the user's "the damage coin is not flying off in
+        // the correct direction" and "make the damage coin bounce off the
+        // screen edge")
+        way := impact
         local := Math.abs(local_of(v.end, seat.angle, v.end + way))
         rim := Math.min(digits.x / Math.max(local.x, 0.0001), digits.y / Math.max(local.y, 0.0001))
-        room := loss_room(v.end, way, layout.size, radius)
-        origin := v.end + way * Math.min(rim + radius, room)
-        pivot := v.end + way * Math.min(rim + radius + flight, room)
+        start := rim + radius
         remaining := 1 - Math.clamp(age / brake, 0, 1)
-        outbound := Math.mix(origin, pivot, 1 - remaining * remaining * remaining)
+        pivot := loss_bounced(v.end + way * (start + flight), layout.size, radius)
+        outbound := loss_bounced(v.end + way * (start + flight * (1 - remaining * remaining * remaining)), layout.size, radius)
         *at := outbound
         *turn := seat.angle + spread * (1 - remaining * remaining * remaining) * brake * EFFECT_PACE * 0.37
         attacker := layout.seats[v.from]
