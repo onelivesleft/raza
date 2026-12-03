@@ -867,6 +867,24 @@ hint, "Hold on empty space anywhere for button tips", isn't on it: it's at
 the splash's foot, the user's "Remove the help tip from the credits page.
 Add it to the bottom of the splash screen, in a subtle color".)
 
+Under the version, on Windows, a published copy (one with atlas.pack beside
+it) has a domed bronze button (2026-12-03, the user's "on the info page,
+add an Install button, that installs into an appdata folder, adds a start
+menu shortcut and a desktop shortcut. If installed, change it to a Check
+for Update... button, that checks the github for a new release and
+installs it if it finds one"; install.rain). A touch on it is the button's,
+not the panel's close. Install copies the program, atlas.pack and its
+notices into %LOCALAPPDATA%\Programs\Raza (Windows' own place for a program
+installed for its user alone, no administrator), with a shortcut to it on
+the Start menu and the desktop; it's then Check for Update..., which asks
+GitHub for the latest release (tools/github_release.rain's) and, where
+it's a later version, downloads its zip into the install's update\ folder
+(the button filling with its share, "Downloading 45%"), unzips it, and
+starts this Raza's own exe, copied into update\, with -finish_update: this
+one quits, that one copies the new files over the install once they're no
+longer held, starts the installed Raza, and ends. "Up to date", or why it
+couldn't, shows for 4 s. The work is a thread's, the frames going on.
+
 The orientation's button, a place left of the lines' (right of the motion's),
 goes round auto,
 landscape and portrait, showing which (a screen turning; a tablet, on its

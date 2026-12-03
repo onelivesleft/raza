@@ -1,0 +1,533 @@
+// Installing Raza, and updating it from its GitHub releases (Windows): the
+// info page's button (the user's "on the info page, add an Install button,
+// that installs into an appdata folder, adds a start menu shortcut and a
+// desktop shortcut. If installed, change it to a Check for Update...
+// button, that checks the github for a new release and installs it if it
+// finds one").
+//
+// Installed is %LOCALAPPDATA%\Programs\Raza (OS_Windows.known_folder's
+// USER_PROGRAMS: where Windows puts a program installed for its user alone,
+// no administrator needed), with a shortcut to its Raza.exe on the Start
+// menu and the desktop. Install copies the running copy's files there: its
+// exe (as Raza.exe), atlas.pack and its notices. It's offered only by a
+// published copy, one with atlas.pack beside it: a dev build's art is
+// art/atlas, which an install wouldn't carry.
+//
+// Check for Update asks GitHub for the latest release
+// (tools/github_release.rain makes one as each version's published, the
+// published folder zipped onto it); a later version than this one's is
+// downloaded into the install's update\ folder and unzipped into
+// update\next\; then this Raza's own exe is copied into update\ and started
+// with -finish_update, and this one quits. That copies next\ over the
+// install (retrying while this one's files are still held as it ends),
+// starts the installed Raza, and ends: the copy that updates finishes it,
+// so a release made before this was written is updated to as well as any.
+// The installed Raza deletes update\ once it's started, where it knows to
+// (or the next update does, before it downloads).
+//
+// The work is a thread's (install_work), so frames go on: it says how it's
+// going through install_reports, which the main thread reads each frame
+// (follow_installer). Nothing here runs while Record replays.
+
+#if #program.os == .WINDOWS {
+    #import Http
+    #import Zip
+}
+
+INSTALL_LATEST :: "https://api.github.com/repos/onelivesleft/raza/releases/latest"
+INSTALL_FOLDER :: "Raza"
+INSTALL_EXE    :: "Raza.exe"
+INSTALL_AGENT  :: "Raza/" + #program.version
+INSTALL_SHOWN  :: 4.0       // seconds "Up to date" or a failure shows before the button's itself again
+FINISHER_EXE   :: "Raza-finish.exe"   // the updating Raza's own exe, copied into update\ to finish it
+
+// Where the button's work is.
+Install_Phase :: enum u8 {
+    NONE            // no button: not Windows, or not a published copy
+    NOT_INSTALLED   // "Install"
+    INSTALLING
+    INSTALLED       // "Check for Update..."
+    CHECKING
+    UP_TO_DATE      // ...for INSTALL_SHOWN
+    DOWNLOADING     // its share in the installer's done
+    UNPACKING
+    RESTARTING      // the new copy started: this one quits
+    FAILED          // ...for INSTALL_SHOWN, its reason in `message`
+}
+
+// What the work tells the main thread: plain data, through install_reports.
+Install_Report :: struct {
+    phase:   Install_Phase
+    done:    f32                       // a download's share, 0 to 1
+    message: String.Array_String(120)  // a failure's reason, or the version found
+}
+
+// What the work's to do.
+Install_Task :: enum u8 {
+    INSTALL
+    UPDATE
+    CLEAN           // the update's folder deleted (once an update's finished)
+}
+
+install_reports: Channel(Install_Report) = ⟨max_count: 64⟩
+
+// The button's state, on the main thread.
+Installer :: struct {
+    phase:   Install_Phase
+    done:    f32
+    message: String.Array_String(120)
+    since:   f64            // when its phase was last set
+    working: bool           // install_worker's running
+    settled: Install_Phase  // what it goes back to after UP_TO_DATE or FAILED
+}
+
+installer: Installer
+install_worker: Thread
+
+// The button's text for a phase.
+install_label :: (phase: Install_Phase, done: f32 -> string) {
+    return if phase is {
+        case .NONE: ""
+        case .NOT_INSTALLED: "Install"
+        case .INSTALLING: "Installing..."
+        case .INSTALLED: "Check for Update..."
+        case .CHECKING: "Checking..."
+        case .UP_TO_DATE: "Up to date"
+        case .DOWNLOADING: "Downloading «i64'(done * 100)»%"
+        case .UNPACKING: "Unpacking..."
+        case .RESTARTING: "Restarting..."
+        case .FAILED: "Couldn't update"
+    }
+}
+
+// Whether touching the button starts something (it's not busy).
+install_ready :: (phase: Install_Phase -> bool) #pure {
+    return phase == .NOT_INSTALLED or phase == .INSTALLED or phase == .UP_TO_DATE or phase == .FAILED
+}
+
+// A version's numbers, "0.1.9" or "v0.1.9" (any part not a number is 0).
+version_parts :: (text: string -> parts: [3] i64) #pure {
+    parts = ⟨⟩
+    *at := 0
+    *i := 0
+    if text.count > 0 and (text[0] == "v" or text[0] == "V") then i = 1
+    while i < text.count and at < 3 {
+        c := text[i]
+        if c == "." {
+            at += 1
+        }
+        else if c >= "0" and c <= "9" {
+            parts[at] = parts[at] * 10 + i64'(c - 48)
+        }
+        else {
+            break
+        }
+        i += 1
+    }
+}
+
+// Whether a release's version is later than this one.
+is_later_version :: (released: string, running: string -> bool) #pure {
+    a := version_parts(released)
+    b := version_parts(running)
+    for k: 0 < 3 {
+        if a[k] != b[k] then return a[k] > b[k]
+    }
+    return false
+}
+
+versions_compare_by_their_numbers :: () #test {
+    assert(is_later_version("v0.1.9", "0.1.8") and is_later_version("v0.2.0", "0.1.12") and is_later_version("1.0.0", "0.9.9"))
+    assert(!is_later_version("v0.1.8", "0.1.8") and !is_later_version("v0.1.7", "0.1.8") and !is_later_version("0.1.10", "0.1.12"))
+    assert(version_parts("v0.1.12") == [3] i64⟨0, 1, 12⟩ and version_parts("2") == [3] i64⟨2, 0, 0⟩)
+}
+
+// What GitHub's latest release says: its tag and its zip's address
+// (absent where it has none).
+release_zip :: (json: string -> tag: string, url: string) [absent, bad_json] {
+    tag = ""
+    url = ""
+    *value: Json.Json_Value
+    if parsed := Json.parse_json(json) { value = parsed } else if bad_json { fail: bad_json }
+    if t := value.member("tag_name") { if t is text { tag = text } } else if absent { fail: absent }
+    *assets: Json.Json_Value
+    if a := value.member("assets") { assets = a } else if absent { fail: absent }
+    if assets is list {
+        for asset: list {
+            *name := ""
+            if n := asset.member("name") { if n is text { name = text } } else if absent { }
+            if !name.ends_with(".zip") then continue
+            if u := asset.member("browser_download_url") { if u is text { url = text } } else if absent { }
+            if url != "" then return
+        }
+    }
+    fail: absent
+}
+
+// The button as the info page last drew it: its middle and half size
+// (pixels; all 0 where it isn't there), for a touch on it.
+info_button: V4
+
+// Whether a point's on the info page's button.
+on_info_button :: (at: V2 -> bool) {
+    if info_button.z <= 0 then return false
+    return Math.abs(at.x - info_button.x) <= info_button.z and Math.abs(at.y - info_button.y) <= info_button.w
+}
+
+// The button: a domed bronze pill as the pages' buttons are, its text
+// light, dimmed while it's busy; a download's share filling its face.
+draw_install_button :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, half: V2, cell: f32) {
+    ready := install_ready(installer.phase)
+    radius := half.y
+    fill_box(canvas, at + V2⟨0.03, 0.06⟩ * cell, 0, half, radius, Draw.rgba(0x000000, 0.4))
+    rim := 0.14 * radius
+    draw_bronze(canvas, at, half, 0, radius, 1, rim)
+    face := half - V2⟨rim, rim⟩
+    fill_box(canvas, at, 0, face, radius - rim, PAGE_BUTTON_FACE)
+    if installer.phase == .DOWNLOADING and installer.done > 0 {
+        filled := face.x * Math.clamp(installer.done, 0, 1)
+        fill_box(canvas, V2⟨at.x - face.x + filled, at.y⟩, 0, V2⟨filled, face.y⟩, Math.min(radius - rim, filled), Draw.rgba(0x6E8C5A, 0.55))
+    }
+    ink := if ready then PAGE_BUTTON_INK else faded(PAGE_BUTTON_INK, 0.6)
+    draw_centred(canvas, fonts.label, at, 0, `scratch install_label(installer.phase, installer.done), ink)
+}
+
+// A release as GitHub's API gives it: its tag, and the zip among its assets.
+release_zip_is_found :: () #test {
+    json :: #"JSON
+{"tag_name": "v0.1.9", "name": "Raza 0.1.9", "assets": [{"name": "notes.txt", "browser_download_url": "https://x/notes.txt"},
+ {"name": "Raza-0.1.9.zip", "size": 120786983, "browser_download_url": "https://github.com/onelivesleft/raza/releases/download/v0.1.9/Raza-0.1.9.zip"}]}
+JSON"#
+    if tag, url := release_zip(json) {
+        assert(tag == "v0.1.9" and url == "https://github.com/onelivesleft/raza/releases/download/v0.1.9/Raza-0.1.9.zip", "«tag» «url»")
+    }
+    else if absent or bad_json { assert(false, "the zip's found") }
+    if _, _ := release_zip(#"{"tag_name": "v1", "assets": []}"#) is { case absent: _; case bad_json: assert(false, "it's JSON") } else { assert(false, "no zip: absent") }
+}
+
+#if #program.os == .WINDOWS {
+
+paths_compare_as_windows_does :: () #test {
+    assert(same_path("C:\\Users\\Ann\\AppData\\Local\\Programs\\Raza", "c:/users/ann/appdata/local/programs/raza"))
+    assert(!same_path("C:\\Programs\\Raza", "C:\\Programs\\Raz") and !same_path("C:\\a", "C:\\b"))
+}
+
+// Where Raza's installed: %LOCALAPPDATA%\Programs\Raza (in the current arena).
+install_folder :: (-> folder: string) [absent] {
+    folder = ""
+    *programs := ""
+    `scratch { if found := OS_Windows.known_folder(.USER_PROGRAMS) { programs = found } else if com_error { fail: absent } }
+    folder = "«programs»\\«INSTALL_FOLDER»"
+}
+
+// The folder the running program's exe is in, and the exe's own path.
+running_from :: (-> folder: string, exe: string) [absent] {
+    folder = ""
+    exe = ""
+    if path := OS_Windows.module_file_name() { exe = path } else if os_error { fail: absent }
+    *end := exe.count
+    while end > 0 and exe[end - 1] != "\\" and exe[end - 1] != "/" { end -= 1 }
+    if end == 0 then fail: absent
+    folder = exe[:end - 1]
+}
+
+// Two paths the same, as Windows' are (by their letters, either case, and
+// either slash).
+same_path :: (a: string, b: string -> bool) #pure {
+    if a.count != b.count then return false
+    for i: 0 < a.count {
+        x := a[i]
+        y := b[i]
+        if x == y then continue
+        if (x == "\\" or x == "/") and (y == "\\" or y == "/") then continue
+        lower_x := if x >= "A" and x <= "Z" then x + 32 else x
+        lower_y := if y >= "A" and y <= "Z" then y + 32 else y
+        if lower_x != lower_y then return false
+    }
+    return true
+}
+
+// The button's phase as the program starts: none for a copy that isn't a
+// published one, else whether Raza's installed; and, running as the
+// installed copy with an update's folder left beside it, its cleaning
+// begun.
+start_installer :: () {
+    with scratch.rewind()
+    installer = ⟨⟩
+    `scratch {
+        *here := ""
+        if running, _ := running_from() { here = running } else if absent { return }
+        if !File.file_exists("«here»\\«PACK_FILE»") then return
+        *installed := ""
+        if folder := install_folder() { installed = folder } else if absent { return }
+        is_installed := File.file_exists("«installed»\\«INSTALL_EXE»")
+        installer.phase = if is_installed then .INSTALLED else .NOT_INSTALLED
+        installer.settled = installer.phase
+        if is_installed and same_path(here, installed) and File.folder_exists("«installed»\\update") then begin_install(.CLEAN)
+    }
+}
+
+// The button touched: its work begun on its thread.
+begin_install :: (task: Install_Task) {
+    if installer.working then return
+    if task == .INSTALL then set_install_phase(.INSTALLING)
+    if task == .UPDATE then set_install_phase(.CHECKING)
+    installer.working = true
+    install_worker = thread(install_work(task))
+}
+
+set_install_phase :: (phase: Install_Phase) {
+    installer.phase = phase
+    installer.since = Time.since_launch().in_seconds()
+}
+
+// Each frame: what the work's said, taken; its thread joined once it's
+// done; "Up to date" and a failure shown a while, then the button as it
+// was. Whether the program's to quit (an update's new copy started).
+follow_installer :: (-> quit: bool) {
+    quit = false
+    loop {
+        if _, report := install_reports.receive() {
+            if report.phase != installer.phase then set_install_phase(report.phase)
+            installer.done = report.done
+            installer.message = report.message
+            if report.phase == .INSTALLED or report.phase == .NOT_INSTALLED then installer.settled = report.phase
+        }
+        else if empty {
+            break
+        }
+    }
+    done := installer.phase == .INSTALLED or installer.phase == .NOT_INSTALLED or installer.phase == .UP_TO_DATE or installer.phase == .FAILED or
+            installer.phase == .RESTARTING
+    if installer.working and done {
+        install_worker.join()
+        installer.working = false
+    }
+    if installer.phase == .RESTARTING and !installer.working then quit = true
+    if (installer.phase == .UP_TO_DATE or installer.phase == .FAILED) and Time.since_launch().in_seconds() - installer.since > INSTALL_SHOWN {
+        set_install_phase(installer.settled)
+    }
+}
+
+// The work, on its own thread.
+install_work :: (task: Install_Task) {
+    if task is {
+        case .INSTALL:
+            if install_copy() is failed {
+                report_install(.FAILED, message: failed)
+                report_install(.NOT_INSTALLED)
+                return
+            }
+            report_install(.INSTALLED)
+        case .UPDATE:
+            if update_copy() is failed {
+                report_install(.FAILED, message: failed)
+                return
+            }
+        case .CLEAN:
+            clean_update()
+    }
+}
+
+// Told to the main thread (a full channel drops it: the next says more).
+report_install :: (phase: Install_Phase, done: f32 = 0, message := "") {
+    *report := Install_Report⟨phase: phase, done: done⟩
+    report.message.set(message)
+    if install_reports.send(report) is full { }
+}
+
+// The running copy's files copied into the install's folder (made), and
+// the shortcuts made to its Raza.exe.
+install_copy :: () [failed: string] {
+    *here := ""
+    *exe := ""
+    `scratch { if running, path := running_from() { here = running; exe = path } else if absent { fail: failed = "can't tell where Raza is" } }
+    *installed := ""
+    if folder := install_folder() { installed = folder } else if absent { fail: failed = "can't find the folder programs install into" }
+    if File.create_folder(installed) is os_error { fail: failed = "can't make «installed»" }
+    if File.copy_file(exe, "«installed»\\«INSTALL_EXE»") is absent or os_error { fail: failed = "can't copy Raza.exe into «installed»" }
+    if File.copy_file("«here»\\«PACK_FILE»", "«installed»\\«PACK_FILE»") is absent or os_error { fail: failed = "can't copy «PACK_FILE» into «installed»" }
+    if copy_folder("«here»\\notices", "«installed»\\notices") is failed { fail: failed = "can't copy the notices into «installed»" }
+    if make_shortcuts(installed) is failed { fail: failed = "can't make the shortcuts" }
+}
+
+// A folder's files and folders, all of them, copied into another (made);
+// none there is no failure.
+copy_folder :: (from: string, to: string) [failed] {
+    with scratch.rewind()
+    if !File.folder_exists(from) then return
+    if File.create_folder(to) is os_error then fail: failed
+    *entries: [] File.Entry
+    `scratch { if listed := File.files_in(from) { entries = listed } else if absent or os_error { fail: failed } }
+    for e: entries {
+        source := `scratch "«from»\\«e.name»"
+        target := `scratch "«to»\\«e.name»"
+        if e.is_folder {
+            if copy_folder(source, target) is failed then fail: failed
+        }
+        else if File.copy_file(source, target) is absent or os_error {
+            fail: failed
+        }
+    }
+}
+
+// The Start menu's shortcut and the desktop's, to the installed Raza.exe.
+make_shortcuts :: (installed: string) [failed] {
+    with scratch.rewind()
+    target := `scratch "«installed»\\«INSTALL_EXE»"
+    for place: [] OS_Windows.Known_Folder⟨.START_MENU_PROGRAMS, .DESKTOP⟩ {
+        *folder := ""
+        `scratch { if f := OS_Windows.known_folder(place) { folder = f } else if com_error { fail: failed } }
+        link := `scratch "«folder»\\Raza.lnk"
+        if OS_Windows.create_shortcut(link, target, folder: installed, description: "Raza: a damage tracker for Commander") is com_error then fail: failed
+    }
+}
+
+// The latest release asked for; a later one downloaded, unzipped, and
+// started to finish the update.
+update_copy :: () [failed: string] {
+    *installed := ""
+    if folder := install_folder() { installed = folder } else if absent { fail: failed = "can't find the folder programs install into" }
+    // What GitHub says is latest.
+    *json := ""
+    `scratch {
+        if status, body := Http.get(INSTALL_LATEST, ⟨"Accept: application/vnd.github+json"⟩, agent: INSTALL_AGENT) {
+            if status != 200 { fail: failed = "GitHub said «status»" }
+            json = string'body
+        }
+        else if bad_url or unsupported { fail: failed = "can't ask GitHub" }
+        else if os_error { fail: failed = "can't reach GitHub («os_error»)" }
+    }
+    *tag := ""
+    *url := ""
+    `scratch { if t, u := release_zip(json) { tag = t; url = u } else if absent or bad_json { fail: failed = "GitHub's latest release has no zip" } }
+    if !is_later_version(tag, #program.version) {
+        report_install(.UP_TO_DATE, message: tag)
+        return
+    }
+    // Downloaded into update\, a fresh one.
+    update := "«installed»\\update"
+    if File.folder_exists(update) {
+        if File.delete_folder(update, everything: true) is absent or os_error { fail: failed = "can't clear «update»" }
+    }
+    if File.create_folder(installed) is os_error { fail: failed = "can't make «installed»" }
+    if File.create_folder(update) is os_error { fail: failed = "can't make «update»" }
+    zip := "«update»\\Raza-«tag».zip"
+    report_install(.DOWNLOADING, 0)
+    if got := Http.download(url, zip, progress: told_download, agent: INSTALL_AGENT) {
+        if got < 200 or got > 299 { fail: failed = "the download said «got»" }
+    }
+    else if bad_url or unsupported { fail: failed = "can't download «url»" }
+    else if os_error { fail: failed = "the download failed («os_error»)" }
+    // Unzipped into update\next\.
+    report_install(.UNPACKING)
+    next := "«update»\\next"
+    if unzip(zip, next) is failed { fail: failed = "can't unzip «zip»" }
+    if !File.file_exists("«next»\\«INSTALL_EXE»") { fail: failed = "the release has no «INSTALL_EXE»" }
+    // This Raza's own exe, copied into update\ (the installed one can't be
+    // written over while it runs), started to finish it: to copy next\ over
+    // the install once this one's quit. (Not the new Raza: one released
+    // before this was written doesn't know how.)
+    *exe := ""
+    `scratch { if _, path := running_from() { exe = path } else if absent { fail: failed = "can't tell where Raza is" } }
+    finisher := "«update»\\«FINISHER_EXE»"
+    if File.copy_file(exe, finisher) is absent or os_error { fail: failed = "can't copy Raza into «update»" }
+    command := "\"«finisher»\" \"-finish_update:«installed»\""
+    if process, thread_handle := OS_Windows.create_process(command, null, null, null, folder: update) {
+        OS_Windows.close_handle(thread_handle)
+        OS_Windows.close_handle(process)
+    }
+    else if absent or os_error {
+        fail: failed = "can't start Raza to finish the update"
+    }
+    report_install(.RESTARTING)
+}
+
+// A download's progress, sent on as each percent's passed.
+last_told: i64 = -1 #thread_local
+told_download :: (written: i64, total: i64) {
+    if total <= 0 then return
+    percent := written * 100 / total
+    if percent == last_told then return
+    last_told = percent
+    report_install(.DOWNLOADING, f32'written / f32'total)
+}
+
+// A zip's files written into a folder (made), its folders made as they're
+// met.
+unzip :: (zip: string, into: string) [failed] {
+    with scratch.rewind()
+    with archive := File.map_file(zip) {
+        *entries: [] Zip.Zip_Entry
+        `scratch { if listed := Zip.entries(archive) { entries = listed } else if bad_zip { fail: failed } }
+        if File.create_folder(into) is os_error then fail: failed
+        for e: entries {
+            with scratch.rewind()
+            // (each folder on its way made, from the top)
+            path := `scratch "«into»\\«e.name»"
+            for i: 0 < e.name.count {
+                if e.name[i] == "/" {
+                    if File.create_folder(`scratch "«into»\\«e.name[:i]»") is os_error then fail: failed
+                }
+            }
+            if e.is_folder then continue
+            // (each read into an arena of its own, released as this pass
+            // ends: atlas.pack's 104 MB is more than scratch reserves an array)
+            *held := arena()
+            *bytes: [] u8
+            `held { if read := Zip.read_entry(archive, e) { bytes = read } else if bad_zip or unsupported { fail: failed } }
+            if File.write_file(path, string'bytes) is absent or os_error then fail: failed
+        }
+    }
+    else if absent or os_error {
+        fail: failed
+    }
+}
+
+// Run (as update\Raza-finish.exe) with -finish_update: the new copy's files,
+// update\next\'s, copied over the install's (tried again for 30 s while the
+// copy that updated holds them as it ends), then the installed Raza started.
+finish_update :: (installed: string) {
+    with scratch.rewind()
+    next := `scratch "«installed»\\update\\next"
+    started := Time.since_launch().in_seconds()
+    loop {
+        if copy_folder(next, installed) is failed {
+            if Time.since_launch().in_seconds() - started > 30 then return
+            System.sleep(250)
+            continue
+        }
+        break
+    }
+    command := `scratch "\"«installed»\\«INSTALL_EXE»\""
+    if process, thread_handle := OS_Windows.create_process(command, null, null, null, folder: installed) {
+        OS_Windows.close_handle(thread_handle)
+        OS_Windows.close_handle(process)
+    }
+    else if absent or os_error { }
+}
+
+// The update's folder deleted, tried again for 30 s while the copy that
+// finished the update ends.
+clean_update :: () {
+    with scratch.rewind()
+    *installed := ""
+    `scratch { if folder := install_folder() { installed = folder } else if absent { return } }
+    update := `scratch "«installed»\\update"
+    started := Time.since_launch().in_seconds()
+    while File.folder_exists(update) {
+        if File.delete_folder(update, everything: true) is { case absent, os_error: _ }
+        if Time.since_launch().in_seconds() - started > 30 then break
+        if File.folder_exists(update) then System.sleep(500)
+    }
+    report_install(.INSTALLED)
+}
+
+}
+#else {
+
+start_installer :: () { installer = ⟨⟩ }
+begin_install :: (task: Install_Task) { }
+follow_installer :: (-> quit: bool) { quit = false }
+
+}
