@@ -671,7 +671,7 @@ with a soft edge that lets the table show through. Mint marks the
 release amount, amber the alternatives, and red the cross. Touching an amount
 lets its cloud swell and disperse as the volley launches. The damage keypad
 sits in one cloud, with separate cancel and apply clouds marked in red and mint below.
-Three yellow bands use the perimeter strand around each selected number. Each has a stable seed, so its outline swells and drifts independently as the selection moves through the picker. The center target is a square, each
+Three jade bands use the perimeter strand around each selected number. Each has a stable seed, so its outline swells and drifts independently as the selection moves through the picker. The center target is a square, each
 alternative half its height. The + choice opens the grid for a larger amount.
 The arrow stays aimed at the victim. A button touched strikes with its
 damage (a step to undo); a touch anywhere else calls it off and does
@@ -1229,7 +1229,7 @@ not change the amount. Releasing on ? opens the number grid, five keys
 across and three up (a cell apart, the tens' row 0.2 cells further up,
 apart from the units), facing the dragger to the nearest quarter turn and
 kept on the screen. The tens are a page at a time, > and < (chevrons)
-turning to the next page and back; it opens on the first:
+turning to the next page and back. Paging right selects the new page’s leftmost tens value, paging left selects its rightmost, and the units stay selected.
 
 ```
 00 10 20 30  >      <  40 50 60  >      <  70 80 90
@@ -1247,7 +1247,7 @@ key positions. Small ticks mark the digits and open glowing bands surround the c
 tens and units. The red cancel and mint apply strands sit below. Apply pairs
 the attack icon with its amount, so choosing 20 and 3 shows the icon and 23.
 The hit areas and tens paging are the same for all number pickers. Life and
-counter editors use their frosted pane with the same glowing selection bands. A tap outside
+counter editors use their frosted pane with cyan selection bands. A tap outside
 the grid continues to the table. The numbers are Crimson Pro, white, outlined in black with
 a drop shadow, as the life totals are.
 
