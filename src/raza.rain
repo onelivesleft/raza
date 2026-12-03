@@ -2971,7 +2971,7 @@ crest_at :: (layout: Layout, fonts: Fonts, game: Game, p: V2 -> player: i64) [ab
 }
 
 draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, k: i64, targeted: i64, time: f32,
-              drum: Life_Drum = ⟨⟩, surface_kept := false, recoil: V2 = ⟨0, 0⟩, recoil_turn: f32 = 0, poison_bump: f32 = 0, tax_slide: Tax_Slide = ⟨⟩,
+              drum: Life_Drum = ⟨⟩, surface_kept := false, recoil: V2 = ⟨0, 0⟩, recoil_turn: f32 = 0, poison_bump: f32 = 0,
               crest_shake: f32 = 0) {
     seat := layout.seats[k]
     cell := cell_of(layout)
@@ -3087,8 +3087,10 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
         }
     }
     poison_visible := game.poison[k] > 0
-    poison_at, _ := poison_tax_places(seat, chips[k], widget, game.poison[k] > 0)
-    tax_at := sliding_tax_place(layout, k, life_width, life_area_height(fonts), chips[k], game.poison[k] > 0, tax_slide, area_drop)
+    // (the poison alone at its place, the tax by the odometer)
+    poison_at := chips[k]
+    drawn_drum := if drum.player == k then drum else resting_drum(k, game.life[k])
+    tax_at := tax_place(seat, fonts, drawn_drum, widget, game.tax[k])
     if poison_visible {
         draw_poison_badge(canvas, poison_at, seat.angle, as_widget(fonts), game.poison[k], widget, poison_bump)
         if !has_conceded(game, k) then button_tip(.POISON_CHIP, poison_at, POISON_HALF * widget, seat.angle)
@@ -3589,7 +3591,8 @@ life_wheel_at :: (layout: Layout, fonts: Fonts, game: Game, drums: [MAX_PLAYERS]
 // their minus on the tens' faces); their row's middle (wheels_y: the
 // life's place itself), their prisms' radius (to their corners), and how far
 // up and down the slot shows them (shown); the change's odometer hung below
-// them, a single roller (counter_cylinder wide, centred), its row's middle
+// them, a single roller (counter_cylinder wide, a life wheel's face, its
+// middle counter_x across), its row's middle
 // (counter_y), its radius, rows' pitch and how far its window shows
 // them; the half size round the wheels' slot, and how far down the
 // odometer's reaches (foot).
@@ -3605,6 +3608,7 @@ Drum_Shape :: struct {
     left:        f32
     right:       f32
     counter_cylinder: f32
+    counter_x:      f32
     counter_radius: f32
     counter_pitch:  f32
     counter_shown:  f32
@@ -3655,9 +3659,9 @@ AXLE_HALF     :: 0.07
 COUNTER_GAP   :: 0.06
 
 // The change's odometer's measures, in its own capitals' heights, as a
-// car's: a drum's width past its widest digit, the hairline between drums,
-// its rows' pitch, and its drums' radius.
-COUNTER_SPARE  :: 0.50         // exposed metal beyond the widest engraving (+88 or -88), shared between both ends: a little either side (the user's "shrink the odometer so it fits +NN, with a little padding on left/right")
+// car's: its rows' pitch, and its drum's radius. (It's a life wheel's face
+// wide: the user's "make the odometer the same width as a life total
+// wheel".)
 COUNTER_REACH  :: 99           // the roller's numbers: +99 at its top, down through a blank 0, to -99
 COUNTER_BLANK  :: 0.6          // the blank 0 face's extra height either way, so at rest +1 and -1 are out of the window
 
@@ -3669,11 +3673,10 @@ DRUM_GRACE     :: 0.5
 COUNTER_PITCH  :: 1.15
 COUNTER_RADIUS :: 0.95
 
-// The shape from its measures (pixels): a digit's width, the change's
-// widest ("-88"), the capitals' height, the change odometer's capitals'
-// height; how many wheels, blank, and whether the life's below 0 or can go
-// there.
-drum_shape_of :: (digit: f32, change_width: f32, cap: f32, counter_cap: f32, wheels: i64, blank: i64, minus: bool -> shape: Drum_Shape) #pure {
+// The shape from its measures (pixels): a digit's width, the capitals'
+// height, the change odometer's capitals' height; how many wheels, blank,
+// and whether the life's below 0 or can go there.
+drum_shape_of :: (digit: f32, cap: f32, counter_cap: f32, wheels: i64, blank: i64, minus: bool -> shape: Drum_Shape) #pure {
     shape.wheels = wheels
     shape.blank = blank
     shape.minus = minus
@@ -3689,9 +3692,17 @@ drum_shape_of :: (digit: f32, change_width: f32, cap: f32, counter_cap: f32, whe
     across := f32'wheels * shape.wheel_width - cap * WHEEL_SPLIT
     shape.left = 0 - across / 2
     shape.right = shape.left + f32'wheels * shape.wheel_width - cap * WHEEL_SPLIT
-    // (the change's odometer: round drums, as a car's, at its own capitals'
-    // scale, in a window of its own, its sign's cell first)
-    shape.counter_cylinder = change_width + counter_cap * COUNTER_SPARE
+    // (the change's odometer: a round drum, as a car's, at its own capitals'
+    // scale, in a window of its own, a life wheel's face wide; its left
+    // under the units' left with two wheels, under the tens' middle with
+    // more: the user's "when the life counter is two digits, align the left
+    // of the odometer with the left of the units. when the life counter is
+    // three digits, align the left of the odometer with the center of the
+    // tens")
+    shape.counter_cylinder = shape.cylinder
+    counter_left := if wheels <= 2 then shape.left + f32'(wheels - 1) * shape.wheel_width
+        else shape.left + f32'(wheels - 2) * shape.wheel_width + shape.cylinder / 2
+    shape.counter_x = counter_left + shape.counter_cylinder / 2
     shape.counter_radius = COUNTER_RADIUS * counter_cap
     shape.counter_pitch = COUNTER_PITCH * counter_cap
     shape.counter_shown = shape.counter_radius * Math.sin(Math.min(f32'((0.5 + NEIGHBOUR_SHOWN) * COUNTER_PITCH / COUNTER_RADIUS), 1.5))
@@ -3703,7 +3714,7 @@ drum_shape_of :: (digit: f32, change_width: f32, cap: f32, counter_cap: f32, whe
     shape.counter_y = row + cap * COUNTER_GAP + counter_row
     shape.foot = shape.counter_y + counter_row
     edge := cap * (SLOT_END + SLOT_GAP + GROOVE_LIP)
-    shape.half = V2⟨Math.max(across / 2 + edge, counter_across / 2 + counter_cap * (SLOT_END + SLOT_GAP + GROOVE_LIP)), row⟩
+    shape.half = V2⟨Math.max(across / 2 + edge, Math.abs(shape.counter_x) + counter_across / 2 + counter_cap * (SLOT_END + SLOT_GAP + GROOVE_LIP)), row⟩
 }
 
 drum_shape :: (fonts: Fonts, drum: Life_Drum -> shape: Drum_Shape) {
@@ -3711,8 +3722,7 @@ drum_shape :: (fonts: Fonts, drum: Life_Drum -> shape: Drum_Shape) {
     next := Math.min(base + drum.place, Math.max(MAX_LIFE, base))
     digits := Math.max(digits_in(base), digits_in(next))
     wheels := Math.max(digits, DRUM_LEAST_WHEELS)
-    change_width := Math.max(f32'fonts.change.text_width("+88"), f32'fonts.change.text_width("-88"))
-    shape = drum_shape_of(fonts.life_digit, change_width, life_cap(fonts), f32'fonts.change.cap_height, wheels, wheels - digits,
+    shape = drum_shape_of(fonts.life_digit, life_cap(fonts), f32'fonts.change.cap_height, wheels, wheels - digits,
                           base < 0 or next < 0 or (drum.below_zero and drum.handled))
 }
 
@@ -3722,7 +3732,7 @@ drum_shape :: (fonts: Fonts, drum: Life_Drum -> shape: Drum_Shape) {
 slot_extent_for :: (size: f32 -> half: V2, foot: f32) #pure {
     digit := size * LIFE_DIGIT_SHARE
     cap := size * LIFE_CAP_SHARE
-    shape := drum_shape_of(digit, (1480.0 / 1080.0) * size * DRUM_CHANGE, cap, (700.0 / 1080.0) * size * DRUM_CHANGE, DRUM_LEAST_WHEELS, 0, false)
+    shape := drum_shape_of(digit, cap, (700.0 / 1080.0) * size * DRUM_CHANGE, DRUM_LEAST_WHEELS, 0, false)
     half = shape.half
     foot = shape.foot
 }
@@ -4150,7 +4160,7 @@ draw_life_wheels :: (canvas: *Draw.Canvas, source: *Kept_Canvas, middle: V2, ang
     counter_cap := f32'fonts.change.cap_height
     counter_lip := counter_cap * GROOVE_LIP
     counter_gap := counter_cap * SLOT_GAP
-    counter_row := placed(middle, angle, V2⟨0, shape.counter_y⟩)
+    counter_row := placed(middle, angle, V2⟨shape.counter_x, shape.counter_y⟩)
     roller := shape.counter_cylinder
     draw_groove(canvas, counter_row, angle,
                 V2⟨roller / 2 + counter_cap * SLOT_END + counter_gap + counter_lip, shape.counter_shown + counter_gap + counter_lip⟩,
@@ -4439,20 +4449,23 @@ poison_tax_places :: (seat: Seat, pair: V2, cell: f32, has_poison := true -> poi
     tax = placed(pair, seat.angle, ⟨(PAIR_GAP + TAX_HALF) * cell, 0⟩)
 }
 
-Tax_Slide :: struct { phase: f32 = -1 }
-TAX_SLIDE_SECONDS :: 0.28
-
-step_tax_slide :: (slide: *Tax_Slide, has_poison: bool, seconds: f32) {
-    target: f32 = if has_poison then 1 else 0
-    if slide.phase < 0 then slide.phase = target
-    else {
-        distance := seconds / TAX_SLIDE_SECONDS
-        slide.phase += Math.clamp(target - slide.phase, -distance, distance)
-    }
+// A player's commander tax (its commander's middle): below their life, on
+// the change's odometer's row, its "+N" ending TAX_ODOMETER_GAP widget cells
+// left of the odometer's window (the user's "align the commander tax to the
+// left of it", "the tax and odometer should both be below the life
+// display"); drum the wheels as drawn, widget the widgets' cell.
+TAX_ODOMETER_GAP :: 0.12
+tax_place :: (seat: Seat, fonts: Fonts, drum: Life_Drum, widget: f32, tax: i32 -> V2) {
+    shape := drum_shape(fonts, drum)
+    _, last, radius, rim := tax_capsule(widget, f32'fonts.widget.small.text_width("+«tax»"))
+    counter_cap := f32'fonts.change.cap_height
+    window_left := shape.counter_x - shape.counter_cylinder / 2 - counter_cap * (SLOT_END + SLOT_GAP + GROOVE_LIP)
+    reach := last.x + radius + rim
+    // (its commander and "+N" together about the odometer's row: the "+N"
+    // hangs below the commander's middle by last.y)
+    return placed(seat.middle, seat.angle, V2⟨window_left - TAX_ODOMETER_GAP * widget - reach, shape.counter_y - last.y / 2⟩)
 }
 
-// In a tight seat the paired badges may need a different anchor than the solo
-// tax. Interpolate both coordinates, using the same position for taps and drawing.
 // A seat with its life's place moved down to its life area's middle (drop
 // below it: the change's odometer under the wheels), for what's placed round
 // the whole area.
@@ -4462,18 +4475,6 @@ area_seat :: (seat: Seat, drop: f32 -> Seat) #pure {
     return moved
 }
 
-sliding_tax_place :: (layout: Layout, k: i64, width: f32, cap: f32, current: V2, has_poison: bool, slide: Tax_Slide, drop: f32 = 0 -> V2) {
-    seat := area_seat(layout.seats[k], drop)
-    cell := widget_cell(layout)
-    _, target := poison_tax_places(seat, current, cell, has_poison)
-    t := slide.phase
-    if t < 0 or (has_poison and t == 1) or (!has_poison and t == 0) then return target
-    other := own_pair_place(seat, seat.outline[:seat.count], toggles_of(layout, k), width, cap, cell, cell, !has_poison)
-    _, opposite := poison_tax_places(seat, other, cell, !has_poison)
-    eased := t * t * (3 - 2 * t)
-    if has_poison then return Math.mix(opposite, target, eased)
-    return Math.mix(target, opposite, eased)
-}
 
 // The middle of a player's poison and tax, where both fit (inside the part,
 // clear of its edges and colour toggles): on their centre line just below
@@ -4632,10 +4633,9 @@ life_shortcut_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_St
 tax_button_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_State, at: V2 -> player: i64) [absent] {
     for k: 0 < layout.count {
         if is_out(game, k) then continue
-        width := life_area_width(fonts, game.life[k])
-        places := chip_places(layout, k, width, life_area_height(fonts), game.poison[k] > 0, life_area_drop(fonts))
-        button := sliding_tax_place(layout, k, width, life_area_height(fonts), places[k], game.poison[k] > 0, screen.tax_slides[k], life_area_drop(fonts))
         cell := widget_cell(layout)
+        drum := if screen.drums[k].player == k then screen.drums[k] else resting_drum(k, game.life[k])
+        button := tax_place(layout.seats[k], fonts, drum, cell, game.tax[k])
         if Math.length(at - button) <= 0.42 * cell then return k
         local := local_of(button, layout.seats[k].angle, at)
         if local.x <= 0 or local.y < -0.1 * cell or local.y > 0.35 * cell then continue
@@ -4655,7 +4655,7 @@ poison_badge_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_Sta
         width := life_area_width(fonts, game.life[k])
         chips := chip_places(layout, k, width, life_area_height(fonts), true, life_area_drop(fonts))
         seat := layout.seats[k]
-        poison_at, _ := poison_tax_places(seat, chips[k], widget, true)
+        poison_at := chips[k]
         local := local_of(poison_at, seat.angle, at)
         if Math.abs(local.x) <= (POISON_HALF + 0.12) * widget and Math.abs(local.y) <= 0.36 * widget then return k
     }
@@ -5286,7 +5286,6 @@ BAR_WIDTH :: 0.5
 // What's happening on the screen besides the game: what's being dragged,
 // and what's open.
 Screen_State :: struct {
-    tax_slides: [MAX_PLAYERS] Tax_Slide
     tax_ready_at: [MAX_PLAYERS] f64 // real-time debounce, independent of animation speed
     crest_shake:  [MAX_PLAYERS] f32        // an immortal's crest held: how hard it shakes (0 to 1; follow_crests')
     crest_pops:   [MAX_PLAYERS] Crest_Pop  // ...and popped, their immortality ended
@@ -6106,7 +6105,7 @@ elimination_cause :: (game: Game, k: i64 -> title: string, source: string, symbo
 // Try either side of the digits in reading order, sliding past occupied
 // chips. In a narrow seat the space above or below the total can fit better.
 out_label_middle :: (layout: Layout, game: Game, k: i64, digits: V2, half: V2,
-                     chips: [MAX_PLAYERS] V2 -> V2) {
+                     chips: [MAX_PLAYERS] V2, flag: V2 -> V2) {
     seat := layout.seats[k]
     cell := cell_of(layout)
     widget := widget_cell(layout)
@@ -6114,7 +6113,7 @@ out_label_middle :: (layout: Layout, game: Game, k: i64, digits: V2, half: V2,
     reach := digits + half + V2⟨gap, gap⟩
     extent := box_extent(half, seat.angle)
     points := seat.outline[:seat.count]
-    poison, flag := poison_tax_places(seat, chips[k], widget, game.poison[k] > 0)
+    poison := chips[k]
     *best := placed(seat.middle, seat.angle, ⟨reach.x, 0⟩)
     *best_cost: f32 = 1e30
     for offset: [8] V2⟨⟨reach.x, 0⟩, ⟨-reach.x, 0⟩,
@@ -6159,7 +6158,8 @@ draw_out_label :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Font
         rim := Math.max(1.5, 0.035 * cell)
         radius := Math.min(half.y, 0.22 * cell)
         outer := half + V2⟨rim, rim⟩
-        middle := out_label_middle(layout, game, k, digits, outer, chips)
+        flag := tax_place(seat, fonts, resting_drum(k, game.life[k]), widget_cell(layout), game.tax[k])
+        middle := out_label_middle(layout, game, k, digits, outer, chips, flag)
         fill_box(canvas, middle, seat.angle, outer, radius + rim, OUT_CRIMSON)
         fill_box(canvas, middle, seat.angle, half, radius, Draw.rgb(0x1A1214))
         cause_at := placed(middle, seat.angle, ⟨0.17 * cell + symbol_size / 2 - half.x, 0⟩)
@@ -6190,7 +6190,7 @@ draw_player_ui :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, ga
         // recoil, which filled the glyph atlas over and over; moved, it's the
         // same glyphs)
         recoil, _ := life_recoil(volleys, k, cell)
-        draw_seat(canvas, layer, layout, game, fonts, k, targeted, screen.surface_time, screen.drums[k], true, recoil, 0, poison_hit_bump(volleys, k), screen.tax_slides[k],
+        draw_seat(canvas, layer, layout, game, fonts, k, targeted, screen.surface_time, screen.drums[k], true, recoil, 0, poison_hit_bump(volleys, k),
                   screen.crest_shake[k])
     }
     // (an immortal's crest bursting, their immortality ended: the user's
@@ -6854,7 +6854,6 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
         shown = shown_game(game, volleys)
         show_shuffling_colours(shown)
     }
-    for *slide, k: screen.tax_slides { step_tax_slide(slide, shown.poison[k] > 0, seconds) }
     for *picker: screen.pickers { step_picker(picker, seconds) }
 
     // The settings coming into the pill, or going; and a pending Reset
