@@ -93,6 +93,8 @@ Input :: struct {
     undo_again:         bool     // the held button is redo
     tax:                [MAX_PLAYERS] Hold
     tax_dropped:        [MAX_PLAYERS] bool   // the hold has lowered the tax: its release doesn't raise it
+    crest:              [MAX_PLAYERS] Hold   // the finger on an immortal's crest (follow_crests')
+    crest_shook:        [MAX_PLAYERS] bool   // ...that's begun to shake (its sound once)
     reset_pending:      bool     // Reset touched: done once the table's closed
     lines_pending:      bool     // the lines' button touched: the lines laid again (step_parts')
     quitting:           bool     // Quit touched in the settings
@@ -511,6 +513,15 @@ touch_part :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
                layout: Layout, fonts: Fonts, pointer: Pointer, now: f64 -> bool) {
     at := pointer.at
     shown := shown_game(game, volleys)
+    // (an immortal's crest: held, it shakes, then pops, ending their
+    // immortality: follow_crests')
+    if crested := crest_at(layout, fonts, shown, at) is not absent {
+        if !input.crest[crested].held {
+            input.crest[crested].take(pointer, now)
+            input.crest_shook[crested] = false
+        }
+        return true
+    }
     if tax_player := tax_button_at(layout, fonts, shown, screen, at) is not absent {
         if !input.tax[tax_player].held {
             input.tax[tax_player].take(pointer, now)
@@ -1040,6 +1051,50 @@ follow_tax :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
     }
 }
 
+// An immortal's crest held still: after LONG_PRESS it shakes (as a deck held
+// in the profile page does), harder and harder, and SHAKE_TIME later it
+// pops, their immortality ended, a step to undo; let go or moved off it
+// sooner, nothing (the user's "long press on the immortal icon causes it
+// to shake then pop").
+follow_crests :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines,
+                  layout: Layout, fonts: Fonts, pointers: [] Pointer, now: f64) {
+    for k: 0 < MAX_PLAYERS {
+        screen.crest_shake[k] = 0
+        if !input.crest[k].held then continue
+        *on := false
+        if p := pointer_with(pointers, input.crest[k].pointer) is not absent {
+            if hit := crest_at(layout, fonts, game, p.at) is not absent { on = hit == k and !p.released }
+        }
+        if !on or screen.settings_open or screen.counts.open or editor.open {
+            input.crest[k].held = false
+            continue
+        }
+        held_for := now - input.crest[k].since
+        if held_for >= LONG_PRESS and !input.crest_shook[k] {
+            input.crest_shook[k] = true
+            cue_g_sound(.DECK_SHAKE)
+        }
+        screen.crest_shake[k] = f32'Math.clamp((held_for - LONG_PRESS) / SHAKE_TIME, 0, 1)
+        if held_for < LONG_PRESS + SHAKE_TIME then continue
+        // (popped: where it was, then their immortality ended)
+        if at, half := crest_place(layout, fonts, game, k) { screen.crest_pops[k] = ⟨at, half, now⟩ } else if absent { }
+        timeline.remember(game, splits)
+        set_immortal(game, k, false)
+        screen.crest_shake[k] = 0
+        input.crest[k].held = false
+        cue_g_sound(.DECK_POP)
+        if is_out(game, k) {
+            screen.drags[k].active = false
+            screen.pickers[k].open = false
+            screen.confirms[k].open = false
+            for j: 0 < MAX_PLAYERS {
+                if screen.pickers[j].open and screen.pickers[j].to == k then screen.pickers[j].open = false
+                if screen.confirms[j].open and screen.confirms[j].to == k then screen.confirms[j].open = false
+            }
+        }
+    }
+}
+
 step_input :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: *Game, splits: *Lines,
                volleys: *Volleys,
                layout: *Layout, fonts: Fonts, pointers: [] Pointer, now: f64, random: *Random.Generator) {
@@ -1056,6 +1111,7 @@ step_input :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
     follow_counts(input, screen, timeline, game, splits, volleys, layout, size, pointers)
     follow_sliders(input, screen, layout, pointers)
     follow_tax(input, screen, timeline, game, splits, volleys, layout, fonts, pointers, now)
+    follow_crests(input, screen, timeline, game, splits, layout, fonts, pointers, now)
     follow_undo(input, screen, timeline, game, splits, volleys, layout, pointers, now)
     follow_settings_close(input, screen, pointers)
 }
