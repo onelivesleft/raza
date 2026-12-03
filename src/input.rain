@@ -88,6 +88,8 @@ Input :: struct {
     brightness:         Hold     // the finger on the brightness slider
     scale:              Hold     // the finger on the widgets' scale slider
     settings_close:     Hold     // the settings touched off their buttons: closing as that finger's let go
+    count_after_settings: Hold   // the players' button pressed with the settings open: the count taken once they've closed, if it's still held...
+    count_pressed_at:   V2       // ...as if pressed where it was
     undo:               Hold     // the finger on undo, or on redo (undo_again)
     undo_depth:         i64      // the history's length that way (past's, or future's) as it was touched
     undo_again:         bool     // the held button is redo
@@ -448,13 +450,8 @@ touch_capsule :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
             // (refused while anything's under way, as undo is: a drag, a
             // number grid, a drum, a line moving)
             if under_way(screen) then return
-            end_gestures(screen)
+            take_count(input, screen, game, pointer)
             locked = true
-            count := f32'game.players
-            cue_sound(.OPEN)
-            screen.counts = ⟨open: true, held: true, grabbed: pointer.at.y, from: count, shown: count,
-                             laid: screen.counts.laid, toward: screen.counts.toward, progress: screen.counts.progress⟩
-            input.counts_pointer = pointer.id
         case .RESTART:
             // (the game ended, and the next begun: its decks played, the session's)
             now := unix_seconds()
@@ -650,9 +647,18 @@ press_pointer :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
                 // (unless it can't, while something else is under way: then
                 // they stay open, and the press does nothing)
                 screen.settings_open = false
-                _, took_table := touch_capsule(input, screen, timeline, game, splits, volleys, layout, pointer, now, random)
-                if screen.counts.open then return took_table
-                screen.settings_open = true
+                if under_way(screen) {
+                    screen.settings_open = true
+                    return false
+                }
+                // (the count's taken only if the finger's still on it once
+                // they've closed: follow_count_after_settings', the user's
+                // "dont activate the player count tray unless they are still
+                // holding it when the settings tray close animation has
+                // finihsed")
+                cue_x(.CLOSE, at)
+                input.count_after_settings.take(pointer, now)
+                input.count_pressed_at = at
                 return false
             }
         }
@@ -1098,6 +1104,7 @@ step_input :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
     for p: pointers {
         if press_pointer(input, screen, timeline, game, splits, volleys, layout, fonts, p, now, random) then locked = true
     }
+    if follow_count_after_settings(input, screen, game, pointers) then locked = true
     if input.quitting then return
     follow_lines(input, screen, splits, game.players, layout, size, pointers)
     follow_drums(screen, timeline, game, splits, volleys, layout, fonts, pointers)
@@ -1109,6 +1116,37 @@ step_input :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
     follow_crests(input, screen, timeline, game, splits, layout, fonts, pointers, now)
     follow_undo(input, screen, timeline, game, splits, volleys, layout, pointers, now)
     follow_settings_close(input, screen, pointers)
+}
+
+// The players' button pressed with the settings open, they closing: once
+// they've closed, the count taken (as if pressed where the finger went down)
+// if the finger's still on the screen; let go before, nothing. Whether it
+// took the table.
+follow_count_after_settings :: (input: *Input, screen: *Screen_State, game: Game, pointers: [] Pointer -> bool) {
+    if !input.count_after_settings.held then return false
+    id := input.count_after_settings.pointer
+    *still := false
+    if p := pointer_with(pointers, id) is not absent { still = !p.released }
+    // (let go, or the settings opened again: it's done with)
+    if !still or screen.settings_open {
+        input.count_after_settings.held = false
+        return false
+    }
+    if screen.settings_shown > 0 then return false
+    input.count_after_settings.held = false
+    if under_way(screen) then return false
+    take_count(input, screen, game, Pointer⟨id, input.count_pressed_at, true, false⟩)
+    return true
+}
+
+// The count column opened, held by a finger (grabbed where it is).
+take_count :: (input: *Input, screen: *Screen_State, game: Game, pointer: Pointer) {
+    end_gestures(screen)
+    count := f32'game.players
+    cue_sound(.OPEN)
+    screen.counts = ⟨open: true, held: true, grabbed: pointer.at.y, from: count, shown: count,
+                     laid: screen.counts.laid, toward: screen.counts.toward, progress: screen.counts.progress⟩
+    input.counts_pointer = pointer.id
 }
 
 // The settings touched off their buttons: closed as that finger's let go,
