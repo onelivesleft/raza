@@ -86,7 +86,12 @@ stays behind what's on it.
   no further than either end (the user's "make the odometer a single
   roller, blank on the center line, extending from +99 at the top to -99 at
   the bottom"). Aged grey once the player's out, gold while they're immortal and
-  surviving a lethal total. The wheels are one width whatever their digits:
+  surviving a lethal total. An immortal's crest sits beside the wheels at
+  the action icons' size, level with their middle (the user's "make the
+  immortal icon next to the life total the same size as actions"); held
+  still, it shakes as a held deck does, then pops (a flash, a ring of its
+  gold, sparks), their immortality ended, a step to undo (the user's "long
+  press on the immortal icon causes it to shake then pop"). The wheels are one width whatever their digits:
   two wheels at least, and no wider below 0 (its minus is on the faces, not
   a wheel of its own: the user's "ditch the - spinner"), so its chips,
   shortcuts and tax don't move as it goes from 40 to 39 or 9 or -9, only
