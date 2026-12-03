@@ -5166,25 +5166,53 @@ draw_people :: (canvas: *Draw.Canvas, centre: V2, count: i64, cell: f32, colour:
     }
 }
 
-// The capsule's buttons' glow: its light, and how strong, where a button
-// can be pressed and where it can't.
-CAPSULE_GLOW     :: Draw.rgb(0xFFE2B0)
-CAPSULE_GLOW_ON  :: 1.0
-CAPSULE_GLOW_OFF :: 0.35
+// The capsule's buttons' glow: its light, and how bright, where a button
+// can be pressed and where it can't; how far it spreads (cells) and how
+// strongly (the bloom's).
+CAPSULE_GLOW          :: Draw.rgb(0xFFE2B0)
+CAPSULE_GLOW_ON       :: 0.5
+CAPSULE_GLOW_OFF      :: 0.15
+CAPSULE_GLOW_CELLS    :: 0.2
+CAPSULE_GLOW_STRENGTH :: 1.4
 
-// An icon's own glow, under it: its shape drawn again round it in light,
-// ring by ring further out and fainter (each ring eight copies, turned a
-// little from the last's), so the light follows its strokes as if they
-// gave it, as strong as its strength.
-ICON_GLOW_RINGS :: [3] f32⟨0.035, 0.07, 0.115⟩   // each ring's reach, of the icon's size
-ICON_GLOW_ALPHA :: [3] f32⟨0.075, 0.045, 0.022⟩  // ...and each copy's opacity
-draw_icon_glow :: (canvas: *Draw.Canvas, drawn: Icons.Icon, middle: V2, size: f32, light: Draw.RGBA, strength: f32) {
-    for reach, r: ICON_GLOW_RINGS {
-        for k: 0 < 8 {
-            way := f32'k * f32'Math.TAU / 8 + f32'r * 0.39
-            draw_icon_at(canvas, drawn, middle + V2⟨Math.cos(way), Math.sin(way)⟩ * (reach * size), size, faded(light, ICON_GLOW_ALPHA[r] * strength))
+// The capsule's icons' light, bloomed (each icon's shape giving it, the
+// light added sharp over the icon and blurred round it: the user's "make
+// the icon shape emit the glow", and not the blur of a halo drawn round
+// it, the user's "the glowing icons just look blurry"), made once onto a
+// kept canvas cleared black, and made again only as what it shows changes
+// (the screen's size, the pill's place, undo's and redo's being pressable).
+Pill_Glow :: struct {
+    kept:     Kept_Canvas
+    made_for: V4        // the canvas's size and the pill's middle it was made for
+    cell:     f32
+    undo:     bool
+    redo:     bool
+    made:     bool
+}
+pill_glow: Pill_Glow
+
+// The pill's icons' light added to the canvas (as drawn: the light layer
+// only to make it in), but while the count's split open, the pill moving
+// apart with it.
+draw_pill_glow :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, screen: Screen_State) {
+    if screen.counts_shown > 0 or layer.size != canvas.size then return
+    if !pill_glow.kept.prepare(canvas.size) then return
+    cell := cell_of(layout)
+    made_for := V4⟨f32'canvas.size[0], f32'canvas.size[1], layout.centre.x, layout.centre.y⟩
+    if !pill_glow.made or pill_glow.made_for != made_for or pill_glow.cell != cell or pill_glow.undo != screen.can_undo or pill_glow.redo != screen.can_redo {
+        layer.clear(Draw.rgb(0x000000))
+        for drawn, place: [4] Icons.Icon⟨SYSTEM_ICON, UNDO_ICON, REDO_ICON, RESTART_ICON⟩ {
+            part := [4] Capsule_Part⟨.SYSTEM, .UNDO, .REDO, .RESTART⟩[place]
+            enabled := { if part is { case .UNDO: screen.can_undo; case .REDO: screen.can_redo; case .SYSTEM, .RESTART, .PLAYERS: true } }
+            bright: f32 = if enabled then CAPSULE_GLOW_ON else CAPSULE_GLOW_OFF
+            draw_icon_at(layer, drawn, capsule_centre(layout, part), 0.62 * cell, faded(CAPSULE_GLOW, bright))
         }
+        pill_glow.kept.canvas.clear(Draw.rgb(0x000000))
+        pill_glow.kept.canvas.add_light(layer, CAPSULE_GLOW_CELLS * cell, CAPSULE_GLOW_STRENGTH)
+        pill_glow = ⟨pill_glow.kept, made_for, cell, screen.can_undo, screen.can_redo, true⟩
     }
+    // (made already: added as it is, no blur of its own)
+    canvas.add_light(pill_glow.kept.canvas, 1, 0)
 }
 
 draw_capsule :: (canvas: *Draw.Canvas, layout: Layout, game: Game, screen: Screen_State) {
@@ -5196,16 +5224,10 @@ draw_capsule :: (canvas: *Draw.Canvas, layout: Layout, game: Game, screen: Scree
     // nothing to undo or redo), and a new game. (The players' button is the
     // count slider, seen through its hole in the table.)
     // (plain icons on the steel: always there, they stay quiet, not domed
-    // as the settings trench's buttons are; each giving a slight warm glow
-    // from its own strokes, very slight where it can't be pressed: the
-    // user's "add slight glow to the buttons in the control panel ... (and
-    // very slight when disabled)", "make the icon shape emit the glow")
-    for drawn, place: [4] Icons.Icon⟨SYSTEM_ICON, UNDO_ICON, REDO_ICON, RESTART_ICON⟩ {
-        part := [4] Capsule_Part⟨.SYSTEM, .UNDO, .REDO, .RESTART⟩[place]
-        enabled := { if part is { case .UNDO: screen.can_undo; case .REDO: screen.can_redo; case .SYSTEM, .RESTART, .PLAYERS: true } }
-        strength: f32 = if enabled then CAPSULE_GLOW_ON else CAPSULE_GLOW_OFF
-        draw_icon_glow(canvas, drawn, capsule_centre(layout, part), 0.62 * cell, CAPSULE_GLOW, strength)
-    }
+    // as the settings trench's buttons are; each giving a slight warm glow,
+    // very slight where it can't be pressed, draw_pill_glow's: the user's
+    // "add slight glow to the buttons in the control panel ... (and very
+    // slight when disabled)")
     draw_icon_at(canvas, SYSTEM_ICON, capsule_centre(layout, .SYSTEM), 0.62 * cell, lighter(CAPSULE, 0.75))
     undo_ink := if screen.can_undo then INK else lighter(CAPSULE, 0.25)
     draw_icon_at(canvas, UNDO_ICON, capsule_centre(layout, .UNDO), 0.62 * cell, undo_ink)
