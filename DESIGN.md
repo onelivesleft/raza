@@ -851,7 +851,7 @@ it's chosen (0.2 s), and fade out again once it's let go. It's kept
 between runs (`"widget_scale"`), and isn't undone. Each step's fonts are made once as it's
 reached, and the toggles' and chips' places again.
 
-The info button, an i, stands just left of Quit in landscape, and
+The info button, an i, stands right of the brightness slider in landscape, and
 between Reset and Quit on the upper right row in portrait: touched, it opens the credits, a panel in the middle of
 the screen over everything, the table dimmed under it: the channel's
 light brushed steel, piped round in a lit bronze tube. On its left, a
@@ -971,7 +971,18 @@ button and the control panel. move reset and the brightness slider left").
 Every button's dome, each slider's knob and the pill cast a soft drop
 shadow on the steel, down and right, away from the light, as the tray
 opens (the user's "when the settings tray is open, have all the widgets and
-the control panel cast a drop shadow").
+the control panel cast a drop shadow"). In landscape the info button is as
+far right of the brightness bar's end as Reset is left of its other end, half
+a place from each (the user's "in landscape, make the i button the same
+distance from the brightness slider as the reset button is from the
+brightness slider"), Quit's own distance from it at the least.
+
+The pill's players' button pressed while the tray's open closes it, and the
+count column opens only once it's closed, if that finger's still down, from
+where it pressed; let go sooner, nothing more (the user's "if the user
+touched the player count to close the settings tray, dont activate the
+player count tray unless they are still holding it when the settings tray
+close animation has finihsed").
 
 The sound's button turns the sound on and off (a speaker, struck through
 when off), kept between runs and on until it's turned off (the user's "use
