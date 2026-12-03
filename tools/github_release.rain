@@ -1,14 +1,16 @@
 // Raza's after_publish hook: the version just published made a GitHub
-// release, onelivesleft/raza's v<version>, with the output folder zipped
-// onto it (the program, atlas.pack, the notices: what runs copied anywhere;
-// not its .published record or debug information). The release's tag is on
-// a commit of exactly the code published: the working tree's tracked files
-// as they are (git stash create's, which makes the commit without touching
-// the branch, the index or the files; HEAD where nothing's changed), its
-// tag alone pushed, main left as it is. The same version published again
-// (its code the same, or rain would have refused it) replaces the zip on
-// its release. Needs git and gh (signed in) on the PATH. rain -publish
-// runs it with the build's facts; by hand, from the repository's folder:
+// release, onelivesleft/raza's v<version>, with what was published on it:
+// Windows' output folder zipped, Raza-<version>.zip (the program,
+// atlas.pack, the notices: what runs copied anywhere; not its .published
+// record or debug information), or Android's app, Raza-<version>.apk. The
+// release's tag is on a commit of exactly the code published: the working
+// tree's tracked files as they are (git stash create's, which makes the
+// commit without touching the branch, the index or the files; HEAD where
+// nothing's changed), its tag alone pushed, main left as it is. The other
+// system's published after, or the same published again, puts its file on
+// the release, replacing one of its name. Needs git and gh (signed in) on
+// the PATH. rain -publish runs it with the build's facts; by hand, from the
+// repository's folder:
 //
 //     rain -run tools/github_release.rain -preset:release -os:windows -mode:release
 //         -output_folder:release/ -build_folder:build/ -executable:release/Raza.exe -version:0.1.8
@@ -36,45 +38,55 @@ Facts :: struct {
 
 REPOSITORY :: "onelivesleft/raza"
 
-// What a release says above the changes GitHub lists since the last one.
-NOTES :: "Raza for Windows: unzip it anywhere and run Raza.exe (atlas.pack, the commanders' art, stays beside it)."
-
 main :: (args: [] string) [failed: string] {
     *facts: Facts
     if parsed := args.parse(Facts) { facts = parsed } else if help { fail: failed = help } else if bad_arguments { fail: failed = bad_arguments }
-    if facts.os != "windows" {
-        echo("not a Windows build: no GitHub release")
-        return
-    }
     // (git and gh run in the repository's folder, the output folder's parent)
     repository := File.join_path(facts.output_folder, "..")
     tag := "v«facts.version»"
-    // The zip, in the build folder: everything in the output folder but its
-    // .published record and debug information.
-    zip := File.join_path(facts.build_folder, "Raza-«facts.version».zip")
-    *entries: [] File.Entry
-    if listed := File.files_in(facts.output_folder) { entries = listed } else if absent or os_error { fail: failed = "can't list «facts.output_folder»" }
-    *tar: [..] string
-    tar.add("-a")
-    tar.add("-c")
-    tar.add("-f")
-    tar.add(zip)
-    tar.add("-C")
-    tar.add(facts.output_folder)
+    // What goes on the release, in the build folder: Windows' zip of the
+    // output folder, or Android's APK.
+    *asset := ""
     *files := 0
-    for e: entries {
-        kind := e.name.extension()
-        if !e.is_folder and (kind == "published" or kind == "pdb" or kind == "rdi") then continue
-        tar.add(e.name)
-        files += 1
+    if facts.os == "windows" {
+        // (everything in the output folder but its .published record and
+        // debug information)
+        asset = File.join_path(facts.build_folder, "Raza-«facts.version».zip")
+        *entries: [] File.Entry
+        if listed := File.files_in(facts.output_folder) { entries = listed } else if absent or os_error { fail: failed = "can't list «facts.output_folder»" }
+        *tar: [..] string
+        tar.add("-a")
+        tar.add("-c")
+        tar.add("-f")
+        tar.add(asset)
+        tar.add("-C")
+        tar.add(facts.output_folder)
+        for e: entries {
+            kind := e.name.extension()
+            if !e.is_folder and (kind == "published" or kind == "pdb" or kind == "rdi") then continue
+            tar.add(e.name)
+            files += 1
+        }
+        if files == 0 then fail: failed = "there's nothing in «facts.output_folder» to release"
+        if _ := run_in(repository, "C:/Windows/System32/tar.exe", tar) is failed then fail: failed
     }
-    if files == 0 then fail: failed = "there's nothing in «facts.output_folder» to release"
-    if _ := run_in(repository, "C:/Windows/System32/tar.exe", tar) is failed then fail: failed
-    // Already released: the zip replaced.
+    else if facts.os == "android" {
+        // (the APK, named for its version)
+        apk := if facts.executable.ends_with(".apk") then facts.executable else "«facts.executable».apk"
+        asset = File.join_path(facts.build_folder, "Raza-«facts.version».apk")
+        if File.copy_file(apk, asset) is absent or os_error then fail: failed = "can't copy «apk» to «asset»"
+        files = 1
+    }
+    else {
+        echo("not a Windows or Android build: no GitHub release")
+        return
+    }
+    // Already released (the other system's published first): its asset
+    // added, or replaced.
     if code, _, _, _, _ := System.run_with(⟨folder: repository⟩, "gh", "release", "view", tag, "--repo", REPOSITORY) {
         if code == 0 {
-            if _ := run_in(repository, "gh", [] string⟨"release", "upload", tag, zip, "--clobber", "--repo", REPOSITORY⟩) is failed then fail: failed
-            echo("replaced «tag»'s zip on https://github.com/«REPOSITORY»/releases/tag/«tag»")
+            if _ := run_in(repository, "gh", [] string⟨"release", "upload", tag, asset, "--clobber", "--repo", REPOSITORY⟩) is failed then fail: failed
+            echo("put «asset.file_name()» on https://github.com/«REPOSITORY»/releases/tag/«tag»")
             return
         }
     }
@@ -87,9 +99,10 @@ main :: (args: [] string) [failed: string] {
         if head := run_in(repository, "git", [] string⟨"rev-parse", "HEAD"⟩) { commit = head.trim() } else if failed { fail: failed }
     }
     if _ := run_in(repository, "git", [] string⟨"push", "origin", "«commit»:refs/tags/«tag»"⟩) is failed then fail: failed
-    if _ := run_in(repository, "gh", [] string⟨"release", "create", tag, zip, "--repo", REPOSITORY, "--verify-tag", "--title", "Raza «facts.version»",
-                                         "--notes", NOTES, "--generate-notes"⟩) is failed then fail: failed
-    echo("released https://github.com/«REPOSITORY»/releases/tag/«tag», «files» files zipped, tagged on «commit»")
+    notes := "Raza for Windows: unzip Raza-«facts.version».zip anywhere and run Raza.exe (atlas.pack, the commanders' art, stays beside it). Raza for Android: open Raza-«facts.version».apk on the phone to install it (allowing installs from what opened it)."
+    if _ := run_in(repository, "gh", [] string⟨"release", "create", tag, asset, "--repo", REPOSITORY, "--verify-tag", "--title", "Raza «facts.version»",
+                                         "--notes", notes, "--generate-notes"⟩) is failed then fail: failed
+    echo("released https://github.com/«REPOSITORY»/releases/tag/«tag» with «asset.file_name()», tagged on «commit»")
 }
 
 // A program run in a folder: what it wrote, or failing with what it said
