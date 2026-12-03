@@ -126,8 +126,10 @@ stays behind what's on it.
   size") always sit beside the life's wheels (the user's "always put them
   next to the life spinners"): each on the side its commander's on round
   the table, the sides kept within one of each other, stacked top to bottom
-  in their commanders' order about the wheels' row; an immortal's crest goes
-  past those on its side. Text a player reads across the table (a
+  in their commanders' order about the wheels' row, clear of the wheels as
+  they're drawn (a wheel or a minus more while they're turned through 100
+  or below 0: the user's "commander damage bubbles can appear above the
+  life total"); an immortal's crest goes past those on its side. Text a player reads across the table (a
   card's name, a deck's count, a note, the search's match count) is never
   smaller than `CARD_EM` (0.26 cells) nor fainter than three quarters
   white. The commander tax uses the same 0.30-cell type as the other
