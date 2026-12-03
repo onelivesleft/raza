@@ -3203,25 +3203,46 @@ digits_in :: (n: i32 -> i64) #pure {
 }
 
 // A wheel's row for a number: the units' the number itself, the tens' its
-// tens (12 and 19 the tens' row 1, -12 and -19 its row -1, and all of -9
-// to 9 its row 0), the hundreds' its hundreds, counted out from 0 either
-// way; its row shows that row's size's digit. So across 0 a wheel's rows
-// run ... 2 1 0 1 2 ... as the numbers do, ... 11 10 9 ... 1 0 -1 ... -10
-// -11 ..., the bigger numbers above (the user's "below 0 the life counter
-// rows should increase").
+// tens (12 and 19 the tens' row 1, 0 to 9 its row 0), the hundreds' its
+// hundreds, counted out from 0 either way; but below 0 the tens have a row
+// each for -1 to -9 (its minus alone on each: the user's "there should be a
+// separate - face for every digit -1 to -9"), then one for each ten below
+// (-10 to -19 its row -10). So across 0 a wheel's rows run as the numbers
+// do, ... 11 10 9 ... 1 0 -1 ... -10 -11 ..., the bigger above (the user's
+// "below 0 the life counter rows should increase"). What each shows is
+// row_digit's.
 wheel_row :: (n: i32, wheel: i64 -> i64) #pure {
     *size := i64'Math.abs(n)
     for _: 0 < wheel { size /= 10 }
-    return if n < 0 then 0 - size else size
+    if n >= 0 then return size
+    if wheel == 1 then return if n > -10 then i64'n else -9 - size
+    return 0 - size
+}
+
+// What a wheel's row shows: its digit, or -1 for a minus alone (the tens'
+// rows for -1 to -9).
+row_digit :: (row: i64, wheel: i64 -> i64) #pure {
+    if wheel == 1 and row < 0 and row > -10 then return -1
+    if wheel == 1 and row <= -10 then return (0 - row - 9) % 10
+    return Math.abs(row) % 10
+}
+
+// Whether a wheel's row is a life below 0's leading digit, -10 and lower
+// (the tens', or from -100 the hundreds'), with its minus above left of it.
+row_leads :: (row: i64, wheel: i64 -> bool) #pure {
+    if wheel == 1 then return row <= -10 and 0 - row - 9 < 10
+    return wheel > 1 and row < 0 and row > -10
 }
 
 // Where a wheel is between two numbers, in its rows (between whole ones as
-// it turns): a's row, turned frac of the way to b's; a wheel whose digit
-// doesn't change stays.
+// it turns): a's row, turned frac of the way to b's; a wheel that would
+// turn a whole round or more to the same digit (the units as the tens are
+// turned) stays.
 wheel_at :: (a: i32, b: i32, wheel: i64, frac: f32 -> f32) #pure {
     ra := wheel_row(a, wheel)
-    if digit_of(a, wheel) == digit_of(b, wheel) then return f32'ra
-    return f32'ra + frac * f32'(wheel_row(b, wheel) - ra)
+    rb := wheel_row(b, wheel)
+    if ra == rb or (row_digit(ra, wheel) == row_digit(rb, wheel) and Math.abs(rb - ra) >= 10) then return f32'ra
+    return f32'ra + frac * f32'(rb - ra)
 }
 
 // The life the wheels show, between whole ones as they turn or roll.
@@ -3969,11 +3990,9 @@ draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2
     // spinner. put it above left of the tens digit for -10 and lower. above
     // -10 it can be alone in the face" and "for -100 and lower ... above
     // left of the hundreds": smaller, above left of a row's leading digit
-    // where that's a higher wheel's (-10 and lower); alone on the tens'
-    // blank face, full size, while the units read -1 to -9 (to the nearest
-    // whole number, as they turn); none against 0)
+    // where that's a higher wheel's (-10 and lower, row_leads); alone, full
+    // size, on the tens' faces for -1 to -9, a face each)
     minus_width := life_text_width(fonts, "-")
-    units_below := life and below and wheel_at(base, next, 0, frac) < -0.5
     minus_at :: (place: V2, scale: f32, resting: bool) {
         source.canvas.draw_text(font, snapped(place, resting), "-", Draw.rgb(0xFF0000), engraved(cap * scale), 0, font_scale * scale)
     }
@@ -3992,18 +4011,20 @@ draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2
             if !below and d < 0 then continue
             y := (q - f32'd) * row_pitch
             resting := Math.abs(q - Math.round(q)) < 0.001
-            // (the tens' blank face: the minus alone on it, while the units
-            // read below 0)
-            if wheel == 1 and d == 0 and units_below then minus_at(source_middle + V2⟨middle_x - minus_width / 2, y + cap / 2⟩, 1, resting)
             if wheel > 0 and d == 0 then continue
             if blank_zero and d == 0 then continue
-            digit := Math.abs(d) % 10
+            digit := row_digit(d, wheel)
+            // (a minus alone: the tens' faces for -1 to -9)
+            if digit < 0 {
+                minus_at(source_middle + V2⟨middle_x - minus_width / 2, y + cap / 2⟩, 1, resting)
+                continue
+            }
             text := "«digit»"
             text_width := if life then life_text_width(fonts, text) else f32'fonts.change.text_width(text)
             // (a higher wheel's leading digit of a life below 0, -10 and
             // lower: a little smaller, to the face's right, its minus above
             // left of it, smaller still)
-            leads := life and wheel > 0 and d < 0 and d > -10
+            leads := life and row_leads(d, wheel)
             scale: f32 = if leads then LEAD_DIGIT else 1
             digit_left := if leads then middle_x + text_width / 2 - text_width * scale else middle_x - text_width / 2
             source.canvas.draw_text(font, snapped(source_middle + V2⟨digit_left, y + cap / 2⟩, resting), text, Draw.rgb(0xFF0000),
