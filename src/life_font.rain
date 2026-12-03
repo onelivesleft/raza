@@ -76,12 +76,59 @@ life_text_width :: (fonts: Fonts, text: string -> f32) {
     return f32'fonts.life.text_width(text) * fonts.life_scale
 }
 
-// The life totals' font for the layout's size: the font of that size where
-// it's made, else the largest made, scaled. A size held since the last frame
-// (`settled`: no line moving) is asked of the life maker; with `wait` (or no
-// font made yet), it's made here and now, its glyphs as they're drawn.
+// A life size where its digits are drawn on whole pixels: the largest no
+// more than LIFE_SIZE_GIVE below the size asked whose capitals are an even
+// number of pixels tall, so a digit's middle and its baseline, half its
+// capitals below it, both fall on whole pixels (what draw_wheel_row snaps a
+// resting digit to: with odd capitals it'd sit half a pixel off its face's
+// middle). The user's "if there is a magic number size nearby that will
+// make it render better, use that". Each size's capitals are the font's own
+// (its rounding isn't a size's fixed share), measured as the asked size
+// changes, and kept.
+LIFE_SIZE_GIVE :: 3
+
+magic_life_size :: (fonts: *Fonts, family: string, asked: i32 -> i32) [os_error: Draw.Draw_Error] {
+    if asked == fonts.magic_asked then return fonts.magic_size
+    fonts.magic_asked = asked
+    fonts.magic_size = asked
+    for give: 0 <= LIFE_SIZE_GIVE {
+        s := asked - i32'give
+        if s < 1 then break
+        *probe: Draw.Font
+        if made := Draw.load_font(family, s, 500) { probe = made } else if os_error { fail: os_error }
+        even := probe.cap_height % 2 == 0
+        probe.destroy()
+        if even {
+            fonts.magic_size = s
+            break
+        }
+    }
+    return fonts.magic_size
+}
+
+magic_life_size_has_even_capitals :: () #test {
+    if Draw.add_font(CRIMSON_PRO) is bad_font then assert(false, "Crimson Pro")
+    *fonts: Fonts
+    for size: 60 <= 140 {
+        *magic: i32 = 0
+        if got := magic_life_size(fonts, TEXT_FAMILY, i32'size) { magic = got } else if os_error { assert(false, "no font") }
+        assert(magic <= i32'size and magic >= i32'size - LIFE_SIZE_GIVE, "«size»: nearby, not bigger: «magic»")
+        if *font := Draw.load_font(TEXT_FAMILY, magic, 500) {
+            assert(font.cap_height % 2 == 0, "«size»: «magic»'s capitals even: «font.cap_height»")
+            font.destroy()
+        }
+        else if os_error { assert(false, "no font") }
+    }
+}
+
+// The life totals' font for the layout's size (magic_life_size's, nearby):
+// the font of that size where it's made, else the largest made, scaled. A
+// size held since the last frame (`settled`: no line moving) is asked of the
+// life maker; with `wait` (or no font made yet), it's made here and now, its
+// glyphs as they're drawn.
 resize_life :: (fonts: *Fonts, family: string, layout: Layout, settled := true, wait := false) [os_error: Draw.Draw_Error] {
-    size := life_size_of(layout)
+    *size: i32 = 0
+    if magic := magic_life_size(fonts, family, life_size_of(layout)) { size = magic } else if os_error { fail: os_error }
     steady := size == fonts.life_size
     fonts.life_size = size
     if size != fonts.life_made.exact_size {
