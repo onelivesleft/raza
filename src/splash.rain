@@ -116,6 +116,15 @@ splash_sample_bilinear :: (pixels: [] u32, src_size: Wide.i32x2, sx: f32, sy: f3
 // Told to stop by the first frame, before the renderer's first present.
 splash_stop: Channel(bool) = ⟨max_count: 1⟩
 
+// When the logo's fade began (Time.since_launch's), sent by the painter as
+// it first paints (once the logo's decoded and scaled, which in a debug
+// build takes a few hundred milliseconds), so the fade's seen from its start
+// and nothing loads till it's whole; at once where nothing's painted first.
+splash_began: Channel(f64) = ⟨max_count: 1⟩
+
+// How long the start waits for that before fading from its own clock.
+SPLASH_BEGIN_WAIT :: 1.5
+
 // The splash painted by GDI onto the window till the first frame's drawn,
 // a thread of its own: the slate over it all, once and again as the window's
 // sized, and the logo blitted cleanly through a DIB section each time it's
@@ -123,6 +132,9 @@ splash_stop: Channel(bool) = ⟨max_count: 1⟩
 // Draw's first frame paints it).
 paint_splash :: (window: Window.Window_Handle, splash: Splash) {
     if !splash.shown then return
+    #if #program.os != .WINDOWS {
+        if splash_began.send(Time.since_launch().in_seconds()) is full { }
+    }
     #if #program.os == .WINDOWS {
         with scratch.rewind()
         *decoding := arena()
@@ -136,6 +148,10 @@ paint_splash :: (window: Window.Window_Handle, splash: Splash) {
             else if bad_image { return }
         }
         if logo_pixels.count == 0 or logo_size[0] <= 0 or logo_size[1] <= 0 then return
+        // (the fade timed from the first paint, the logo ready: till then
+        // only the slate)
+        *fading := splash
+        *began := false
         *papered := Wide.i32x2⟨0, 0⟩
         *shown_last: f32 = -1
         *mem_dc: OS_Windows.Device_Context = null
@@ -153,7 +169,7 @@ paint_splash :: (window: Window.Window_Handle, splash: Splash) {
         }
         loop {
             if _, _ := splash_stop.receive() is not empty then return
-            shows := splash_logo(splash, Time.since_launch().in_seconds())
+            shows := if began then splash_logo(fading, Time.since_launch().in_seconds()) else 0
             rect := window.client_rect()
             size := Wide.i32x2⟨rect.right - rect.left, rect.bottom - rect.top⟩
             if size[0] > 0 and size[1] > 0 and (size != papered or shows != shown_last) {
@@ -207,6 +223,12 @@ paint_splash :: (window: Window.Window_Handle, splash: Splash) {
                         dst := view_from(dib_bits, scaled.count)
                         for p, i: scaled { dst[i] = splash_blend(p, shows) }
                         OS_Windows.bit_blt(dc, Wide.i32x2⟨i32'at.x, i32'at.y⟩, dib_size, mem_dc)
+                        // (the logo ready and painted: its fade starts now)
+                        if !began {
+                            began = true
+                            fading.started = Time.since_launch().in_seconds()
+                            if splash_began.send(fading.started) is full { }
+                        }
                     }
                 }
                 window.release_device_context(dc)
