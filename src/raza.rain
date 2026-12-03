@@ -6666,6 +6666,10 @@ fail_frame :: (what: string, error: $E) {
     run.failed.set(text)
 }
 
+// Whether the frame's input goes unheard: while the splash covers the
+// table (the main loop's, each frame).
+input_shut: bool
+
 // A frame (Record's Update): the world moved on by its input and seconds.
 // What it keeps in its [..] arrays (undo's moments, the volleys) grows in
 // the global arena, as a procedure value's caller's arena isn't known.
@@ -6775,7 +6779,12 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
         return
     }
     made_up, made_up_count := busy_pointers(layout, screen, run.busy or run.scene == .DRAGS, f32'(Time.since_launch().in_seconds() - run.started))
-    pointers := `scratch pointers_of(w, sideways, made_up[:made_up_count])
+    // (nothing heard while the splash covers the table: no touch, press or
+    // key acts on it unseen, the table moving on as it would untouched: the
+    // user's "all interactions should be disabled while the splash screen
+    // is visible")
+    shut := input_shut
+    pointers := if shut then [] Pointer⟨⟩ else `scratch pointers_of(w, sideways, made_up[:made_up_count])
     if run.adding and run.busy_frames == 0 and !editor.open and profiles.count > 0 {
         open_editor(layout, 0, 0)
         editor.mode = .ADD
@@ -6783,17 +6792,17 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
     // (a debug build's F10: pretending no keyboard's at hand, or again,
     // that one is; pretending, the keys go unheard)
     #if #program.mode == .DEBUG {
-        if w.keys[.F10].PRESSED then no_keyboard_pretended = !no_keyboard_pretended
+        if !shut and w.keys[.F10].PRESSED then no_keyboard_pretended = !no_keyboard_pretended
         // (and S, the decks' bins, ticks and option toggles in their old style or
         // their new, unless a field has the keys)
-        if w.keys[.S].PRESSED and editor.field == .NONE then old_deck_controls = !old_deck_controls
+        if !shut and w.keys[.S].PRESSED and editor.field == .NONE then old_deck_controls = !old_deck_controls
     }
-    if !no_keyboard_pretended then step_keys(input, w, screen, timeline, game, splits, volleys)
+    if !no_keyboard_pretended and !shut then step_keys(input, w, screen, timeline, game, splits, volleys)
     // (the buttons the last frame drew, what a finger held between them
     // is told of)
     begin_tips()
     if editor.open {
-        step_editor(w, layout, run.fonts, pointers)
+        if !shut then step_editor(w, layout, run.fonts, pointers)
     }
     else {
         step_input(input, screen, timeline, game, splits, volleys, layout, run.fonts, pointers, frame_start, random)
@@ -7115,6 +7124,9 @@ main :: (args: [] string) [failed: string] {
     world.screen.brightness = Math.clamp(Storage.get("brightness", f32'1), MIN_BRIGHTNESS, 1)
     world.screen.widget_scale = Math.clamp(Storage.get("widget_scale", f32'DEFAULT_WIDGET_SCALE), MIN_WIDGET_SCALE, MAX_WIDGET_SCALE)
     _ := Window.keep_orientation(display_orientation(world.screen.orientation))
+    // (the logo decoded while GDI still shows it, so the renderer's first
+    // present, over its black window, doesn't wait on a decode)
+    if splash.shown then decode_raza_logo()
     *canvas: Draw.Canvas
     if c := Draw.create_canvas(w.size, w.handle) { canvas = c } else if os_error { fail: failed = "no canvas: «os_error»" }
     // (the canvas's swap chain has the window now, and what GDI paints there
@@ -7377,6 +7389,7 @@ main :: (args: [] string) [failed: string] {
             seconds := f32'Math.min(now - last_frame, 0.1)
             last_frame = now
             run.busy_frames = times.frames
+            input_shut = splash_cover(splash, now) > 0
             if recording {
                 if !Record.frame(w, world, seconds) {
                     replayed = true
