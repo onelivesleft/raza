@@ -1051,9 +1051,19 @@ each frame one part's is drawn again, in turn, if it's moved since it was
 (none while Motion's off); a part again at once when anything else it
 shows changes (its shape as a line beside it moves, its colours, whether
 it's out or its channels lit), over what was there, so a line's drag
-redraws its two parts alone, and all of them from clear once nothing's
-changed for a quarter of a second; and all of them when the size or the
-count changes.
+redraws its two parts alone; and all of them when the size or the count
+changes. Only a new shape (a line moved) leaves anything of the old
+behind, its edge moved, so only that has all of them drawn again from
+clear, once no shape's changed for a quarter of a second; a part's
+colours, its being out or its channels lit as a drag aims at it are drawn
+over in the same shape (2026-12-03: all of them again after each aim was
+the whole screen's surface shader in one frame, 30 to 50 ms waiting for
+the GPU).
+A deck's shuffle flicks through its decks drawn from their avatars or
+thumbnails, never asking for their full art; only the winner's page is
+asked for, as it begins, so it's there as it lands (2026-12-03: each flick
+a page read and made an image, more pages than ATLAS_PAGES_KEPT, so they
+were read over and over, 158 a scene's 8 s and a debug frame's work 24 ms).
 The light layer and its bloom are drawn only while something's lit (a
 volley). Draw_Vulkan keeps the driver's compiled pipelines in
 %LOCALAPPDATA%\Raza\vulkan_pipelines\, a file a shader (by its code's hash,
@@ -1118,11 +1128,14 @@ table to measure: a strike between two players every half second and two
 players dragging, nothing stored. `-scene:name` (scenes.rain) plays one
 screen or animation to measure the same way, nothing stored, the display
 never turned: table, colours, options, profiles, decks, panels (the
-options opening and folding), shuffle, names, settings, counts, spin,
-drums, volleys, grids, large, info, turned, resize, lines (the first
-line's end swung back and forth along the edge, as a finger holding it
-would), editor, editor_decks, adding, typing and scrolling (those with
-decks given profiles of their own, in memory). Measured at 2160×1440 on Intel's GPU (60 Hz), with the
+options opening and folding), shuffle, names, settings, counts,
+new_counts (a new count every two seconds, 2 to 6 and back), undoing
+(life changes undone a step at a time, then redone), spin, drums,
+volleys, drags (-busy's two fingers dragging, no strikes), grids, large,
+scaling (the UI scale swept end to end, a step at a time), info, turned,
+resize, lines (the first line's end swung back and forth along the edge,
+as a finger holding it would), editor, editor_decks, adding, typing and
+scrolling (those with decks given profiles of their own, in memory). Measured at 2160×1440 on Intel's GPU (60 Hz), with the
 pipelines cached, release: the first frame 0.6 s from the start; every
 scene at the display's rate, each frame's work 0.7 to 2 ms, the settled
 slowest within two frames, but resize (about 50 a second, as each new size
