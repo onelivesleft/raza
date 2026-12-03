@@ -1129,10 +1129,25 @@ redraws its two parts alone; and all of them when the size or the count
 changes. Only a new shape (a line moved) leaves anything of the old
 behind, its edge moved, so only that has all of them drawn again from
 clear, once no shape's changed for a quarter of a second; a part's
-colours, its being out or its channels lit as a drag aims at it are drawn
-over in the same shape (2026-12-03: all of them again after each aim was
-the whole screen's surface shader in one frame, 30 to 50 ms waiting for
-the GPU).
+colours, its being out, its channels lit as a drag aims at it, or its
+life total moved are drawn over in the same shape (2026-12-03: all of them
+again after each aim was the whole screen's surface shader in one frame,
+30 to 50 ms waiting for the GPU), two a frame at most (REDRAWS_A_FRAME),
+the part aimed at first, the rest in the frames after: a drag's new aim
+lights the channels of up to six parts, each a pass of the shader. A new
+shape is an outline moved; what a part's key holds of its seat is what the
+surface uses, its damage icon's place and room left out, as they move with
+the widgets' scale (2026-12-03: the scale slider redrew every part, and
+all again from clear, at each step).
+Each frame's step (the seconds the table moves on by, its clock's too) is
+the mean of the last four frames' gaps (STEP_FRAMES). Presented in time
+with the refresh, with frames queued ahead, a frame often waits two
+refreshes and the next none, in pairs: each refresh still shows a new
+frame, but stepped by its own gap the table moved two steps, then none, as
+if at 30 a second (2026-12-03: half a moving scene's gaps over 25 ms, half
+under 8; its steps now none of either). A finger's place is still read as
+its frame starts, so a line dragged keeps the pairs: pacing the frames'
+starts to the refresh is Draw_Vulkan's to do.
 A deck's shuffle flicks through its decks drawn from their avatars or
 thumbnails, never asking for their full art; only the winner's page is
 asked for, as it begins, so it's there as it lands (2026-12-03: each flick
@@ -1215,7 +1230,10 @@ the button in rings and stopping once nothing nearer can fit.
 `Raza.exe -quit_after:8` prints when the first frame was shown, the frames'
 work after it (to its drawing given to the GPU), present's wait after that
 (the GPU, and the display's refresh), and the slowest frame once it's
-settled (two seconds on, the art's pages read). Then the GPU's own time on
+settled (two seconds on, the art's pages read); then, settled, how many
+gaps between frames' starts were over 25 ms and how many under 8 (as many
+of each: frames queued and caught up; long alone: refreshes missed), and
+the same of the table's steps. Then the GPU's own time on
 the settled frames (Draw's `gpu_frame`, timestamps the GPU writes as it
 works, read back a few frames behind): how many were timed and how many
 between weren't seen (a frame of more marks than Draw keeps isn't timed;

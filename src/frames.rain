@@ -1160,9 +1160,17 @@ Surface_Key :: struct {
 // are drawn again from clear.
 SETTLED_FRAMES :: 15
 
+// How many parts are drawn again in a frame for what's changed in the same
+// shape (their colours, being out, channels lit as a drag aims, the life
+// total moved), the part aimed at first, the rest in the frames after: each
+// a pass of the part's shader, the costliest thing drawn (a drag's new aim
+// lights the channels of up to six parts at once, each its own on Intel's
+// GPU). A new shape draws every part changed at once.
+REDRAWS_A_FRAME :: 2
+
 // What a part's surface shows besides its surface's movement.
 Part_Key :: struct {
-    seat:      Seat
+    seat:      Seat      // (what of it the surface uses: its icon, clear and room left out, as they move with the widgets' scale)
     identity:  Identity
     out:       bool
     first_lit: bool
@@ -1203,7 +1211,11 @@ keep_surfaces :: (layout: Layout, game: Game, targeted: i64, time: f32 -> bool) 
     n := layout.count
     for k: 0 < n {
         first_raise, last_raise := channel_raises(k, n)
-        parts[k] = ⟨seat: layout.seats[k], identity: game.identity[k], out: is_out(game, k),
+        *shape := layout.seats[k]
+        shape.icon = ⟨0, 0⟩
+        shape.clear = 0
+        shape.room = 0
+        parts[k] = ⟨seat: shape, identity: game.identity[k], out: is_out(game, k),
                     first_lit: targeted == k or targeted == (k + n - 1) % n, last_lit: targeted == k or targeted == (k + 1) % n,
                     first_raise: first_raise, last_raise: last_raise⟩
     }
@@ -1218,8 +1230,21 @@ keep_surfaces :: (layout: Layout, game: Game, targeted: i64, time: f32 -> bool) 
     *reshaped := false
     if key == kept_surfaces.key {
         for k: 0 < n {
+            was := kept_surfaces.parts[k].seat
+            if parts[k].seat.count != was.count or parts[k].seat.outline != was.outline then reshaped = true
+        }
+        // (in the same shape, REDRAWS_A_FRAME of them, the part aimed at
+        // first; the rest wait their turn in the frames after)
+        *room := if reshaped then n else REDRAWS_A_FRAME
+        start := if targeted >= 0 and targeted < n then targeted else 0
+        for i: 0 < n {
+            k := (start + i) % n
             if parts[k] == kept_surfaces.parts[k] then continue
-            if parts[k].seat != kept_surfaces.parts[k].seat then reshaped = true
+            if room == 0 {
+                changed = true
+                break
+            }
+            room -= 1
             draw_surface(kept_surfaces.kept.canvas, layout, game, k, targeted, time)
             kept_surfaces.drawn_at[k] = time
             kept_surfaces.parts[k] = parts[k]
