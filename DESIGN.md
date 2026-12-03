@@ -120,8 +120,14 @@ stays behind what's on it.
   taken out (2026-12-02, the user's "remov the f1 and f2 fubctions, and the
   excess themes").
 - **Readable.** The colour toggles sit on soft shadows; commander damage
-  chips sit in a row below the life total, or where they fit clear of the
-  toggles and inside the part. Text a player reads across the table (a
+  chips (0.187 widget cells across their radius, two-thirds of what they
+  were, their numbers' type as it was: the user's "shrink the commander
+  damage circles to two-thirds current radius, leaving the font the same
+  size") always sit beside the life's wheels (the user's "always put them
+  next to the life spinners"): each on the side its commander's on round
+  the table, the sides kept within one of each other, stacked top to bottom
+  in their commanders' order about the wheels' row; an immortal's crest goes
+  past those on its side. Text a player reads across the table (a
   card's name, a deck's count, a note, the search's match count) is never
   smaller than `CARD_EM` (0.26 cells) nor fainter than three quarters
   white. The commander tax uses the same 0.30-cell type as the other
@@ -634,8 +640,7 @@ throws**, each colour as its own element, as damage or commander damage.
   it where there's no room below, or further out along that line; where the
   line has no room for it (a part dragged thin), off it, the nearest
   place to just below that's clear of the life total; every place clear of
-  the attack icons' rows too; the commander damage chips keep clear of
-  it. Lifelink's life counts up for the attacker as its dots land.
+  the attack icons' rows too. Lifelink's life counts up for the attacker as its dots land.
 - **Each colour's element** gives the colour of the damage it throws (the
   volley, below): white's sun a pale gold, blue's water blue, black's oil
   violet, red's fire orange-red, green's wind green, and colourless metal

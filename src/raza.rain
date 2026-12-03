@@ -2952,7 +2952,17 @@ crest_place :: (layout: Layout, fonts: Fonts, game: Game, k: i64 -> at: V2, half
     seat := layout.seats[k]
     slot := drum_shape(fonts, resting_drum(k, game.life[k])).half
     half = f32'fonts.widget.attack.text_width(IMMORTAL_GLYPH) / 2
-    at = placed(seat.middle, seat.angle, ⟨slot.x + 0.12 * widget_cell(layout) + half, 0⟩)
+    // (past the commander damage chips beside the wheels on that side, where
+    // there are any level with it)
+    widget := widget_cell(layout)
+    *inner := slot.x
+    chips := chip_places(layout, k, life_area_width(fonts, game.life[k]), life_area_height(fonts), game.poison[k] > 0, life_area_drop(fonts))
+    for chip, j: chips[:layout.count] {
+        if j == k then continue
+        local := local_of(seat.middle, seat.angle, chip)
+        if local.x > 0 and Math.abs(local.y) < half + CHIP_RADIUS * widget then inner = Math.max(inner, local.x + CHIP_RADIUS * widget)
+    }
+    at = placed(seat.middle, seat.angle, ⟨inner + 0.12 * widget + half, 0⟩)
 }
 
 // The player whose crest is at a point, or absent.
@@ -4209,14 +4219,16 @@ draw_poison_badge :: (canvas: *Draw.Canvas, slot: V2, angle: f32, fonts: Fonts, 
     draw_centred(canvas, fonts.small, number, angle, text, Draw.rgb(0xFFFFFF))
 }
 
-// How big a commander damage chip is (cells), and the gap between two
-// beside each other (cells).
-CHIP_RADIUS :: 0.28
+// How big a commander damage chip is (cells: two-thirds of what it was,
+// its number's type as it was: the user's "shrink the commander damage
+// circles to two-thirds current radius, leaving the font the same size"),
+// the gap between two beside each other, and between a chip and the
+// wheels' slot (cells).
+CHIP_RADIUS :: 0.28 * 2.0 / 3.0
 CHIP_GAP    :: 0.06
+CHIP_BESIDE :: 0.12
 CHIP_FEATURES :: 0.25     // a chip's surface's features, against their size on its commander's part
 CHIP_FACE   :: Draw.rgb(0x1A1D22)
-CHIP_SWEEP  :: 0.04       // radians a step, a chip moved round its life total
-CHIP_SWEEP_STEPS :: 79    // ...as far as half a turn each way
 
 // Each part's chips (and its poison and tax's middle), kept: placing them
 // searches (own_pair_place's grid, at worst thousands of fits), and what
@@ -4254,12 +4266,16 @@ chip_places :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_p
     return places
 }
 
-// Commander circles surround the life total. Their directions match the
-// commanders' places around the table; tight regions use the nearest free spot.
+// Commander circles beside the life's wheels: each on the side of the wheels
+// its commander's on round the table (the sides kept within one of each
+// other's count, a chip nearest the line between moving across), those on
+// a side stacked top to bottom in their commanders' order, centred on the
+// wheels' row (the user's "always put them next to the life spinners").
+// places[k], its own: the poison's place.
 placed_chips :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_poison: bool, drop: f32 = 0 -> places: [MAX_PLAYERS] V2) {
     with scratch.rewind()
     places = ⟨⟩
-    // (the chips, poison and tax at the widgets' scale, round the life
+    // (the chips and poison at the widgets' scale; the poison round the life
     // area's middle)
     cell := widget_cell(layout)
     seat := area_seat(layout.seats[k], drop)
@@ -4267,125 +4283,56 @@ placed_chips :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_
     points := seat.outline[:seat.count]
     r := CHIP_RADIUS * cell
     apart := 2 * r + CHIP_GAP * cell
-    below := life_height / 2 + r + 0.25 * cell
     n := layout.count
-    // (its own: the middle of its poison and its tax, either side of its
-    // centre line, below its life, or above it where there's no room below)
+    // (its own: the poison's place, on its centre line, below its life, or
+    // above it where there's no room below)
     widget := widget_cell(layout)
     places[k] = own_pair_place(seat, points, toggles, life_width, life_height, cell, widget, has_poison)
-    poison, tax := poison_tax_places(seat, places[k], cell, has_poison)
-    clear := (PAIR_REACH + CHIP_GAP) * cell + r
-    // (and clear of the part's buttons, folded: its profile's, its colours'
-    // or commander's, and its options')
-    buttons := [4] V2⟨profile_button_place(layout, k), colour_button_place(layout, k), commander_button_place(layout, k), options_folded(layout, k)⟩
-    button_clear := r + Math.max(commander_button_radius(layout), FIVE_COLOURS_SIDE / 2 * cell_of(layout)) + CHIP_GAP * cell
-    off_buttons :: (at: V2 -> bool) #pure {
-        for b: buttons { if Math.length(at - b) < button_clear then return false }
-        return true
-    }
-    *fits: [MAX_PLAYERS] bool
-    fits[k] = true
+    wheels := layout.seats[k]
+    beside := life_width / 2 + r + CHIP_BESIDE * cell
+    *across: [MAX_PLAYERS] f32     // each commander's way across the wheels (their right positive)
+    *down: [MAX_PLAYERS] f32       // ...and down them, its order on its side
+    *right: [MAX_PLAYERS] bool
+    *on_right := 0
     for j: 0 < n {
         if j == k then continue
-        direction := Math.normalize(layout.seats[j].middle - layout.centre)
-        local := local_of(V2⟨0, 0⟩, seat.angle, direction)
-        // A rounded rectangle around the number leaves diagonal chips clear too.
-        gap := 0.20 * cell
-        edge_x := (life_width / 2 + r + gap) / Math.max(Math.abs(local.x), 0.001)
-        edge_y := (life_height / 2 + r + gap) / Math.max(Math.abs(local.y), 0.001)
-        radius := Math.min(edge_x, edge_y)
-        places[j] = seat.middle + direction * radius
-        fits[j] = chip_fits(places[j], points, r) and off_buttons(places[j])
-        if Math.length(places[j] - poison) < clear or Math.length(places[j] - tax) < clear then fits[j] = false
-        for m: 0 < j { if m != k and Math.length(places[j] - places[m]) < apart then fits[j] = false }
+        local := local_of(V2⟨0, 0⟩, wheels.angle, Math.normalize(layout.seats[j].middle - layout.centre))
+        across[j] = local.x
+        down[j] = local.y
+        right[j] = local.x >= 0
+        if right[j] then on_right += 1
     }
-    // (one that doesn't fit: moved as little as it can be. Round the life
-    // total from its own place, each way, the way stopping at another chip
-    // (or the poison and tax): it isn't carried past them; and the same a
-    // ring further out, then two. Of those it fits, the nearest its own.)
-    ring_place :: (way: V2, reach: f32 -> V2) #pure {
-        local := local_of(V2⟨0, 0⟩, seat.angle, way)
-        edge_x := (life_width / 2 + reach) / Math.max(Math.abs(local.x), 0.001)
-        edge_y := (life_height / 2 + reach) / Math.max(Math.abs(local.y), 0.001)
-        return seat.middle + way * Math.min(edge_x, edge_y)
+    *on_left := n - 1 - on_right
+    // (kept within one of each other: the larger side's chip nearest the line
+    // between moving across, till they are)
+    while Math.abs(on_right - on_left) > 1 {
+        to_left := on_right > on_left
+        *nearest: i64 = -1
+        for j: 0 < n {
+            if j == k or right[j] != to_left then continue
+            if nearest < 0 or Math.abs(across[j]) < Math.abs(across[nearest]) then nearest = j
+        }
+        right[nearest] = !to_left
+        if to_left { on_right -= 1; on_left += 1 } else { on_left -= 1; on_right += 1 }
     }
-    // (where each is round the life total now: placed, its place; not yet,
-    // its commander's direction)
-    *done: [MAX_PLAYERS] bool
-    for j: 0 < n { done[j] = fits[j] }
-    for j: 0 < n {
-        if done[j] then continue
-        own := places[j]
-        ideal := Math.normalize(layout.seats[j].middle - layout.centre)
-        ideal_angle := Math.atan2(ideal.y, ideal.x)
-        // (its arc: between the nearest others each way round, which it
-        // isn't carried past)
-        *low := 0 - f32'Math.PI
-        *high := f32'Math.PI
-        for m: 0 < n {
-            if m == j or m == k then continue
-            there := if done[m] then places[m] - seat.middle else layout.seats[m].middle - layout.centre
-            d := turn_between(ideal_angle, Math.atan2(there.y, there.x))
-            if d > 0 and d < high then high = d
-            if d < 0 and d > low then low = d
-        }
-        in_arc :: (at: V2, middle: V2 -> bool) #pure {
-            way := at - middle
-            d := turn_between(ideal_angle, Math.atan2(way.y, way.x))
-            return d > low and d < high
-        }
-        clear_of_others :: (at: V2 -> bool) #pure {
-            for m: 0 < n { if m != j and m != k and done[m] and Math.length(at - places[m]) < apart then return false }
-            return true
-        }
-        *best_distance: f32 = 1e30
-        for ring: 0 < 3 {
-            reach := r + 0.20 * cell + f32'ring * apart
-            for side: [2] f32⟨1, -1⟩ {
-                for step: 0 <= CHIP_SWEEP_STEPS {
-                    a := side * f32'step * CHIP_SWEEP
-                    if a <= low or a >= high then break
-                    c := Math.cos(a)
-                    s := Math.sin(a)
-                    at := ring_place(V2⟨ideal.x * c - ideal.y * s, ideal.x * s + ideal.y * c⟩, reach)
-                    if Math.length(at - own) >= best_distance then break
-                    // (the poison and tax, or a chip, in the way: no further)
-                    if Math.length(at - poison) < clear or Math.length(at - tax) < clear then break
-                    if !clear_of_others(at) then break
-                    if !chip_fits(at, points, r) or !off_buttons(at) then continue
-                    best_distance = Math.length(at - own)
-                    places[j] = at
-                    break
-                }
+    for side: [2] bool⟨false, true⟩ {
+        // (that side's, top to bottom)
+        *order: [MAX_PLAYERS] i64
+        *count: i64 = 0
+        for j: 0 < n {
+            if j == k or right[j] != side then continue
+            *at := count
+            while at > 0 and down[order[at - 1]] > down[j] {
+                order[at] = order[at - 1]
+                at -= 1
             }
+            order[at] = j
+            count += 1
         }
-        // (none that way: of the free places in its arc, the nearest its own
-        // and the life total both, so it stays by the life total)
-        if best_distance == 1e30 {
-            beside := life_width / 2 + r + 0.25 * cell
-            *best: f32 = 1e30
-            for y: [5] f32⟨below, below + apart, below + 2 * apart, 0 - below, 0 - below - apart⟩ { for i: -10 <= 10 {
-                local := V2⟨f32'i * 0.5 * apart, y⟩
-                at := placed(seat.middle, seat.angle, local)
-                score := Math.length(at - own) + Math.length(local)
-                if score >= best or Math.abs(local.x) < life_width / 2 + r and Math.abs(local.y) < life_height / 2 + r then continue
-                if !in_arc(at, seat.middle) or !chip_fits(at, points, r) or !off_buttons(at) then continue
-                if Math.length(at - poison) < clear or Math.length(at - tax) < clear or !clear_of_others(at) then continue
-                best = score
-                places[j] = at
-            } }
-            for x: [4] f32⟨beside, beside + apart, 0 - beside, 0 - beside - apart⟩ { for i: -5 <= 5 {
-                local := V2⟨x, f32'i * 0.5 * apart⟩
-                at := placed(seat.middle, seat.angle, local)
-                score := Math.length(at - own) + Math.length(local)
-                if score >= best then continue
-                if !in_arc(at, seat.middle) or !chip_fits(at, points, r) or !off_buttons(at) then continue
-                if Math.length(at - poison) < clear or Math.length(at - tax) < clear or !clear_of_others(at) then continue
-                best = score
-                places[j] = at
-            } }
+        x: f32 = if side then beside else 0 - beside
+        for j, i: order[:count] {
+            places[j] = placed(wheels.middle, wheels.angle, V2⟨x, (f32'i - f32'(count - 1) / 2) * apart⟩)
         }
-        done[j] = true
     }
 }
 
