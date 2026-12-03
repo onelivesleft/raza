@@ -124,16 +124,18 @@ stays behind what's on it.
   were, their numbers' type as it was: the user's "shrink the commander
   damage circles to two-thirds current radius, leaving the font the same
   size") always sit beside the life's wheels (the user's "always put them
-  next to the life spinners"): each on the side its commander's on round
-  the table, the sides kept within one of each other, stacked top to bottom
-  in their commanders' order about the wheels' row; of an odd count (2, 4
-  or 6 players), the one straight across the table goes above the wheels,
-  in their middle, the rest even either side (2026-12-03, the user's "the
-  player directly opposites commander damage indicator *should* appear
-  above the top of the life counter"); all clear of the wheels as
-  they're drawn (a wheel or a minus more while they're turned through 100
-  or below 0: the user's "commander damage bubbles can appear above the
-  life total"); an immortal's crest goes past those on its side. Text a player reads across the table (a
+  next to the life spinners"): each on the wheels' left, top or right edge
+  (round its corners between), where the line from them toward its
+  commander's life total crosses it, those too near each other spaced apart
+  along it, a commander below the sides' feet at their foot (2026-12-03,
+  the user's "the commander damage indicator should appear next to the
+  left, top or right edge of the life total: the position they appear at
+  should be in a line toward that enemy's life total"; the one straight
+  across the table so above the wheels' middle, the user's "the player
+  directly opposites commander damage indicator *should* appear above the
+  top of the life counter"); all clear of the wheels as they're drawn (a
+  wheel or a minus more while they're turned through 100 or below 0); an
+  immortal's crest goes past those on its side. Text a player reads across the table (a
   card's name, a deck's count, a note, the search's match count) is never
   smaller than `CARD_EM` (0.26 cells) nor fainter than three quarters
   white. The commander tax uses the same 0.30-cell type as the other
