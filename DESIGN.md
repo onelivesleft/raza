@@ -1080,34 +1080,6 @@ reaches further out than the circle does).
 The menu button, touched again, closes the table,
 as a tap anywhere else, or Escape, does.
 
-## Ideas kept for later
-
-- **Foil.** (Now the glass of a drag's damage label, just beyond the
-  arrow's tip at the target during an attack drag, not over the arrow:
-  `glass_foil`, moving with time, its tan nudges held and its streaks
-  softened and warmed to Old-Frame gold-champagne over smoked glass,
-  and swirling (waves pushing across as much as up and down, moving
-  opposite ways) rather than drifting up and down.) A shader the user noted for foil effects: the plane warped by
-  stacked waves (each step a tan of y nudging x and a cos of x nudging y,
-  finer and weaker each time, all moving with time), then coloured in
-  rainbow bands of the warped place that brighten sharply where a cosine of
-  the diagonal nears zero, so streaks of light sweep across as on a foil
-  card. As it was given:
-
-  ```glsl
-  void mainImage( out vec4 fragColor, in vec2 fragCoord ){
-      vec2 uv =  (2.0 * fragCoord - iResolution.xy) / min(iResolution.x, iResolution.y);
-
-      for(float i = 1.0; i < 10.0; i++){
-          uv.x += 0.009 / i * tan(i * 2.5* uv.y + iTime);
-          uv.y += 0.9 / i *cos(i * 1.5 * uv.x + iTime);
-      }
-      vec3 col = 0.5 + 0.5*sin(iTime+uv.xyx+vec3(0,2,4));
-      fragColor = vec4(col/(2.1*abs(cos(iTime-uv.y-uv.x))),1.0);
-
-  }
-  ```
-
 ## Checking it
 
 The repository: `src/` the code (and `src/icons/`, what the icons tool
@@ -1422,7 +1394,7 @@ show all ten pairs alongside gold.
 
 At rest there are no element handles: each player's damage spot is its two damage icons (damage, and commander damage). Selecting draws only the arrow, and an attack only its volley's orbs, their ribbons and sparkles, the flare, its coin and the life's recoil: no element fields, streams or splashes. The volleys and their coins are drawn over everything but the tips (the pill, the panels, the captions), and their bloom is wide and strong (0.6 cells, full strength), as mana's light is in Arena: each ribbon a bright core inside a broad soft glow of its colour, each head a wide halo, hot, white at its heart, small as it leaves and full once the paths part.
 
-The central controls and player-count selector use textures/control-metal-v1.png, a dark brushed gunmetal material. Their existing rounded geometry and recessed lighting remain. The metal prompt is in textures/DARK-METAL-PROMPT.md; the separate transparent five-colour dot icon is documented in textures/CARD-BACK-ASSETS.md.
+The central controls and player-count selector use textures/control-metal-v1.png, a dark brushed gunmetal material. Their existing rounded geometry and recessed lighting remain. The metal prompt is in textures/DARK-METAL-PROMPT.md; the separate transparent five-colour dot icon is textures/five-colour-dots-96.png, made from five-colour-dots-source.png.
 
 The player-count control is a circular brushed-bronze button surrounded by a raised metal ring 0.06 cells thick, with a soft shadow cast down and right onto the table and slider by top-left light. The ring has complementary diagonal cuts: the top joins slightly right of centre, the bottom slightly left. The left table half also casts a soft down-right shadow into the gulley and onto the bar. Holding the button separates the entire table into left and right halves, including the control bar and ring. The full-length count slider sits above a thin bronze-lined guide groove in medium blue-grey cold-rolled steel (textures/under-table-steel-v1.png). The quiet steel stays bright enough to show the down-right shadow from the left table edge. The table cutout reaches under the ring, exposing this steel inside the split halves rather than the dark-metal control backing. The slider keeps its engraved people rings; there are no selection arrows. Release brings the halves and ring together over 220 ms (opening takes 120 ms). The slider stays full length beneath the table at all times, visible through the ring hole when closed; only the table masks it. Newly exposed cut edges use the same rounded cosine profile and lighting as the player channels. Snapshots include closed and intermediate states as raza_count_morph_0.png through _2.png.
 

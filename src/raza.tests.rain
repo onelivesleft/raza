@@ -739,10 +739,9 @@ life_caps_at_max :: () #test {
     turned, changes := release_drum(drum, game)
     assert(changes and turned == MAX_LIFE, "999: «turned»")
     *timeline: Timeline
-    *screen: Screen_State
     lines: Lines = ⟨⟩
     game.life[2] = 998
-    apply_life_shortcut(timeline, game, lines, screen, 2, 5)
+    apply_life_shortcut(timeline, game, lines, 2, 5)
     assert(game.life[2] == MAX_LIFE, "a shortcut to 999: «game.life[2]»")
     *volleys: Volleys
     game.life[0] = 997
@@ -757,9 +756,8 @@ history_spins_the_wheels :: () #test {
     *game := new_game(4)
     *screen: Screen_State
     screen.drums[1] = resting_drum(1, 40)
-    before := game
     game.life[1] = 33
-    show_history_changes(screen, before, game, true)
+    turn_back_change_wheels(screen)
     for _: 0 < 60 { step_drum(screen.drums[1], game, frame) }
     assert(drum_life(screen.drums[1]) == 33 and change_wheel_position(screen.drums[1]) == -7, "at 33, -7: «change_wheel_position(screen.drums[1])»")
 }
@@ -1133,29 +1131,24 @@ attacks_are_in_order_and_turned_on :: () #test {
 self_life_shortcuts_undo_individually :: () #test {
     *timeline: Timeline
     *lines: Lines
-    *screen: Screen_State
     *game := new_game(2)
     amounts := [4] i32⟨1, -1, 2, -2⟩
     for amount: amounts {
         previous := game.life[1]
-        apply_life_shortcut(timeline, game, lines, screen, 1, amount)
-        assert(game.life[1] == previous + amount and screen.history_changes[1].change == amount)
+        apply_life_shortcut(timeline, game, lines, 1, amount)
+        assert(game.life[1] == previous + amount)
     }
     for i: 0 < 4 {
         before := game
         assert(timeline.undo(game, lines))
-        show_history_changes(screen, before, game, true)
         amount := amounts[3 - i]
         assert(game.life[1] == before.life[1] - amount and game.life[0] == 40)
-        assert(screen.history_changes[1].change == amount and screen.history_changes[1].crossed)
     }
     assert(!timeline.undo(game, lines))
     for amount: amounts {
         before := game
         assert(timeline.redo(game, lines))
-        show_history_changes(screen, before, game, false)
         assert(game.life[1] == before.life[1] + amount and game.life[0] == 40)
-        assert(screen.history_changes[1].change == amount and !screen.history_changes[1].crossed)
     }
 }
 
@@ -1822,14 +1815,7 @@ life_wheels_turn :: () #test {
     game.life[1] = 19
     for _: 0 < 30 { step_drum(drum, game, 1.0 / 60) }
     assert(drum_life(drum) == 19, "it follows the life")
-    // (the history's change)
-    history := Life_Drum⟨player: 1, change: -3, since: 0⟩
-    assert(change_showing(history, 1) == 1, "its change shows")
-    assert(change_showing(Life_Drum⟨player: 1, change: -3, since: DRUM_HOLD + DRUM_FADE / 2⟩, 1) > 0.4, "then fades")
-    assert(change_showing(Life_Drum⟨player: 1, change: -3, since: DRUM_HOLD + DRUM_FADE⟩, 1) == 0, "and is gone")
     assert(change_text(3) == "+3" and change_text(-2) == "-2" and change_text(0) == "0")
-    nothing := Life_Drum⟨player: 1, start: 30, since: 0⟩
-    assert(change_showing(nothing, 1) == 0, "no change, nothing shown")
 }
 
 // Each digit's a wheel of its own: as a number turns to the next, a wheel
@@ -2967,23 +2953,13 @@ seated_as_named :: (game: Game, start: Game, names: [MAX_PLAYERS] Identity, size
     }
 }
 
-// A reset forgets those who've left the table; a restart starts everyone
-// again, at the table or not.
-the_absent_are_forgotten_by_a_reset :: () #test {
+// A restart starts everyone again, at the table or not.
+a_restart_starts_everyone_again :: () #test {
     *none: [MAX_PLAYERS + 1] Splits
     *game := new_game(6, starting_colours(LANDSCAPE, 6))
     for k: 0 < 6 { game.life[k] = i32'(20 + k) }
     game.deal(5, 0, 7)
-    *four := game_for(game, 4, none[:], LANDSCAPE)
-    colours := starting_colours(LANDSCAPE, 4)
-    forget_the_absent(four, colours)
-    for k: 4 < 6 {
-        assert(four.life[k] == STARTING_LIFE and four.identity[k] == colours[k], "place «k» off the table forgotten")
-        for j: 0 < 6 { assert(four.commander[k][j] == 0 and four.commander[j][k] == 0, "place «k»'s damage forgotten") }
-    }
-    *kept := 0
-    for k: 0 < 4 { if four.life[k] != STARTING_LIFE then kept += 1 }
-    assert(kept == 4, "those at the table keep their lives")
+    four := game_for(game, 4, none[:], LANDSCAPE)
     restarted := new_game(6, game_for(four, 6, none[:], LANDSCAPE).identity)
     for l: restarted.life { assert(l == STARTING_LIFE) }
 }
@@ -3012,7 +2988,7 @@ deals_commander_damage :: () #test {
 // the commander damage shown untouched throughout.
 spells_take_life_alone :: () #test {
     *game := new_game(4)
-    game.deal_spell(1, 0, 25)
+    game.deal_attack(.DAMAGE, 1, 0, 25)
     assert(game.life[0] == 15 and game.commander[0][1] == 0 and !is_out(game, 0), "25 from a spell: «game.life[0]» life, «game.commander[0][1]» commander damage")
     layout := laid_out(4, LANDSCAPE)
     *flying := new_game(4)
@@ -3181,23 +3157,6 @@ animation_settings_select_each_speed :: () #test {
         touch_settings(input, screen, portrait, ⟨1, grouped, true, true⟩)
         assert(screen.motion == expected, "grouped motion cycles to «expected»")
     }
-}
-history_changes_keep_original_sign_on_undo :: () #test {
-    *before := new_game(3)
-    *after := before
-    after.life[0] -= 4
-    after.life[1] += 2
-    *screen: Screen_State
-    show_history_changes(screen, before, after, false)
-    assert(screen.history_changes[0].change == -4 and !screen.history_changes[0].crossed)
-    assert(screen.history_changes[1].change == 2)
-    assert(screen.history_changes[2].change == 0)
-    show_history_changes(screen, after, before, true)
-    assert(screen.history_changes[0].change == -4 and screen.history_changes[0].crossed)
-    assert(screen.history_changes[1].change == 2 and screen.history_changes[1].crossed)
-    assert(screen.history_changes[0].since == 0)
-    show_history_changes(screen, before, before, true)
-    assert(screen.history_changes[0].change == 0 and screen.history_changes[1].change == 0)
 }
 change_spinner_speed_tracks_digit_place :: () #test {
     for place: [3] i32⟨1, 10, 100⟩ {
@@ -3872,4 +3831,40 @@ tapping_poison_and_commander_chips_edits_totals :: () #test {
         assert(!screen.pickers[0].open and game.commander[0][1] == 15 and game.life[0] == STARTING_LIFE and !is_out(game, 0), "setting commander damage to 15 revives without altering life")
         assert(step_history(screen, timeline, game, splits, false) and game.commander[0][1] == 21 and is_out(game, 0), "undo restores lethal commander damage")
     }
+}
+
+////////////////////////////////
+// What only the tests use
+
+// A polygon's area.
+area_of :: (points: [] V2 -> f32) #pure {
+    *twice: f32 = 0
+    for a, i: points {
+        b := points[(i + 1) % points.count]
+        twice += a.x * b.y - b.x * a.y
+    }
+    return Math.abs(twice) / 2
+}
+
+// Whether the options panel, its middle offset from their button, is clear of
+// it (its half size half; the button's radius and the gap round it, radius).
+option_button_clear :: (offset: V2, half: V2, radius: f32 -> bool) #pure {
+    return Math.abs(offset.x) >= half.x + radius or Math.abs(offset.y) >= half.y + radius
+}
+
+// The concede button's size, open, its words as wide as they are.
+concede_size :: (cell: f32 -> V2) {
+    return V2⟨(2 * CONCEDE_INSET + CONCEDE_FLAG + CONCEDE_SPACE + concede_text_cells) * cell, CONCEDE_TALL * cell⟩
+}
+
+// Whether the start's spin is still stepping round the seats.
+spin_spinning :: (spin: Start_Spin -> bool) #pure {
+    return spin.active and spin.step < spin.steps
+}
+
+// A number's digit at a wheel (its place's: 0 the units), of its size.
+digit_of :: (n: i32, wheel: i64 -> i64) #pure {
+    *m := i64'Math.abs(n)
+    for _: 0 < wheel { m /= 10 }
+    return m % 10
 }
