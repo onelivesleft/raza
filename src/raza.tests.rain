@@ -622,7 +622,6 @@ no_minus_wheel_below_nothing :: () #test {
     *fonts: Fonts
     fonts.life_digit = 32
     fonts.life.cap_height = 48
-    fonts.life_minus = 16
     fonts.change.cap_height = 20
     layout := laid_out(4, LANDSCAPE)
     *game := new_game(4)
@@ -643,7 +642,6 @@ wheels_catch_further_while_turning :: () #test {
     *fonts: Fonts
     fonts.life_digit = 32
     fonts.life.cap_height = 48
-    fonts.life_minus = 16
     fonts.change.cap_height = 20
     layout := laid_out(4, LANDSCAPE)
     *game := new_game(4)
@@ -1878,10 +1876,10 @@ toggles_stay_open_till_folded :: () #test {
 // have open (and does nothing else); one in another's part leaves them.
 a_touch_in_the_part_closes_its_panels :: () #test {
     *screen := Screen_State⟨moving_end: -1⟩
-    open_options(screen.options, 1)
-    open_options(screen.profile_panels, 1)
+    open_toggles(screen.options, 1)
+    open_toggles(screen.profile_panels, 1)
     open_toggles(screen.toggles, 1)
-    open_options(screen.options, 2)
+    open_toggles(screen.options, 2)
     assert(panels_open(screen, 1) and panels_open(screen, 2))
     close_panels(screen, 1)
     assert(!panels_open(screen, 1), "all of the part's closed")
@@ -2508,11 +2506,12 @@ chips_stay_by_the_life_total :: () #test {
 }
 
 // A part's colour and options buttons answer a touch only where they're
-// drawn: not while its drum's open, nor while the count column has the
-// table.
+// drawn: not while the count column has the table, nor (the five-colour
+// button) while its toggles are open, where it's faded out.
 hidden_buttons_take_no_touch :: () #test {
     layout := laid_out(4, LANDSCAPE)
     *screen: Screen_State
+    fold_toggles(screen.toggles)
     colours := colour_button_place(layout, 1)
     options := options_folded(layout, 1)
     if shown_colours := five_colours_at(layout, screen, colours) { assert(shown_colours == 1, "its five-colour button: «shown_colours»") }
@@ -2523,6 +2522,9 @@ hidden_buttons_take_no_touch :: () #test {
     hidden.count_ui_visible = 0
     if _ := five_colours_at(layout, hidden, colours) is not absent then assert(false, "a hidden five-colour button took a touch")
     if _ := options_button_at(layout, hidden, options) is not absent then assert(false, "a hidden options button took a touch")
+    *opened := screen
+    open_toggles(opened.toggles, 1)
+    if _ := five_colours_at(layout, opened, colours) is not absent then assert(false, "an open pentagon's faded five-colour button took a touch")
 }
 
 // A window taller than wide shows the landscape drawing turned a quarter
@@ -3296,7 +3298,6 @@ touches_dispatch_by_what_is_open :: () #test {
         *layout := lay_out(LANDSCAPE, splits[4])
         *fonts: Fonts
         fonts.life_digit = 24
-        fonts.life_minus = 12
         fonts.life.cap_height = 60
         fonts.output.cap_height = 40
         fonts.attack.cap_height = 36
@@ -3635,7 +3636,7 @@ concede_option_marks_player_out_and_keeps_life :: () #test {
         *game := new_game(4)
         game.life[0] = 33
         *screen: Screen_State
-        open_options(screen.options, 0)
+        open_toggles(screen.options, 0)
         screen.options.shown[0] = 1
         *timeline: Timeline
         *volleys: Volleys
@@ -3687,7 +3688,7 @@ immortal_keeps_player_alive_past_lethal :: () #test {
         assert(is_out(game, 0), "lethal life, poison and commander damage mark seat out")
 
         *screen: Screen_State
-        open_options(screen.options, 0)
+        open_toggles(screen.options, 0)
         screen.options.shown[0] = 1
         *timeline: Timeline
         *volleys: Volleys
@@ -3849,4 +3850,51 @@ digit_of :: (n: i32, wheel: i64 -> i64) #pure {
     *m := i64'Math.abs(n)
     for _: 0 < wheel { m /= 10 }
     return m % 10
+}
+
+// A count changed: each player's profile goes with them, and undoing it
+// seats everyone as they were.
+profiles_go_with_their_players :: () #test {
+    with scratch.rewind()
+    saved := profiles
+    defer profiles = saved
+    profiles = ⟨⟩
+    *game := new_game(4)
+    for k: 0 < 4 {
+        index := new_profile()
+        profiles.seat[k] = index
+        game.life[k] = i32'(30 + k)
+    }
+    *screen: Screen_State
+    *timeline: Timeline
+    *lines: Lines
+    change_count(screen, timeline, game, lines, 3, LANDSCAPE)
+    assert(game.players == 3)
+    for k: 0 < 3 {
+        assert(profiles.seat[k] == i64'(game.life[k] - 30), "seat «k»: life «game.life[k]», profile «profiles.seat[k]»")
+        assert(screen.drums[k].player == k and screen.drums[k].start == game.life[k], "seat «k»'s wheels at rest at its life")
+    }
+    assert(timeline.undo(game, lines) and game.players == 4, "undone")
+    for k: 0 < 4 { assert(profiles.seat[k] == k and game.life[k] == i32'(30 + k), "seat «k» as it was") }
+}
+
+// A life of 99 at rest is two wheels; turning toward 100, three.
+ninety_nine_is_two_wheels :: () #test {
+    *fonts: Fonts
+    assert(drum_shape(fonts, resting_drum(0, 99)).wheels == 2, "at rest")
+    turning := Life_Drum⟨player: 0, from: 99, place: 1, turned: 0.5⟩
+    assert(drum_shape(fonts, turning).wheels == 3, "turning toward 100")
+}
+
+// A strike at one's own life is shown, heard and undone as life paid.
+own_life_strikes_are_life_paid :: () #test {
+    with scratch.rewind()
+    layout := laid_out(4, LANDSCAPE)
+    *game := new_game(4)
+    *volleys: Volleys
+    `scratch {
+        strike(game, volleys, layout, 1, 1, 5, .POISON)
+        assert(volleys.list[0].kind == .DAMAGE and game.poison[1] == 0 and game.life[1] == STARTING_LIFE - 5, "life alone")
+        assert(volleys.pending[1][1] == 5, "taken as it lands")
+    }
 }

@@ -62,9 +62,6 @@ let_go :: (pointers: [] Pointer, id: u32 -> bool) #pure {
     return true
 }
 
-// Gesture state kept from frame to frame alongside Screen_State: which
-// finger owns each table-wide drag, what a line's drag or two-finger turn
-// started from, and what main should finish or store.
 // A gesture's finger, followed till it's let go.
 Hold :: struct {
     held:    bool
@@ -78,6 +75,9 @@ take :: (hold: *Hold, pointer: Pointer, since := 0.0) {
     hold.since = since
 }
 
+// Gesture state kept from frame to frame alongside Screen_State: which
+// finger owns each table-wide drag, what a line's drag or two-finger turn
+// started from, and what main should finish or store.
 Input :: struct {
     was_out:            [MAX_PLAYERS] bool   // each player out as the last step began (step_input's)
     lines_before:       Lines    // the lines as a line's drag began, to undo it to
@@ -102,7 +102,7 @@ Input :: struct {
     lines_pending:      bool     // the lines' button touched: the lines laid again (step_parts')
     quitting:           bool     // Quit touched in the settings
     install_asked:      bool     // the info page's Install or Check for Update touched (begun by main, live: install.rain's)
-    store_all_lines:    bool     // undo or redo moved the lines: store every count's
+    store_all_lines:    bool     // undo or redo, Reset or the lines' button moved the lines: store every count's
     store_count_lines:  bool     // a line's drag ended: store this count's
     drag_aim_key:       [MAX_PLAYERS] i32   // last aimed (target, step) per drag, for its aim detents
 }
@@ -174,7 +174,9 @@ step_keys :: (input: *Input, w: ^Window, screen: *Screen_State, timeline: *Timel
         if editor.open { escape_editor(w) }
         else if !escape_overlay(screen) and !Record.replaying() then w.close_requested = true
     }
-    if w.modifiers.CONTROL and (w.keys[.Z].PRESSED or w.keys[.Y].PRESSED) {
+    // (the table's undo and redo: not while the profile page is open, whose
+    // fields take Control+Z and Control+Y for their own)
+    if !editor.open and w.modifiers.CONTROL and (w.keys[.Z].PRESSED or w.keys[.Y].PRESSED) {
         again := w.keys[.Y].PRESSED or w.modifiers.SHIFT
         if step_history(screen, timeline, game, splits, again) {
             call_off_volleys(volleys)
@@ -237,17 +239,19 @@ touch_confirm :: (screen: *Screen_State, timeline: *Timeline, game: *Game, split
                   layout: Layout, fonts: Fonts, at: V2 -> bool) {
     cell := cell_of(layout)
     *confirmed := false
-    *acted := false
-    for *confirm: screen.confirms {
+    // (one tap acts on one confirm: where two overlap, the one drawn on top,
+    // the last; the rest are called off, as a touch elsewhere does)
+    *top: i64 = -1
+    for confirm, k: screen.confirms {
         if !confirm.open then continue
-        // (one tap acts on one confirm: where two overlap, the first; the
-        // rest are called off, as a touch elsewhere does)
-        if acted {
-            confirm.open = false
-            continue
+        if _ := confirm_button_at(layout, confirm, confirm_width(fonts, confirm, cell), at) is not absent { top = k }
+    }
+    for *confirm, k: screen.confirms {
+        if !confirm.open then continue
+        if k != top {
+            cue_x(.CANCEL, at, replaces_tick: true)
         }
-        if button := confirm_button_at(layout, confirm, confirm_width(fonts, confirm, cell), at) is not absent {
-            acted = true
+        else if button := confirm_button_at(layout, confirm, confirm_width(fonts, confirm, cell), at) {
             if button.kind is {
                 case .DEAL:
                     _, _, origin, angle := confirm_buttons(layout, confirm, confirm_width(fonts, confirm, cell))
@@ -264,7 +268,7 @@ touch_confirm :: (screen: *Screen_State, timeline: *Timeline, game: *Game, split
                     cue_x(.CANCEL, at, replaces_tick: true)
             }
         }
-        else {
+        else if absent {
             cue_x(.CANCEL, at, replaces_tick: true)
         }
         confirm.open = false
@@ -283,7 +287,7 @@ touch_options :: (screen: *Screen_State, timeline: *Timeline, game: *Game, split
             cue_x(.PANEL_CLOSE, at, replaces_tick: true)
         }
         else {
-            open_options(screen.options, option_button)
+            open_toggles(screen.options, option_button)
             cue_x(.PANEL_OPEN, at, replaces_tick: true)
         }
         screen.concede_armed[option_button] = -100
@@ -339,7 +343,9 @@ touch_options :: (screen: *Screen_State, timeline: *Timeline, game: *Game, split
 // applies or deals the number chosen, and the cross cancels.
 touch_grid :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines,
                volleys: *Volleys, layout: Layout, at: V2 -> bool) {
-    for k: 0 < MAX_PLAYERS {
+    // (the last first: where two overlap, the one drawn on top)
+    for j: 0 < MAX_PLAYERS {
+        k := MAX_PLAYERS - 1 - j
         if !screen.pickers[k].open then continue
         key := picker_part_at(layout, screen.pickers[k], at)
         if key is {
@@ -366,8 +372,11 @@ touch_grid :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits: 
             picker := screen.pickers[k]
             value := picker.tens + picker.units
             screen.pickers[k].open = false
+            // (a set accepted as it opened changes nothing: a count past 99,
+            // which it opens at 99, stays as it is)
+            unchanged := value == picker.started
             if picker.mode == .SET_POISON {
-                if value != game.poison[picker.to] {
+                if !unchanged and value != game.poison[picker.to] {
                     raised := value > game.poison[picker.to]
                     timeline.remember(game, splits)
                     game.poison[picker.to] = value
@@ -380,7 +389,7 @@ touch_grid :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits: 
             }
             else if picker.mode == .SET_COMMANDER {
                 attacker := picker.subject
-                if attacker >= 0 and attacker < MAX_PLAYERS and value != game.commander[picker.to][attacker] {
+                if !unchanged and attacker >= 0 and attacker < MAX_PLAYERS and value != game.commander[picker.to][attacker] {
                     raised := value > game.commander[picker.to][attacker]
                     timeline.remember(game, splits)
                     game.commander[picker.to][attacker] = value
@@ -450,14 +459,10 @@ touch_capsule :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
             // (refused while anything's under way, as undo and the count are: a
             // number grid or a drag opened before it would land in the new game)
             if under_way(screen) then return
-            end_gestures(screen)
-            // (the game ended, and the next begun: its decks played, the session's)
-            // (the session's gap measured from the table's last activity,
-            // before the game's end sets it)
-            now := unix_seconds()
-            idle_from := profiles.last_active
-            end_profile_game(game.players, now)
-            start_profile_game(now, idle_from)
+            // (the game ended in its session, its decks played, then the next
+            // begun: a new session's, after a gap: note_activity's)
+            end_profile_game(game.players, unix_seconds())
+            start_profile_game()
             timeline.remember(game, splits, ⟨title: .NEW_GAME⟩)
             game = new_game(game.players, game.identity, game.attacks)
             // (the wheels roll up to the new life, and the change's back to 0)
@@ -519,6 +524,14 @@ touch_part :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
         }
         return true
     }
+    // (the attack icons before what's under them: where they're moved down
+    // toward their player, crowded, they're drawn over the chips and tax)
+    if spot, kind := icon_at(layout, game, at) is not absent {
+        screen.drags[spot] = ⟨active: true, from: spot, kind: kind, finger: at, pointer: pointer.id⟩
+        input.drag_aim_key[spot] = 0
+        cue_x(.DRAG_GRAB, at, replaces_tick: true)
+        return true
+    }
     if tax_player := tax_button_at(layout, fonts, shown, screen, at) is not absent {
         if !input.tax[tax_player].held {
             input.tax[tax_player].take(pointer, now)
@@ -544,20 +557,11 @@ touch_part :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
         game.identity[seat] = if turned_on then was | bit else was & ~bit
         mana_cue := if turned_on then mana_sound(colour) else X_Sample.MANA_OFF
         cue_x(mana_cue, at, replaces_tick: true)
-        // (a part's own colours, opened from its deck panel, stay open till
-        // they're folded by hand)
-        if !has_commander_button(seat) or profiles.deck[seat] != OWN_COLOURS then open_toggles(screen.toggles, seat)
         return true
     }
     if folded := five_colours_at(layout, screen, at) is not absent {
-        if screen.toggles.open[folded] {
-            fold_now(screen.toggles, folded)
-            cue_x(.PANEL_CLOSE, at, replaces_tick: true)
-        }
-        else {
-            open_toggles(screen.toggles, folded)
-            cue_x(.PANEL_OPEN, at, replaces_tick: true)
-        }
+        open_toggles(screen.toggles, folded)
+        cue_x(.PANEL_OPEN, at, replaces_tick: true)
         return true
     }
     if opened := pentagon_middle_at(layout, screen, at) is not absent {
@@ -573,12 +577,6 @@ touch_part :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
         else {
             apply_life_shortcut(timeline, game, splits, shortcut_player, self_life_delta(shortcut))
         }
-        return true
-    }
-    if spot, kind := icon_at(layout, game, at) is not absent {
-        screen.drags[spot] = ⟨active: true, from: spot, kind: kind, finger: at, pointer: pointer.id⟩
-        input.drag_aim_key[spot] = 0
-        cue_x(.DRAG_GRAB, at, replaces_tick: true)
         return true
     }
     // (a player's wheels: the one touched turns with the finger; but a line
@@ -866,9 +864,8 @@ follow_counts :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
         screen.counts.held = false
         count := i64'Math.round(screen.counts.shown)
         if count != game.players {
-            timeline.remember(game, splits)
             cue_x(.COUNT_SET)
-            game = game_for(game, count, splits[:], size)
+            change_count(screen, timeline, game, splits, count, size)
             call_off_volleys(volleys)
             call_off_spin(screen)
             if screen.debug_lit >= count then screen.debug_lit = -1
@@ -930,9 +927,8 @@ slider_finger :: (hold: *Hold, screen: Screen_State, layout: Layout, pointers: [
     along = (held.at.x - layout.centre.x) / (CAPSULE_PITCH * cell_of(layout))
 }
 
-// All pointer input for a frame: each new press, then each held or released
-// gesture. Several players act at once, each gesture following the finger
-// that began it; the count column and the settings are the table's alone.
+// Who a moment of undo's names: a seat's profile's initials, else its
+// colour where it's the only one of it, else its number.
 history_seat :: (game: Game, k: i64 -> string) {
     p := profile_at(k)
     if p != null and initials_of(p) != "" then return initials_of(p)
@@ -954,6 +950,7 @@ undo_description :: (moment: Moment, game: Game -> string) {
     if action.from >= 0 {
         source := history_seat(before, action.from)
         target := history_seat(before, action.to)
+        if action.from == action.to then return "«source» paid «action.amount» life"
         if action.attack == .POISON then return "«source» gave «target» «action.amount» poison"
         if action.attack == .COMMANDER_ONLY then return "«source» marked «action.amount» commander damage on «target»"
         return "«source» dealt «action.amount» to «target»"
@@ -1101,10 +1098,20 @@ follow_crests :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
     }
 }
 
+// All pointer input for a frame: each new press, then each held or released
+// gesture. Several players act at once, each gesture following the finger
+// that began it; the count column and the settings are the table's alone.
 step_input :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: *Game, splits: *Lines,
                volleys: *Volleys,
                layout: *Layout, fonts: Fonts, pointers: [] Pointer, now: f64, random: *Random.Generator) {
     size := layout.size
+    // (the table used: a session's gap is from its last use)
+    for p: pointers {
+        if p.pressed {
+            note_activity(unix_seconds())
+            break
+        }
+    }
     // (whoever's gone out since the last step, however they went (a strike,
     // a concession, immortality ended), left nothing open: their drag,
     // number grid and confirm, and those aimed at them; once, as they go, so
