@@ -904,6 +904,10 @@ user's "install fails when it cant write shortcuts, but then becomes Check
 For Updates on the next launch": the files were there, so the next start
 took it as installed): each is tried, and "Installed, but no shortcut on
 the desktop's (0x80070005)", say, stays under the button till it's touched.
+The install's folder is opened in Explorer as Raza quits (2026-12-04, the
+user's "on install, also open explorer to the install folder", then "dont
+swap to it, but it should be open when the user closes raza"): opened at
+once, it would come over the table.
 It's then Check for Update..., which asks GitHub for its releases
 (tools/github_release.rain's) and takes the newest with a zip (not a draft
 or a prerelease: an Android APK may be published alone) and, where it's a
