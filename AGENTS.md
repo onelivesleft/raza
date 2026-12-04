@@ -24,7 +24,7 @@ compiler's path: Bash and PowerShell aren't used here).
 
 ```
 rain src/raza.rain                 a dev build: build/raza_debug.exe (not tracked)
-rain preset=macos src/raza.rain    a Mac's dev build: build/raza_debug (Vulkan through MoltenVK: brew install molten-vk vulkan-loader)
+rain preset=macos src/raza.rain    a Mac's dev build: build/raza_debug (drawn by Metal)
 rain -publish src/raza.rain        the tablet's: release/Raza.exe (not tracked: a GitHub release), optimized through LLVM
 rain -release src/raza.rain        the same release code, into rain's build folder (release/ left be): to measure it
 rain preset=android_release -publish src/raza.rain    Android's: release_android/Raza.apk (not tracked), onto the same version's GitHub release
