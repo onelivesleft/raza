@@ -323,9 +323,12 @@ toggle_places :: (layout: Layout, seat: Seat, options := false -> places: [12] V
     *furthest: f32 = -1
     bisector := seat.middle - layout.centre
     bisector_right := V2⟨bisector.y, 0 - bisector.x⟩
-    for edge: 1 < points.count - 1 {
+    // (the screen's edges and the channels told apart by where they lie, as
+    // square-laid lines' parts have channels elsewhere than their ends)
+    for edge: 0 < points.count {
         a := points[edge]
-        direction := points[edge + 1] - a
+        if channel_edge(a, points[(edge + 1) % points.count], layout.size) then continue
+        direction := points[(edge + 1) % points.count] - a
         if Math.length(direction) < 0.001 then continue
         *normal := Math.normalize(V2⟨0 - direction.y, direction.x⟩)
         if Math.dot(normal, seat.middle - a) < 0 then normal = normal * -1.0
@@ -336,7 +339,7 @@ toggle_places :: (layout: Layout, seat: Seat, options := false -> places: [12] V
             if Math.length(along) < 0.001 then continue
             *inward := Math.normalize(V2⟨0 - along.y, along.x⟩)
             if Math.dot(inward, seat.middle - b) < 0 then inward = inward * -1.0
-            edge_bevel := if channel == 0 or channel == points.count - 1 then bevel_width else 0
+            edge_bevel := if channel_edge(b, points[(channel + 1) % points.count], layout.size) then bevel_width else 0
             channel_offset := Math.dot(inward, b) + button_clear + edge_bevel
             determinant := normal.x * inward.y - normal.y * inward.x
             if Math.abs(determinant) < 0.0001 then continue
@@ -345,7 +348,7 @@ toggle_places :: (layout: Layout, seat: Seat, options := false -> places: [12] V
             if !inside(candidate, points) then continue
             *fits := true
             for start, index: points {
-                bevel := if index == 0 or index == points.count - 1 then bevel_width else 0
+                bevel := if channel_edge(start, points[(index + 1) % points.count], layout.size) then bevel_width else 0
                 margin := button_clear + bevel
                 if distance_to_segment(candidate, start, points[(index + 1) % points.count]) < margin - 0.01 then fits = false
             }
@@ -661,23 +664,11 @@ open_toggles :: (toggles: *Toggles) {
     for *l: toggles.left { l = -1 }
 }
 
-// A player's toggle set: open, till they're folded (no time to fold: a
-// touch in their part off them folds them, as it does every panel).
-touch_toggles :: (toggles: *Toggles, k: i64) {
-    toggles.open[k] = true
-    toggles.left[k] = -1
-}
-
-// A player's five-colour icon touched: open, till they're folded.
-unfold_toggles :: (toggles: *Toggles, k: i64) {
-    toggles.open[k] = true
-    toggles.left[k] = -1
-}
-
-// A player's toggles opened with no time to fold: open until folded by
-// hand (the pentagon's middle touched), as a deck panel's five-colour
-// button opens them, a colour set giving no linger either.
-hold_toggles :: (toggles: *Toggles, k: i64) {
+// A player's toggle set opened (their five-colour icon touched, or a deck
+// panel's five-colour button), with no time to fold: open till they're
+// folded (the pentagon's middle touched, or a touch in their part off
+// them, as it does every panel).
+open_toggles :: (toggles: *Toggles, k: i64) {
     toggles.open[k] = true
     toggles.left[k] = -1
 }
@@ -809,15 +800,19 @@ ATTACK_MOST_DOWN :: 2.0
 ATTACK_DOWN_STEP :: 0.1
 
 // Whether an attack icon at a point is inside its part, clear of its
-// channels' walls, and clear of the controls in the middle.
+// channels' walls (each edge that's a channel, not the screen's: square-laid
+// lines' parts have them elsewhere than their outline's ends), and clear of
+// the controls in the middle.
 attack_fits :: (layout: Layout, seat: Seat, at: V2 -> bool) #pure {
     cell := cell_of(layout)
     radius := DAMAGE_ICON_RADIUS * widget_cell(layout)
     clearance_needed := radius + (BEVEL_CELLS + ATTACK_CHANNEL_GAP) * cell
     points := seat.outline[:seat.count]
     if !inside(at, points) then return false
-    if distance_to_segment(at, points[0], points[1]) < clearance_needed then return false
-    if distance_to_segment(at, points[points.count - 1], points[0]) < clearance_needed then return false
+    for a, i: points {
+        b := points[(i + 1) % points.count]
+        if channel_edge(a, b, layout.size) and distance_to_segment(at, a, b) < clearance_needed then return false
+    }
     shape, column := recess_shape(layout, 0)
     return recess_distance(at - shape.xy, shape, column) >= radius + ATTACK_CHANNEL_GAP * cell
 }
@@ -836,23 +831,24 @@ attack_rows :: (layout: Layout, k: i64, count: i64, together: i64 -> across: i64
         for i: 0 < count { if !attack_fits(layout, seat, placed(seat.icon, seat.angle, row_place(i, count, together, across, tried_squeeze, tried_down, cell))) then return false }
         return true
     }
+    // (each count across tried at each squeeze, closer before fewer, the
+    // squeeze then eased back as far as they still fit)
     down = 0
-    for close, level: ATTACK_SQUEEZES {
-        squeeze = close
-        across = count
-        while across >= 1 {
-            if all_fit(squeeze, down) {
-                if level > 0 {
-                    *upper := ATTACK_SQUEEZES[level - 1]
-                    for _: 0 < 8 {
-                        trial := (upper + squeeze) / 2
-                        if all_fit(trial, down) then squeeze = trial else upper = trial
-                    }
+    across = count
+    while across >= 1 {
+        for close, level: ATTACK_SQUEEZES {
+            squeeze = close
+            if !all_fit(squeeze, down) then continue
+            if level > 0 {
+                *upper := ATTACK_SQUEEZES[level - 1]
+                for _: 0 < 8 {
+                    trial := (upper + squeeze) / 2
+                    if all_fit(trial, down) then squeeze = trial else upper = trial
                 }
-                return
             }
-            across -= 1
+            return
         }
+        across -= 1
     }
     squeeze = ATTACK_SQUEEZES[# - 1]
     *steps: i64 = 1
@@ -926,11 +922,11 @@ attack_buttons_clear :: (layout: Layout -> bool) #pure {
 }
 
 // Accept clear destinations directly; otherwise stop at the clearance limit.
-move_split_with_clearance :: (splits: *Splits, k: i64, share: f32, size: V2, widget_scale: f32 = 1) {
+move_split_with_clearance :: (splits: *Splits, k: i64, share: f32, size: V2, widget_scale: f32 = 1, style := Lines_Style.ANGLED) {
     original := splits
     *wanted := original
     wanted.move_split(k, share, size)
-    if attack_buttons_clear(table_layout(size, wanted, widget_scale)) {
+    if attack_buttons_clear(table_layout(size, wanted, widget_scale, style)) {
         splits = wanted
         return
     }
@@ -942,7 +938,7 @@ move_split_with_clearance :: (splits: *Splits, k: i64, share: f32, size: V2, wid
         fraction := f32'step / 32
         *candidate := original
         candidate.at[k] = wrapped_share(previous + Math.mix(start, finish, fraction))
-        if attack_buttons_clear(table_layout(size, candidate, widget_scale)) {
+        if attack_buttons_clear(table_layout(size, candidate, widget_scale, style)) {
             safe = fraction
             splits = candidate
         } else {
@@ -950,7 +946,7 @@ move_split_with_clearance :: (splits: *Splits, k: i64, share: f32, size: V2, wid
             for _: 0 < 16 {
                 halfway := (safe + blocked) / 2
                 candidate.at[k] = wrapped_share(previous + Math.mix(start, finish, halfway))
-                if attack_buttons_clear(table_layout(size, candidate, widget_scale)) {
+                if attack_buttons_clear(table_layout(size, candidate, widget_scale, style)) {
                     safe = halfway
                     splits = candidate
                 } else {
@@ -1565,7 +1561,7 @@ colour_button_place :: (layout: Layout, k: i64 -> V2) {
 
 // Whether a part's colour toggles and options are hidden, and so take no
 // touch, as draw_colours and draw_options leave them out: the part too thin
-// for them, its drum open, or the count column taking the table.
+// for them, or the count column taking the table.
 controls_hidden :: (layout: Layout, screen: Screen_State, k: i64 -> bool) #pure {
     return !has_room(layout, k) or screen.count_ui_visible <= 0
 }
@@ -1731,6 +1727,7 @@ reload_fonts :: (fonts: *Fonts, family: string, layout: Layout) [os_error: Draw.
     fonts.attack.destroy()
     fonts.commander_badge.destroy()
     fonts.change.destroy()
+    fonts.minus.destroy()
     fonts.credits.destroy()
     fonts.card.destroy()
     fonts.loss.destroy()
@@ -2083,11 +2080,15 @@ aim :: (layout: Layout, game: Game, from: i64, at: V2, kind: Action = .DAMAGE ->
 }
 
 // Whether a point is over a player's life total (its digits' place, as
-// life_at's, from the life font's size: two digits at least, a little past
-// them).
+// life_at's, from the life font's size: as many wheels as the life has,
+// two at least, and its minus, a little past them).
 on_own_life :: (layout: Layout, game: Game, k: i64, at: V2 -> bool) #pure {
     seat := layout.seats[k]
-    half := slot_half_for(f32'layout.life_size)
+    size := f32'layout.life_size
+    life := game.life[k]
+    digits := digits_in(life)
+    wheels := Math.max(digits, DRUM_LEAST_WHEELS)
+    half := drum_shape_of(size * LIFE_DIGIT_SHARE, size * LIFE_CAP_SHARE, (700.0 / 1080.0) * size * DRUM_CHANGE, wheels, wheels - digits, life < 0).half
     l := local_of(seat.middle, seat.angle, at)
     return Math.abs(l.x) <= half.x and Math.abs(l.y) <= half.y
 }
@@ -2346,11 +2347,11 @@ picker_part_at :: (layout: Layout, picker: Picker, at: V2 -> Picker_Part) #pure 
 // the finger let go, facing whoever dragged.
 // The amount's button is a square, as wide as the drag's amount's label
 // (its number twice the number grid's), with one more's above it and one
-// less's below, as wide and half as tall, and two more's and two less's
-// beyond those, half as wide and half as tall as the amount's (none below
-// 1); above those two more's with a + after it ("8+": the number grid, at
-// two more, for that or another amount) and below them a red cross (calling
-// it off), as the dragger sees them, CONFIRM_GAP apart. A button touched
+// less's below (none below 1), as wide and half as tall; above one more's,
+// two more's with a + after it ("8+": the number grid, at two more, for
+// that or another amount), and below one less's (or the amount's, where
+// there's none) a red cross (calling it off), as the dragger sees them,
+// CONFIRM_GAP apart (confirm_buttons'). A button touched
 // deals its damage; a touch anywhere else calls it off too.
 Confirm :: struct {
     open:   bool
@@ -2749,7 +2750,7 @@ draw_recess :: (canvas: *Draw.Canvas, layout: Layout, counts: f32) {
     *low := shape.xy - V2⟨margin, margin⟩
     *high := shape.xy + V2⟨margin, margin⟩
     if column.w > 0 {
-        low.y = Math.min(low.y, shape.y + column.x - column.z - 2)
+        low.y = Math.min(low.y, shape.y - column.x - column.z - 2)
         high.y = Math.max(high.y, shape.y + column.x + column.z + 2)
     }
     wall := V4⟨RECESS_WALL * cell_of(layout), 0, 0, 0⟩
@@ -2920,13 +2921,16 @@ CREST_POP_TIME :: 0.9
 // slot (the user's "draw the immortal icon over the top right corner of the
 // life totals"; the action icons' size: fonts.attack's), and half its
 // width; absent for a player who isn't immortal (or has conceded).
-crest_place :: (layout: Layout, fonts: Fonts, game: Game, k: i64 -> at: V2, half: f32) [absent] {
+crest_place :: (layout: Layout, fonts: Fonts, game: Game, k: i64, drums: [] Life_Drum = ⟨⟩ -> at: V2, half: f32) [absent] {
     at = ⟨0, 0⟩
     half = 0
     if k >= layout.count or k >= game.players or !is_immortal(game, k) or has_conceded(game, k) then fail: absent
     seat := layout.seats[k]
     half = f32'fonts.widget.attack.text_width(IMMORTAL_GLYPH) / 2
-    at = placed(seat.middle, seat.angle, crest_corner(drum_shape(fonts, resting_drum(k, game.life[k])).half))
+    // (by the wheels as they're drawn, given them: wider while they turn
+    // through 100 or below 0)
+    wheels := if k < drums.count and drums[k].player == k then drums[k] else resting_drum(k, game.life[k])
+    at = placed(seat.middle, seat.angle, crest_corner(drum_shape(fonts, wheels).half))
 }
 
 // The top right corner of a slot of half size half, about its middle.
@@ -2935,10 +2939,10 @@ crest_corner :: (half: V2 -> V2) #pure {
 }
 
 // The player whose crest is at a point, or absent.
-crest_at :: (layout: Layout, fonts: Fonts, game: Game, p: V2 -> player: i64) [absent] {
+crest_at :: (layout: Layout, fonts: Fonts, game: Game, p: V2, drums: [] Life_Drum = ⟨⟩ -> player: i64) [absent] {
     player = -1
     for k: 0 < layout.count {
-        if at, half := crest_place(layout, fonts, game, k) {
+        if at, half := crest_place(layout, fonts, game, k, drums) {
             if Math.length(p - at) <= half * 1.3 {
                 player = k
                 return
@@ -3509,6 +3513,14 @@ change_text :: (change: i64 -> string) {
 // and its change's wheel.
 life_area_width :: (fonts: Fonts, life: i32 -> f32) {
     return 2 * drum_shape(fonts, resting_drum(0, life)).half.x
+}
+
+// A player's life area's width as it's drawn: their wheels as they're
+// turned, a wheel or a minus more while they cross 100 or 0 (draw_seat's), so
+// what's placed by it is touched where it's drawn.
+drawn_life_width :: (fonts: Fonts, screen: Screen_State, game: Game, k: i64 -> f32) {
+    drum := if screen.drums[k].player == k then screen.drums[k] else resting_drum(k, game.life[k])
+    return 2 * drum_shape(fonts, drum).half.x
 }
 
 // A player's wheels at a point (in their slot): the player, and the place
@@ -4237,7 +4249,6 @@ placed_chips :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_
     // area's middle)
     cell := widget_cell(layout)
     seat := area_seat(layout.seats[k], drop)
-    toggles := toggles_of(layout, k)
     points := seat.outline[:seat.count]
     r := CHIP_RADIUS * cell
     apart := 2 * r + CHIP_GAP * cell
@@ -4245,7 +4256,7 @@ placed_chips :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_
     // (its own: the poison's place, on its centre line, below its life, or
     // above it where there's no room below)
     widget := widget_cell(layout)
-    places[k] = own_pair_place(seat, points, toggles, life_width, life_height, cell, widget, has_poison)
+    places[k] = own_pair_place(seat, points, life_width, life_height, cell, widget, has_poison)
     wheels := layout.seats[k]
     // The path the chips' middles keep to, CHIP_BESIDE clear of the slot (its
     // half size: the area's height less its drop below the wheels): up its
@@ -4352,24 +4363,11 @@ draw_tax_button :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, cell
                      text, Draw.rgba(0xFFFFFF, chip_alpha), angle)
 }
 
-// A player's poison counter and commander tax sit either side of their
-// centre line (the line through their life total, straight toward them),
-// the poison on their left, the tax on their right, each's near edge
-// PAIR_GAP cells from the line: the poison's counter POISON_HALF cells
-// across its middle, the tax's commander TAX_HALF; each reaches PAIR_REACH
-// cells round its place.
-PAIR_GAP    :: 0.2
+// A player's poison counter, on their centre line (the line through their
+// life total, straight toward them: own_pair_place's): POISON_HALF cells
+// across its middle, reaching PAIR_REACH cells round its place.
 POISON_HALF :: 0.45
-TAX_HALF    :: 0.24
 PAIR_REACH  :: 0.45
-
-// The poison's and the tax's places, either side of the middle of their
-// pair (own_pair_place's, on the centre line).
-poison_tax_places :: (seat: Seat, pair: V2, cell: f32, has_poison := true -> poison: V2, tax: V2) #pure {
-    if !has_poison { poison = pair; tax = pair; return }
-    poison = placed(pair, seat.angle, ⟨0 - (PAIR_GAP + POISON_HALF) * cell, 0⟩)
-    tax = placed(pair, seat.angle, ⟨(PAIR_GAP + TAX_HALF) * cell, 0⟩)
-}
 
 // A player's commander tax (its commander's middle): below their life, on
 // the change's odometer's row, its "+N" ending TAX_ODOMETER_GAP widget cells
@@ -4398,27 +4396,26 @@ area_seat :: (seat: Seat, drop: f32 -> Seat) #pure {
 }
 
 
-// The middle of a player's poison and tax, where both fit (inside the part,
-// clear of its edges and colour toggles): on their centre line just below
-// their life total (toward them), else just above it, else further out
-// each way along the line, a tenth of a cell at a time; and where the line
-// has no room for them, off it, the place nearest just below that's clear
-// of the life total. (None anywhere: just below.)
+// The middle of a player's poison (drawn centred there), where it fits
+// (inside the part, clear of its edges and of the attack icons): on their
+// centre line just below their life total (toward them), else just above
+// it, else further out each way along the line, a tenth of a cell at a
+// time; and where the line has no room for it, off it, the place nearest
+// just below that's clear of the life total. (None anywhere, or no poison:
+// just below.) The tax isn't placed by it: it's the odometer's
+// (tax_place's).
 PAIR_LINE_STEPS :: 30
 PAIR_SEARCH_CELLS :: 5.0
 ATTACK_BAND_HALF :: 2.0 + DAMAGE_ICON_RADIUS   // a row of five attack icons' half width, in cells
-own_pair_place :: (seat: Seat, points: [] V2, toggles: [5] V2, life_width: f32, life_height: f32, cell: f32, widget: f32, has_poison: bool -> V2) #pure {
+own_pair_place :: (seat: Seat, points: [] V2, life_width: f32, life_height: f32, cell: f32, widget: f32, has_poison: bool -> V2) #pure {
     away := life_height / 2 + (PAIR_REACH + 0.2) * cell
+    if !has_poison then return placed(seat.middle, seat.angle, ⟨0, away⟩)
     pair_fits :: (pair: V2 -> bool) #pure {
-        poison, tax := poison_tax_places(seat, pair, cell, has_poison)
-        // (and clear of the attack icons: their rows, across the attack
-        // spot and up from it, ATTACK_BAND_HALF widget cells each way)
-        off_attacks :: (at: V2 -> bool) #pure {
-            local := local_of(seat.icon, seat.angle, at)
-            return Math.abs(local.x) >= ATTACK_BAND_HALF * widget + PAIR_REACH * cell or local.y >= DAMAGE_ICON_RADIUS * widget + (PAIR_REACH + 0.05) * cell
-        }
-        return (!has_poison or (chip_fits(poison, points, PAIR_REACH * cell) and off_attacks(poison))) and
-               chip_fits(tax, points, PAIR_REACH * cell) and off_attacks(tax)
+        // (clear of the attack icons: their rows, across the attack spot
+        // and up from it, ATTACK_BAND_HALF widget cells each way)
+        local := local_of(seat.icon, seat.angle, pair)
+        off_attacks := Math.abs(local.x) >= ATTACK_BAND_HALF * widget + PAIR_REACH * cell or local.y >= DAMAGE_ICON_RADIUS * widget + (PAIR_REACH + 0.05) * cell
+        return chip_fits(pair, points, PAIR_REACH * cell) and off_attacks
     }
     for i: 0 < PAIR_LINE_STEPS {
         for side: [2] f32⟨1, -1⟩ {
@@ -4426,10 +4423,10 @@ own_pair_place :: (seat: Seat, points: [] V2, toggles: [5] V2, life_width: f32, 
             if pair_fits(pair) then return pair
         }
     }
-    // (off the line: the pair spans from its poison's far edge to its tax's,
-    // PAIR_REACH up and down, and stays clear of the life total)
-    left := if has_poison then (PAIR_GAP + 2 * POISON_HALF) * cell else TAX_HALF * cell
-    right := if has_poison then (PAIR_GAP + 2 * TAX_HALF) * cell else TAX_HALF * cell
+    // (off the line: the poison, POISON_HALF across and PAIR_REACH up and
+    // down, stays clear of the life total)
+    left := POISON_HALF * cell
+    right := POISON_HALF * cell
     reach := PAIR_REACH * cell
     wanted := V2⟨0, away⟩
     *best := wanted
@@ -4571,8 +4568,8 @@ life_shortcut_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_St
     shortcut = .GAIN_ONE
     for i: 0 < layout.count {
         k := layout.count - 1 - i
-        if is_out(game, k) then continue
-        width := life_area_width(fonts, game.life[k])
+        if is_out(game, k) or !has_room(layout, k) then continue
+        width := drawn_life_width(fonts, screen, game, k)
         chips := chip_places(layout, k, width, life_area_height(fonts), game.poison[k] > 0, life_area_drop(fonts))
         for kind: LIFE_SHORTCUTS {
             if !has_attack(game.attacks[k], kind) then continue
@@ -4588,7 +4585,8 @@ life_shortcut_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_St
 
 tax_button_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_State, at: V2 -> player: i64) [absent] {
     for k: 0 < layout.count {
-        if is_out(game, k) then continue
+        // (a part too thin for its displays draws none, and takes no touch for them)
+        if is_out(game, k) or !has_room(layout, k) then continue
         cell := widget_cell(layout)
         drum := if screen.drums[k].player == k then screen.drums[k] else resting_drum(k, game.life[k])
         button := tax_place(layout.seats[k], fonts, drum, cell, game.tax[k])
@@ -4607,8 +4605,8 @@ tax_button_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_State
 poison_badge_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_State, at: V2 -> player: i64) [absent] {
     widget := widget_cell(layout)
     for k: 0 < layout.count {
-        if has_conceded(game, k) or game.poison[k] <= 0 then continue
-        width := life_area_width(fonts, game.life[k])
+        if has_conceded(game, k) or game.poison[k] <= 0 or !has_room(layout, k) then continue
+        width := drawn_life_width(fonts, screen, game, k)
         chips := chip_places(layout, k, width, life_area_height(fonts), true, life_area_drop(fonts))
         seat := layout.seats[k]
         poison_at := chips[k]
@@ -4626,8 +4624,8 @@ commander_chip_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_S
     widget := widget_cell(layout)
     reach := (CHIP_RADIUS + 0.08) * widget
     for k: 0 < layout.count {
-        if has_conceded(game, k) then continue
-        width := life_area_width(fonts, game.life[k])
+        if has_conceded(game, k) or !has_room(layout, k) then continue
+        width := drawn_life_width(fonts, screen, game, k)
         chips := chip_places(layout, k, width, life_area_height(fonts), game.poison[k] > 0, life_area_drop(fonts))
         for from: 0 < layout.count {
             if from == k or from >= game.players or game.commander[k][from] <= 0 then continue
@@ -6039,10 +6037,16 @@ draw_info :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
     button_tall := 0.66 * cell
     has_button := installer.phase != .NONE
     *button_width: f32 = 0
-    #unroll for phase: #values_of(Install_Phase) { button_width = Math.max(button_width, f32'fonts.label.text_width(install_label(phase, 1))) }
+    #unroll for phase: #values_of(Install_Phase) {
+        button_width = Math.max(button_width, f32'fonts.label.text_width(install_label(phase, 1, .NOT_INSTALLED)))
+        button_width = Math.max(button_width, f32'fonts.label.text_width(install_label(phase, 1, .INSTALLED)))
+    }
     button_width += 0.9 * cell
+    // (and under it a line for what it says of a failure, or what's latest:
+    // kept whether or not there's one, so the panel doesn't move)
+    note_gap := 0.3 * cell
     *left_tall := logo_tall + byline_gap + f32'fonts.label.cap_height + version_gap + f32'fonts.small.cap_height
-    if has_button then left_tall += button_gap + button_tall
+    if has_button then left_tall += button_gap + button_tall + note_gap + f32'fonts.small.cap_height
     pitch := 1.9 * f32'fonts.credits.cap_height
     *right_width: f32 = 0
     for line: CREDITS { right_width = Math.max(right_width, f32'fonts.credits.text_width(line)) }
@@ -6084,6 +6088,11 @@ draw_info :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
         at := V2⟨logo_middle, version_middle + f32'fonts.small.cap_height / 2 + button_gap + button_tall / 2⟩
         info_button = ⟨at.x, at.y, button_width / 2, button_tall / 2⟩
         draw_install_button(canvas, fonts, at, V2⟨button_width, button_tall⟩ / 2, cell)
+        note := install_note()
+        if note != "" {
+            note_at := V2⟨logo_middle, at.y + button_tall / 2 + note_gap + f32'fonts.small.cap_height / 2⟩
+            draw_etched(canvas, fonts.small, note_at, `scratch fitted_text(fonts.small, note, max_inner_w), cell)
+        }
     }
     // The credits, each "what: whose", left aligned: beside the logo, or below it.
     credits_left := if beside then group_left + logo_width + gap else middle.x - right_width / 2
@@ -6399,6 +6408,8 @@ Moment :: struct {
     lines:    Lines
     portrait: bool
     seating:  Profile_Seats // who sat where, for a moment that changed it (Reset's)
+    both:     bool          // the other orientation's lines kept too (other), for a moment that changed them (the lines' button's, Reset's)
+    other:    Lines
 }
 
 // The moments before this one, to undo to, and those undone, to redo: doing
@@ -6413,12 +6424,17 @@ Timeline :: struct {
     colours_of: i64 = -1
     life_of:    i64 = -1    // the player whose run of wheel turns is one step, till the change's wheel resets (or -1)
     portrait:   bool
+    other:      Lines       // the other orientation's lines as they are (step_parts' each frame), for a moment that keeps both...
+    other_restored: bool    // ...and brought back by an undo or a redo of one, for step_parts to take
 }
 
 // The game and the lines as they are, kept to undo to, before something's
-// done to them (and who sits where, seating_now's, by what changes that).
-remember :: (timeline: *Timeline, game: Game, lines: Lines, action: History_Action = ⟨⟩, seating: Profile_Seats = ⟨⟩) {
-    timeline.past.add(⟨action, game, lines, timeline.portrait, seating⟩)
+// done to them (and who sits where, seating_now's, by what changes that; and
+// with both, the other orientation's lines too, by what changes those: the
+// lines' button and Reset).
+remember :: (timeline: *Timeline, game: Game, lines: Lines, action: History_Action = ⟨⟩, seating: Profile_Seats = ⟨⟩, both := false) {
+    other: Lines = if both then timeline.other else ⟨⟩
+    timeline.past.add(⟨action, game, lines, timeline.portrait, seating, both, other⟩)
     timeline.future.clear()
     timeline.colours_of = -1
     timeline.life_of = -1
@@ -6454,9 +6470,10 @@ undo :: (timeline: *Timeline, game: *Game, lines: *Lines -> bool) {
     if timeline.past.count == 0 then return false
     moment := timeline.past.pop()
     seated: Profile_Seats = if moment.seating.kept then seating_now() else ⟨⟩
-    timeline.future.add(⟨moment.action, game, lines, timeline.portrait, seated⟩)
+    other: Lines = if moment.both then timeline.other else ⟨⟩
+    timeline.future.add(⟨moment.action, game, lines, timeline.portrait, seated, moment.both, other⟩)
     game = moment.game
-    if moment.portrait == timeline.portrait then lines = moment.lines
+    take_moment_lines(timeline, lines, moment)
     if moment.seating.kept then seat_as(moment.seating)
     timeline.colours_of = -1
     timeline.life_of = -1
@@ -6467,13 +6484,26 @@ redo :: (timeline: *Timeline, game: *Game, lines: *Lines -> bool) {
     if timeline.future.count == 0 then return false
     moment := timeline.future.pop()
     seated: Profile_Seats = if moment.seating.kept then seating_now() else ⟨⟩
-    timeline.past.add(⟨moment.action, game, lines, timeline.portrait, seated⟩)
+    other: Lines = if moment.both then timeline.other else ⟨⟩
+    timeline.past.add(⟨moment.action, game, lines, timeline.portrait, seated, moment.both, other⟩)
     game = moment.game
-    if moment.portrait == timeline.portrait then lines = moment.lines
+    take_moment_lines(timeline, lines, moment)
     if moment.seating.kept then seat_as(moment.seating)
     timeline.colours_of = -1
     timeline.life_of = -1
     return true
+}
+
+// A moment's lines brought back: this orientation's, where it kept them
+// (for a moment that kept both, whichever orientation it was in), and the
+// other's, where it kept both, for step_parts to take.
+take_moment_lines :: (timeline: *Timeline, lines: *Lines, moment: Moment) {
+    same := moment.portrait == timeline.portrait
+    if same then lines = moment.lines
+    if !moment.both then return
+    if !same then lines = moment.other
+    timeline.other = if same then moment.other else moment.lines
+    timeline.other_restored = true
 }
 
 // The key a count's lines are kept under: a landscape table's
@@ -6536,6 +6566,7 @@ Options :: struct {
     life_shots: string ⟦help: "render the life wheels on a busy six-player table (rolling, gains, losses, poison, out, immortal) into this folder as life_wheels.png, and quit"⟧
     bake_sounds: string ⟦help: "write the sounds into this folder as WAVs, and its baked.rain, which the program carries (-bake_sounds:src/sounds, after changing a sound), and quit"⟧
     finish_update: string ⟦help: "(an update's: run as the new copy, unzipped, to copy itself over the copy installed in this folder once it's quit, start it, and end)"⟧
+    finish_after: i64 ⟦help: "(an update's, with -finish_update: the process that updated, which it waits to end)"⟧
     scene: string ⟦help: "play a scene, to measure it (with -quit_after; nothing's stored): table, colours, options, profiles, decks, panels, shuffle, names, settings, counts, new_counts, undoing, spin, drums, volleys, drags, grids, large, scaling, info, turned, resize, editor, editor_decks, adding, typing, scrolling, lines"⟧
 }
 
@@ -6568,7 +6599,7 @@ turn_back_change_wheels :: (screen: *Screen_State) {
 reset_table :: (timeline: *Timeline, game: *Game, splits: *Lines, other_lines: *Lines, screen: *Screen_State,
                 volleys: *Volleys, layout: *Layout, size: V2) {
     // (who sat where kept with it: undone, they're seated again)
-    timeline.remember(game, splits, ⟨title: .TABLE_RESET⟩, seating_now())
+    timeline.remember(game, splits, ⟨title: .TABLE_RESET⟩, seating_now(), both: true)
     // (the table as new: a hint that long presses explain things, till the
     // next touch)
     screen.hint_shown = true
@@ -6586,7 +6617,7 @@ reset_table :: (timeline: *Timeline, game: *Game, splits: *Lines, other_lines: *
     }
     // (laid as the lines' style lays them)
     lay_style_lines(screen.lines_style, splits, other_lines, game.players, size)
-    layout = table_layout(size, splits[game.players], screen.widget_scale)
+    layout = table_layout(size, splits[game.players], screen.widget_scale, screen.lines_style)
     unseat_everyone(game.players, unix_seconds())
     game = new_game(game.players, starting_colours(size, game.players))
     call_off_volleys(volleys)
@@ -6683,6 +6714,7 @@ run: struct {
     failed:        String.Array_String(200)
     gaps:          [STEP_FRAMES] f64   // the last frames' gaps from one start to the next (the step's)
     gap_next:      i64
+    orientation:   Orientation     // the one the display was last asked to keep: asked again as it changes, whether or not it's stored
 }
 
 // How many frames' gaps a frame's step is the mean of: a refresh missed now
@@ -6733,15 +6765,19 @@ draw_world :: (world: *World, canvas: *Draw.Canvas) {
 }
 
 // The layout the world would be drawn in, at a window's size, without
-// changing it (the intro's, before the table's first frame).
+// changing it (the intro's, before the table's first frame): its lines as
+// step_parts takes them, the orientation's own, and where its count has
+// none, laid square where that's the style, else equal.
 layout_for :: (world: World, window: Wide.i32x2 -> Layout) {
     sideways := turned_onto_window(world.screen.orientation, window)
     drawn := if sideways then Wide.i32x2⟨window[1], window[0]⟩ else window
     size := V2⟨f32'drawn[0], f32'drawn[1]⟩
     players := world.game.players
-    *lines := world.splits[players]
+    portrait := size.y > size.x
+    *lines := if portrait == world.lines_portrait then world.splits[players] else world.other_lines[players]
+    if world.screen.lines_style == .SQUARE and !splits_fit(lines, players) then lines = square_splits(players, size)
     if !splits_fit(lines, players) then lines = equal_splits(players, size)
-    return table_layout(size, lines, world.screen.widget_scale)
+    return table_layout(size, lines, world.screen.widget_scale, world.screen.lines_style)
 }
 
 // The table drawn once, unseen, as the logo's held over the start: its
@@ -6759,7 +6795,11 @@ draw_table_unseen :: (canvas: *Draw.Canvas, world: World, window: Wide.i32x2) [f
     if run.fonts.resize_widget_fonts(layout) is os_error { fail: failed = "no font: «os_error»" }
     run.fonts.take_lives()
     if run.fonts.resize_life(TEXT_FAMILY, layout, wait: true) is os_error { fail: failed = "no font: «os_error»" }
-    draw(canvas, run.layer, layout, world.game, run.fonts, world.screen, world.volleys)
+    // (its colours as the first frame will choose them, where they're still
+    // to be)
+    *game := world.game
+    if world.colours_pending then game.identity = starting_colours(layout.size, game.players)
+    draw(canvas, run.layer, layout, game, run.fonts, world.screen, world.volleys)
 }
 
 step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pending: *bool, screen: *Screen_State, timeline: *Timeline,
@@ -6783,6 +6823,15 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
         lines_swapped = true
         timeline.portrait = portrait
     }
+    // (the other orientation's lines an undo or a redo brought back, taken
+    // and stored; then the timeline given them as they are, for the next
+    // moment that keeps both)
+    if timeline.other_restored {
+        other_lines = timeline.other
+        timeline.other_restored = false
+        input.store_all_lines = true
+    }
+    timeline.other = other_lines
     if colours_pending {
         game.identity = starting_colours(size, game.players)
         colours_pending = false
@@ -6799,7 +6848,7 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
         }
     }
     if !splits_fit(splits[game.players], game.players) then splits[game.players] = equal_splits(game.players, size)
-    layout = table_layout(size, splits[game.players], screen.widget_scale)
+    layout = table_layout(size, splits[game.players], screen.widget_scale, screen.lines_style)
     if size != run.fonts_for or game.players != run.fonts_players {
         if run.fonts.reload_fonts(TEXT_FAMILY, layout) is os_error {
             fail_frame("no font", os_error)
@@ -6860,7 +6909,7 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
     shown = game
     screen.previewing = lines_moving(screen.counts, game.players)
     if screen.previewing {
-        layout = table_layout(size, shown_splits(screen.counts, splits[:], size), screen.widget_scale)
+        layout = table_layout(size, shown_splits(screen.counts, splits[:], size), screen.widget_scale, screen.lines_style)
         if layout.count != game.players then shown = game_for(game, layout.count, splits[:], size)
     }
 
@@ -6909,11 +6958,11 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
     // layout cycle just goes through its two settings (and is undoable)"))
     if input.lines_pending {
         input.lines_pending = false
-        timeline.remember(game, splits)
+        timeline.remember(game, splits, both: true)
         screen.lines_style = if screen.lines_style == .ANGLED then .SQUARE else .ANGLED
         lay_style_lines(screen.lines_style, splits, other_lines, game.players, size)
         if !splits_fit(splits[game.players], game.players) then splits[game.players] = style_splits(screen.lines_style, game.players, size)
-        layout = table_layout(size, splits[game.players], screen.widget_scale)
+        layout = table_layout(size, splits[game.players], screen.widget_scale, screen.lines_style)
         input.store_all_lines = true
     }
 
@@ -6948,6 +6997,7 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
     // (the profiles: shuffles landing, each part's options its profile's,
     // and stored if they've changed: live, and not while measuring)
     step_shuffles(game, timeline, splits, seconds)
+    settle_seat_decks(game)
     follow_profile_options(game)
     store_profiles(unix_seconds(), write: run.storing and !Record.replaying())
     // (a run of taps ends as its toggles fold: a player's colours', or
@@ -7024,7 +7074,7 @@ main :: (args: [] string) [failed: string] {
     // (an update's new copy, finishing it: no window, install.rain's)
     #if #program.os == .WINDOWS {
         if options.finish_update != "" {
-            finish_update(options.finish_update)
+            finish_update(options.finish_update, options.finish_after)
             return
         }
     }
@@ -7033,10 +7083,10 @@ main :: (args: [] string) [failed: string] {
     if options.scene != "" {
         if named := scene_named(options.scene) { scene = named } else if absent { fail: failed = "no scene «options.scene»: -help lists them" }
     }
-    // (a scene or -busy measures, and stores nothing: not the game, the
-    // profiles, the lines or the settings it plays with, nor as it quits;
-    // the player's own are as they left them)
-    storing := scene == .NONE and !options.busy
+    // (a scene, -busy or -adding measures, and stores nothing: not the game,
+    // the profiles, the lines or the settings it plays with, nor as it
+    // quits; the player's own are as they left them)
+    storing := scene == .NONE and !options.busy and !options.adding
     // (the sounds made ahead into files, and nothing else)
     if options.bake_sounds != "" {
         if bake_sounds(options.bake_sounds) is failed then fail: failed
@@ -7163,6 +7213,7 @@ main :: (args: [] string) [failed: string] {
     world.screen.brightness = Math.clamp(Storage.get("brightness", f32'1), MIN_BRIGHTNESS, 1)
     world.screen.widget_scale = Math.clamp(Storage.get("widget_scale", f32'DEFAULT_WIDGET_SCALE), MIN_WIDGET_SCALE, MAX_WIDGET_SCALE)
     _ := Window.keep_orientation(display_orientation(world.screen.orientation))
+    run.orientation = world.screen.orientation
     // (the logo decoded while GDI still shows it, so the renderer's first
     // present, over its black window, doesn't wait on a decode)
     if splash.shown then decode_raza_logo()
@@ -7358,6 +7409,12 @@ main :: (args: [] string) [failed: string] {
             started_up := splash_cover(splash, Time.since_launch().in_seconds()) <= 0 and intro.phase == .DONE
             if times.frames > 0 and idle_window and started_up and options.quit_after <= 0 {
                 if _ := Window.wait_for_input(milliseconds: 100) is timed_out { }
+                // (an install's work followed in the background too: its
+                // thread's reports read, and an update's restart taken)
+                if storing and !Record.reviewing() and !Record.replaying() and follow_installer() {
+                    w.destroy()
+                    break
+                }
                 scratch.reset()
                 last_frame = Time.since_launch().in_seconds()
                 woke = last_frame
@@ -7480,7 +7537,10 @@ main :: (args: [] string) [failed: string] {
             put_globals(world)
             reviewing := Record.reviewing()
             // (the frame's sounds, live: not the overlay's, nor a replay's)
-            play_sound_cues(world.screen.sound_on, !reviewing and !Record.replaying(), world.layout.size.x)
+            // (panned across the window: the table's height where it's drawn
+            // turned onto it)
+            heard_width := if sideways then world.layout.size.y else world.layout.size.x
+            play_sound_cues(world.screen.sound_on, !reviewing and !Record.replaying(), heard_width, turned: sideways)
             if world.input.quitting and !reviewing {
                 w.destroy()
                 break
@@ -7490,7 +7550,7 @@ main :: (args: [] string) [failed: string] {
             // started, live)
             if storing and !reviewing and !Record.replaying() {
                 if world.input.install_asked {
-                    task := if installer.phase == .NOT_INSTALLED then Install_Task.INSTALL else Install_Task.UPDATE
+                    task := if installer.settled == .NOT_INSTALLED then Install_Task.INSTALL else Install_Task.UPDATE
                     begin_install(task)
                 }
                 if follow_installer() {
@@ -7499,11 +7559,14 @@ main :: (args: [] string) [failed: string] {
                 }
             }
             world.input.install_asked = false
+            if world.screen.orientation != run.orientation {
+                _ := Window.keep_orientation(display_orientation(world.screen.orientation))
+                run.orientation = world.screen.orientation
+            }
             // What changed this frame, stored, live (a failure to store isn't
             // the game's): not the overlay's frame, one gone by.
             if storing and !reviewing {
                 if world.screen.orientation != stored.orientation {
-                    _ := Window.keep_orientation(display_orientation(world.screen.orientation))
                     if Storage.set("orientation", world.screen.orientation) is os_error { }
                     stored.orientation = world.screen.orientation
                 }
@@ -7517,6 +7580,9 @@ main :: (args: [] string) [failed: string] {
                 if world.game != stored.game {
                     if Storage.set("game", world.game) is os_error { }
                     stored.game = world.game
+                    // (the table in use: a session's gap is from its last
+                    // activity, kept as the profiles are next stored)
+                    profiles.last_active = Math.max(profiles.last_active, unix_seconds())
                 }
                 if world.screen.motion != stored.motion {
                     if Storage.set("motion", world.screen.motion) is os_error { }
