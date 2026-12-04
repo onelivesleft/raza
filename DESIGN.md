@@ -103,8 +103,9 @@ stays behind what's on it.
   past 99 (life_area_width); the chips, poison and tax go round the
   wheels and the odometer together. Every life total is one size, six
   players' at every count (the user's "use the lifetotal size from 6
-  player for all player counts"), locked for its way up and its lines'
-  style (table_layout's): what six players' standard lines fit, as big as
+  player for all player counts"), locked for its way up and the settings'
+  lines style (table_layout's: not the lines' own, so square lines turned,
+  angled now, keep the size): what six players' standard lines fit, as big as
   their smallest part's room allows (so each fits its part, the odometer
   too), from 0.7 of a cell (where a part's too shallow for a cell's) up to
   six cells, then nudged down as much as 3 pixels to the nearest size whose
@@ -287,8 +288,9 @@ throws**, each colour as its own element, as damage or commander damage.
   too wide for their part wraps, the rest in lines above it (further from
   them), never below it, each centred, plain damage and the commander's
   kept together in the first line (split only where even they don't fit
-  one), lifelink and poison after them; where they don't fit so they're
-  pulled closer together (to 0.8 of their spacing), and only where even
+  one), lifelink and poison after them; each count across tried at full
+  spacing, then pulled closer together (to 0.8 of their spacing), before
+  fewer across (closer before wrapping), and only where even
   that won't fit (every option on, in a narrow part) is the whole moved
   down toward them, its lines still going up. Every attack drags
   the same way (1 to 9 out to the life total, poison 1 to 3, past it the
@@ -405,9 +407,12 @@ throws**, each colour as its own element, as damage or commander damage.
   list draws it, aligned with the first deck and up to three compact tiles wide
   (two in portrait): the initials on
   its dark end (two characters at most; typed over, kept; else made from
-  the name's first two words as it's typed), and the name etched in its
-  steel. The header pencil toggles editing for the name, initials, and deck
-  titles. It reveals the field pencils and the two-tap Delete button to its
+  the name's first two words as it's typed; emptied, they stay empty to be
+  typed again, made from the name only if the field's left empty), and the
+  name etched in its steel. The header pencil toggles editing for the name,
+  initials, and deck titles (40 bytes at most, as a code carries them: a
+  commander's name longer than that starts its field cut to fit, so no key
+  loses more than its own character). It reveals the field pencils and the two-tap Delete button to its
   left. New profiles start with editing on. A focused name has the same dark
   face and bronze edging as the search field, behind its text; past it (or, without the room, below it) the decks' status ("2
   decks selected", or "All decks active") and, while some are selected, a
@@ -425,8 +430,8 @@ throws**, each colour as its own element, as damage or commander damage.
   page's own keyboard (keyboard.rain) is along its foot, turned with it,
   drawn over the grid, which runs on under it (scrolled to its end, its
   last row is above the keyboard) (Windows' touch keyboard comes up upright to the
-  screen, whichever way the page faces): the letters, Shift, Clear (an X in
-  a square), Backspace at the right edge (repeating when held), a comma, an apostrophe, the space, a
+  screen, whichever way the page faces): the letters, Shift, Backspace at
+  the right edge (repeating when held), a comma, an apostrophe, the space, a
   hyphen, a full stop and Enter, each acting as it's touched. It's a
   bronze typewriter with centred rows, the letters spaced at most 1.2 key heights
   apart from centre to centre. Its bed is dark, piped in bronze; each key a round
@@ -640,7 +645,10 @@ throws**, each colour as its own element, as damage or commander damage.
   leaves it as it was.
 - **Sessions.** A game starts at a restart and ends at the next one (or
   as Raza closes); each seat's deck is played as its game ends. A session
-  is the games each starting within two hours of the last one's end: the
+  is the games each starting within two hours of the table's last activity
+  (a change to the game, or the profiles), measured before the game that's
+  ending sets it, so a Raza left running overnight starts a new session at
+  the next day's first restart: the
   decks played and enabled are forgotten as a new one starts. Profiles,
   each seat's profile and deck, and the session are kept between runs
   (Defaults' `"profiles"`, JSON).
@@ -889,19 +897,27 @@ installs it if it finds one"; install.rain). A touch on it is the button's,
 not the panel's close. Install copies the program, atlas.pack and its
 notices into %LOCALAPPDATA%\Programs\Raza (Windows' own place for a program
 installed for its user alone, no administrator), with a shortcut to it on
-the Start menu and the desktop; it's then Check for Update..., which asks
-GitHub for the latest release (tools/github_release.rain's) and, where
-it's a later version, downloads its zip into the install's update\ folder
+the Start menu and the desktop (Raza.exe copied last, so an install that
+stops partway isn't taken for one, and Raza.version written beside it);
+it's then Check for Update..., which asks GitHub for its releases
+(tools/github_release.rain's) and takes the newest with a zip (not a draft
+or a prerelease: an Android APK may be published alone) and, where it's a
+later version than the installed one's (its Raza.version, whichever copy's
+asking), downloads its zip into the install's update\ folder
 (the button filling with its share, "Downloading 45%"), unzips it into
-update\next\, and starts that new Raza with -finish_update: this one quits,
-and the new one makes the install its release (its files copied over the
-install's once they're no longer held, what it doesn't ship deleted),
-starts the installed Raza, and ends; that one deletes update\. The new
+update\next\, and starts that new Raza with -finish_update and
+-finish_after (this one's process): this one quits, and the new one waits
+for it to end, makes the install its release (its files copied over the
+install's, what it doesn't ship deleted, its version written),
+starts the installed Raza, and ends; that one deletes update\. The work's
+reports reach the frames whether the window's in front or not, so an
+update goes on while another window is. The new
 version finishes, so a bug in finishing is mended by publishing, and a
 release that changes what it ships installs as it should (the user's
 choice, 1655, once every release has the updater): -finish_update is a
-promise each keeps, which a test holds. "Up to date", or why it couldn't,
-shows for 4 s. The work is a thread's, the frames going on.
+promise each keeps, which a test holds. "Up to date" ("0.1.9 is the
+latest" under it), or "Couldn't install" or "Couldn't update" with why
+under it, shows for 6 s. The work is a thread's, the frames going on.
 
 The orientation's button, a place left of the lines' (right of the motion's),
 goes round auto,

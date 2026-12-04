@@ -170,6 +170,7 @@ enter_profile :: (index: i64) {
 leave_profile_editor :: (-> deleted: bool) {
     deleted = false
     if editor.profile < 0 or editor.profile >= profiles.count then return
+    refill_initials()
     if lost_any(editor.in_play[:editor.in_play_count], ^profiles.list[editor.profile]) then restart_shuffle(profiles.list[editor.profile])
     deleted = drop_if_nameless()
 }
@@ -2059,7 +2060,17 @@ store_field :: (text: [] u8) {
         }
         profiles.changed = true
     case .NAME: set_name(profiles.list[editor.profile], string'text)
-    case .INITIALS: set_initials(profiles.list[editor.profile], string'text)
+    case .INITIALS:
+        // (emptied, they stay empty while they're typed into, and are made
+        // from the name again only as the field's left: refill_initials)
+        if text.count == 0 {
+            profiles.list[editor.profile].initials.set("")
+            profiles.list[editor.profile].own_initials = false
+            profiles.changed = true
+        }
+        else {
+            set_initials(profiles.list[editor.profile], string'text)
+        }
     case .FILTER:
         editor.filter.set(string'text)
         editor.scroll = 0
@@ -2364,7 +2375,10 @@ field_text :: (field: Editor_Field -> string) {
         case .NAME: name_of(p)
         case .INITIALS: initials_of(p)
         case .FILTER: editor.filter.as_string()
-        case .DECK_NAME: if editor.naming_original then deck_title(p, p.decks[editor.naming_deck].commander) else p.decks[editor.naming_deck].title.as_string()
+        // (a commander's name longer than a title holds, cut to what it
+        // does, so what's edited is what's kept: no key loses more than its
+        // own character)
+        case .DECK_NAME: if editor.naming_original then first_bytes(deck_title(p, p.decks[editor.naming_deck].commander), NAME_BYTES) else p.decks[editor.naming_deck].title.as_string()
         case .NONE: ""
     }
 }
@@ -2380,6 +2394,7 @@ clear_filter :: () {
 // The field the keys go into (none: the keyboard let go), its caret at its
 // end and its history begun again.
 focus_field :: (w: ^Window, field: Editor_Field) {
+    if editor.field == .INITIALS and field != .INITIALS then refill_initials()
     editor.field = field
     editor.naming_original = field == .DECK_NAME
     editor.line.line_reset([] u8'field_text(field))
@@ -2389,6 +2404,34 @@ focus_field :: (w: ^Window, field: Editor_Field) {
     editor.board_key = -1
     editor.board_shift = false
     editor.menu_open = false
+}
+
+// Initials left empty (the field emptied, and left without typing new ones)
+// made from the name again.
+refill_initials :: () {
+    if editor.profile < 0 or editor.profile >= profiles.count then return
+    if initials_of(^profiles.list[editor.profile]) == "" then set_initials(profiles.list[editor.profile], "")
+}
+
+// Initials emptied can be typed again (not refilled as they're emptied),
+// and made from the name if they're left empty.
+initials_are_retyped :: () #test {
+    saved := profiles
+    defer profiles = saved
+    saved_editor := editor
+    defer editor = saved_editor
+    profiles = ⟨⟩
+    index := new_profile()
+    set_name(profiles.list[index], "Ann Smith")
+    editor = ⟨open: true, profile: index⟩
+    focus_field(null, .INITIALS)
+    store_field([] u8'"")
+    editor.line.line_reset([] u8'"")
+    field_type([] u8'"JO", 0)
+    assert(initials_of(^profiles.list[index]) == "JO", "typed: «initials_of(^profiles.list[index])»")
+    store_field([] u8'"")
+    focus_field(null, .NONE)
+    assert(initials_of(^profiles.list[index]) == "AS", "left empty: «initials_of(^profiles.list[index])»")
 }
 
 // The profile the editor's on deleted if its name's blank (spaces alone

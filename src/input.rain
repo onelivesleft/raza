@@ -79,6 +79,7 @@ take :: (hold: *Hold, pointer: Pointer, since := 0.0) {
 }
 
 Input :: struct {
+    was_out:            [MAX_PLAYERS] bool   // each player out as the last step began (step_input's)
     lines_before:       Lines    // the lines as a line's drag began, to undo it to
     line_pointer:       u32      // the finger moving a line (Pointer's id)
     turn_pointer:       u32      // a second finger on a line, turning them all
@@ -236,9 +237,17 @@ touch_confirm :: (screen: *Screen_State, timeline: *Timeline, game: *Game, split
                   layout: Layout, fonts: Fonts, at: V2 -> bool) {
     cell := cell_of(layout)
     *confirmed := false
+    *acted := false
     for *confirm: screen.confirms {
         if !confirm.open then continue
+        // (one tap acts on one confirm: where two overlap, the first; the
+        // rest are called off, as a touch elsewhere does)
+        if acted {
+            confirm.open = false
+            continue
+        }
         if button := confirm_button_at(layout, confirm, confirm_width(fonts, confirm, cell), at) is not absent {
+            acted = true
             if button.kind is {
                 case .DEAL:
                     _, _, origin, angle := confirm_buttons(layout, confirm, confirm_width(fonts, confirm, cell))
@@ -294,15 +303,7 @@ touch_options :: (screen: *Screen_State, timeline: *Timeline, game: *Game, split
         set_conceded(game, conceder, conceding)
         concede_cue := if conceding then X_Sample.CONCEDE else X_Sample.REJOIN
         cue_x(concede_cue, at, replaces_tick: true)
-        if conceding {
-            screen.drags[conceder].active = false
-            screen.pickers[conceder].open = false
-            screen.confirms[conceder].open = false
-            for j: 0 < MAX_PLAYERS {
-                if screen.pickers[j].open and screen.pickers[j].to == conceder then screen.pickers[j].open = false
-                if screen.confirms[j].open and screen.confirms[j].to == conceder then screen.confirms[j].open = false
-            }
-        }
+        if conceding then close_out_player(screen, conceder)
         return true
     }
     if immortal_seat := immortal_option_at(layout, screen, at) is not absent {
@@ -311,15 +312,7 @@ touch_options :: (screen: *Screen_State, timeline: *Timeline, game: *Game, split
         set_immortal(game, immortal_seat, now_immortal)
         immortal_cue := if now_immortal then X_Sample.IMMORTAL_ON else X_Sample.IMMORTAL_OFF
         cue_x(immortal_cue, at, replaces_tick: true)
-        if is_out(game, immortal_seat) {
-            screen.drags[immortal_seat].active = false
-            screen.pickers[immortal_seat].open = false
-            screen.confirms[immortal_seat].open = false
-            for j: 0 < MAX_PLAYERS {
-                if screen.pickers[j].open and screen.pickers[j].to == immortal_seat then screen.pickers[j].open = false
-                if screen.confirms[j].open and screen.confirms[j].to == immortal_seat then screen.confirms[j].open = false
-            }
-        }
+        if is_out(game, immortal_seat) then close_out_player(screen, immortal_seat)
         return true
     }
     if chooser, option := option_at(layout, screen, at) is not absent {
@@ -454,10 +447,17 @@ touch_capsule :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
             take_count(input, screen, game, pointer)
             locked = true
         case .RESTART:
+            // (refused while anything's under way, as undo and the count are: a
+            // number grid or a drag opened before it would land in the new game)
+            if under_way(screen) then return
+            end_gestures(screen)
             // (the game ended, and the next begun: its decks played, the session's)
+            // (the session's gap measured from the table's last activity,
+            // before the game's end sets it)
             now := unix_seconds()
+            idle_from := profiles.last_active
             end_profile_game(game.players, now)
-            start_profile_game(now)
+            start_profile_game(now, idle_from)
             timeline.remember(game, splits, ⟨title: .NEW_GAME⟩)
             game = new_game(game.players, game.identity, game.attacks)
             // (the wheels roll up to the new life, and the change's back to 0)
@@ -512,7 +512,7 @@ touch_part :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
     shown := shown_game(game, volleys)
     // (an immortal's crest: held, it shakes, then pops, ending their
     // immortality: follow_crests')
-    if crested := crest_at(layout, fonts, shown, at) is not absent {
+    if crested := crest_at(layout, fonts, shown, at, screen.drums) is not absent {
         if !input.crest[crested].held {
             input.crest[crested].take(pointer, now)
             input.crest_shook[crested] = false
@@ -546,7 +546,7 @@ touch_part :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
         cue_x(mana_cue, at, replaces_tick: true)
         // (a part's own colours, opened from its deck panel, stay open till
         // they're folded by hand)
-        if !has_commander_button(seat) or profiles.deck[seat] != OWN_COLOURS then touch_toggles(screen.toggles, seat)
+        if !has_commander_button(seat) or profiles.deck[seat] != OWN_COLOURS then open_toggles(screen.toggles, seat)
         return true
     }
     if folded := five_colours_at(layout, screen, at) is not absent {
@@ -555,7 +555,7 @@ touch_part :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
             cue_x(.PANEL_CLOSE, at, replaces_tick: true)
         }
         else {
-            unfold_toggles(screen.toggles, folded)
+            open_toggles(screen.toggles, folded)
             cue_x(.PANEL_OPEN, at, replaces_tick: true)
         }
         return true
@@ -638,7 +638,7 @@ press_pointer :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
     // but on the install's button, it's touched, when it's not busy)
     if screen.info_open {
         if on_info_button(at) {
-            if install_ready(installer.phase) {
+            if install_ready(installer.phase) and !installer.working {
                 input.install_asked = true
                 cue_sound(.TICK, at)
             }
@@ -690,8 +690,9 @@ press_pointer :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
     // (an open profile or deck panel's own space, between its buttons: the
     // tips of those buttons, held)
     if profile_touch_at(layout, screen, at) is panel then empty_press(pointer, now)
-    taken := touch_profiles(screen, timeline, game, splits, layout, at, random) or touch_options(screen, timeline, game, splits, layout, at, now) or
-             touch_grid(screen, timeline, game, splits, volleys, layout, at)
+    // (a number grid first: it's drawn over the options and profile buttons)
+    taken := touch_grid(screen, timeline, game, splits, volleys, layout, at) or touch_profiles(screen, timeline, game, splits, layout, at, random) or
+             touch_options(screen, timeline, game, splits, layout, at, now)
     if taken {
         cue_sound(.TICK, at)
         return false
@@ -734,7 +735,7 @@ follow_lines :: (input: *Input, screen: *Screen_State, splits: *Lines, players: 
         if second := pointer_with(pointers, input.turn_pointer) is not absent {
             now := angle_about(layout.centre, (screen.line_finger + second.at) / 2)
             turned := turned_splits(input.turn_from, size, turn_between(input.turn_angle, now))
-            if splits_fit(turned, players) and attack_buttons_clear(table_layout(size, turned, screen.widget_scale)) then splits[players] = turned
+            if splits_fit(turned, players) and attack_buttons_clear(table_layout(size, turned, screen.widget_scale, screen.lines_style)) then splits[players] = turned
         }
     }
     else if aimed := share_through(layout, screen.moving_end, screen.line_finger) is not absent {
@@ -746,7 +747,7 @@ follow_lines :: (input: *Input, screen: *Screen_State, splits: *Lines, players: 
         if layout.square and to_side >= 0 and to_side != from_side {
             *crossed := splits[players]
             if moved_to := crossed.move_across(screen.moving_end, aimed, size) {
-                if attack_buttons_clear(table_layout(size, crossed, screen.widget_scale)) {
+                if attack_buttons_clear(table_layout(size, crossed, screen.widget_scale, screen.lines_style)) {
                     splits[players] = crossed
                     screen.moving_end = moved_to
                     cue_x(.LINE_SNAP, screen.line_finger, 0.90, pitch: 1.15)
@@ -755,10 +756,10 @@ follow_lines :: (input: *Input, screen: *Screen_State, splits: *Lines, players: 
             else if absent { }
         }
         else {
-            splits[players].move_split_with_clearance(screen.moving_end, aimed, size, screen.widget_scale)
+            splits[players].move_split_with_clearance(screen.moving_end, aimed, size, screen.widget_scale, screen.lines_style)
         }
     }
-    layout = table_layout(size, splits[players], screen.widget_scale)
+    layout = table_layout(size, splits[players], screen.widget_scale, screen.lines_style)
 }
 
 // A line drag (or two-finger turn) ended by a finger lifting, or by the
@@ -1066,14 +1067,17 @@ follow_tax :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
 // pops, their immortality ended, a step to undo; let go or moved off it
 // sooner, nothing (the user's "long press on the immortal icon causes it
 // to shake then pop").
-follow_crests :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines,
+follow_crests :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines, volleys: Volleys,
                   layout: Layout, fonts: Fonts, pointers: [] Pointer, now: f64) {
+    // (the crest where it's drawn and was pressed: by the life shown, a
+    // volley's still landing)
+    shown := shown_game(game, volleys)
     for k: 0 < MAX_PLAYERS {
         screen.crest_shake[k] = 0
         if !input.crest[k].held then continue
         *on := false
         if p := pointer_with(pointers, input.crest[k].pointer) is not absent {
-            if hit := crest_at(layout, fonts, game, p.at) is not absent { on = hit == k and !p.released }
+            if hit := crest_at(layout, fonts, shown, p.at, screen.drums) is not absent { on = hit == k and !p.released }
         }
         if !on or screen.settings_open or screen.counts.open or editor.open {
             input.crest[k].held = false
@@ -1087,21 +1091,13 @@ follow_crests :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
         screen.crest_shake[k] = f32'Math.clamp((held_for - LONG_PRESS) / SHAKE_TIME, 0, 1)
         if held_for < LONG_PRESS + SHAKE_TIME then continue
         // (popped: where it was, then their immortality ended)
-        if at, half := crest_place(layout, fonts, game, k) { screen.crest_pops[k] = ⟨at, half, now, layout.seats[k].angle⟩ } else if absent { }
+        if at, half := crest_place(layout, fonts, shown, k, screen.drums) { screen.crest_pops[k] = ⟨at, half, now, layout.seats[k].angle⟩ } else if absent { }
         timeline.remember(game, splits)
         set_immortal(game, k, false)
         screen.crest_shake[k] = 0
         input.crest[k].held = false
         cue_x(.DECK_POP)
-        if is_out(game, k) {
-            screen.drags[k].active = false
-            screen.pickers[k].open = false
-            screen.confirms[k].open = false
-            for j: 0 < MAX_PLAYERS {
-                if screen.pickers[j].open and screen.pickers[j].to == k then screen.pickers[j].open = false
-                if screen.confirms[j].open and screen.confirms[j].to == k then screen.confirms[j].open = false
-            }
-        }
+        if is_out(game, k) then close_out_player(screen, k)
     }
 }
 
@@ -1109,6 +1105,15 @@ step_input :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
                volleys: *Volleys,
                layout: *Layout, fonts: Fonts, pointers: [] Pointer, now: f64, random: *Random.Generator) {
     size := layout.size
+    // (whoever's gone out since the last step, however they went (a strike,
+    // a concession, immortality ended), left nothing open: their drag,
+    // number grid and confirm, and those aimed at them; once, as they go, so
+    // an out player can still open their own counters to set them back)
+    for k: 0 < MAX_PLAYERS {
+        out := k < game.players and is_out(game, k)
+        if out and !input.was_out[k] then close_out_player(screen, k)
+        input.was_out[k] = out
+    }
     *locked := false
     for p: pointers {
         if press_pointer(input, screen, timeline, game, splits, volleys, layout, fonts, p, now, random) then locked = true
@@ -1122,9 +1127,21 @@ step_input :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
     follow_counts(input, screen, timeline, game, splits, volleys, layout, size, pointers)
     follow_sliders(input, screen, layout, pointers)
     follow_tax(input, screen, timeline, game, splits, volleys, layout, fonts, pointers, now)
-    follow_crests(input, screen, timeline, game, splits, layout, fonts, pointers, now)
+    follow_crests(input, screen, timeline, game, splits, volleys, layout, fonts, pointers, now)
     follow_undo(input, screen, timeline, game, splits, volleys, layout, pointers, now)
     follow_settings_close(input, screen, pointers)
+}
+
+// A player out: their drag, number grid and confirm closed, and every
+// number grid and confirm aimed at them.
+close_out_player :: (screen: *Screen_State, k: i64) {
+    screen.drags[k].active = false
+    screen.pickers[k].open = false
+    screen.confirms[k].open = false
+    for j: 0 < MAX_PLAYERS {
+        if screen.pickers[j].open and screen.pickers[j].to == k then screen.pickers[j].open = false
+        if screen.confirms[j].open and screen.confirms[j].to == k then screen.confirms[j].open = false
+    }
 }
 
 // The players' button pressed with the settings open, they closing: once

@@ -4,9 +4,10 @@
 // a profile button where its colour toggles open (the part's profile's
 // initials, or a person, half there), the five-colour button beside it,
 // opening a panel of the profiles, each its initials in a circle, and a
-// pencil for the profile editor (profile_editor.rain). A profile is at one part at most: chosen at
-// another, it moves there. While it's at a part, its options are the
-// part's (turned on and off there, they're its own).
+// pencil for the profile editor (profile_editor.rain). A profile can be at
+// several parts (chosen at another, it's at both): while it's at one part
+// alone, its options are the part's (turned on and off there, they're its
+// own); shared, each part's options are its own (follow_profile_options).
 //
 // A part whose profile has decks has a commander button in its five-colour
 // button's place: the deck it's playing (the one picked, else its first),
@@ -106,6 +107,12 @@ initials_from :: (name: string -> initials: string) {
             c := name[j]
             lower: u8 = if c >= 0x41 and c <= 0x5A then c + 0x20 else c
             out.add(lower)
+            // (a letter of several bytes, all of it)
+            j += 1
+            while j < name.count and (name[j] & 0xC0) == 0x80 {
+                out.add(name[j])
+                j += 1
+            }
         }
     }
     initials = string'out
@@ -118,6 +125,7 @@ initials_are_made :: () #test {
         assert(initials_from("  Bob ") == "Bo")
         assert(initials_from("Iain Ross King") == "IR")
         assert(initials_from("") == "")
+        assert(initials_from("Søren") == "Sø" and initials_from("Élodie") == "Él", "a letter of several bytes whole")
     }
 }
 
@@ -148,6 +156,15 @@ characters :: (text: [] u8 -> count: i64) #pure {
     for c: text { if (c & 0xC0) != 0x80 then count += 1 }
 }
 
+// A text's first bytes, at most n of them, ending on a whole character (a
+// view of it).
+first_bytes :: (text: string, n: i64 -> string) #pure {
+    if text.count <= n then return text
+    *end := n
+    while end > 0 and (text[end] & 0xC0) == 0x80 { end -= 1 }
+    return text[:end]
+}
+
 // A text's first characters, at most n of them (a view of it).
 first_characters :: (text: string, n: i64 -> string) #pure {
     *seen: i64 = 0
@@ -163,6 +180,7 @@ first_characters :: (text: string, n: i64 -> string) #pure {
 initials_are_two_characters :: () #test {
     assert(first_characters("ABC", 2) == "AB" and first_characters("Ééx", 2) == "Éé" and first_characters("A", 2) == "A")
     assert(characters([] u8'"Ééx") == 3)
+    assert(first_bytes("abcdef", 4) == "abcd" and first_bytes("abcé", 4) == "abc" and first_bytes("ab", 4) == "ab")
 }
 
 // A new profile, its place in the list; -1 where there's no room.
@@ -185,6 +203,7 @@ remove_profile :: (index: i64) {
             s = -1
             profiles.deck[k] = -1
             forget_part(k)
+            shuffles[k] = ⟨⟩
         }
         else if s > index {
             s -= 1
@@ -338,6 +357,8 @@ remove_deck :: (p: *Profile, at: i64) {
     gone := p.decks[at].commander
     for i: at < p.deck_count - 1 { p.decks[i] = p.decks[i + 1] }
     p.deck_count -= 1
+    // (a part playing it plays none, for settle_seat_decks to give it the
+    // first deck it can)
     for *d, k: profiles.deck { if d == gone and profiles.seat[k] >= 0 and ^profiles.list[profiles.seat[k]] == ^p then d = -1 }
     profiles.changed = true
 }
@@ -350,8 +371,9 @@ profile_at :: (k: i64 -> ^Profile) {
     return ^profiles.list[index]
 }
 
-// The deck a part plays: the one it picked, else its profile's first; -1
-// for none (no profile, no decks, or its own colours chosen).
+// The deck a part plays: the one it picked, else its profile's first (for
+// the frame till settle_seat_decks gives it one); -1 for none (no profile,
+// no decks, or its own colours chosen).
 seat_deck :: (k: i64 -> i32) {
     p := profile_at(k)
     if p == null or p.deck_count == 0 then return -1
@@ -376,6 +398,8 @@ take_commander_colours :: (game: *Game, timeline: *Timeline, lines: Lines, k: i6
 // colours.
 choose_profile :: (game: *Game, timeline: *Timeline, lines: Lines, k: i64, index: i64) {
     forget_part(k)
+    // (a shuffle under way was the profile's that's going)
+    shuffles[k] = ⟨⟩
     if profiles.seat[k] == index {
         profiles.seat[k] = -1
         profiles.deck[k] = -1
@@ -389,9 +413,10 @@ choose_profile :: (game: *Game, timeline: *Timeline, lines: Lines, k: i64, index
     p := ^profiles.list[index]
     last := p.last_deck
     profiles.deck[k] = if last == OWN_COLOURS or deck_index(p, last) >= 0 then last else -1
+    enabled, enabled_count, _, _ := shuffle_choices(p)
+    if profiles.deck[k] == -1 and enabled_count > 0 then profiles.deck[k] = enabled[0]
     playing := seat_deck(k)
     if playing >= 0 and deck_taken_elsewhere(k, playing, game.players) {
-        enabled, enabled_count, _, _ := shuffle_choices(p)
         free, free_count := free_decks(k, enabled[:enabled_count], game.players)
         if free_count > 0 then profiles.deck[k] = free[0]
     }
@@ -717,6 +742,28 @@ follow_profile_options :: (game: *Game) {
     }
 }
 
+// Each part in play with a profile of decks and none picked (its deck
+// taken out on the profile page, or decks added to a profile that had none)
+// given the first it can play (the enabled first, one no other part plays
+// where there's one), and its commander's colours, so what it plays doesn't
+// follow the decks' order and its colours are its deck's. Not while it
+// shuffles: that lands on one.
+settle_seat_decks :: (game: *Game) {
+    for k: 0 < game.players {
+        p := profile_at(k)
+        if p == null or p.deck_count == 0 or shuffles[k].active then continue
+        picked := profiles.deck[k]
+        if picked == OWN_COLOURS or (picked >= 0 and deck_index(p, picked) >= 0) then continue
+        enabled, enabled_count, _, _ := shuffle_choices(p)
+        if enabled_count == 0 then continue
+        free, free_count := free_decks(k, enabled[:enabled_count], game.players)
+        chosen := if free_count > 0 then free[0] else enabled[0]
+        profiles.deck[k] = chosen
+        if i64'chosen < catalog.commanders.count then game.identity[k] = catalog.commanders[chosen].identity
+        profiles.changed = true
+    }
+}
+
 // The profiles at the parts in play (the players'): the -1s none's.
 seats_in_play :: (players: i64 -> [] i64) {
     return profiles.seat[:Math.clamp(players, 0, MAX_PLAYERS)]
@@ -747,20 +794,34 @@ end_profile_game :: (players: i64, now: i64) {
 // that changes them (Reset's), and brought back with it (kept: there's one).
 Profile_Seats :: struct {
     kept: bool
-    seat: [MAX_PLAYERS] i64
+    seat: [MAX_PLAYERS] i64     // each part's profile by its id (not its place in the list, which removing one changes), or -1
     deck: [MAX_PLAYERS] i32
 }
 
 seating_now :: (-> Profile_Seats) {
-    return ⟨true, profiles.seat, profiles.deck⟩
+    *seating := Profile_Seats⟨true, profiles.seat, profiles.deck⟩
+    for *s: seating.seat { if s >= 0 and s < profiles.count then s = profiles.list[s].id else s = -1 }
+    return seating
 }
 
 // The parts seated as they were (an undo's or a redo's): each takes its
 // profile's options again, and no shuffle's left under way.
 seat_as :: (seating: Profile_Seats) {
     for k: 0 < MAX_PLAYERS { forget_part(k) }
-    profiles.seat = seating.seat
-    profiles.deck = seating.deck
+    // (each by its id: profiles removed since are seated nowhere, and those
+    // after them have moved up the list)
+    for id, k: seating.seat {
+        profiles.seat[k] = -1
+        profiles.deck[k] = -1
+        if id < 0 then continue
+        for p, i: profiles.list[:profiles.count] {
+            if p.id == id {
+                profiles.seat[k] = i
+                profiles.deck[k] = seating.deck[k]
+                break
+            }
+        }
+    }
     shuffles = ⟨⟩
     profiles.changed = true
 }
@@ -778,10 +839,13 @@ unseat_everyone :: (players: i64, now: i64) {
     profiles.changed = true
 }
 
-// A game started: a session of its own if the last was SESSION_GAP ago or
-// more (the decks played and enabled forgotten).
-start_profile_game :: (now: i64) {
-    if now - profiles.last_active >= SESSION_GAP then new_session()
+// A game started: a session of its own if the table's last activity
+// (`idle_from`: what last_active was before the game that's ending ended
+// and set it; -1, last_active) was SESSION_GAP ago or more (the decks
+// played and enabled forgotten).
+start_profile_game :: (now: i64, idle_from: i64 = -1) {
+    since := if idle_from >= 0 then idle_from else profiles.last_active
+    if now - since >= SESSION_GAP then new_session()
     profiles.game_started = now
     profiles.last_active = now
     profiles.changed = true
@@ -863,6 +927,15 @@ sessions_are_kept :: () #test {
     end_profile_game(4, 3000 + SESSION_GAP)
     start_profile_game(3000 + 2 * SESSION_GAP)
     assert(!p.decks[0].played, "a new session")
+    // (Raza left running: a restart the next day, its gap from the table's
+    // last activity before the game's end set it, as RESTART measures it)
+    end_profile_game(4, 4000 + 2 * SESSION_GAP)
+    assert(p.decks[0].played, "played again")
+    idle_from := profiles.last_active
+    now := idle_from + 3 * SESSION_GAP
+    end_profile_game(4, now)
+    start_profile_game(now, idle_from)
+    assert(!p.decks[0].played, "a restart after a long idle: a new session")
 }
 
 // Now, in seconds since 1970.
@@ -1258,8 +1331,13 @@ step_shuffles :: (game: *Game, timeline: *Timeline, lines: Lines, seconds: f32) 
             s.elapsed -= shuffle_step_time(s.step, s.steps)
             if s.step >= s.steps {
                 s.active = false
-                pick_deck(game, timeline, lines, k, s.winner)
-                cue_x(.DECK_PICK)
+                // (a winner the part's profile still has: its decks may have
+                // changed on the profile page while it shuffled)
+                owner := profile_at(k)
+                if owner != null and deck_index(owner, s.winner) >= 0 {
+                    pick_deck(game, timeline, lines, k, s.winner)
+                    cue_x(.DECK_PICK)
+                }
             }
             else {
                 s.step += 1
@@ -1487,7 +1565,14 @@ erase_nameless :: () {
     *i := profiles.count - 1
     while i >= 0 {
         editing := editor.open and editor.profile == i
-        if !editing and String.trim(name_of(^profiles.list[i])) == "" then remove_profile(i)
+        if !editing and String.trim(name_of(^profiles.list[i])) == "" {
+            remove_profile(i)
+            // (the editor's profile and the list's highlight kept on theirs,
+            // moved up the list)
+            if editor.profile > i then editor.profile -= 1
+            if editor.highlight == i then editor.highlight = -1
+            else if editor.highlight > i then editor.highlight -= 1
+        }
         i -= 1
     }
 }
@@ -1769,30 +1854,29 @@ draw_round_button :: (canvas: *Draw.Canvas, drawn: Icons.Icon, at: V2, radius: f
     draw_icon_at(canvas, drawn, at, radius * 1.25, Draw.rgba(0xFFFFFF, shows), angle)
 }
 
-// A round button in bronze with an icon on it, as the profile panel's
-// pencil is: a dark face piped round in the bronze tube, its icon bronze.
+// A round button in bronze, as the profile page's are: a dark face piped
+// round in the bronze tube, its icon bronze; with an icon (the profile
+// panel's pencil), or one of the bronze glyphs (a panel's own buttons, the
+// shuffle actions, apart from what they choose among).
 draw_bronze_icon_button :: (canvas: *Draw.Canvas, drawn: Icons.Icon, at: V2, radius: f32, angle: f32, shows: f32, cell: f32) {
-    canvas.fill_glow(at, radius * 1.8, Draw.rgba(0x000000, 0.3 * shows))
-    canvas.fill_circle(at, radius, Draw.rgba(0x1B1F26, 0.92 * shows))
-    reach := radius + 2
-    tube := Info_Panel_Params⟨⟨at.x, at.y, radius, radius⟩, ⟨radius, Math.max(1.5, 0.8 * PIPING * cell), cell * 6, 2⟩, ⟨shows, 0, 0, 0⟩⟩
-    canvas.draw_shader_image(at - V2⟨reach, reach⟩, V2⟨reach, reach⟩ * 2, INFO_PANEL.code, INFO_PANEL.bindings.panel, tube, material_image,
-                             INFO_PANEL.bindings.steel, INFO_PANEL.bindings.filtering)
+    draw_bronze_face(canvas, at, radius, shows, cell)
     draw_icon_at(canvas, drawn, at, radius * 1.1, faded(PENCIL_BRONZE, shows), angle)
 }
 PENCIL_BRONZE :: Draw.rgb(0xD09A5C)
 
-// A round button in bronze, as the profile page's are: a dark face piped
-// round in the bronze tube, its icon bronze (a panel's own buttons, the
-// shuffle actions, apart from what they choose among).
 draw_bronze_button :: (canvas: *Draw.Canvas, glyph: Bronze_Glyph, at: V2, radius: f32, angle: f32, shows: f32, cell: f32) {
+    draw_bronze_face(canvas, at, radius, shows, cell)
+    draw_bronze(canvas, at, V2⟨0.55, 0.55⟩ * radius, angle, 0, shows, glyph: 1 + f32'i32'glyph)
+}
+
+// The two's dark face, piped round in the bronze tube.
+draw_bronze_face :: (canvas: *Draw.Canvas, at: V2, radius: f32, shows: f32, cell: f32) {
     canvas.fill_glow(at, radius * 1.8, Draw.rgba(0x000000, 0.3 * shows))
     canvas.fill_circle(at, radius, Draw.rgba(0x1B1F26, 0.92 * shows))
     reach := radius + 2
     tube := Info_Panel_Params⟨⟨at.x, at.y, radius, radius⟩, ⟨radius, Math.max(1.5, 0.8 * PIPING * cell), cell * 6, 2⟩, ⟨shows, 0, 0, 0⟩⟩
     canvas.draw_shader_image(at - V2⟨reach, reach⟩, V2⟨reach, reach⟩ * 2, INFO_PANEL.code, INFO_PANEL.bindings.panel, tube, material_image,
                              INFO_PANEL.bindings.steel, INFO_PANEL.bindings.filtering)
-    draw_bronze(canvas, at, V2⟨0.55, 0.55⟩ * radius, angle, 0, shows, glyph: 1 + f32'i32'glyph)
 }
 
 // A part's profile button and commander button, and their panels when
@@ -2006,7 +2090,7 @@ touch_profiles :: (screen: *Screen_State, timeline: *Timeline, game: *Game, spli
         remember_deck(colours, game.players)
         profiles.changed = true
         fold_now(screen.deck_panels, colours)
-        hold_toggles(screen.toggles, colours)
+        open_toggles(screen.toggles, colours)
         cue_x(.PANEL_OPEN, at, replaces_tick: true)
     case shuffle:
         fold_now(screen.deck_panels, shuffle)

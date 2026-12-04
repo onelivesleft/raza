@@ -335,9 +335,9 @@ note_text :: (note: Share_Note -> string) #pure {
     return if note is {
         case .NONE: "Hold a Raza profile's code up to the camera"
         case .STEADIER: "Hold it steadier, or closer"
-        case .NOT_RAZA: "That isn't a Raza profile"
-        case .NEWER: "Made by a newer Raza: update this one"
-        case .DAMAGED: "That profile code is damaged"
+        case .NOT_RAZA: fault_message(.NOT_RAZA)
+        case .NEWER: fault_message(.NEWER)
+        case .DAMAGED: fault_message(.DAMAGED)
         case .NO_CAMERA: "There's no camera"
         case .IN_USE: "Another program has the camera"
         case .DENIED: "The camera's turned off for Raza: Settings, Privacy & security, Camera"
@@ -901,7 +901,7 @@ draw_importing :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, square: V
             break
         }
     }
-    draw_deck_button(canvas, layout, font, square, buttons[ADD_BUTTON], "Add", added, -1, cell, enabled: added > 0)
+    draw_deck_button(canvas, layout, font, square, buttons[ADD_BUTTON], "Add", added, -1, cell, enabled: add_changes(p, code))
     draw_deck_button(canvas, layout, font, square, buttons[REPLACE_BUTTON], "Replace", incoming, removed, cell)
     divide_square(canvas, layout, square, buttons, cell)
     page_tip(.ADD_CODE_DECKS, layout, buttons[ADD_BUTTON])
@@ -953,8 +953,22 @@ deck_line_width :: (font: Draw.Font, text: string, incoming: i64, removed: i64, 
     return width
 }
 
+// Whether Add changes the profile: decks it brings in, or a deck the
+// profile has taking the code's options, or its title (fill_decks'); else
+// it's greyed, and does nothing.
+add_changes :: (p: ^Profile, code: ^Profile_Code -> bool) {
+    if decks_added(p, code) > 0 then return true
+    for deck: code.decks[:code.deck_count] {
+        at := deck_index(p, deck.commander)
+        if at < 0 then continue
+        if p.decks[at].attacks != deck.attacks & ~PROFILE_ATTACKS then return true
+        if deck.title.count > 0 and p.decks[at].title != deck.title then return true
+    }
+    return false
+}
+
 // The decks Add brings in: the code's this profile hasn't, as many as
-// there's room for (0: Add does nothing, greyed).
+// there's room for.
 decks_added :: (p: ^Profile, code: ^Profile_Code -> i64) {
     incoming, _ := replacement_counts(p, code)
     return Math.min(p.deck_count + incoming, MAX_DECKS) - p.deck_count
@@ -1085,7 +1099,12 @@ step_share :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer ->
     watch_clipboard()
     if sharing.panel == .NONE then return false
     now := now_seconds()
+    was_offering := sharing.offering
     step_camera(now)
+    // (a code read this frame: its buttons appear where the camera was, so
+    // this frame's touches are taken by nothing, not a Replace or an Import
+    // meant for the camera)
+    if sharing.offering and !was_offering then return true
     parts := share_parts(layout)
     for pointer: pointers {
         if !pointer.pressed then continue
@@ -1127,6 +1146,11 @@ step_share :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer ->
                 cue_x(.TOGGLE_ON, pointer.at, 0.68)
                 start_camera()
             }
+            else if !sharing.offering and !sharing.capturing {
+                // (one that failed to start, or went: tried again)
+                cue_x(.TOGGLE_ON, pointer.at, 0.68)
+                start_camera()
+            }
             else if !sharing.offering and sharing.devices.count > 1 {
                 cue_x(.PAGE_FLIP, pointer.at, 0.72)
                 next_camera()
@@ -1153,8 +1177,8 @@ step_share :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer ->
 take_offer :: (code: ^Profile_Code, now: f64, replacing: bool) {
     p := panel_profile()
     if p != null {
-        // (Add with nothing to add: greyed, it does nothing)
-        if !replacing and decks_added(p, code) == 0 then return
+        // (Add that would change nothing: greyed, it does nothing)
+        if !replacing and !add_changes(p, code) then return
         bring_decks(code, now, replacing)
         cue_x(.DECK_ADD)
     }
@@ -1175,7 +1199,8 @@ next_camera :: () {
 // The code's commanders' pages kept, as a profile's are, while they're
 // shown: the clipboard's offer, and the camera's.
 keep_offer_pages :: () {
-    if clipboard_offer.valid then keep_code_pages(^clipboard_offer.code)
+    if sharing.panel == .NONE then return
+    if panel_offers() then keep_code_pages(^clipboard_offer.code)
     if sharing.offering then keep_code_pages(^sharing.offer)
 }
 
