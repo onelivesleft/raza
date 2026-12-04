@@ -156,11 +156,10 @@ stays behind what's on it.
   rounded 0.34 cells (as round as the other panes read; without the table
   kept to blur, a plain slate pentagon rounded the same), growing out
   of the icon with them. After a reset (every seat its starting colours) they're open, and
-  stay so until the player sets one; then they fold 2 s after the last one
-  set (each set starts it again), drawing in to the icon, 0.2 s. The icon
-  touched opens them for 3 s, each one set then giving 2 s from then;
-  touched while they're open, or the pentagon's middle touched, folds them
-  at once. They, and the options, are drawn over everything else. A restart or a new count keeps the colours,
+  stay so till they're folded: the pentagon's middle touched, or a touch
+  in the part off them, folds them at once, drawing in to the icon, 0.2 s.
+  The icon touched opens them; it fades as they open, and takes no touch
+  while they're open. They, and the options, are drawn over everything else. A restart or a new count keeps the colours,
   and leaves the toggles as they were; when Raza starts, carrying
   on a game, they're folded.
 - **The life wheels** (2026-12-02, in place of the drum a tap opened, 1655-1658,
@@ -543,14 +542,18 @@ throws**, each colour as its own element, as damage or commander damage.
   over "Import from Camera": touched, it becomes what the camera sees,
   filling the square, its note on a dark strip along its foot; where
   there are several cameras, which this is at the strip's right ("1/2"),
-  and a touch on the square the next; once it reads a profile's code, the camera's let go and the
+  and a touch on the square the next (a camera that wouldn't start, or
+  went, the next too; with one, it's tried again); once it reads a profile's code, the camera's let go and the
   square shows "Camera:" over the code's commanders' circles, and below
   them the square's foot divided into two regions (no boxes inside the
   square: a gold line across it, and one between them, the square's own
   corners rounding theirs), Add and Replace, a line each (1.05 cells
   tall), in the largest font both lines fit: the word, then the decks it
   adds in green and removes in coral, "Add +2" and "Replace +2 -1" (Add
-  greyed, and doing nothing, where it would add none):
+  greyed, and doing nothing, where it would change nothing: no deck to
+  add, nor options or a title of one the profile has to take; a code that
+  would change nothing at all isn't offered, the camera's as the
+  clipboard's):
   both bring the code's decks, each with its own options, into this
   profile and change nothing else of it (its name, initials and own
   options kept); Add puts them with its own (one it has already taking
@@ -595,8 +598,10 @@ throws**, each colour as its own element, as damage or commander damage.
   gold; {tap} and {hold} a line's lead, that gesture's icon; and the rest
   in { } the button's own (the layout the lines' button goes to next, the
   life a drum's cross puts back, a confirm's damage, a profile's or a
-  deck's name). A single long line splits in two where its halves are
-  most even, a bold run across the split closed and opened again. Every button says
+  deck's name; a name's own stars shown as stars, not bold). Each line too
+  wide for the tip (a led one's icon counted) splits in two where its
+  halves are most even, a bold run across the split closed and opened
+  again, a led line's second half under its words. Every button says
   what it is as it's drawn (the capsule's, the settings', each player's
   colours, options, attacks, life shortcuts, life, tax, drum, confirm,
   profile and deck buttons and panels; the profile page's list, buttons,
@@ -645,11 +650,13 @@ throws**, each colour as its own element, as damage or commander damage.
   leaves it as it was.
 - **Sessions.** A game starts at a restart and ends at the next one (or
   as Raza closes); each seat's deck is played as its game ends. A session
-  is the games each starting within two hours of the table's last activity
-  (a change to the game, or the profiles), measured before the game that's
-  ending sets it, so a Raza left running overnight starts a new session at
-  the next day's first restart: the
-  decks played and enabled are forgotten as a new one starts. Profiles,
+  is the games played with no gap of two hours or more in the table's use
+  (its touches): the first restart after such a gap ends the game that was
+  going in the old session, then starts a new one, the decks played and
+  enabled forgotten; so a Raza left running overnight, or closed and
+  opened the next day, starts one at the next day's first restart, and
+  closing and opening Raza within a game night doesn't. The table's last
+  use is stored at most a minute late, so a crash loses little of it. Profiles,
   each seat's profile and deck, and the session are kept between runs
   (Defaults' `"profiles"`, JSON).
 - **Poison** flies as poison tokens (a green counter with poison's symbol)
@@ -690,7 +697,9 @@ button in its player's frame. It curves up from the button, over the table,
 and down to the near edge of the chosen victim's life total (not over it:
 the number the attacker's checking for lethal stays in sight), or, with the finger over the
 dragger's own life total (only there), onto it: their own life paid, the
-amount asked for by the number grid as it's let go. A soft down-right shadow falls
+amount asked for by the number grid as it's let go; whatever the attack,
+it's life alone, flying, sounding and undone ("Ann paid 5 life") as plain
+damage. A soft down-right shadow falls
 over everything beneath it, including the table, controls and life counts.
 The arrow is drawn after those layers. Its shaft is 80% of an attack button's diameter. Before a victim is selected, its head points along the drag direction, away from the pressed button. It appears immediately on dragging, pointing at the finger until an eligible victim is selected. Its shadow lifts only through the arch, with both ends touching the table. The pending amount, on foil glass, sits just beyond the victim's life total (its nearest edge a little past it, along the way the arrow points: the arrow ends short of the life total, the label past it, neither over it), "10+" past nine (the number grid's to ask; a poison drag's "4+" past
 three, its last: the user's "poison should show 4+ for the final drag, not
@@ -917,16 +926,23 @@ asking), downloads its zip into the install's update\ folder
 update\next\, and starts that new Raza with -finish_update and
 -finish_after (this one's process): this one quits, and the new one waits
 for it to end, makes the install its release (its files copied over the
-install's, what it doesn't ship deleted, its version written),
-starts the installed Raza, and ends; that one deletes update\. The work's
+install's, what it doesn't ship deleted, its version written; where it
+can't be made so in 30 s, another Raza holding its files, left as it
+was), starts the installed Raza either way, so an update never leaves
+none running, and ends; that one deletes update\. Raza.exe goes into an
+install whole (copied beside it, then put in its place), so one cut off
+as Raza closes isn't taken for an install. The work's
 reports reach the frames whether the window's in front or not, so an
 update goes on while another window is. The new
 version finishes, so a bug in finishing is mended by publishing, and a
 release that changes what it ships installs as it should (the user's
 choice, 1655, once every release has the updater): -finish_update is a
-promise each keeps, which a test holds. "Up to date" ("0.1.9 is the
-latest" under it), or "Couldn't install" or "Couldn't update" with why
-under it, shows for 6 s. The work is a thread's, the frames going on.
+promise each keeps, which a test holds. Nothing newer, the button's "Up
+to Date", greyed, taking no touch, with "Version 0.1.9 is the latest"
+under it, for the rest of the run (the user's "after checking for an
+update, if there isnt one, change the button to be disabled, with an apt
+message"); "Couldn't install" or "Couldn't update", with why under it,
+shows for 6 s, then the button's itself again. The work is a thread's, the frames going on.
 
 On a Mac (2026-12-04, the user's "make the mac version of raza install and
 update", then "install on mac is probably not a thing"), a published app
@@ -1003,10 +1019,18 @@ wheel resets, one step: the user's "the point where the +- resets after the
 player manually set the life is the undo point"),
 a player's colours (their taps one after another, while their toggles stay
 open, one step), a line dragged or the lines turned, a new count, a new game and a reset (the
-colours, the players off the table and the lines it forgot). Each step keeps
+colours, the players off the table and the lines it forgot), a profile
+chosen at a seat or a deck picked. Each step keeps
 the game and every count's lines (the screen's way round's: a step's lines
-come back only on a screen the same way round as it was); the motion's a
-setting, and isn't undone. The game is kept between runs, each player's
+come back only on a screen the same way round as it was; the lines'
+button's and a reset's keep both ways round's), and a new count's, a
+reset's, a profile's and a deck's who sat where (by profile, so a profile
+deleted since is seated nowhere): undone, each seat's profile and deck
+are as they were with its options and colours. A new count moves each
+player's profile and deck with them, as it moves their life, damage and
+colours. The motion's a setting, and isn't undone. Control+Z and
+Control+Y (Control+Shift+Z) undo and redo the table, but not while the
+profile page is open, whose fields take them for their own. The game is kept between runs, each player's
 attacks a bit each of Action's values, in a u16 (a game kept when they
 were a byte is read as it was, from_bytes').
 The steps last while Raza runs.

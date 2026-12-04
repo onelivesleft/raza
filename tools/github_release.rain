@@ -104,25 +104,35 @@ main :: (args: [] string) [failed: string] {
     else if absent { fail: failed = "there's no gh to run" }
     else if os_error { fail: failed = "can't run gh: «os_error»" }
     // Else the code published, a commit, its tag pushed, and the release.
-    // (git stash create takes tracked files alone: a source file not yet
-    // added would be in the build but not the tag, so it's refused)
+    // (git stash create takes tracked files alone: a file the build reads
+    // not yet added (its source, textures, fonts, the catalog) would be in
+    // the build but not the tag, so it's refused)
     *untracked := ""
-    if listed := run_in(repository, "git", [] string⟨"ls-files", "--others", "--exclude-standard", "--", "src", "tools", "commanders"⟩) { untracked = listed.trim() } else if failed { fail: failed }
+    if listed := run_in(repository, "git", [] string⟨"ls-files", "--others", "--exclude-standard", "--", "src", "tools", "commanders", "textures", "fonts", "art"⟩) { untracked = listed.trim() } else if failed { fail: failed }
     if untracked != "" then fail: failed = "files the release's tag wouldn't have (git add them, or ignore them): «untracked»"
+    // The code published, as a commit.
+    *commit := ""
+    if made := run_in(repository, "git", [] string⟨"stash", "create", "Raza «facts.version» as published"⟩) { commit = made.trim() } else if failed { fail: failed }
+    if commit == "" {
+        if head := run_in(repository, "git", [] string⟨"rev-parse", "HEAD"⟩) { commit = head.trim() } else if failed { fail: failed }
+    }
     // (the tag pushed by an earlier run whose release then failed: kept, as
-    // a new commit's would be refused, and the release made on it)
+    // a new commit's would be refused, and the release made on it, if it's
+    // of the same code (the same tree); of other code, refused)
     *tagged := ""
     if remote := run_in(repository, "git", [] string⟨"ls-remote", "--tags", "origin", "refs/tags/«tag»"⟩) { tagged = remote.trim() } else if failed { fail: failed }
-    *commit := ""
     if tagged != "" {
-        commit = tagged.split("	")[0]
-        echo("«tag» is on origin already (an earlier run's): released on it")
+        on := tagged.split("\t")[0]
+        if _ := run_in(repository, "git", [] string⟨"fetch", "origin", "refs/tags/«tag»"⟩) is failed then fail: failed
+        *ours := ""
+        *theirs := ""
+        if tree := run_in(repository, "git", [] string⟨"rev-parse", "«commit»^{tree}"⟩) { ours = tree.trim() } else if failed { fail: failed }
+        if tagged_tree := run_in(repository, "git", [] string⟨"rev-parse", "«on»^{tree}"⟩) { theirs = tagged_tree.trim() } else if failed { fail: failed }
+        if ours != theirs then fail: failed = "«tag» is on origin already, on other code than this: delete it there, or publish what it has"
+        commit = on
+        echo("«tag» is on origin already (an earlier run's, of this code): released on it")
     }
     else {
-        if made := run_in(repository, "git", [] string⟨"stash", "create", "Raza «facts.version» as published"⟩) { commit = made.trim() } else if failed { fail: failed }
-        if commit == "" {
-            if head := run_in(repository, "git", [] string⟨"rev-parse", "HEAD"⟩) { commit = head.trim() } else if failed { fail: failed }
-        }
         if _ := run_in(repository, "git", [] string⟨"push", "origin", "«commit»:refs/tags/«tag»"⟩) is failed then fail: failed
     }
     notes := "Raza for Windows: unzip Raza-«facts.version».zip anywhere and run Raza.exe (atlas.pack, the commanders' art, stays beside it). Raza for a Mac: unzip Raza-«facts.version»-macos.zip and move Raza.app into Applications; it isn't notarized, so the first time, Control-click it and choose Open. Raza for Android: open Raza-«facts.version».apk on the phone to install it (allowing installs from what opened it)."

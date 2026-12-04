@@ -20,8 +20,6 @@ cubic_at :: (a: V2, b: V2, c: V2, d: V2, t: f32 -> V2) #pure {
 
 Elimination :: enum u8 { NONE; LIFE; COMMANDER; POISON }
 
-ELIMINATION_TIME :: 3.0
-
 // A volley retains its landed points briefly for recoil and loss labels.
 Volley :: struct {
     id:     u32
@@ -44,7 +42,6 @@ Volley :: struct {
 Volleys :: struct {
     list:    [..] Volley
     next_id: u32 = 1
-    last_lethal: [MAX_PLAYERS] Volley   // landed captions, independent of the particles
     pending: [MAX_PLAYERS] [MAX_PLAYERS] i32   // the life their points have still to take off, [to][from], till they land
 }
 
@@ -96,11 +93,6 @@ bolt_delay :: (j: i64, count: i64 -> f32) #pure {
 volley_landing :: (v: Volley -> f32) #pure { return VOLLEY_GATHER + VOLLEY_TRAVEL }
 // (from its first bolt landing to its last: none, as they land at once)
 volley_land :: (v: Volley -> f32) #pure { return 0 }
-elimination_alpha :: (v: Volley -> f32) #pure {
-    if v.elimination == .NONE or i64'v.landed < bolt_count(v) then return 0
-    since := v.age - volley_landing(v)
-    return 1 - Math.smoothstep(ELIMINATION_TIME - 0.55, ELIMINATION_TIME, since)
-}
 // When bolt j lands: with every other, at the volley's landing.
 bolt_impact :: (v: Volley, j: i64 -> f32) #pure {
     return volley_landing(v)
@@ -177,17 +169,18 @@ life_recoil :: (volleys: Volleys, player: i64, cell: f32 -> offset: V2, turn: f3
 // the table to their life total (bolt_path's), what it does shown happening as it lands:
 // the life counting down (by volleys.pending, until it has), and a lifelink's
 // attacker's life up, a poison's counters up, a commander's damage chip
-// growing (shown_game's).
-strike :: (game: *Game, volleys: *Volleys, layout: Layout, from: i64, to: i64, amount: i32, kind := Action.COMMANDER) {
+// growing (shown_game's). At their own life, whatever the attack, it's their
+// life paid (deal_attack's), shown and heard as plain damage.
+strike :: (game: *Game, volleys: *Volleys, layout: Layout, from: i64, to: i64, amount: i32, asked := Action.COMMANDER) {
     if amount <= 0 then return
+    kind := if from == to then Action.DAMAGE else asked
     was_out := is_out(game, to)
     life_before := game.life[to]
     commander_needed := LETHAL_COMMANDER_DAMAGE - game.commander[to][from]
     attacker_before := game.life[from]
     game.deal_attack(kind, from, to, amount)
-    // (what its lifelink gave, its own life paid first if it's its own target)
-    paid: i32 = if from == to and takes_life(kind) then amount else 0
-    gain := if has_lifelink(kind) then game.life[from] - attacker_before + paid else 0
+    // (what its lifelink gave)
+    gain := if has_lifelink(kind) then game.life[from] - attacker_before else 0
     *reason := Elimination.NONE
     if !was_out and is_out(game, to) {
         if kind == .POISON {
@@ -200,7 +193,8 @@ strike :: (game: *Game, volleys: *Volleys, layout: Layout, from: i64, to: i64, a
     }
     if takes_life(kind) then volleys.pending[to][from] += amount
     // (the path ends at their life total whatever the finger's over now)
-    start := attack_icon(layout, game, from, kind)
+    // (from the icon dragged: the attack asked for, though it's damage)
+    start := attack_icon(layout, game, from, asked)
     end := layout.seats[to].middle
     cue_sound(.LAUNCH, start, toward: end, magnitude: amount, attack: kind, identity: game.identity[from], bolts: bolt_count(⟨kind: kind, amount: amount⟩))
     id := volleys.next_id
@@ -213,11 +207,6 @@ strike :: (game: *Game, volleys: *Volleys, layout: Layout, from: i64, to: i64, a
 // (its recoil and coin over, a lifelink's coin back with its attacker) is
 // done.
 steer_volleys :: (volleys: *Volleys, seconds: f32) {
-    for *notice: volleys.last_lethal {
-        if notice.elimination == .NONE then continue
-        notice.age += Math.max(seconds, 0)
-        if elimination_alpha(notice) <= 0 then notice = ⟨⟩
-    }
     for *volley: volleys.list {
         landing := volley_landing(volley)
         before := volley.age
@@ -250,10 +239,7 @@ steer_volleys :: (volleys: *Volleys, seconds: f32) {
                     else if is_commander(volley.kind) then Sound_Kind.COMMANDER
                     else Sound_Kind.STRIKE
                 cue_sound(landing_sound, volley.end, 0.55 + 0.045 * f32'Math.min(newly, 10), magnitude: newly, attack: volley.kind, identity: volley.identity, bolts: bolts)
-                if should == bolts and volley.elimination != .NONE {
-                    volleys.last_lethal[volley.to] = volley
-                    cue_sound(.ELIMINATED, volley.end, reason: volley.elimination)
-                }
+                if should == bolts and volley.elimination != .NONE then cue_sound(.ELIMINATED, volley.end, reason: volley.elimination)
             }
         }
         if has_lifelink(volley.kind) {
@@ -292,7 +278,6 @@ shown_game :: (game: Game, volleys: Volleys -> shown: Game) #pure {
 // Every volley forgotten, and nothing pending (an undo, a new game).
 call_off_volleys :: (volleys: *Volleys) {
     volleys.list.clear()
-    volleys.last_lethal = ⟨⟩
     volleys.pending = ⟨⟩
 }
 
@@ -336,17 +321,17 @@ elimination_starts_as_the_volley_lands :: () #test {
         hits.pending = ⟨⟩
         strike(game, hits, layout, 1, 0, 4, kind)
         steer_volleys(hits, volley_landing(hits.list[0]) - 0.01)
-        assert(!is_out(shown_game(game, hits), 0) and elimination_alpha(hits.list[0]) == 0, "still in flight: not out yet")
+        assert(!is_out(shown_game(game, hits), 0), "still in flight: not out yet")
         steer_volleys(hits, 0.02)
-        v := hits.last_lethal[0]
-        assert(elimination_alpha(v) == 1)
+        v := hits.list[0]
+        assert(is_out(shown_game(game, hits), 0), "landed: out")
         if kind == .POISON { assert(v.elimination == .POISON) }
         else if kind == .COMMANDER_ONLY { assert(v.elimination == .COMMANDER) }
         else { assert(v.elimination == .LIFE) }
         strike(game, hits, layout, 1, 0, 1, kind)
         assert(hits.list[1].elimination == .NONE, "already out")
-        steer_volleys(hits, ELIMINATION_TIME + LOSS_DURATION)
-        assert(hits.list.count == 0 and hits.last_lethal[0].elimination == .NONE, "caption expires")
+        steer_volleys(hits, LOSS_DURATION + LIFELINK_ARRIVAL)
+        assert(hits.list.count == 0, "done")
     } }
 }
 

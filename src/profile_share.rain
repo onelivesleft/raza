@@ -2,13 +2,13 @@
 // Profiles shared by QR code. A profile's page and the profiles' list each
 // have a QR button at the top right (on the page, left of back and close;
 // on the list, left of close): it opens a panel in the middle of the page,
-// over it, with three squares in a row and no title (a touch off it closes
-// it): a profile's code (profile_code.rain's bytes; the page's profile's, or
-// on the list the opening seat's, greyed where that isn't a whole profile),
-// which touched copies its picture to the clipboard and closes the panel
+// over it, with its squares in a row and no title (a touch off it closes
+// it): on a profile's page, its code (profile_code.rain's bytes; a
+// placeholder saying what's missing where it can't be shared yet), which
+// touched copies its picture to the clipboard and closes the panel
 // ("Copied to Clipboard" a moment on the page); "Import from Camera", a big
 // camera, which touched becomes what the camera sees; and "Import from
-// Clipboard", a big clipboard.
+// Clipboard", a big clipboard. On the list, the two imports alone.
 //
 // The clipboard's square is greyed unless the clipboard holds a picture of
 // a Raza profile's code (on a profile's page, not one of its own decks and
@@ -34,7 +34,7 @@
 Share_Panel :: enum u8 { NONE; CODE }
 
 // What the camera's panel says: what it's for, or what's wrong.
-Share_Note :: enum u8 { NONE; STEADIER; NOT_RAZA; NEWER; DAMAGED; NO_CAMERA; IN_USE; DENIED; GONE; CAMERA_FAILED; FULL }
+Share_Note :: enum u8 { NONE; STEADIER; NOT_RAZA; NEWER; DAMAGED; NO_CAMERA; IN_USE; DENIED; GONE; CAMERA_FAILED; SAME_DECKS; SAME_PROFILE }
 
 MAX_OUTLINES :: 4
 QR_MOST_WIDTH :: 177             // squares across version 40
@@ -182,7 +182,7 @@ watch_clipboard :: () {
 }
 
 // Whether a profile can be shared: it has initials, a name (not spaces
-// alone) and a deck. Its page's QR button is greyed till it can.
+// alone) and a deck. Till it can, the code's square says what's missing.
 can_share :: (p: ^Profile -> bool) {
     return p.initials.count > 0 and String.trim(name_of(p)) != "" and p.deck_count > 0
 }
@@ -259,14 +259,20 @@ open_code_panel :: (w: ^Window) {
     sharing.live = false
 }
 
+// The cameras' list, in an arena of its own: listed again, the last
+// list's let go.
+camera_listing: Arena
+
 // The camera started: the back camera first, else the first.
 start_camera :: () {
     stop_capture()
     sharing.offering = false
     sharing.note = .NONE
     sharing.outline_count = 0
-    `global {
-        if listed := Camera.devices() { sharing.devices = listed } else if os_error { sharing.devices = ⟨⟩ }
+    sharing.devices = ⟨⟩
+    camera_listing.reset()
+    `camera_listing {
+        if listed := Camera.devices() { sharing.devices = listed } else if os_error { }
     }
     if sharing.devices.count == 0 {
         say_note(.NO_CAMERA, now_seconds())
@@ -331,19 +337,21 @@ say_note :: (note: Share_Note, now: f64) {
     sharing.note_at = now
 }
 
-note_text :: (note: Share_Note -> string) #pure {
+// A note's words, in the current language, in the current arena.
+note_text :: (note: Share_Note -> string) {
     return if note is {
-        case .NONE: "Hold a Raza profile's code up to the camera"
-        case .STEADIER: "Hold it steadier, or closer"
+        case .NONE: Translation.say(.TEXT_HOLD_CODE, ⟨code: QR_MARK⟩)
+        case .STEADIER: Translation.say(.TEXT_STEADIER, ⟨⟩)
         case .NOT_RAZA: fault_message(.NOT_RAZA)
         case .NEWER: fault_message(.NEWER)
         case .DAMAGED: fault_message(.DAMAGED)
-        case .NO_CAMERA: "There's no camera"
-        case .IN_USE: "Another program has the camera"
-        case .DENIED: "The camera's turned off for Raza: Settings, Privacy & security, Camera"
-        case .GONE: "The camera's gone"
-        case .CAMERA_FAILED: "The camera won't open"
-        case .FULL: "There's no room for another profile"
+        case .NO_CAMERA: Translation.say(.TEXT_NO_CAMERA, ⟨⟩)
+        case .IN_USE: Translation.say(.TEXT_IN_USE, ⟨⟩)
+        case .DENIED: Translation.say(.TEXT_DENIED, ⟨⟩)
+        case .GONE: Translation.say(.TEXT_GONE, ⟨⟩)
+        case .CAMERA_FAILED: Translation.say(.TEXT_CAMERA_FAILED, ⟨⟩)
+        case .SAME_DECKS: Translation.say(.TEXT_SAME_DECKS, ⟨⟩)
+        case .SAME_PROFILE: Translation.say(.TEXT_SAME_PROFILE, ⟨⟩)
     }
 }
 
@@ -355,8 +363,8 @@ note_of_fault :: (fault: Code_Fault -> Share_Note) #pure {
     }
 }
 
-// A profile made from a code, at the list's end, its page opened; or, the
-// list full, said.
+// A profile made from a code, at the list's end, its page opened (only
+// where there's room: take_offer's).
 import_code :: (code: ^Profile_Code, now: f64) {
     if index := add_code(code) {
         close_share()
@@ -367,7 +375,7 @@ import_code :: (code: ^Profile_Code, now: f64) {
         import_notice = ⟨.MISSING, code.missing, now⟩
     }
     else if full {
-        say_note(.FULL, now)
+        unreachable "take_offer imports only where there's room"
     }
 }
 
@@ -429,6 +437,23 @@ step_camera :: (now: f64) {
                 }
             }
             if found.count == 0 and unreadable > 0 then say_note(.STEADIER, now)
+        }
+        // (a code that would change nothing isn't offered, as the clipboard's
+        // isn't: clipboard_offers' and panel_offers')
+        if read {
+            p := panel_profile()
+            if p != null and same_decks(^got, p) {
+                say_note(.SAME_DECKS, now)
+                read = false
+            }
+            else if p == null {
+                for i: 0 < profiles.count {
+                    if same_profile(^got, ^profiles.list[i]) {
+                        say_note(.SAME_PROFILE, now)
+                        read = false
+                    }
+                }
+            }
         }
         if read {
             // (offered in the camera's square, in place of what it sees: the
@@ -692,7 +717,7 @@ draw_share :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
             page_tip(.CODE, layout, code_box)
         }
         else if p != null {
-            why := if p.deck_count == 0 then "Add a deck to share" else "Name this profile to share"
+            why := if p.deck_count == 0 then `scratch Translation.say(.TEXT_ADD_DECK_TO_SHARE, ⟨⟩) else `scratch Translation.say(.TEXT_NAME_TO_SHARE, ⟨⟩)
             draw_tile(canvas, layout, fonts.label, code_box, QR_ICON, why, false, cell)
         }
     }
@@ -701,7 +726,7 @@ draw_share :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
     // buttons below them, and Rescan at its top right.
     camera_box := parts.squares[CAMERA_SQUARE]
     if sharing.live and sharing.offering {
-        draw_importing(canvas, layout, fonts, camera_box, parts.replace, ^sharing.offer, "Camera", p, cell, parts.rescan)
+        draw_importing(canvas, layout, fonts, camera_box, parts.replace, ^sharing.offer, `scratch Translation.say(.TEXT_FROM_CAMERA, ⟨⟩), p, cell, parts.rescan)
     }
     else if sharing.live {
         draw_camera_view(canvas, layout, fonts, camera_box, cell)
@@ -709,17 +734,17 @@ draw_share :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
         if sharing.devices.count > 1 then page_tip(.NEXT_CAMERA, layout, camera_box)
     }
     else {
-        draw_tile(canvas, layout, fonts.label, camera_box, CAMERA_ICON, "Import from Camera", true, cell)
+        draw_tile(canvas, layout, fonts.label, camera_box, CAMERA_ICON, `scratch Translation.say(.TEXT_IMPORT_CAMERA, ⟨⟩), true, cell)
         page_tip(.CAMERA, layout, camera_box)
     }
     // The clipboard: a big clipboard and its words, greyed; or the profile
     // its code is, over its commanders, and the same buttons.
     clipboard_box := parts.squares[CLIPBOARD_SQUARE]
     if parts.pasted[ADD_BUTTON].z > 0 {
-        draw_importing(canvas, layout, fonts, clipboard_box, parts.pasted, ^clipboard_offer.code, "Clipboard", p, cell)
+        draw_importing(canvas, layout, fonts, clipboard_box, parts.pasted, ^clipboard_offer.code, `scratch Translation.say(.TEXT_FROM_CLIPBOARD, ⟨⟩), p, cell)
     }
     else {
-        draw_tile(canvas, layout, fonts.label, clipboard_box, CLIPBOARD_ICON, "Import from Clipboard", false, cell)
+        draw_tile(canvas, layout, fonts.label, clipboard_box, CLIPBOARD_ICON, `scratch Translation.say(.TEXT_IMPORT_CLIPBOARD, ⟨⟩), false, cell)
         page_tip(.CLIPBOARD, layout, clipboard_box)
     }
 }
@@ -728,8 +753,9 @@ draw_share :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
 // initials over the copy icon, reading the page's way up (the largest of
 // the fonts they fit in).
 draw_code_middle :: (canvas: *Draw.Canvas, fonts: Fonts, middle: V2, hole: f32, initials: string, angle: f32) {
-    *font := fonts.small
-    for f: [3] Draw.Font⟨fonts.label, fonts.card, fonts.small⟩ {
+    // (largest first: the card's font is the smallest)
+    *font := fonts.card
+    for f: [3] Draw.Font⟨fonts.label, fonts.small, fonts.card⟩ {
         if f32'f.text_width(initials) <= 0.8 * hole and f32'f.cap_height <= 0.3 * hole {
             font = f
             break
@@ -792,14 +818,16 @@ draw_camera_view :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, box: V4
     draw_note_line(canvas, layout, fonts.card, note_middle, note_text(sharing.note), note_ink, strip.z - count_room - 0.3 * cell)
 }
 
-// A note centred on a point of the page's frame, the word "code" in it a QR
-// code's icon ("Hold a Raza profile's [QR] up to the camera"); where that
-// won't fit its room, the words alone, cut to fit.
+// A note centred on a point of the page's frame, its QR_MARK a QR code's
+// icon ("Hold a Raza profile's [QR] up to the camera"); where that won't fit
+// its room, the words alone (the mark the language's "QR code"), cut to fit.
 draw_note_line :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, middle: V2, text: string, ink: Draw.RGBA, room: f32) {
     with scratch.rewind()
-    if at := String.first_index(text, "code") {
+    *words := text
+    if at := String.first_index(text, QR_MARK) {
         before := text[:at]
-        after := text[at + 4:]
+        after := text[at + QR_MARK.count:]
+        words = `scratch "«before»«Translation.say(.TEXT_QR_CODE, ⟨⟩)»«after»"
         glyph := 2.2 * f32'font.cap_height
         before_width := f32'font.text_width(before)
         width := before_width + glyph + f32'font.text_width(after)
@@ -813,7 +841,7 @@ draw_note_line :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, middle
         }
     }
     else if absent { }
-    fitted := `scratch fitted_text(font, text, room)
+    fitted := `scratch fitted_text(font, words, room)
     draw_centred(canvas, font, editor_place(layout, middle), editor.angle, fitted, ink)
 }
 
@@ -878,31 +906,33 @@ draw_importing :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, square: V
     below := square.y + square.w - buttons[ADD_BUTTON].y + 0.2 * cell
     right_reserve: f32 = if rescan.z > 0 then rescan.z + 0.18 * cell else 0
     if p == null {
-        draw_square_offer(canvas, layout, fonts.label, square, code, `scratch String.copy("«source»:"), cell, room_below: below, room_right: right_reserve)
+        draw_square_offer(canvas, layout, fonts.label, square, code, source, cell, room_below: below, room_right: right_reserve)
         if rescan.z > 0 then draw_rescan_button(canvas, layout, fonts.card, rescan, cell)
-        draw_import_button(canvas, layout, fonts, square, buttons[ADD_BUTTON], "Import as New Profile", code, cell, profiles.count < MAX_PROFILES)
+        draw_import_button(canvas, layout, fonts, square, buttons[ADD_BUTTON], `scratch Translation.say(.TEXT_IMPORT_NEW, ⟨⟩), code, cell, profiles.count < MAX_PROFILES)
         divide_square(canvas, layout, square, buttons, cell)
         page_tip(.IMPORT_NEW, layout, buttons[ADD_BUTTON])
         return
     }
-    draw_square_offer(canvas, layout, fonts.label, square, code, `scratch String.copy("«source»:"), cell, room_below: below, room_right: right_reserve)
+    draw_square_offer(canvas, layout, fonts.label, square, code, source, cell, room_below: below, room_right: right_reserve)
     if rescan.z > 0 then draw_rescan_button(canvas, layout, fonts.card, rescan, cell)
     // (how many decks each adds and removes: Add, the code's it hasn't (as
     // many as there's room for), none removed; Replace, those and its own
     // the code hasn't)
     incoming, removed := replacement_counts(p, code)
     added := decks_added(p, code)
+    add_word := `scratch Translation.say(.TEXT_ADD, ⟨⟩)
+    replace_word := `scratch Translation.say(.TEXT_REPLACE, ⟨⟩)
     // (both in one font: the largest both lines fit in)
     room := buttons[ADD_BUTTON].z - 0.16 * cell
     *font := fonts.card
     for f: [3] Draw.Font⟨fonts.label, fonts.credits, fonts.small⟩ {
-        if deck_line_width(f, "Add", added, -1, cell) <= room and deck_line_width(f, "Replace", incoming, removed, cell) <= room {
+        if deck_line_width(f, add_word, added, -1, cell) <= room and deck_line_width(f, replace_word, incoming, removed, cell) <= room {
             font = f
             break
         }
     }
-    draw_deck_button(canvas, layout, font, square, buttons[ADD_BUTTON], "Add", added, -1, cell, enabled: add_changes(p, code))
-    draw_deck_button(canvas, layout, font, square, buttons[REPLACE_BUTTON], "Replace", incoming, removed, cell)
+    draw_deck_button(canvas, layout, font, square, buttons[ADD_BUTTON], add_word, added, -1, cell, enabled: add_changes(p, code))
+    draw_deck_button(canvas, layout, font, square, buttons[REPLACE_BUTTON], replace_word, incoming, removed, cell)
     divide_square(canvas, layout, square, buttons, cell)
     page_tip(.ADD_CODE_DECKS, layout, buttons[ADD_BUTTON])
     page_tip(.REPLACE_CODE_DECKS, layout, buttons[REPLACE_BUTTON])
@@ -915,7 +945,7 @@ draw_rescan_button :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, bo
     draw_add_face(canvas, layout, box, radius, cell)
     icon_s := 1.25 * f32'font.cap_height
     gap := 0.08 * cell
-    word := `scratch fitted_text(font, "Rescan", Math.max(0.4 * cell, box.z - icon_s - gap - 0.3 * cell))
+    word := `scratch fitted_text(font, `scratch Translation.say(.TEXT_RESCAN, ⟨⟩), Math.max(0.4 * cell, box.z - icon_s - gap - 0.3 * cell))
     total := icon_s + gap + f32'font.text_width(word)
     left := box.x + (box.z - total) / 2
     mid_y := box.y + box.w / 2
@@ -1072,11 +1102,9 @@ draw_import_notice :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
     cell := cell_of(layout)
     size := editor_size(layout)
     text := if import_notice.kind is {
-        case .COPIED: "Copied to Clipboard"
-        case .NOT_COPIED: "Couldn't copy it to the clipboard"
-        case .MISSING:
-            if import_notice.missing == 1 then "1 of its commanders isn't in this Raza, so it's left out"
-            else `scratch String.copy("«import_notice.missing» of its commanders aren't in this Raza, so they're left out")
+        case .COPIED: `scratch Translation.say(.TEXT_COPIED, ⟨⟩)
+        case .NOT_COPIED: `scratch Translation.say(.TEXT_NOT_COPIED, ⟨⟩)
+        case .MISSING: `scratch Translation.say(.TEXT_MISSING, ⟨count: import_notice.missing⟩)
     }
     ink := if import_notice.kind == .COPIED then EDITOR_INK else NOTE_INK
     shown := f32'Math.clamp((lasts - (now - import_notice.at)) / 0.4, 0, 1)
@@ -1096,15 +1124,16 @@ draw_import_notice :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
 // buttons; off it, it closes. Each frame the page's open, the clipboard's
 // checked, and the camera's frame read. Whether the panel took the touches.
 step_share :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer -> bool) {
+    clipboard_was := sharing.panel != .NONE and panel_offers()
     watch_clipboard()
     if sharing.panel == .NONE then return false
     now := now_seconds()
     was_offering := sharing.offering
     step_camera(now)
-    // (a code read this frame: its buttons appear where the camera was, so
-    // this frame's touches are taken by nothing, not a Replace or an Import
-    // meant for the camera)
-    if sharing.offering and !was_offering then return true
+    // (a code read this frame, by the camera or from the clipboard: its
+    // buttons appear where its square was, so this frame's touches are taken
+    // by nothing, not a Replace or an Import meant for the square)
+    if (sharing.offering and !was_offering) or (panel_offers() and !clipboard_was) then return true
     parts := share_parts(layout)
     for pointer: pointers {
         if !pointer.pressed then continue
@@ -1146,8 +1175,9 @@ step_share :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer ->
                 cue_x(.TOGGLE_ON, pointer.at, 0.68)
                 start_camera()
             }
-            else if !sharing.offering and !sharing.capturing {
-                // (one that failed to start, or went: tried again)
+            else if !sharing.offering and !sharing.capturing and sharing.devices.count <= 1 {
+                // (one that failed to start, or went, or none: listed and
+                // tried again; of several, the next's tried, below)
                 cue_x(.TOGGLE_ON, pointer.at, 0.68)
                 start_camera()
             }
@@ -1205,10 +1235,5 @@ keep_offer_pages :: () {
 }
 
 keep_code_pages :: (code: ^Profile_Code) {
-    for deck: code.decks[:code.deck_count] {
-        d := deck.commander
-        if d < 0 or i64'd >= catalog.commanders.count then continue
-        c := catalog.commanders[d]
-        for face: 0 < c.images { _ := page_ready(catalog.portraits[c.first_image + face].page) }
-    }
+    for deck: code.decks[:code.deck_count] { keep_commander_pages(deck.commander) }
 }
