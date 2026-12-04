@@ -215,7 +215,8 @@ on_info_button :: (at: V2 -> bool) {
 // The button: a domed bronze pill as the pages' buttons are, its text
 // light, dimmed while it's busy; a download's share filling its face.
 draw_install_button :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, half: V2, cell: f32) {
-    ready := install_ready(installer.phase)
+    // (dimmed while the work's busy, a clean up's say, as a touch does nothing then)
+    ready := install_ready(installer.phase) and !installer.working
     radius := half.y
     fill_box(canvas, at + V2⟨0.03, 0.06⟩ * cell, 0, half, radius, Draw.rgba(0x000000, 0.4))
     rim := 0.14 * radius
@@ -409,7 +410,11 @@ install_copy :: () [failed: string] {
     if File.copy_file("«here»\\«PACK_FILE»", "«installed»\\«PACK_FILE»") is absent or os_error { fail: failed = "can't copy «PACK_FILE» into «installed»" }
     if copy_folder("«here»\\notices", "«installed»\\notices") is failed { fail: failed = "can't copy the notices into «installed»" }
     if File.write_file("«installed»\\«INSTALL_VERSION»", #program.version) is absent or os_error { fail: failed = "can't write «INSTALL_VERSION» in «installed»" }
-    if File.copy_file(exe, "«installed»\\«INSTALL_EXE»") is absent or os_error { fail: failed = "can't copy Raza.exe into «installed»" }
+    // (copied whole beside it, then put in its place: a copy cut off as
+    // Raza closes leaves no Raza.exe to be taken for an install)
+    partial := "«installed»\\«INSTALL_EXE».partial"
+    if File.copy_file(exe, partial) is absent or os_error { fail: failed = "can't copy Raza.exe into «installed»" }
+    if File.rename_file(partial, "«installed»\\«INSTALL_EXE»") is absent or os_error { fail: failed = "can't put Raza.exe in place in «installed»" }
     if make_shortcuts(installed) is failed { fail: failed = "can't make the shortcuts" }
 }
 
@@ -555,47 +560,42 @@ unzip :: (zip: string, into: string) [failed] {
 }
 
 // Run as the new copy, update\next\'s, with -finish_update: once the copy
-// that updated has ended (after, its process's id: INSTALL_WAIT at most;
-// 0, none to wait for), the install made this release (tried again for 30 s
-// while its files are still held), its version written, then the installed
-// Raza started. Only from the install's own update\next\: run from
-// anywhere else, it does nothing.
+// that updated has ended (after, its process's id, opened as this starts,
+// while it's still running, so an id used again since isn't waited for:
+// INSTALL_WAIT at most; 0, none to wait for), the install made this release
+// (tried again for 30 s while its files are still held, by another Raza
+// open there, say), its version written; then the installed Raza started
+// either way (the release, or as it was where it couldn't be made it), so
+// an update never leaves none running. Only from the install's own
+// update\next\: run from anywhere else, it does nothing.
 finish_update :: (installed: string, after: i64) {
     with scratch.rewind()
     *here := ""
     `scratch { if running, _ := running_from() { here = running } else if absent { return } }
     if !same_path(here, `scratch "«installed»\\update\\next") then return
-    waited_from := Time.since_launch().in_seconds()
-    while after > 0 and process_running(u32'after) and Time.since_launch().in_seconds() - waited_from < INSTALL_WAIT { System.sleep(250) }
-    started := Time.since_launch().in_seconds()
-    loop {
-        if mirror_release(here, installed) is failed {
-            if Time.since_launch().in_seconds() - started > 30 then return
-            System.sleep(250)
-            continue
+    if after > 0 {
+        if process := OS_Windows.open_process(u32'after, .SYNCHRONIZE) {
+            if _ := OS_Windows.wait_for_single_object(process, u32'(INSTALL_WAIT * 1000)) is os_error { }
+            OS_Windows.close_handle(process)
         }
-        break
+        else if os_error {
+            // (ended already)
+        }
     }
-    if File.write_file(`scratch "«installed»\\«INSTALL_VERSION»", #program.version) is { case absent, os_error: _ }
+    started := Time.since_launch().in_seconds()
+    *made := false
+    while !made and Time.since_launch().in_seconds() - started <= 30 {
+        if mirror_release(here, installed) is failed { System.sleep(250) } else { made = true }
+    }
+    if made {
+        if File.write_file(`scratch "«installed»\\«INSTALL_VERSION»", #program.version) is { case absent, os_error: _ }
+    }
     command := `scratch "\"«installed»\\«INSTALL_EXE»\""
     if process, thread_handle := OS_Windows.create_process(command, null, null, null, folder: installed) {
         OS_Windows.close_handle(thread_handle)
         OS_Windows.close_handle(process)
     }
     else if absent or os_error { }
-}
-
-// Whether a process of this id is running.
-process_running :: (id: u32 -> bool) {
-    with scratch.rewind()
-    *running := false
-    `scratch {
-        if list := System.processes() {
-            for p: list { if p.id == id then running = true }
-        }
-        else if os_error { }
-    }
-    return running
 }
 
 // The install made a release's: each of its files copied over the
