@@ -1132,15 +1132,7 @@ tracked; the rest goes to a GitHub release for each version, zipped
 (`v0.1.7` on: atlas.pack's near GitHub's 100 MB limit for a file in the
 repository, and a release's files may be 2 GiB each), made by publishing
 itself (tools/github_release.rain, the `after_publish` hook: the user's
-"make publishing create the github release automatically"). A version's
-release has each system's on it as that system's published, its tag the
-first's (another's must be of the same code): Windows' zip,
-Raza-<version>.zip; Android's APK, Raza-<version>.apk; and a Mac's app
-(`rain preset=macos_release -publish`, on a Mac: release_macos/Raza.app,
-atlas.pack in its Contents/Resources, its assets, which tools/pack.rain
-writes into build/macos_assets/) zipped by ditto, Raza-<version>-macOS.zip,
-which Check for Update passes by for Windows' (2026-12-04, the user's
-"Yes, add macOS"). `rain
+"make publishing create the github release automatically"). `rain
 -release` builds the same code into rain's build folder, leaving `release/`
 be, for measuring it (`-profile -release`). The version, `0.1.0`, is the
 declaration's, shown on the credits; publishing other code under it is an
