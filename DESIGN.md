@@ -919,6 +919,21 @@ promise each keeps, which a test holds. "Up to date" ("0.1.9 is the
 latest" under it), or "Couldn't install" or "Couldn't update" with why
 under it, shows for 6 s. The work is a thread's, the frames going on.
 
+On a Mac (2026-12-04, the user's "make the mac version of raza install and
+update", then "install on mac is probably not a thing"), a published app
+(Raza.app, atlas.pack in its Contents/Resources) has the button too, but
+only as Check for Update...: a Mac's app is installed by being moved where
+it's kept, Applications. It takes the newest release with a Mac's zip,
+Raza-<version>-macos.zip (Windows' takes any other zip), and where that's
+later than the running app's version, downloads it into Raza's own folder
+in the user's caches (~/Library/Caches/Raza/update), unzips it there with
+ditto (which keeps the program executable and the app's signature whole),
+and starts the new Raza.app through Launch Services (open) with
+-finish_update (the running app's place) and -finish_after; this one quits,
+and the new one waits for it to end, moves the running app aside
+(update/old.app) and itself into its place (putting the old back if that
+fails), starts the app there, and ends; that one deletes update/.
+
 The orientation's button, a place left of the lines' (right of the motion's),
 goes round auto,
 landscape and portrait, showing which (a screen turning; a tablet, on its
