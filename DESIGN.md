@@ -935,6 +935,21 @@ update, if there isnt one, change the button to be disabled, with an apt
 message"); "Couldn't install" or "Couldn't update", with why under it,
 shows for 6 s, then the button's itself again. The work is a thread's, the frames going on.
 
+On a Mac (2026-12-04, the user's "can the mac version also check for
+updates?"), a published Raza.app (atlas.pack in its Contents/Resources)
+has Check for Update alone, no Install (a Mac's app is dragged where it's
+wanted). It takes the newest release's Raza-<version>-macOS.zip where
+that's a later version than the app's own, downloads it beside the app
+(.raza-update/), unzips it there by ditto (the program's permission to run
+and the app's signature kept), moves the running app aside
+(.Raza-previous.app: macOS lets a running app's bundle move) and the new
+one into its place, starts it (open -n), and quits; the new one deletes
+both leftovers as it starts. Raza downloaded it itself, so it isn't
+quarantined: no Gatekeeper's "open anyway" for an update. Up to date,
+failures and the greyed button are as Windows'. The app's folder must be
+one the user can write (their Applications, or /Applications for an
+administrator).
+
 The orientation's button, a place left of the lines' (right of the motion's),
 goes round auto,
 landscape and portrait, showing which (a screen turning; a tablet, on its
