@@ -928,9 +928,12 @@ update goes on while another window is. The new
 version finishes, so a bug in finishing is mended by publishing, and a
 release that changes what it ships installs as it should (the user's
 choice, 1655, once every release has the updater): -finish_update is a
-promise each keeps, which a test holds. "Up to date" ("0.1.9 is the
-latest" under it), or "Couldn't install" or "Couldn't update" with why
-under it, shows for 6 s. The work is a thread's, the frames going on.
+promise each keeps, which a test holds. Nothing newer, the button's "Up
+to Date", greyed, taking no touch, with "Version 0.1.9 is the latest"
+under it, for the rest of the run (the user's "after checking for an
+update, if there isnt one, change the button to be disabled, with an apt
+message"); "Couldn't install" or "Couldn't update", with why under it,
+shows for 6 s, then the button's itself again. The work is a thread's, the frames going on.
 
 The orientation's button, a place left of the lines' (right of the motion's),
 goes round auto,
