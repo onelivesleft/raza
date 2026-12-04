@@ -1,4 +1,5 @@
-// Installing Raza, and updating it from its GitHub releases (Windows): the
+// Installing Raza, and updating it from its GitHub releases (Windows; a
+// Mac's app only updates, below): the
 // info page's button (the user's "on the info page, add an Install button,
 // that installs into an appdata folder, adds a start menu shortcut and a
 // desktop shortcut. If installed, change it to a Check for Update...
@@ -32,6 +33,15 @@
 // installs as it should (the user's choice, 1655). So -finish_update is a
 // promise every release keeps: finish_update_stays_an_option checks it.
 //
+// On a Mac, a published app (Raza.app, atlas.pack in its
+// Contents/Resources) is installed by being moved where it's kept, so its
+// button is only Check for Update: the newest release's
+// Raza-<version>-macos.zip, where it's later than this app, downloaded into
+// ~/Library/Caches/Raza/update, unzipped there by ditto, and its Raza.app
+// started through open with -finish_update (this app's place) and
+// -finish_after; that one moves this app aside (update/old.app) and itself
+// into its place, starts it, and ends, and the app started deletes update/.
+//
 // The work is a thread's (install_work), so frames go on: it says how it's
 // going through install_reports, which the main thread reads each frame
 // (follow_installer). Nothing here runs while Record replays.
@@ -39,6 +49,10 @@
 #if #program.os == .WINDOWS {
     #import Http
     #import Zip
+}
+#elseif #program.os == .MACOS {
+    #import Http
+    #import OS_MacOS
 }
 
 // (the releases, newest first: the newest with a zip is the one to update to,
@@ -53,7 +67,7 @@ INSTALL_WAIT   :: 600.0     // seconds the new copy waits for the one that updat
 
 // Where the button's work is.
 Install_Phase :: enum u8 {
-    NONE            // no button: not Windows, or not a published copy
+    NONE            // no button: not Windows or macOS, or not a published copy
     NOT_INSTALLED   // "Install"
     INSTALLING
     INSTALLED       // "Check for Update..."
@@ -161,15 +175,16 @@ versions_compare_by_their_numbers :: () #test {
 // What GitHub's releases say (a list of them, newest first, as its
 // releases API gives them; or one release): the newest's that isn't a
 // draft or a prerelease and has a zip, its tag and its zip's address
-// (absent where none has).
-release_zip :: (json: string -> tag: string, url: string) [absent, bad_json] {
+// (absent where none has). A Mac's zip is Raza-<version>-macos.zip,
+// Windows' any other.
+release_zip :: (json: string, macos := false -> tag: string, url: string) [absent, bad_json] {
     tag = ""
     url = ""
     *value: Json.Json_Value
     if parsed := Json.parse_json(json) { value = parsed } else if bad_json { fail: bad_json }
     if value is list {
         for each: list {
-            if t, u := one_release_zip(each) {
+            if t, u := one_release_zip(each, macos) {
                 tag = t
                 url = u
                 return
@@ -178,12 +193,12 @@ release_zip :: (json: string -> tag: string, url: string) [absent, bad_json] {
         }
         fail: absent
     }
-    if t, u := one_release_zip(value) { tag = t; url = u } else if absent { fail: absent }
+    if t, u := one_release_zip(value, macos) { tag = t; url = u } else if absent { fail: absent }
 }
 
-// One release's tag and zip's address: absent for a draft, a prerelease or
-// one with no zip.
-one_release_zip :: (one: Json.Json_Value -> tag: string, url: string) [absent] {
+// One release's tag and zip's address (a Mac's, or Windows'): absent for a
+// draft, a prerelease or one with no such zip.
+one_release_zip :: (one: Json.Json_Value, macos: bool -> tag: string, url: string) [absent] {
     tag = ""
     url = ""
     for flag: [] string⟨"draft", "prerelease"⟩ {
@@ -196,7 +211,7 @@ one_release_zip :: (one: Json.Json_Value -> tag: string, url: string) [absent] {
         for asset: list {
             *name := ""
             if n := asset.member("name") { if n is text { name = text } } else if absent { }
-            if !name.ends_with(".zip") then continue
+            if !name.ends_with(".zip") or name.ends_with("-macos.zip") != macos then continue
             if u := asset.member("browser_download_url") { if u is text { url = text } } else if absent { }
             if url != "" then return
         }
@@ -243,12 +258,17 @@ install_note :: (-> string) {
 release_zip_is_found :: () #test {
     json :: #"JSON
 {"tag_name": "v0.1.9", "name": "Raza 0.1.9", "assets": [{"name": "notes.txt", "browser_download_url": "https://x/notes.txt"},
+ {"name": "Raza-0.1.9-macos.zip", "browser_download_url": "https://x/Raza-0.1.9-macos.zip"},
  {"name": "Raza-0.1.9.zip", "size": 120786983, "browser_download_url": "https://github.com/onelivesleft/raza/releases/download/v0.1.9/Raza-0.1.9.zip"}]}
 JSON"#
     if tag, url := release_zip(json) {
         assert(tag == "v0.1.9" and url == "https://github.com/onelivesleft/raza/releases/download/v0.1.9/Raza-0.1.9.zip", "«tag» «url»")
     }
     else if absent or bad_json { assert(false, "the zip's found") }
+    if mac_tag, mac_url := release_zip(json, macos: true) {
+        assert(mac_tag == "v0.1.9" and mac_url == "https://x/Raza-0.1.9-macos.zip", "a Mac's: «mac_tag» «mac_url»")
+    }
+    else if absent or bad_json { assert(false, "a Mac's zip's found") }
     if _, _ := release_zip(#"{"tag_name": "v1", "assets": []}"#) is { case absent: _; case bad_json: assert(false, "it's JSON") } else { assert(false, "no zip: absent") }
     // (the releases' list, newest first: an APK alone, a draft and a
     // prerelease passed over for the newest with a zip)
@@ -262,6 +282,8 @@ JSON"#
         assert(newest == "v0.1.10" and newest_url == "https://x/Raza-0.1.10.zip", "«newest» «newest_url»")
     }
     else if absent or bad_json { assert(false, "the list's zip's found") }
+    // (a Mac's: none of these has one)
+    if _, _ := release_zip(releases, macos: true) is { case absent: _; case bad_json: assert(false, "it's JSON") } else { assert(false, "no Mac's zip: absent") }
     if _, _ := release_zip("[]") is { case absent: _; case bad_json: assert(false, "it's JSON") } else { assert(false, "no releases: absent") }
 }
 
@@ -326,77 +348,6 @@ start_installer :: () {
         installer.settled = installer.phase
         if is_installed and same_path(here, installed) and File.folder_exists("«installed»\\update") then begin_install(.CLEAN)
     }
-}
-
-// The button touched: its work begun on its thread.
-begin_install :: (task: Install_Task) {
-    if installer.working then return
-    if task == .INSTALL then set_install_phase(.INSTALLING)
-    if task == .UPDATE then set_install_phase(.CHECKING)
-    installer.working = true
-    install_worker = thread(install_work(task))
-}
-
-set_install_phase :: (phase: Install_Phase) {
-    installer.phase = phase
-    installer.since = Time.since_launch().in_seconds()
-}
-
-// Each frame: what the work's said, taken; its thread joined once it's
-// done; "Up to date" and a failure shown a while, then the button as it
-// was. Whether the program's to quit (an update's new copy started).
-follow_installer :: (-> quit: bool) {
-    quit = false
-    loop {
-        if _, report := install_reports.receive() {
-            if report.phase != .NONE {
-                if report.phase != installer.phase then set_install_phase(report.phase)
-                installer.done = report.done
-                installer.message = report.message
-            }
-            if report.settled != .NONE then installer.settled = report.settled
-            // (joined only once it says it's done: it may still be working,
-            // a clean up's retrying, with its phase as it was)
-            if report.finished and installer.working {
-                install_worker.join()
-                installer.working = false
-            }
-        }
-        else if empty {
-            break
-        }
-    }
-    if installer.phase == .RESTARTING and !installer.working then quit = true
-    if installer.phase == .FAILED and Time.since_launch().in_seconds() - installer.since > INSTALL_SHOWN {
-        set_install_phase(installer.settled)
-    }
-}
-
-// The work, on its own thread.
-install_work :: (task: Install_Task) {
-    if task is {
-        case .INSTALL:
-            if install_copy() is failed {
-                report_install(.FAILED, message: failed, settled: .NOT_INSTALLED)
-            }
-            else {
-                report_install(.INSTALLED, settled: .INSTALLED)
-            }
-        case .UPDATE:
-            if update_copy() is failed then report_install(.FAILED, message: failed, settled: .INSTALLED)
-        case .CLEAN:
-            clean_update()
-    }
-    // (done: the main thread joins it once it's read this)
-    finished := Install_Report⟨finished: true⟩
-    install_reports.send_waiting(finished)
-}
-
-// A phase told to the main thread, waiting for room so none is lost.
-report_install :: (phase: Install_Phase, done: f32 = 0, message := "", settled := Install_Phase.NONE) {
-    *report := Install_Report⟨phase: phase, done: done, settled: settled⟩
-    report.message.set(message)
-    install_reports.send_waiting(report)
 }
 
 // The running copy's files copied into the install's folder (made), and
@@ -517,17 +468,6 @@ update_copy :: () [failed: string] {
         fail: failed = "can't start the new Raza"
     }
     report_install(.RESTARTING)
-}
-
-// A download's progress, sent on as each percent's passed.
-last_told: i64 = -1 #thread_local
-told_download :: (written: i64, total: i64) {
-    if total <= 0 then return
-    percent := written * 100 / total
-    if percent == last_told then return
-    last_told = percent
-    report := Install_Report⟨phase: .DOWNLOADING, done: f32'written / f32'total⟩
-    if install_reports.send(report) is full { }
 }
 
 // A zip's files written into a folder (made), its folders made as they're
@@ -689,11 +629,273 @@ clean_update :: () {
 }
 
 }
-#else {
+#elseif #program.os == .MACOS {
+
+// The app Raza's running as, Raza.app (its program's folder's folder's
+// folder: Raza.app/Contents/MacOS/Raza), and the program's name in it, in
+// the current arena; absent where it isn't in an app (a dev build).
+running_app :: (-> app: string, executable: string) [absent] {
+    app = ""
+    executable = ""
+    *exe := ""
+    `scratch { if path := OS_MacOS.executable_path() { exe = path } else if os_error { fail: absent } }
+    macos := File.folder_of(exe)
+    contents := File.folder_of(macos)
+    if macos.file_name() != "MacOS" or contents.file_name() != "Contents" then fail: absent
+    bundle := File.folder_of(contents)
+    if !bundle.ends_with(".app") then fail: absent
+    app = "«bundle»"
+    executable = "«exe.file_name()»"
+}
+
+// Where an update's downloaded and unpacked: Raza's own folder in the
+// user's caches (~/Library/Caches/Raza/update), in the current arena.
+update_folder :: (-> folder: string) [absent] {
+    folder = ""
+    *cache := ""
+    `scratch { if found := System.cache_folder() { cache = found } else if absent { fail: absent } }
+    folder = "«cache»/update"
+}
+
+// The button's phase as the program starts: none for a copy that isn't a
+// published app (one with atlas.pack in its Contents/Resources), else
+// Check for Update (a Mac's app is installed by being put where it's kept:
+// there's no Install); and an update's folder left in the caches, its
+// cleaning begun.
+start_installer :: () {
+    with scratch.rewind()
+    installer = ⟨⟩
+    `scratch {
+        *app := ""
+        if found, _ := running_app() { app = found } else if absent { return }
+        if !File.file_exists("«app»/Contents/Resources/«PACK_FILE»") then return
+        installer.phase = .INSTALLED
+        installer.settled = .INSTALLED
+        *update := ""
+        if folder := update_folder() { update = folder } else if absent { return }
+        if File.folder_exists(update) and !app.starts_with("«update»/") then begin_install(.CLEAN)
+    }
+}
+
+// (never asked for: start_installer gives a Mac's app no Install)
+install_copy :: () [failed: string] {
+    fail: failed = "a Mac's Raza is installed by moving Raza.app into Applications"
+}
+
+// The latest release asked for; a later one's app downloaded, unzipped, and
+// started to finish the update.
+update_copy :: () [failed: string] {
+    *app := ""
+    *executable := ""
+    if found, name := running_app() { app = found; executable = name } else if absent { fail: failed = "Raza isn't running as an app" }
+    // What GitHub says is latest.
+    *json := ""
+    `scratch {
+        if status, body := Http.get(INSTALL_RELEASES, ⟨"Accept: application/vnd.github+json"⟩, agent: INSTALL_AGENT) {
+            if status != 200 { fail: failed = "GitHub said «status»" }
+            json = string'body
+        }
+        else if bad_url or unsupported { fail: failed = "can't ask GitHub" }
+        else if os_error { fail: failed = "can't reach GitHub («os_error»)" }
+    }
+    *tag := ""
+    *url := ""
+    `scratch { if t, u := release_zip(json, macos: true) { tag = t; url = u } else if absent or bad_json { fail: failed = "GitHub has no release for a Mac" } }
+    if !is_later_version(tag, #program.version) {
+        report_install(.UP_TO_DATE, message: "Version «#program.version» is the latest", settled: .UP_TO_DATE)
+        return
+    }
+    // Downloaded into the caches' update/, a fresh one.
+    *update := ""
+    if folder := update_folder() { update = folder } else if absent { fail: failed = "can't find the caches' folder" }
+    if File.folder_exists(update) {
+        if File.delete_folder(update, everything: true) is absent or os_error { fail: failed = "can't clear «update»" }
+    }
+    if File.create_folder(update) is os_error { fail: failed = "can't make «update»" }
+    zip := "«update»/Raza-«tag»-macos.zip"
+    report_install(.DOWNLOADING, 0)
+    if got := Http.download(url, zip, progress: told_download, agent: INSTALL_AGENT) {
+        if got < 200 or got > 299 { fail: failed = "the download said «got»" }
+    }
+    else if bad_url or unsupported { fail: failed = "can't download «url»" }
+    else if os_error { fail: failed = "the download failed («os_error»)" }
+    // Unzipped into update/next/ by ditto, which keeps the program
+    // executable and the app's signature whole.
+    report_install(.UNPACKING)
+    next := "«update»/next"
+    `scratch {
+        if code, _, errors := System.run("/usr/bin/ditto", "-x", "-k", zip, next) {
+            if code != 0 { fail: failed = "can't unzip «zip»: «errors.trim()»" }
+        }
+        else if absent or os_error { fail: failed = "can't run ditto to unzip «zip»" }
+    }
+    new_app := "«next»/Raza.app"
+    if !File.file_exists("«new_app»/Contents/MacOS/«executable»") { fail: failed = "the release has no Raza.app" }
+    // The new Raza started to finish it, once this one's quit: through Launch
+    // Services (open), apart from this one, so it outlives it.
+    `scratch {
+        if started, _, said := System.run("/usr/bin/open", "-n", new_app, "--args", "-finish_update:«app»", "-finish_after:«System.process_id()»") {
+            if started != 0 { fail: failed = "can't start the new Raza: «said.trim()»" }
+        }
+        else if absent or os_error { fail: failed = "can't start the new Raza" }
+    }
+    report_install(.RESTARTING)
+}
+
+// Run as the new copy, the caches' update/next/Raza.app, with
+// -finish_update: once the copy that updated has ended (after, its
+// process's id: INSTALL_WAIT at most; 0, none to wait for), the app it ran
+// as moved aside into update/old.app and this one moved into its place
+// (tried again for 30 s; put back as it was where the second move fails),
+// then the app there started. Only from the caches' update/next/: run from
+// anywhere else, it does nothing.
+finish_update :: (installed: string, after: i64) {
+    with scratch.rewind()
+    *here := ""
+    `scratch { if found, _ := running_app() { here = found } else if absent { return } }
+    *update := ""
+    `scratch { if folder := update_folder() { update = folder } else if absent { return } }
+    next_app := `scratch "«update»/next/Raza.app"
+    if here != next_app or !installed.ends_with(".app") then return
+    waited_from := Time.since_launch().in_seconds()
+    while after > 0 and process_running(u32'after) and Time.since_launch().in_seconds() - waited_from < INSTALL_WAIT { System.sleep(250) }
+    old := `scratch "«update»/old.app"
+    started := Time.since_launch().in_seconds()
+    *moved := false
+    loop {
+        if File.folder_exists(old) {
+            if File.delete_folder(old, everything: true) is { case absent, os_error: _ }
+        }
+        if File.rename_file(installed, old) is { case absent, os_error: _ } else {
+            if File.rename_file(here, installed) is { case absent, os_error: if File.rename_file(old, installed) is { case absent, os_error: _ } } else { moved = true }
+        }
+        if moved or Time.since_launch().in_seconds() - started > 30 then break
+        System.sleep(250)
+    }
+    // (-n: a new one, not this, which is the app there now and is ending)
+    `scratch { if _, _, _ := System.run("/usr/bin/open", "-n", installed) is { case absent, os_error: _ } }
+}
+
+// The update's folder deleted, tried again for 30 s while the copy that
+// finished the update ends.
+clean_update :: () {
+    with scratch.rewind()
+    *update := ""
+    `scratch { if folder := update_folder() { update = folder } else if absent { return } }
+    started := Time.since_launch().in_seconds()
+    while File.folder_exists(update) {
+        if File.delete_folder(update, everything: true) is { case absent, os_error: _ }
+        if Time.since_launch().in_seconds() - started > 30 then break
+        if File.folder_exists(update) then System.sleep(500)
+    }
+}
+
+}
+#elseif #program.os == .LINUX or #program.os == .ANDROID {
 
 start_installer :: () { installer = ⟨⟩ }
 finish_update :: (installed: string, after: i64) { }
 begin_install :: (task: Install_Task) { }
 follow_installer :: (-> quit: bool) { quit = false }
+
+}
+
+#if #program.os == .WINDOWS or #program.os == .MACOS {
+
+// The button touched: its work begun on its thread.
+begin_install :: (task: Install_Task) {
+    if installer.working then return
+    if task == .INSTALL then set_install_phase(.INSTALLING)
+    if task == .UPDATE then set_install_phase(.CHECKING)
+    installer.working = true
+    install_worker = thread(install_work(task))
+}
+
+set_install_phase :: (phase: Install_Phase) {
+    installer.phase = phase
+    installer.since = Time.since_launch().in_seconds()
+}
+
+// Each frame: what the work's said, taken; its thread joined once it's
+// done; a failure shown a while, then the button as it was ("Up to Date"
+// stays, greyed). Whether the program's to quit (an update's new copy
+// started).
+follow_installer :: (-> quit: bool) {
+    quit = false
+    loop {
+        if _, report := install_reports.receive() {
+            if report.phase != .NONE {
+                if report.phase != installer.phase then set_install_phase(report.phase)
+                installer.done = report.done
+                installer.message = report.message
+            }
+            if report.settled != .NONE then installer.settled = report.settled
+            // (joined only once it says it's done: it may still be working,
+            // a clean up's retrying, with its phase as it was)
+            if report.finished and installer.working {
+                install_worker.join()
+                installer.working = false
+            }
+        }
+        else if empty {
+            break
+        }
+    }
+    if installer.phase == .RESTARTING and !installer.working then quit = true
+    if installer.phase == .FAILED and Time.since_launch().in_seconds() - installer.since > INSTALL_SHOWN {
+        set_install_phase(installer.settled)
+    }
+}
+
+// The work, on its own thread.
+install_work :: (task: Install_Task) {
+    if task is {
+        case .INSTALL:
+            if install_copy() is failed {
+                report_install(.FAILED, message: failed, settled: .NOT_INSTALLED)
+            }
+            else {
+                report_install(.INSTALLED, settled: .INSTALLED)
+            }
+        case .UPDATE:
+            if update_copy() is failed then report_install(.FAILED, message: failed, settled: .INSTALLED)
+        case .CLEAN:
+            clean_update()
+    }
+    // (done: the main thread joins it once it's read this)
+    finished := Install_Report⟨finished: true⟩
+    install_reports.send_waiting(finished)
+}
+
+// A phase told to the main thread, waiting for room so none is lost.
+report_install :: (phase: Install_Phase, done: f32 = 0, message := "", settled := Install_Phase.NONE) {
+    *report := Install_Report⟨phase: phase, done: done, settled: settled⟩
+    report.message.set(message)
+    install_reports.send_waiting(report)
+}
+
+// A download's progress, sent on as each percent's passed.
+last_told: i64 = -1 #thread_local
+told_download :: (written: i64, total: i64) {
+    if total <= 0 then return
+    percent := written * 100 / total
+    if percent == last_told then return
+    last_told = percent
+    report := Install_Report⟨phase: .DOWNLOADING, done: f32'written / f32'total⟩
+    if install_reports.send(report) is full { }
+}
+
+// Whether a process of this id is running.
+process_running :: (id: u32 -> bool) {
+    with scratch.rewind()
+    *running := false
+    `scratch {
+        if list := System.processes() {
+            for p: list { if p.id == id then running = true }
+        }
+        else if os_error { }
+    }
+    return running
+}
 
 }

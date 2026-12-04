@@ -29,8 +29,9 @@ rain -publish src/raza.rain        the tablet's: release/Raza.exe (not tracked: 
 rain -release src/raza.rain        the same release code, into rain's build folder (release/ left be): to measure it
 rain preset=android_release -publish src/raza.rain    Android's: release_android/Raza.apk (not tracked), onto the same version's GitHub release
 rain preset=android -run src/raza.rain                 Android's dev build, installed on the phone (USB debugging) and started
+rain preset=macos_release -publish src/raza.rain       a Mac's: release_macos/Raza.app (not tracked), zipped onto the same version's GitHub release as Raza-<version>-macos.zip
 rain -bump:patch src/raza.rain     raise the version (or minor, or major) before publishing other code
-rain -test:src/raza.rain           the tests (raza.tests.rain, and the #tests beside the code)
+rain -test:src/raza.rain           the tests (raza.tests.rain, and the #tests beside the code; on a Mac, -test:src/raza.rain preset=macos)
 rain -check:all src/raza.rain      every configuration checked (Windows only: see the declaration)
 build/raza_debug.exe -snapshot:folder    about 30 PNGs of known states (DESIGN.md's "Checking it" lists them)
 rain -profile src/raza.rain -quit_after:25    a profile, the window open 25 s (drag or play meanwhile)
@@ -58,7 +59,11 @@ build/raza_debug.exe -scene:table -quit_after:6 -live_shot:folder    the live wi
   replaces its zip. Android's, published with `preset=android_release`, puts
   `Raza-<version>.apk` on the same release (the art its assets: no pack),
   signed with this machine's Android debug key, so a phone's Raza updates
-  only from APKs made here. So a publish is public: bump first, and publish only
+  only from APKs made here. A Mac's, published there with
+  `preset=macos_release`, puts `Raza-<version>-macos.zip` on it (Raza.app,
+  atlas.pack in its Contents/Resources, zipped by ditto); publish Windows'
+  first, as a Windows Raza from before the Mac's zip existed takes a
+  release's first zip. So a publish is public: bump first, and publish only
   what's meant for the tablet. It needs git and gh (signed in). Only
   `Raza.published` is tracked (the version published, and its code's hash:
   publishing other code under that version is an error until it's raised),
