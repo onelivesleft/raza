@@ -898,8 +898,13 @@ not the panel's close. Install copies the program, atlas.pack and its
 notices into %LOCALAPPDATA%\Programs\Raza (Windows' own place for a program
 installed for its user alone, no administrator), with a shortcut to it on
 the Start menu and the desktop (Raza.exe copied last, so an install that
-stops partway isn't taken for one, and Raza.version written beside it);
-it's then Check for Update..., which asks GitHub for its releases
+stops partway isn't taken for one, and Raza.version written beside it).
+A shortcut Windows won't make doesn't fail the install (2026-12-04, the
+user's "install fails when it cant write shortcuts, but then becomes Check
+For Updates on the next launch": the files were there, so the next start
+took it as installed): each is tried, and "Installed, but no shortcut on
+the desktop's (0x80070005)", say, stays under the button till it's touched.
+It's then Check for Update..., which asks GitHub for its releases
 (tools/github_release.rain's) and takes the newest with a zip (not a draft
 or a prerelease: an Android APK may be published alone) and, where it's a
 later version than the installed one's (its Raza.version, whichever copy's
