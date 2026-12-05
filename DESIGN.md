@@ -118,6 +118,18 @@ stays behind what's on it.
   total moves down toward its player instead, as far as still keeps it in
   its part, and where that isn't far enough, the count's totals are made
   smaller till it is.
+- **A small screen zoomed.** On a screen small to the eye (a phone's: the
+  window's scale is its density, 3 at 480 dpi) a cell would be too small to
+  read or touch, so everything is zoomed till a cell is at least
+  LEAST_CELL_DIPS (34) device-independent pixels (display_zoom), and the
+  life totals aren't locked to six players' but fitted to the count's own
+  lines (the user's "the life counters are way too small", then "Zoom +
+  fit each count"). Where the zoom would crowd a total onto its attack
+  icons in the count's standard lines (Layout's `crowded`: no size of it
+  clear of them), the zoom backs off, by halves, to the most that keeps
+  them clear (fitting_zoom, kept per size and count). A drag's amount
+  label sits past its target's wheels' slot, however tall they're fitted.
+  The tablet's cell is already big enough: its zoom is 1.
 - **One life display: the ivory wheels.** The other themes (an edge dial,
   carved stone, split-flap, foil) and F1 and F2, which cycled them, were
   taken out (2026-12-02, the user's "remov the f1 and f2 fubctions, and the
@@ -1009,7 +1021,10 @@ back (the user's "Remove the current layout from the layout cycle: the
 layout cycle just goes through its two settings (and is undoable)"). Each tap
 lays every count's lines in the style, both ways round, and is a step undo
 takes back (the style then as the lines it brings back are). The style's
-kept between runs; Reset keeps it, laying its lines.
+kept between runs; Reset keeps it, laying its lines. A screen small to the
+eye (a phone's) starts with the grid, as its angled lines leave four
+players' side parts too thin for their totals (the user's "phone should
+default to the orthogonal layout"); the tablet with the pie.
 
 A short tap on Undo goes back on release. Holding for 0.45 seconds shows the latest action above the pill, and releasing it dismisses the preview. Redo is the same (2026-12-02, the user's "make long press on redo work"): a tap goes forward on release; held 0.45 s, it shows what it would redo, and releasing it dismisses the preview.
 
@@ -1068,6 +1083,13 @@ lines' button above the sound's button and the widgets' scale slider on
 the left, and Reset, the info button and Quit above the brightness slider
 on the right (the user's "move the layout button between the orientation
 button and the control panel. move reset and the brightness slider left").
+On a portrait screen too narrow for those rows beside the pill (a phone's,
+its cell zoomed: narrow_settings), the channel is taller still and its rows
+lie clear of the pill, across the width: the motion's, the orientation's and
+the lines' buttons, then Reset, the info button and Quit, above it, three
+each side of the count runner's column; the sound's button and the scale
+slider, then the brightness slider, below it (the user's "settings tray
+isnt working in portrait mode": on the phone its ends were off the screen).
 Every button's dome, each slider's knob and the pill cast a soft drop
 shadow on the steel, down and right, away from the light, as the tray
 opens (the user's "when the settings tray is open, have all the widgets and
@@ -1167,7 +1189,9 @@ error until `rain -bump:patch src/raza.rain` (or minor, or major) raises it.
 `Raza.exe -snapshot:folder` draws each count of players (`raza_2.png` to
 `raza_6.png`, a drag's arrow in each; `raza_2_shortcuts.png` to
 `raza_6_shortcuts.png` and the portraits' `_shortcuts`, every life shortcut
-on, the colours folded and the first player immortal), `raza_confirm.png` and
+on, the colours folded and the first player immortal), `raza_2_phone.png`,
+`raza_4_phone.png` and `raza_6_phone.png` (a phone's 1080×2376 at 480 dpi,
+zoomed, its lines the grid; its four players' other shots `_phone` too), `raza_confirm.png` and
 `raza_confirm_portrait.png` (that drag let go, its damage asked for),
 `raza_spin.png`, `raza_spin_portrait.png`, `raza_spin_frames.png` and
 `raza_spin_fade.png` (a new game's starting-player spin landed, and halfway
@@ -1178,7 +1202,8 @@ black and green player, its dots in their three colours, in flight and
 landing), the grid, the counts, and the settings
 (`raza_4_profiles.png` a seat's deck panel and another's profile panel
 open, `raza_4_editor.png`, `_editor_circles` and `_editor_add` the editor;
-`raza_settings_0.png` part of the way open, `_1` open, `_scaling` with
+`raza_settings_0.png` part of the way open, `_1` open, `raza_settings_phone.png`
+the phone's narrow rows, `_scaling` with
 the scale slider held at 1.5 and the widgets shown over it), the credits over
 them (`raza_info_4.png`), and the widgets at their largest scale
 (`raza_scaled.png`). The tests check
