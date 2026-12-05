@@ -1,0 +1,233 @@
+
+// The sounds played: each cue's samples (sound_recipes.rain's), layered,
+// panned toward where it happened (and along a volley's flight), spaced out
+// where they'd repeat too quickly, and mixed with headroom (no more than 24
+// voices at once, the quietest given up first).
+Mix_Channel :: struct {
+    voice: Audio.Voice
+    priority: i32
+    gain: f32
+    peak: f32
+    since: f64
+    seconds: f32
+    pan: f32
+    toward: f32
+    travel: bool
+    launch: bool
+}
+
+sound_was_playing: bool
+
+sound_mix: struct {
+    voices: [24] Mix_Channel
+    variant: [Sound_Sample] u8
+    next_allowed: [Sound_Sample] [MAX_PLAYERS + 1] f64
+    random: u32 = 0x7021DC
+    scale: f32 = 1
+    now: f64
+}
+
+sound_pan :: (at: V2, width: f32 -> f32) #pure {
+    if at.x < 0 or width <= 0 then return 0
+    return (Math.clamp(at.x / width, 0, 1) * 2 - 1) * 0.58
+}
+
+// The sample a kind's played as, where it has no voice of its own.
+sample_of :: (kind: Sound_Kind -> Sound_Sample) #pure {
+    return if kind is {
+        case .TICK: .TICK
+        case .STRIKE: .STRIKE_HIT
+        case .COMMANDER: .COMMANDER
+        case .POISON: .POISON
+        case .LIFELINK: .LIFELINK
+        case .GAIN: .GAIN
+        case .LOSE: .LOSE
+        case .ELIMINATED: .ELIMINATED
+        case .UNDO: .UNDO
+        case .REDO: .REDO
+        case .OPEN: .OPEN
+        case .LAUNCH: .LAUNCH
+        case .RETURN_LIFE: .RETURN_LIFE
+        case .TAX_UP: .TAX_UP
+        case .TAX_DOWN: .TAX_DOWN
+    }
+}
+
+// A mana colour's sample (0 white, 1 blue, 2 black, 3 red, 4 green).
+mana_sound :: (colour: i64 -> Sound_Sample) #pure {
+    samples := [5] Sound_Sample⟨.MANA_W, .MANA_U, .MANA_B, .MANA_R, .MANA_G⟩
+    return samples[Math.clamp(colour, 0, 4)]
+}
+
+strike_sample :: (amount: i32 -> Sound_Sample) #pure {
+    return if amount >= 15 then .STRIKE_CRUSH else if amount >= 8 then .STRIKE_SLAM else if amount >= 4 then .STRIKE_HIT else .STRIKE_POKE
+}
+
+pitch_jitter :: (-> f32) {
+    *s := sound_mix.random
+    s ~= s << 13
+    s ~= s >> 17
+    s ~= s << 5
+    sound_mix.random = s
+    return 0.977 + f32'(s & 65535) * (0.046 / 65535)
+}
+
+stop_sounds :: () {
+    for *v: sound_mix.voices {
+        if v.voice.id != 0 and Audio.playing(v.voice) then Audio.stop(v.voice)
+        v = ⟨⟩
+    }
+    sound_mix.scale = 1
+    sound_mix.next_allowed = ⟨⟩
+}
+
+start_sample :: (sample: Sound_Sample, gain: f32, pan: f32, pitch: f32 = 1, seat: i64 = -1,
+                  travel := false, toward: f32 = 0) {
+    *kind := sample
+    *speed := pitch
+    *cooldown: f64 = 0
+    if kind == .DRUM_NOTCH { cooldown = 0.038 }
+    if kind == .SLIDER_TICK or kind == .DRAG_AIM { cooldown = 0.042 }
+    if kind == .TIP_FOCUS or kind == .EDGE_BOUNCE { cooldown = 0.050 }
+    if kind == .UNDO_PREVIEW or kind == .INTRO_THROW { cooldown = 0.050 }
+    if cooldown > 0 {
+        k := Math.clamp(seat + 1, 0, MAX_PLAYERS)
+        if sound_mix.now < sound_mix.next_allowed[kind][k] then return
+        if kind == .DRUM_NOTCH and sound_mix.now < sound_mix.next_allowed[kind][k] + 0.010 and sound_mix.next_allowed[kind][k] > 0 {
+            kind = .RATCHET
+        }
+        sound_mix.next_allowed[sample][k] = sound_mix.now + cooldown
+    }
+    if kind == .TICK or kind == .DRUM_NOTCH or kind == .TYPE_TICK or kind == .SHUFFLE_FLICK or
+       kind == .STRIKE_POKE or kind == .STRIKE_HIT or kind == .STRIKE_SLAM or kind == .STRIKE_CRUSH {
+        index := sound_mix.variant[kind]
+        sound_mix.variant[kind] = (index + 1) % 3
+        kind = Sound_Sample'(u8'kind + index)
+        speed *= pitch_jitter()
+    } else if !travel and SOUND_RECIPES[kind].seconds < 0.3 { speed *= pitch_jitter() }
+    clip := sound_clips.samples[kind]
+    if clip.id == 0 or gain <= 0 then return
+    recipe := SOUND_RECIPES[kind]
+    priority: i32 = if recipe.peak_db >= -6 then 3 else if recipe.peak_db >= -11 then 2 else if recipe.peak_db >= -17 then 1 else 0
+    *slot: i64 = -1
+    for v, i: sound_mix.voices {
+        if v.voice.id == 0 { slot = i; break }
+        if v.priority < priority and (slot < 0 or v.priority < sound_mix.voices[slot].priority) then slot = i
+    }
+    if slot < 0 then return
+    if sound_mix.voices[slot].voice.id != 0 then Audio.stop(sound_mix.voices[slot].voice)
+    // Start quietly until the frame's other layers have also reserved headroom.
+    voice := Audio.play(clip, volume: 0, pan: pan, pitch: speed)
+    sound_mix.voices[slot] = ⟨voice: voice, priority: priority, gain: gain, peak: gain * Math.pow(10.0, recipe.peak_db / 20),
+                           since: sound_mix.now, seconds: recipe.seconds / speed, pan: pan, toward: toward, travel: travel, launch: kind == .LAUNCH⟩
+}
+
+update_sound_mix :: () {
+    *sum: f32 = 0
+    for *v: sound_mix.voices {
+        if v.voice.id == 0 then continue
+        if !Audio.playing(v.voice) { v = ⟨⟩; continue }
+        sum += v.peak
+        if v.travel {
+            elapsed := f32'(sound_mix.now - v.since)
+            gather: f32 = if v.launch then VOLLEY_GATHER else 0
+            t := Math.smoothstep(gather, v.seconds, elapsed)
+            Audio.set_pan(v.voice, Math.mix(v.pan, v.toward, t))
+        }
+    }
+    sound_mix.scale = Math.min(1, 0.88 / Math.max(sum, 0.001))
+    for v: sound_mix.voices { if v.voice.id != 0 then Audio.set_volume(v.voice, v.gain * sound_mix.scale) }
+}
+
+element_sample :: (element: Element, launch: bool -> Sound_Sample) #pure {
+    return if element is {
+        case .SUN: if launch then Sound_Sample.SUN_CAST else Sound_Sample.SUN_HIT
+        case .WATER: if launch then Sound_Sample.WATER_CAST else Sound_Sample.WATER_HIT
+        case .OIL: if launch then Sound_Sample.OIL_CAST else Sound_Sample.OIL_HIT
+        case .FIRE: if launch then Sound_Sample.FIRE_CAST else Sound_Sample.FIRE_HIT
+        case .WIND: if launch then Sound_Sample.WIND_CAST else Sound_Sample.WIND_HIT
+        case .BRASS: if launch then Sound_Sample.BRASS_CAST else Sound_Sample.BRASS_HIT
+    }
+}
+
+start_crests :: (cue: Sound_Cue, pan: f32, toward: f32, gain: f32, launch: bool) {
+    *elements: [5] Element
+    n := elements_of(cue.identity, elements[:])
+    strength: f32 = if cue.attack == .POISON then gain * 0.26 else gain * 0.54
+    start_sample(element_sample(elements[0], launch), strength, pan, travel: launch, toward: toward)
+    if n == 2 {
+        // Both colours share a single impact. Keep the second crest lighter
+        // on a one-orb hit and spread the pair within the defender's seat.
+        more: f32 = if cue.bolts > 1 then 0.84 else 0.63
+        start_sample(element_sample(elements[1], launch), strength * more, Math.clamp(pan + 0.16, -0.58, 0.58), travel: launch, toward: toward)
+    }
+    if n >= 3 then start_sample(.GOLD, gain * 0.32, pan)
+}
+
+play_cue :: (cue: Sound_Cue, width: f32, impact_gain: f32) {
+    pan := sound_pan(cue.at, width)
+    toward := sound_pan(cue.toward, width)
+    if cue.voice == .SILENT and cue.kind != .GAIN and cue.kind != .LOSE then return
+    if cue.voice == .DETAIL {
+        if cue.volume > 0 then start_sample(cue.detail, cue.volume, pan, cue.pitch, seat: cue.seat)
+        return
+    }
+    if cue.voice == .RETURN_FLIGHT {
+        start_sample(.RETURN_FLIGHT, cue.volume, pan, travel: true, toward: toward)
+        return
+    }
+    if cue.voice == .NOTCH { start_sample(.DRUM_NOTCH, cue.volume, pan, seat: cue.seat); return }
+    if cue.voice == .CONFIRM then return // detailed confirm gesture below
+    if cue.kind == .LAUNCH {
+        start_sample(.LAUNCH, cue.volume, pan, travel: true, toward: toward)
+        // A two-colour volley with multiple bolts plays each colour on departure.
+        *elements: [5] Element
+        if cue.bolts <= 1 or elements_of(cue.identity, elements[:]) != 2 then start_crests(cue, pan, toward, cue.volume, true)
+        return
+    }
+    if cue.kind == .STRIKE or cue.kind == .COMMANDER or cue.kind == .POISON or cue.kind == .LIFELINK {
+        gain := impact_gain * cue.volume
+        *body := strike_sample(cue.magnitude)
+        if cue.attack == .COMMANDER_ONLY then body = .COMMANDER_ONLY
+        speed: f32 = if cue.magnitude >= 15 then 0.82 else if cue.magnitude >= 8 then 0.90 else if cue.magnitude >= 4 then 1.0 else 1.12
+        // Poison changes a counter. Keep the contact small so the hiss carries it.
+        contact := if cue.kind == .POISON then gain * 0.38 else gain
+        start_sample(body, contact, pan, speed)
+        if is_commander(cue.attack) and cue.attack != .COMMANDER_ONLY then start_sample(.COMMANDER, gain * 0.65, pan, speed)
+        if cue.kind == .POISON then start_sample(.POISON, gain, pan)
+        if cue.kind == .LIFELINK then start_sample(.LIFELINK, gain * 0.54, pan)
+        if cue.magnitude >= 8 and cue.kind != .POISON then start_sample(.COIN, gain * 0.33, pan)
+        start_crests(cue, pan, pan, gain, false)
+        return
+    }
+    *kind := sample_of(cue.kind)
+    if cue.kind == .ELIMINATED and cue.reason == .POISON then kind = .ELIM_POISON
+    if cue.kind == .ELIMINATED and cue.reason == .COMMANDER then kind = .ELIM_COMMANDER
+    pitch: f32 = if cue.kind == .TAX_UP then 1 + 0.025 * f32'Math.clamp(cue.magnitude - 2, 0, 9) else 1
+    gain: f32 = if (cue.kind == .GAIN or cue.kind == .LOSE) and cue.magnitude == 1 then cue.volume * 0.84 else cue.volume
+    start_sample(kind, gain, pan, pitch)
+}
+
+play_sound_frame :: (width: f32, now: f64) {
+    sound_mix.now = now
+    sound_was_playing = true
+    for *v: sound_mix.voices { if v.voice.id != 0 and !Audio.playing(v.voice) then v = ⟨⟩ }
+    *hits: i32 = 0
+    for cue: sound_cues.list[:sound_cues.count] {
+        if cue.kind == .STRIKE or cue.kind == .COMMANDER or cue.kind == .POISON or cue.kind == .LIFELINK then hits += 1
+    }
+    impact_gain := 1 / Math.sqrt(f32'Math.max(hits, 1))
+    for cue: sound_cues.list[:sound_cues.count] {
+        if cue.kind == .TICK and cue.voice != .NOTCH {
+            // (a tick left out where a gesture's own sound stands for it)
+            *replaced := false
+            for own: own_voice_cues.list[:own_voice_cues.count] {
+                if own.replaces_tick and (own.at == cue.at or own.at.x < 0 or cue.at.x < 0) then replaced = true
+            }
+            if replaced then continue
+        }
+        play_cue(cue, width, impact_gain)
+    }
+    for cue: own_voice_cues.list[:own_voice_cues.count] { play_cue(cue, width, impact_gain) }
+    update_sound_mix()
+}

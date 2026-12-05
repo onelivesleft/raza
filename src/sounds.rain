@@ -2,10 +2,10 @@
 // Sound. The settings' sound button turns it on or off (on until it's turned
 // off). What the table does (a volley landing, a player out, the restart's
 // spin, a button, undo) cues a sound: a kind of thing that happened
-// (cue_sound), which sounds_x.rain plays as its samples and layers, or one of
-// its samples itself (cue_x). Once a frame, live, the frame's cues are
+// (cue_sound), which sound_mix.rain plays as its samples and layers, or one of
+// its samples itself (cue_sample). Once a frame, live, the frame's cues are
 // played (play_sound_cues), each panned by where on the table it happened.
-// The samples are made offline (sounds_x_bake.rain, baked by
+// The samples are made offline (sound_recipes.rain, baked by
 // sound_bake.rain). Audio's device is held while the frames run (main's
 // with).
 
@@ -30,8 +30,8 @@ Sound_Kind :: enum u8 {
 
 // How a cue's played: as its kind's sample (STANDARD), or by a voice of its
 // own: a wheel's notch, a confirming gesture's, lifelink's flight home, none
-// (SILENT), or the one sample it names (DETAIL, cue_x's).
-X_Voice :: enum u8 { STANDARD; NOTCH; CONFIRM; RETURN_FLIGHT; SILENT; DETAIL }
+// (SILENT), or the one sample it names (DETAIL, cue_sample's).
+Cue_Voice :: enum u8 { STANDARD; NOTCH; CONFIRM; RETURN_FLIGHT; SILENT; DETAIL }
 
 // A sound cued this frame: what, where on the table it happened (x below
 // 0: its middle), how loud, how high, and what's played for it.
@@ -43,8 +43,8 @@ Sound_Cue :: struct {
     volume: f32 = 1
     pitch:  f32 = 1
     toward: V2 = ⟨-1, -1⟩
-    x_voice: X_Voice
-    detail: X_Sample
+    voice:  Cue_Voice
+    detail: Sound_Sample
     replaces_tick: bool
     seat: i64 = -1
     magnitude: i32
@@ -64,48 +64,48 @@ Sound_Queue :: struct {
 }
 
 sound_cues: Sound_Queue
-x_only_cues: Sound_Queue
+own_voice_cues: Sound_Queue
 
 // A sound cued: `at` where on the table it happened (none: its middle).
 cue_sound :: (kind: Sound_Kind, at: V2 = ⟨-1, -1⟩, volume: f32 = 1,
-              toward: V2 = ⟨-1, -1⟩, x_voice: X_Voice = .STANDARD, only_x := false,
-              detail: X_Sample = .TICK, seat: i64 = -1, magnitude: i32 = 0, bolts: i64 = 1,
+              toward: V2 = ⟨-1, -1⟩, voice: Cue_Voice = .STANDARD, own_voice := false,
+              detail: Sound_Sample = .TICK, seat: i64 = -1, magnitude: i32 = 0, bolts: i64 = 1,
               attack: Action = .DAMAGE, identity: Identity = 0, reason: Elimination = .NONE,
               pitch: f32 = 1, replaces_tick := false) {
-    queue := if only_x then ^x_only_cues else ^sound_cues
+    queue := if own_voice then ^own_voice_cues else ^sound_cues
     if queue.count >= MAX_SOUND_CUES then return
-    queue.list[queue.count] = ⟨kind: kind, at: at, volume: volume, pitch: pitch, toward: toward, x_voice: x_voice, detail: detail,
+    queue.list[queue.count] = ⟨kind: kind, at: at, volume: volume, pitch: pitch, toward: toward, voice: voice, detail: detail,
                               replaces_tick: replaces_tick, seat: seat, magnitude: magnitude, bolts: bolts, attack: attack,
                               identity: identity, reason: reason⟩
     queue.count += 1
 }
 
-// One of X's samples cued: `seat` the player's whose gesture it is (a
+// One sample cued: `seat` the player's whose gesture it is (a
 // sample repeated quickly is spaced out for each player apart).
-cue_x :: (sample: X_Sample, at: V2 = ⟨-1, -1⟩, volume: f32 = 1, pitch: f32 = 1, seat: i64 = -1, replaces_tick := false) {
-    cue_sound(.TICK, at, volume, x_voice: .DETAIL, only_x: true, detail: sample, seat: seat, pitch: pitch, replaces_tick: replaces_tick)
+cue_sample :: (sample: Sound_Sample, at: V2 = ⟨-1, -1⟩, volume: f32 = 1, pitch: f32 = 1, seat: i64 = -1, replaces_tick := false) {
+    cue_sound(.TICK, at, volume, voice: .DETAIL, own_voice: true, detail: sample, seat: seat, pitch: pitch, replaces_tick: replaces_tick)
 }
 
 // A press heard by what it starts (a wheel's notches as it turns): the tick
 // cued for touching a part is left out, and nothing's played for it.
 quiet_tick :: (at: V2) {
-    cue_x(.TICK, at, 0, replaces_tick: true)
+    cue_sample(.TICK, at, 0, replaces_tick: true)
 }
 
 // This frame's cues forgotten.
 clear_sound_cues :: () {
     sound_cues.count = 0
-    x_only_cues.count = 0
+    own_voice_cues.count = 0
 }
 
 // Each sample's clip, added once Audio's started (main's with: none where
 // there's no device).
 sound_clips: struct {
     made: bool
-    x:    [X_Sample] Audio.Clip
+    samples: [Sound_Sample] Audio.Clip
 }
 
-load_x_clip :: (bytes: [] u8 -> Audio.Clip) {
+load_clip :: (bytes: [] u8 -> Audio.Clip) {
     with scratch.rewind()
     if bytes.count == 0 then return ⟨⟩
     `scratch {
@@ -130,14 +130,14 @@ sounds_loaded: i64
 
 // Up to `count` more samples read; once the last is, the sounds are made.
 make_sounds_step :: (count: i64) {
-    total := #values_of(X_Sample).count
-    intro := i64'u8'X_Sample.INTRO_THROW
+    total := #values_of(Sound_Sample).count
+    intro := i64'u8'Sound_Sample.INTRO_THROW
     for _: 0 < count {
         i := sounds_loaded
         if i >= total then break
         k := if i < 3 then intro + i else if i < intro + 3 then i - 3 else i
-        kind := X_Sample'k
-        sound_clips.x[kind] = load_x_clip(baked_x(kind))
+        kind := Sound_Sample'k
+        sound_clips.samples[kind] = load_clip(baked_sample(kind))
         sounds_loaded += 1
     }
     if sounds_loaded >= total then sound_clips.made = true
@@ -147,7 +147,7 @@ make_sounds_step :: (count: i64) {
 // a replay), then forgotten either way: panned across the window `width`
 // wide, the table drawn on it turned (`turned`: a place's window x `width`
 // less its y, the inverse of landscape_point's, as the turn shader draws
-// it) or not; every cue, X's own too, so a tick and the gesture's sound
+// it) or not; every cue, those with voices of their own too, so a tick and the gesture's sound
 // that stands for it still meet.
 play_sound_cues :: (on: bool, playing: bool, width: f32, now: f64 = -1, turned := false) {
     defer clear_sound_cues()
@@ -158,17 +158,17 @@ play_sound_cues :: (on: bool, playing: bool, width: f32, now: f64 = -1, turned :
                 cue.at = onto_window(cue.at)
                 cue.toward = onto_window(cue.toward)
             }
-            for *cue: x_only_cues.list[:x_only_cues.count] {
+            for *cue: own_voice_cues.list[:own_voice_cues.count] {
                 cue.at = onto_window(cue.at)
                 cue.toward = onto_window(cue.toward)
             }
         }
         clock := if now >= 0 then now else Time.since_launch().in_seconds()
-        play_x_frame(width, clock)
+        play_sound_frame(width, clock)
     }
-    else if x_was_playing {
-        x_stop()
-        x_was_playing = false
+    else if sound_was_playing {
+        stop_sounds()
+        sound_was_playing = false
     }
 }
 
@@ -187,7 +187,7 @@ sound_cues_are_kept :: () #test {
 }
 
 // Exercise the same clip registration and mixer as the tablet.
-x_sounds_play_live :: () #test {
+sounds_play_live :: () #test {
     saved_clips := sound_clips
     saved_cues := sound_cues
     defer sound_clips = saved_clips
@@ -202,32 +202,32 @@ x_sounds_play_live :: () #test {
         play_sound_cues(true, false, 1000)
         Audio.render(block[:])
         for sample: block { assert(sample == 0, "off and replay are silent") }
-        for clip, kind: sound_clips.x {
-            assert(clip.id != 0, "X has «kind»")
-            cue_x(kind)
+        for clip, kind: sound_clips.samples {
+            assert(clip.id != 0, "there's «kind»")
+            cue_sample(kind)
             play_sound_cues(true, true, 1000)
             Audio.render(block[:])
             *peak: f32 = 0
             for sample: block { peak = Math.max(peak, Math.abs(sample)) }
-            assert(peak > 0.0002 and peak < 1, "X plays «kind» with headroom")
+            assert(peak > 0.0002 and peak < 1, "«kind» plays with headroom")
             for _: 0 < 16 { Audio.render(block[:]) }
         }
     }
 }
 
-x_sound_combat_layers :: () #test {
+sound_combat_layers :: () #test {
     with Audio.start_offline(BAKED_RATE) {
         make_sounds()
         at: V2 = ⟨865, 400⟩
         pair := mono(.BLACK) | mono(.GREEN)
         for extra: 0 < 2 {
-            x_stop()
+            stop_sounds()
             cue_sound(.POISON, at, 0.64, magnitude: 2, identity: pair, attack: .POISON, bolts: 2)
             cue_sound(.ELIMINATED, at, reason: .POISON)
-            if extra == 1 then cue_x(.POISON, at, 0.56, replaces_tick: true)
+            if extra == 1 then cue_sample(.POISON, at, 0.56, replaces_tick: true)
             play_sound_cues(true, true, 1000, 1 + f64'extra)
             *voices := 0
-            for v: x_mix.voices { if v.voice.id != 0 then voices += 1 }
+            for v: sound_mix.voices { if v.voice.id != 0 then voices += 1 }
             assert(voices == 5 + extra, "one contact, hiss, two colours, and collapse, plus any separate counter edit")
         }
     }
