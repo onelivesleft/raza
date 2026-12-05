@@ -1090,6 +1090,11 @@ the lines' buttons, then Reset, the info button and Quit, above it, three
 each side of the count runner's column; the sound's button and the scale
 slider, then the brightness slider, below it (the user's "settings tray
 isnt working in portrait mode": on the phone its ends were off the screen).
+In landscape the channel's ends, Sound's and Quit's buttons, keep
+QUIT_MARGIN in from what the system covers of the screen's sides (Window's
+uncovered: a phone's camera cutout, on its side in landscape), not from
+the screen's edges (the user's "its because my phone camera is righton the
+icon").
 Every button's dome, each slider's knob and the pill cast a soft drop
 shadow on the steel, down and right, away from the light, as the tray
 opens (the user's "when the settings tray is open, have all the widgets and
