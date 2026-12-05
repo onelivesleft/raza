@@ -182,11 +182,33 @@ BACKGROUND :: Draw.rgb(0x131318)
 INK        :: Draw.rgb(0xF4EFE6)
 CAPSULE    :: Draw.rgb(0x26262E)
 
-// The unit the controls are measured in: a share of the screen's shorter side.
+// The unit the controls are measured in: a share of the screen's shorter
+// side, made larger (the layout's zoom) where that's small to the eye.
 CELL_SHARE :: 0.075
 
 cell_of :: (layout: Layout -> f32) #pure {
-    return Math.min(layout.size.x, layout.size.y) * CELL_SHARE
+    return Math.min(layout.size.x, layout.size.y) * CELL_SHARE * layout.zoom
+}
+
+// The least a cell is, in device-independent pixels (a 96th of an inch on
+// Windows, Android's dp a 160th: what each system draws text the same size
+// to the eye in, held as it's held). A tablet's cell is some 50 to 70 of
+// them; a phone's, a share of its narrow side, was 27 (1080 pixels across at
+// 480 dpi), every total, icon and button a third of the tablet's size to the
+// eye: the user's "the life counters are way too small", and "Bigger
+// everything".
+LEAST_CELL_DIPS :: 34
+
+// The display's pixels to a device-independent one (the window's scale:
+// 1 at 96 dpi on Windows, 3 on a 480 dpi phone), each frame's (main's).
+screen_dips: f32 = 1
+
+// How much larger than CELL_SHARE of its shorter side a screen's cell is
+// drawn, so it's at least LEAST_CELL_DIPS (1, where it's that already).
+display_zoom :: (size: V2, dips: f32 -> f32) #pure {
+    cell := Math.min(size.x, size.y) * CELL_SHARE
+    if cell <= 0 then return 1
+    return Math.max(1, LEAST_CELL_DIPS * dips / cell)
 }
 
 // Whether a part has room for its displays and controls (its life total,
@@ -1143,6 +1165,7 @@ Toggle_Cache :: struct {
     size:    V2
     splits:  Splits
     scale:   f32                    // the widgets' (layout.widget_scale)
+    zoom:    f32                    // the screen's (layout.zoom)
     seats:   [MAX_PLAYERS] Seat     // each part as its places were worked out for it
     made:    [MAX_PLAYERS] bool
     places:  [MAX_PLAYERS] [5] V2
@@ -1175,11 +1198,12 @@ toggle_folded :: (layout: Layout, k: i64 -> V2) {
 }
 
 fill_toggle_cache :: (layout: Layout) {
-    if toggle_cache.size == layout.size and toggle_cache.splits == layout.splits and toggle_cache.scale == layout.widget_scale then return
-    // (a new screen size or widget scale: every part's again)
-    if toggle_cache.size != layout.size or toggle_cache.scale != layout.widget_scale then toggle_cache.made = ⟨⟩
+    if toggle_cache.size == layout.size and toggle_cache.splits == layout.splits and toggle_cache.scale == layout.widget_scale and toggle_cache.zoom == layout.zoom then return
+    // (a new screen size, zoom or widget scale: every part's again)
+    if toggle_cache.size != layout.size or toggle_cache.scale != layout.widget_scale or toggle_cache.zoom != layout.zoom then toggle_cache.made = ⟨⟩
     toggle_cache.size = layout.size
     toggle_cache.scale = layout.widget_scale
+    toggle_cache.zoom = layout.zoom
     toggle_cache.splits = layout.splits
     for seat, s: layout.seats[:layout.count] {
         if toggle_cache.made[s] and toggle_cache.seats[s] == seat then continue
@@ -2582,8 +2606,7 @@ CONTROLS_CLEAR :: 0.75
 // A damage spot clear of the controls (the pill, and CONTROLS_CLEAR round
 // it), on a screen of a size: moved from where it would be toward its
 // part's middle (so staying in its part) till it is.
-clear_of_controls :: (size: V2, centre: V2, middle: V2, spot: V2 -> V2) #pure {
-    cell := Math.min(size.x, size.y) * CELL_SHARE
+clear_of_controls :: (cell: f32, centre: V2, middle: V2, spot: V2 -> V2) #pure {
     *at := spot
     for _: 0 < 24 {
         d := at - centre
@@ -4250,6 +4273,7 @@ Chip_Key :: struct {
     widget_scale: f32            // (the attack icons the poison keeps clear of)
     life_size:   i32             // (the parts' middles, which lay_out moves by it)
     drop:        f32
+    zoom:        f32
 }
 
 Chip_Cache :: struct {
@@ -4264,7 +4288,7 @@ chip_cache: Chip_Cache
 // life_width by life_height, its middle drop below the life's place (the
 // wheels', the change's odometer below them).
 chip_places :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_poison := true, drop: f32 = 0 -> [MAX_PLAYERS] V2) {
-    key := Chip_Key⟨layout.size, layout.splits, life_width, life_height, has_poison, layout.widget_scale, layout.life_size, drop⟩
+    key := Chip_Key⟨layout.size, layout.splits, life_width, life_height, has_poison, layout.widget_scale, layout.life_size, drop, layout.zoom⟩
     if chip_cache.made[k] and chip_cache.keys[k] == key then return chip_cache.places[k]
     places := placed_chips(layout, k, life_width, life_height, has_poison, drop)
     chip_cache.made[k] = true
@@ -4776,7 +4800,10 @@ draw_drag_labels :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fo
     cell := cell_of(layout)
     seat := layout.seats[drag.from]
     if to, amount := aim(layout, game, drag.from, drag.finger, drag.kind) is not missed {
-        life_reach := life_cap(fonts) * 0.62 + 0.1 * cell
+        // (past the target's wheels' slot, whatever their size: a phone's
+        // fitted totals are many cells tall)
+        slot := drum_shape_of(fonts.life_digit, life_cap(fonts), f32'fonts.change.cap_height, DRUM_LEAST_WHEELS, 0, false).half.y
+        life_reach := Math.max(life_cap(fonts) * 0.62 + 0.1 * cell, slot)
         text := if amount is { case damage: "«damage»"; case asked: "«first_asked(drag.kind)»+" }
         label := drag_badge_label(fonts, cell, drag.kind, text)
         // (its part's own colours, as its arrow's are)
@@ -5485,6 +5512,39 @@ portrait_settings :: (layout: Layout -> bool) #pure {
     return layout.size.y > layout.size.x
 }
 
+// Whether the settings are upright on a screen too narrow, in places, for
+// portrait's rows beside the pill (the motion's 5.1 places out and its
+// button's half): a phone's, its cell zoomed. Theirs lie above and below
+// the pill instead, in a taller seam, across the width (the user's
+// "settings tray isnt working in portrait mode").
+narrow_settings :: (layout: Layout -> bool) #pure {
+    if !portrait_settings(layout) then return false
+    half := layout.size.x / 2 / (CAPSULE_PITCH * cell_of(layout))
+    return half < 5.1 + SETTINGS_BUTTON / CAPSULE_PITCH + 0.05
+}
+
+// Narrow settings' rows: the buttons' above the pill and the sliders' below
+// it, NARROW_ROW_Y places from its middle (clear of the pill by 0.14 of a
+// cell), three each side of the count runner's column (the nearest
+// NARROW_INNER places out, clear of it), NARROW_STEP places apart; the
+// sound's under the motion's, the brightness slider ending under Quit.
+NARROW_ROW_Y :: (CAPSULE_HALF + 0.14 + SETTINGS_BUTTON) / CAPSULE_PITCH
+NARROW_STEP  :: 1.05
+NARROW_INNER :: 0.88
+NARROW_SLIDER_INNER :: 0.8   // the sliders' inner ends, clear of the column
+narrow_button :: (n: f32 -> V2) #pure {
+    *out := NARROW_INNER + (Math.abs(n) - 1) * NARROW_STEP
+    if n < 0 then out = 0 - out
+    return V2⟨out, 0 - NARROW_ROW_Y⟩
+}
+
+// How far the settings' seam opens each way, in cells: portrait's taller,
+// for its two rows; narrow's taller still, for its rows clear of the pill.
+settings_split_half :: (layout: Layout -> f32) #pure {
+    if narrow_settings(layout) then return NARROW_ROW_Y * CAPSULE_PITCH + SETTINGS_BUTTON + 0.16
+    return if portrait_settings(layout) then PORTRAIT_SETTINGS_SPLIT_HALF else SETTINGS_SPLIT_HALF
+}
+
 // The orientation the button goes to from one: auto, kept landscape, kept
 // portrait, and round to auto again.
 next_orientation :: (orientation: Orientation -> Orientation) #pure {
@@ -5521,12 +5581,14 @@ PORTRAIT_BUTTON_Y :: -0.44
 PORTRAIT_SLIDER_Y :: 0.44
 MOTION_PLACE      :: V2⟨-5, 0⟩
 grouped_motion_place :: (layout: Layout -> V2) #pure {
+    if narrow_settings(layout) then return narrow_button(-3)
     return if portrait_settings(layout) then V2⟨-5.1, PORTRAIT_BUTTON_Y⟩ else MOTION_PLACE
 }
 // (left of the scale slider: in landscape QUIT_MARGIN in from the screen's
 // left edge, as Quit's from its right, but a place left of the motion's at
 // least)
 sound_place :: (layout: Layout -> V2) #pure {
+    if narrow_settings(layout) then return V2⟨narrow_button(-3).x, NARROW_ROW_Y⟩
     if portrait_settings(layout) then return V2⟨-5.1, PORTRAIT_SLIDER_Y⟩
     half := layout.size.x / 2 / (CAPSULE_PITCH * cell_of(layout))
     return V2⟨Math.min(QUIT_MARGIN - half, MOTION_PLACE.x - 1), 0⟩
@@ -5535,15 +5597,19 @@ ORIENTATION_PLACE :: V2⟨-4, 0⟩
 LINES_PLACE       :: V2⟨-3, 0⟩
 RESET_PLACE       :: V2⟨3, 0⟩
 reset_place :: (layout: Layout -> V2) #pure {
+    if narrow_settings(layout) then return narrow_button(1)
     return if portrait_settings(layout) then V2⟨3.10, PORTRAIT_BUTTON_Y⟩ else RESET_PLACE
 }
 orientation_place :: (layout: Layout -> V2) #pure {
+    if narrow_settings(layout) then return narrow_button(-2)
     return if portrait_settings(layout) then V2⟨-4.12, PORTRAIT_BUTTON_Y⟩ else ORIENTATION_PLACE
 }
 lines_place :: (layout: Layout -> V2) #pure {
+    if narrow_settings(layout) then return narrow_button(-1)
     return if portrait_settings(layout) then V2⟨-3.12, PORTRAIT_BUTTON_Y⟩ else LINES_PLACE
 }
 settings_slider_y :: (layout: Layout -> f32) #pure {
+    if narrow_settings(layout) then return NARROW_ROW_Y
     return if portrait_settings(layout) then PORTRAIT_SLIDER_Y else 0
 }
 SETTINGS_BUTTON :: 0.46        // a settings button's radius, in cells
@@ -5553,6 +5619,7 @@ SETTINGS_BUTTON :: 0.46        // a settings button's radius, in cells
 QUIT_MARGIN :: 0.6
 quit_place :: (layout: Layout -> V2) #pure {
     half := layout.size.x / 2 / (CAPSULE_PITCH * cell_of(layout))
+    if narrow_settings(layout) then return narrow_button(3)
     if portrait_settings(layout) {
         return V2⟨Math.max(half - QUIT_MARGIN, PORTRAIT_INFO_X + 0.93), PORTRAIT_BUTTON_Y⟩
     }
@@ -5569,6 +5636,12 @@ BRIGHTNESS_KNOB    :: V2⟨0.28, 0.28⟩   // its knob's half width and half hei
 SLIDER_DOME        :: 0.3     // a settings slider's domed knob's radius, in cells
 
 brightness_track :: (layout: Layout -> from: f32, to: f32, fits: bool) #pure {
+    if narrow_settings(layout) {
+        from = NARROW_SLIDER_INNER
+        to = quit_place(layout).x
+        fits = to - from >= 1
+        return
+    }
     if portrait_settings(layout) {
         from = 3.05
         to = quit_place(layout).x
@@ -5594,6 +5667,11 @@ INFO_APART      :: 0.85
 INFO_ICON       :: icon(Mdi.INFORMATION_VARIANT)
 PORTRAIT_INFO_X :: 4.03
 info_place :: (layout: Layout -> place: V2, fits: bool) #pure {
+    if narrow_settings(layout) {
+        place = narrow_button(2)
+        fits = true
+        return
+    }
     if portrait_settings(layout) {
         half := layout.size.x / 2 / (CAPSULE_PITCH * cell_of(layout))
         place = V2⟨PORTRAIT_INFO_X, PORTRAIT_BUTTON_Y⟩
@@ -5653,6 +5731,12 @@ scale_track :: (layout: Layout -> from: f32, to: f32, fits: bool) #pure {
     // (right of the sound's button, both ways up: in landscape between it and
     // the motion's, in portrait's lower row)
     clear: f32 = SETTINGS_BUTTON / CAPSULE_PITCH + 0.1 + BRIGHTNESS_SUN
+    if narrow_settings(layout) {
+        from = sound_place(layout).x + clear
+        to = 0 - NARROW_SLIDER_INNER
+        fits = to - from >= 1
+        return
+    }
     if portrait_settings(layout) {
         to = -3.05
         from = Math.max(Math.max(0.55 - half, to - 1.95), sound_place(layout).x + clear)
@@ -6751,6 +6835,7 @@ run: struct {
     busy_clock:    f32
     fonts:         Fonts
     fonts_for:     V2
+    fonts_zoom:    f32
     fonts_players: i64
     layer:         Draw.Canvas
     failed:        String.Array_String(200)
@@ -6829,9 +6914,10 @@ layout_for :: (world: World, window: Wide.i32x2 -> Layout) {
 // stutter. Drawn into the canvas, which the logo then covers whole.
 draw_table_unseen :: (canvas: *Draw.Canvas, world: World, window: Wide.i32x2) [failed: string] {
     layout := layout_for(world, window)
-    if layout.size != run.fonts_for or world.game.players != run.fonts_players {
+    if layout.size != run.fonts_for or layout.zoom != run.fonts_zoom or world.game.players != run.fonts_players {
         if run.fonts.reload_fonts(TEXT_FAMILY, layout) is os_error { fail: failed = "no font: «os_error»" }
         run.fonts_for = layout.size
+        run.fonts_zoom = layout.zoom
         run.fonts_players = world.game.players
     }
     if run.fonts.resize_widget_fonts(layout) is os_error { fail: failed = "no font: «os_error»" }
@@ -6891,12 +6977,13 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
     }
     if !splits_fit(splits[game.players], game.players) then splits[game.players] = equal_splits(game.players, size)
     layout = table_layout(size, splits[game.players], screen.widget_scale, screen.lines_style)
-    if size != run.fonts_for or game.players != run.fonts_players {
+    if size != run.fonts_for or layout.zoom != run.fonts_zoom or game.players != run.fonts_players {
         if run.fonts.reload_fonts(TEXT_FAMILY, layout) is os_error {
             fail_frame("no font", os_error)
             return
         }
         run.fonts_for = size
+        run.fonts_zoom = layout.zoom
         run.fonts_players = game.players
     }
     if run.fonts.resize_widget_fonts(layout) is os_error {
@@ -7248,7 +7335,12 @@ main :: (args: [] string) [failed: string] {
     plain_until_ready = true
     world.screen.orientation = Storage.get("orientation", Orientation.AUTO)
     world.screen.motion = Storage.get("motion", Motion.SLOW)
-    world.screen.lines_style = Storage.get("lines_style", Lines_Style.ANGLED)
+    // (a screen small to the eye, a phone's, starts square: angled lines
+    // there leave four players' side parts too thin for their totals, the
+    // user's "phone should default to the orthogonal layout")
+    small := display_zoom(V2⟨f32'w.size[0], f32'w.size[1]⟩, w.scale) > 1
+    first_style: Lines_Style = if small then .SQUARE else .ANGLED
+    world.screen.lines_style = Storage.get("lines_style", first_style)
     world.screen.sound_on = Storage.get("sound_on", true)
     world.screen.brightness = Math.clamp(Storage.get("brightness", f32'1), MIN_BRIGHTNESS, 1)
     world.screen.widget_scale = Math.clamp(Storage.get("widget_scale", f32'DEFAULT_WIDGET_SCALE), MIN_WIDGET_SCALE, MAX_WIDGET_SCALE)
@@ -7326,6 +7418,14 @@ main :: (args: [] string) [failed: string] {
     // to start with, the portrait's beside them, swapped as it turns)
     world.splits = load_lines(false)
     world.other_lines = load_lines(true)
+    // (a small screen whose style was never stored starts with the grid: the
+    // angled lines it kept before that was its default set aside, once, the
+    // style stored so it's not again)
+    if small and Storage.get("lines_style", u8'255) == 255 {
+        world.splits = ⟨⟩
+        world.other_lines = ⟨⟩
+        if Storage.set("lines_style", world.screen.lines_style) is os_error { }
+    }
     // (the lines last moved by hand were kept for the lines' button to come
     // back round to, once: no longer)
     if Storage.remove("custom_lines") is { case absent, os_error: _ }
@@ -7488,6 +7588,7 @@ main :: (args: [] string) [failed: string] {
             if canvas.size != w.size {
                 if canvas.resize(w.size) is os_error then fail: failed = "can't resize the canvas"
             }
+            screen_dips = w.scale
             if run.layer.size != drawn {
                 if run.layer.resize(drawn) is os_error then fail: failed = "can't resize the light layer"
             }

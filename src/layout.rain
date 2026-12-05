@@ -66,6 +66,8 @@ Layout :: struct {
     spine_lines: [2] i64         // ...the lines that end it (the rest cross it, dragged to the other half)
     life_size: i32               // the life totals' font size (fitted_life_size's)
     widget_scale: f32 = 1        // the players' widgets' size (the settings' scale slider): widget_cell's
+    zoom: f32 = 1                // everything's size on a screen small to the eye (fitting_zoom's): cell_of's
+    crowded: bool                // a life total kept clear of its attack icons by none of its sizes (place_totals')
 }
 
 // The share a turned to lie from 0 up to 1 (or an angle, from 0 up to TAU).
@@ -546,10 +548,10 @@ text_angle :: (toward: V2 -> f32) #pure {
 // pixels: the size locked, six players' at every count, table_layout's), or
 // of the size these lines fit (life 0: six players' standard lines give the
 // size locked so).
-lay_out :: (size: V2, splits: Splits, widget_scale: f32 = 1, life: f32 = 0 -> layout: Layout) #pure {
+lay_out :: (size: V2, splits: Splits, widget_scale: f32 = 1, life: f32 = 0, zoom: f32 = 1 -> layout: Layout) #pure {
     n := splits.count
     centre := size / 2
-    layout = ⟨size: size, centre: centre, count: n, splits: splits, widget_scale: widget_scale⟩
+    layout = ⟨size: size, centre: centre, count: n, splits: splits, widget_scale: widget_scale, zoom: zoom⟩
     for k: 0 < n {
         layout.ends[k] = edge_at(size, splits.at[k])
         layout.starts[k] = centre
@@ -701,7 +703,7 @@ lay_out :: (size: V2, splits: Splits, widget_scale: f32 = 1, life: f32 = 0 -> la
                 gap := DAMAGE_ICON_RADIUS * widget_cell(layout) + (BEVEL_CELLS + ATTACK_CHANNEL_GAP + 0.05) * cell_of(layout)
                 reach_in = Math.min(above, inner - gap)
             }
-            seat.icon = clear_of_controls(size, centre, seat.middle, seat.middle - seat.toward * reach_in)
+            seat.icon = clear_of_controls(cell_of(layout), centre, seat.middle, seat.middle - seat.toward * reach_in)
             held_back := above - Math.dot(seat.middle - seat.icon, seat.toward)
             room_ahead := seat.reach - area_foot - 0.3 * cell_of(layout) - Math.dot(seat.middle - centre, seat.toward)
             down := Math.min(held_back, room_ahead)
@@ -716,7 +718,7 @@ lay_out :: (size: V2, splits: Splits, widget_scale: f32 = 1, life: f32 = 0 -> la
     }
     // (a size given, locked: placed for it as it is)
     if life > 0 {
-        _ := place_totals(life)
+        layout.crowded = !place_totals(life)
         layout.life_size = i32'life
         return
     }
@@ -743,8 +745,8 @@ lay_out :: (size: V2, splits: Splits, widget_scale: f32 = 1, life: f32 = 0 -> la
             if totals_inside(layout, middle) then low = middle else high = middle
         }
         fitted = Math.floor(low)
-        _ := place_totals(fitted)
     }
+    layout.crowded = !place_totals(fitted)
     layout.life_size = i32'fitted
 }
 
@@ -781,11 +783,57 @@ locked_life_size :: (size: V2, square: bool, widget_scale: f32 -> f32) {
     return life
 }
 
-// The parts as the table lays them out: their life totals the size locked
-// (locked_life_size's: six players', whatever the count, in the settings'
-// lines style).
+// The zoom a screen's drawn at for a count of players: display_zoom's, made
+// smaller (to 1 at least) where that count's standard lines (style_splits')
+// would crowd a life total onto its attack icons, as a phone's narrow
+// screen did four players' side parts, the pill reaching into them. Kept as
+// they're found, by the standard lines, so dragging a line never changes it.
+Zoom_Fit :: struct {
+    size:   V2
+    count:  i64
+    square: bool
+    scale:  f32
+    dips:   f32
+    zoom:   f32
+}
+zoom_fits: [8] Zoom_Fit
+zoom_fits_next: i64
+
+fitting_zoom :: (size: V2, count: i64, square: bool, widget_scale: f32 -> f32) {
+    most := display_zoom(size, screen_dips)
+    if most <= 1 then return 1
+    for fit: zoom_fits {
+        if fit.zoom > 0 and fit.size == size and fit.count == count and fit.square == square and fit.scale == widget_scale and fit.dips == screen_dips then return fit.zoom
+    }
+    style := if square then Lines_Style.SQUARE else Lines_Style.ANGLED
+    standard := style_splits(style, count, size)
+    *zoom := most
+    if lay_out(size, standard, widget_scale, zoom: most).crowded {
+        *low: f32 = 1
+        *high := most
+        for _: 0 < 8 {
+            middle := (low + high) / 2
+            if lay_out(size, standard, widget_scale, zoom: middle).crowded then high = middle else low = middle
+        }
+        zoom = low
+    }
+    zoom_fits[zoom_fits_next % zoom_fits.count] = ⟨size, count, square, widget_scale, screen_dips, zoom⟩
+    zoom_fits_next += 1
+    return zoom
+}
+
+// The parts as the table lays them out, everything as large as the screen's
+// zoom makes it (fitting_zoom's: 1 but on a screen small to the eye): their
+// life totals the size locked (locked_life_size's: six players', whatever
+// the count, in the settings' lines style), or on a screen small to the
+// eye (a phone's), the size these lines fit. Six players' thin parts on a phone's
+// narrow screen left every count's totals some 70 pixels (the user's "Zoom +
+// fit each count").
 table_layout :: (size: V2, splits: Splits, widget_scale: f32 = 1, style := Lines_Style.ANGLED -> Layout) {
-    return lay_out(size, splits, widget_scale, locked_life_size(size, style == .SQUARE, widget_scale))
+    zoom := fitting_zoom(size, splits.count, style == .SQUARE, widget_scale)
+    small := display_zoom(size, screen_dips) > 1
+    life: f32 = if small then 0 else locked_life_size(size, style == .SQUARE, widget_scale)
+    return lay_out(size, splits, widget_scale, life, zoom)
 }
 
 // Whether each life total's area (its two wheels, and the change's odometer
