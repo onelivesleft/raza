@@ -1088,7 +1088,9 @@ The sound's button turns the sound on and off (a speaker, struck through
 when off), kept between runs and on until it's turned off (the user's "use
 the X sfx. delete the c and g sfx. The setting button should just be an
 on/off toggle, default to on"). The sounds are embedded 48 kHz PCM, the
-guildhall table's (sounds_x_bake.rain's recipes). Short dry oak, slate, sleeve and bronze
+guildhall table's (sound_recipes.rain's recipes, mixed by sound_mix.rain;
+named for X no longer, the only set left: the user's "rename the _x
+stuff"). Short dry oak, slate, sleeve and bronze
 sounds mark touches. Repeated notches are gated per seat, with three
 rotating grains for frequent taps. A volley sweeps from its attack icon
 to the defender. Hits of 1–3, 4–7, 8–14 and 15 or more points have
