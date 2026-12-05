@@ -1480,10 +1480,7 @@ profiles_json :: (-> text: string) {
 read_profiles :: (text: string -> read: Profiles) [bad_profiles] {
     with scratch.rewind()
     read = ⟨⟩
-    *stored: Stored_Profiles
-    `scratch {
-        if parsed := text.parse_json(Stored_Profiles) { stored = parsed } else if bad_json or mismatch { fail: bad_profiles }
-    }
+    if stored := `scratch text.parse_json(Stored_Profiles) is bad_json or mismatch then fail: bad_profiles
     read.next_id = Math.max(stored.next_id, 1)
     read.last_active = stored.last_active
     read.session_due = stored.session_due
@@ -1524,7 +1521,7 @@ read_profiles :: (text: string -> read: Profiles) [bad_profiles] {
 ensure_catalog :: () {
     if catalog.commanders.count > 0 then return
     `global {
-        if read := read_catalog(CATALOG_BYTES) { catalog = read } else if bad_catalog { }
+        if read := read_catalog(CATALOG_BYTES) is not bad_catalog { catalog = read }
     }
 }
 
@@ -1602,7 +1599,7 @@ load_profiles :: (now: i64) {
 load_profiles_from :: (text: string, now: i64) {
     profiles = ⟨⟩
     if text != "" {
-        if read := read_profiles(text) { profiles = read } else if bad_profiles { }
+        if read := read_profiles(text) is not bad_profiles { profiles = read }
     }
     erase_nameless()
     if profiles.last_active > 0 and now - profiles.last_active >= SESSION_GAP then profiles.session_due = true
@@ -1677,6 +1674,7 @@ store_profiles :: (now: i64, write: bool = true) {
     // did, but writes nothing)
     if !write then return
     text := `scratch profiles_json()
+    // (unstored, as the rest of what's kept: written whole at the next change)
     if Storage.set("profiles", text) is os_error { }
 }
 
@@ -2085,7 +2083,8 @@ profile_touch_at :: (layout: Layout, screen: Screen_State, at: V2 -> Profile_Tou
         }
         if Math.length(at - profile_button_place(layout, k)) <= button_reach then return Profile_Touch.profile_button(k)
         // (hidden while the colours are open, it takes no touch)
-        if has_commander_button(k) and !screen.toggles.open[k] and Math.length(at - commander_button_place(layout, k)) <= commander_button_radius(layout) then return Profile_Touch.commander_button(k)
+        if has_commander_button(k) and !screen.toggles.open[k] and Math.length(at - commander_button_place(layout, k)) <= commander_button_radius(layout)
+            return Profile_Touch.commander_button(k)
     }
     return Profile_Touch.none
 }
@@ -2098,66 +2097,65 @@ touch_profiles :: (screen: *Screen_State, timeline: *Timeline, game: *Game, spli
                    random: *Random.Generator -> bool) {
     touched := profile_touch_at(layout, screen, at)
     if touched is {
-    case profile_button:
-        k := profile_button
-        if screen.profile_panels.open[k] {
-            fold_now(screen.profile_panels, k)
-            cue_sample(.PANEL_CLOSE, at, replaces_tick: true)
-        }
-        else {
-            open_toggles(screen.profile_panels, k)
-            cue_sample(.PANEL_OPEN, at, replaces_tick: true)
-        }
-        fold_now(screen.deck_panels, k)
-    case commander_button:
-        k := commander_button
-        if screen.deck_panels.open[k] {
+        case profile_button:
+            k := profile_button
+            if screen.profile_panels.open[k] {
+                fold_now(screen.profile_panels, k)
+                cue_sample(.PANEL_CLOSE, at, replaces_tick: true)
+            }
+            else {
+                open_toggles(screen.profile_panels, k)
+                cue_sample(.PANEL_OPEN, at, replaces_tick: true)
+            }
             fold_now(screen.deck_panels, k)
-            cue_sample(.PANEL_CLOSE, at, replaces_tick: true)
-        }
-        else {
-            open_toggles(screen.deck_panels, k)
+        case commander_button:
+            k := commander_button
+            if screen.deck_panels.open[k] {
+                fold_now(screen.deck_panels, k)
+                cue_sample(.PANEL_CLOSE, at, replaces_tick: true)
+            }
+            else {
+                open_toggles(screen.deck_panels, k)
+                cue_sample(.PANEL_OPEN, at, replaces_tick: true)
+            }
+            fold_now(screen.profile_panels, k)
+        case profile:
+            choose_profile(game, timeline, splits, profile.seat, profile.index)
+            fold_now(screen.profile_panels, profile.seat)
+            cue_sample(.PROFILE_PICK, at, replaces_tick: true)
+        case edit:
+            fold_now(screen.profile_panels, edit)
+            open_profiles(layout, edit)
+            cue_sample(.PROFILE_OPEN, at, replaces_tick: true)
+        case deck:
+            shuffles[deck.seat] = ⟨⟩
+            pick_deck(game, timeline, splits, deck.seat, deck.commander)
+            fold_now(screen.deck_panels, deck.seat)
+            fold_now(screen.toggles, deck.seat)
+            cue_sample(.DECK_PICK, at, replaces_tick: true)
+        case colours:
+            // (no deck: the part's colours its own, the picker opened to choose
+            // them, the commander button the five-colour button from now on)
+            shuffles[colours] = ⟨⟩
+            profiles.deck[colours] = OWN_COLOURS
+            remember_deck(colours, game.players)
+            profiles.changed = true
+            fold_now(screen.deck_panels, colours)
+            open_toggles(screen.toggles, colours)
             cue_sample(.PANEL_OPEN, at, replaces_tick: true)
-        }
-        fold_now(screen.profile_panels, k)
-    case profile:
-        choose_profile(game, timeline, splits, profile.seat, profile.index)
-        fold_now(screen.profile_panels, profile.seat)
-        cue_sample(.PROFILE_PICK, at, replaces_tick: true)
-    case edit:
-        fold_now(screen.profile_panels, edit)
-        open_profiles(layout, edit)
-        cue_sample(.PROFILE_OPEN, at, replaces_tick: true)
-    case deck:
-        shuffles[deck.seat] = ⟨⟩
-        pick_deck(game, timeline, splits, deck.seat, deck.commander)
-        fold_now(screen.deck_panels, deck.seat)
-        fold_now(screen.toggles, deck.seat)
-        cue_sample(.DECK_PICK, at, replaces_tick: true)
-    case colours:
-        // (no deck: the part's colours its own, the picker opened to choose
-        // them, the commander button the five-colour button from now on)
-        shuffles[colours] = ⟨⟩
-        profiles.deck[colours] = OWN_COLOURS
-        remember_deck(colours, game.players)
-        profiles.changed = true
-        fold_now(screen.deck_panels, colours)
-        open_toggles(screen.toggles, colours)
-        cue_sample(.PANEL_OPEN, at, replaces_tick: true)
-    case shuffle:
-        fold_now(screen.deck_panels, shuffle)
-        fold_now(screen.toggles, shuffle)
-        begin_shuffle(random, shuffle, game.players)
-        cue_sample(.SHUFFLE_FLICK, at, replaces_tick: true)
-    case shuffle_toggle:
-        // (on or off, the profile's, kept with it; the panel stays open to
-        // show it)
-        toggle_shuffles(shuffle_toggle)
-        toggle_cue := if shuffles_on(shuffle_toggle) then Sound_Sample.TOGGLE_ON else Sound_Sample.TOGGLE_OFF
-        cue_sample(toggle_cue, at, replaces_tick: true)
-    case panel: _
-    case none:
-        return false
+        case shuffle:
+            fold_now(screen.deck_panels, shuffle)
+            fold_now(screen.toggles, shuffle)
+            begin_shuffle(random, shuffle, game.players)
+            cue_sample(.SHUFFLE_FLICK, at, replaces_tick: true)
+        case shuffle_toggle:
+            // (on or off, the profile's, kept with it; the panel stays open to
+            // show it)
+            toggle_shuffles(shuffle_toggle)
+            toggle_cue := if shuffles_on(shuffle_toggle) then Sound_Sample.TOGGLE_ON else Sound_Sample.TOGGLE_OFF
+            cue_sample(toggle_cue, at, replaces_tick: true)
+        case panel: _
+        case none: return false
     }
     return true
 }

@@ -284,8 +284,7 @@ atlas_pack: [] u8
 // assets).
 load_pages :: () {
     #if #program.os == .WINDOWS {
-        *factory: WIC.Imaging_Factory = null
-        if created := WIC.create_factory() { factory = created } else if com_error { }
+        if factory := WIC.create_factory() is com_error { factory = null }
         defer {
             if factory != null { _ := factory.release() }
         }
@@ -302,22 +301,21 @@ load_pages :: () {
                     bytes = view_from(request.pack ++ request.at, request.size)
                     found = true
                 }
-                else if contents := read_page(request.path) {
+                else if contents := read_page(request.path) is not absent or os_error {
                     bytes = [] u8'contents
                     found = true
                 }
-                else if absent or os_error { }
                 if found {
                     #if #program.os == .WINDOWS {
                         if factory != null {
-                            if size, pixels := WIC.decode_image(factory, bytes) { made = ⟨request.page, size, premultiplied(pixels), false⟩ } else if bad_image or com_error { }
+                            if size, pixels := WIC.decode_image(factory, bytes) is not bad_image or com_error { made = ⟨request.page, size, premultiplied(pixels), false⟩ }
                         }
                         else {
-                            if size, pixels := Image_Files.decode_image(bytes) { made = ⟨request.page, size, premultiplied(pixels), false⟩ } else if bad_image { }
+                            if size, pixels := Image_Files.decode_image(bytes) is not bad_image { made = ⟨request.page, size, premultiplied(pixels), false⟩ }
                         }
                     }
                     #else {
-                        if size, pixels := Image_Files.decode_image(bytes) { made = ⟨request.page, size, premultiplied(pixels), false⟩ } else if bad_image { }
+                        if size, pixels := Image_Files.decode_image(bytes) is not bad_image { made = ⟨request.page, size, premultiplied(pixels), false⟩ }
                     }
                 }
             }
@@ -330,9 +328,9 @@ load_pages :: () {
 }
 
 // A page's file, by its path (atlas_path's and its name): on Android, its
-// name among the APK's assets.
+// name among the APK's assets; on the web, among the page's (fetched).
 read_page :: (path: string -> contents: string) [absent, os_error: System.System_Error] {
-    #if #program.os == .ANDROID {
+    #if #program.os == .ANDROID or #program.os == .WEB {
         if read := File.read_asset(path) { contents = read } else if absent { fail: absent } else if os_error { fail: os_error }
     }
     #else {
@@ -352,10 +350,10 @@ premultiplied :: (pixels: [] u32 -> out: [] u32) {
 
 // Where the atlas's files are, for a build with no pack beside it: the
 // repository's art/atlas from a build beside it (build/), else under the
-// current folder; on Android, the APK's assets ("": a page's path its name
-// alone).
+// current folder; on Android and the web, the program's assets ("": a
+// page's path its name alone).
 atlas_folder :: (program: string -> string) {
-    #if #program.os == .ANDROID {
+    #if #program.os == .ANDROID or #program.os == .WEB {
         return ""
     }
     #else {
@@ -376,10 +374,9 @@ open_atlas_pack :: (program: string -> pack: [] u8) {
     #if #program.os == .WINDOWS or #program.os == .LINUX or #program.os == .MACOS {
         folder := #if #program.os == .MACOS { `scratch File.join_path(File.folder_of(program), "..", "Resources") } #else { File.folder_of(program) }
         path := `scratch File.join_path(folder, PACK_FILE)
-        if mapped := File.map_file(path) {
+        if mapped := File.map_file(path) is not absent or os_error {
             if is_pack(mapped) then pack = mapped else File.unmap_file(mapped)
         }
-        else if absent or os_error { }
     }
 }
 
@@ -390,7 +387,7 @@ take_pages :: (upload := true) {
     atlas_frame += 1
     // (one a frame: each a big upload, several in one frame stalled it)
     if upload {
-        if job, decoded := decoded_pages.receive() { take_page(decoded) } else if empty or closed { }
+        if job, decoded := decoded_pages.receive() is not empty or closed { take_page(decoded) }
     }
     *ready: i64 = 0
     for page: atlas_pages { if page.state == .READY then ready += 1 }
@@ -574,13 +571,11 @@ load_avatars :: (commanders: [] i64) {
         if commander < 0 or commander >= catalog.commanders.count or avatar_of(commander) != null then continue
         path := `scratch avatar_path(commander)
         `scratch {
-            if bytes := File.read_file(path) {
-                if size, pixels := Image_Files.decode_image([] u8'bytes) {
-                    if image := Draw.image_from_pixels(size, pixels) { `global avatars.add(⟨commander, image⟩) } else if bad_image { }
+            if bytes := File.read_file(path) is not absent or os_error {
+                if size, pixels := Image_Files.decode_image([] u8'bytes) is not bad_image {
+                    if image := Draw.image_from_pixels(size, pixels) is not bad_image { `global avatars.add(⟨commander, image⟩) }
                 }
-                else if bad_image { }
             }
-            else if absent or os_error { }
         }
     }
 }
@@ -608,7 +603,8 @@ keep_avatar :: (commander: i64, decoded: Decoded_Page) {
     if File.file_exists(path) then return
     left, top, side := avatar_square(p)
     across := i64'decoded.size[0]
-    if side <= 0 or left < 0 or top < 0 or left + side > across or top + side > i64'decoded.size[1] then return
+    if side <= 0 or left < 0 or top < 0 or left + side > across or top + side > i64'decoded.size[1]
+        return
     *pixels: [side * side] u32 in scratch
     for y: 0 < side {
         for x: 0 < side { pixels[y * side + x] = decoded.pixels[(top + y) * across + left + x] }

@@ -185,20 +185,24 @@ versions_compare_by_their_numbers :: () #test {
 release_zip :: (json: string, macos := false -> tag: string, url: string) [absent, bad_json] {
     tag = ""
     url = ""
-    *value: Json.Json_Value
-    if parsed := Json.parse_json(json) { value = parsed } else if bad_json { fail: bad_json }
+    if value := Json.parse_json(json) is bad_json then fail: bad_json
     if value is list {
         for each: list {
-            if t, u := one_release_zip(each, macos) {
+            if t, u := one_release_zip(each, macos) is not absent {
                 tag = t
                 url = u
                 return
             }
-            else if absent { }
         }
         fail: absent
     }
-    if t, u := one_release_zip(value, macos) { tag = t; url = u } else if absent { fail: absent }
+    if t, u := one_release_zip(value, macos) {
+        tag = t
+        url = u
+    }
+    else if absent {
+        fail: absent
+    }
 }
 
 // One release's tag and zip's address (a Mac's, or Windows'): absent for a
@@ -207,17 +211,16 @@ one_release_zip :: (one: Json.Json_Value, macos: bool -> tag: string, url: strin
     tag = ""
     url = ""
     for flag: [] string⟨"draft", "prerelease"⟩ {
-        if f := one.member(flag) { if f is boolean { if boolean then fail: absent } } else if absent { }
+        if f := one.member(flag) is not absent { if f is boolean { if boolean then fail: absent } }
     }
     if t := one.member("tag_name") { if t is text { tag = text } } else if absent { fail: absent }
-    *assets: Json.Json_Value
-    if a := one.member("assets") { assets = a } else if absent { fail: absent }
+    if assets := one.member("assets") is absent then fail: absent
     if assets is list {
         for asset: list {
             *name := ""
-            if n := asset.member("name") { if n is text { name = text } } else if absent { }
+            if n := asset.member("name") is not absent { if n is text { name = text } }
             if !name.ends_with(".zip") or name.ends_with("-macos.zip") != macos then continue
-            if u := asset.member("browser_download_url") { if u is text { url = text } } else if absent { }
+            if u := asset.member("browser_download_url") is not absent { if u is text { url = text } }
             if url != "" then return
         }
     }
@@ -304,8 +307,7 @@ paths_compare_as_windows_does :: () #test {
 // Where Raza's installed: %LOCALAPPDATA%\Programs\Raza (in the current arena).
 install_folder :: (-> folder: string) [absent] {
     folder = ""
-    *programs := ""
-    `scratch { if found := OS_Windows.known_folder(.USER_PROGRAMS) { programs = found } else if com_error { fail: absent } }
+    if programs := `scratch OS_Windows.known_folder(.USER_PROGRAMS) is com_error then fail: absent
     folder = "«programs»\\«INSTALL_FOLDER»"
 }
 
@@ -313,7 +315,8 @@ install_folder :: (-> folder: string) [absent] {
 running_from :: (-> folder: string, exe: string) [absent] {
     folder = ""
     exe = ""
-    if path := OS_Windows.module_file_name() { exe = path } else if os_error { fail: absent }
+    if path := OS_Windows.module_file_name() is os_error then fail: absent
+    exe = path
     *end := exe.count
     while end > 0 and exe[end - 1] != "\\" and exe[end - 1] != "/" { end -= 1 }
     if end == 0 then fail: absent
@@ -344,11 +347,9 @@ start_installer :: () {
     with scratch.rewind()
     installer = ⟨⟩
     `scratch {
-        *here := ""
-        if running, _ := running_from() { here = running } else if absent { return }
+        if here, _ := running_from() is absent then return
         if !File.file_exists("«here»\\«PACK_FILE»") then return
-        *installed := ""
-        if folder := install_folder() { installed = folder } else if absent { return }
+        if installed := install_folder() is absent then return
         // (Raza.exe is copied last, so it's there only for a whole install)
         is_installed := File.file_exists("«installed»\\«INSTALL_EXE»")
         installer.phase = if is_installed then .INSTALLED else .NOT_INSTALLED
@@ -364,21 +365,31 @@ start_installer :: () {
 // doesn't fail it: `note` says which, and why ("" where both were made).
 install_copy :: (-> note: string) [failed: string] {
     note = ""
-    *here := ""
-    *exe := ""
-    `scratch { if running, path := running_from() { here = running; exe = path } else if absent { fail: failed = "can't tell where Raza is" } }
-    *installed := ""
-    if folder := install_folder() { installed = folder } else if absent { fail: failed = "can't find the folder programs install into" }
-    if File.create_folder(installed) is os_error { fail: failed = "can't make «installed»" }
+    if here, exe := `scratch running_from() is absent then fail: failed = "can't tell where Raza is"
+    if installed := install_folder() is absent then fail: failed = "can't find the folder programs install into"
+    if File.create_folder(installed) is os_error then fail: failed = "can't make «installed»: «os_error»"
     // (Raza.exe last: an install that stops partway isn't taken for one)
-    if File.copy_file("«here»\\«PACK_FILE»", "«installed»\\«PACK_FILE»") is absent or os_error { fail: failed = "can't copy «PACK_FILE» into «installed»" }
-    if copy_folder("«here»\\notices", "«installed»\\notices") is failed { fail: failed = "can't copy the notices into «installed»" }
-    if File.write_file("«installed»\\«INSTALL_VERSION»", #program.version) is absent or os_error { fail: failed = "can't write «INSTALL_VERSION» in «installed»" }
+    if File.copy_file("«here»\\«PACK_FILE»", "«installed»\\«PACK_FILE»") is {
+        case absent: fail: failed = "can't copy «PACK_FILE» into «installed»: there's none beside Raza"
+        case os_error: fail: failed = "can't copy «PACK_FILE» into «installed»: «os_error»"
+    }
+    if copy_folder("«here»\\notices", "«installed»\\notices") is failed
+        fail: failed = "can't copy the notices into «installed»"
+    if File.write_file("«installed»\\«INSTALL_VERSION»", #program.version) is {
+        case absent: fail: failed = "can't write «INSTALL_VERSION» in «installed»: the folder's gone"
+        case os_error: fail: failed = "can't write «INSTALL_VERSION» in «installed»: «os_error»"
+    }
     // (copied whole beside it, then put in its place: a copy cut off as
     // Raza closes leaves no Raza.exe to be taken for an install)
     partial := "«installed»\\«INSTALL_EXE».partial"
-    if File.copy_file(exe, partial) is absent or os_error { fail: failed = "can't copy Raza.exe into «installed»" }
-    if File.rename_file(partial, "«installed»\\«INSTALL_EXE»") is absent or os_error { fail: failed = "can't put Raza.exe in place in «installed»" }
+    if File.copy_file(exe, partial) is {
+        case absent: fail: failed = "can't copy Raza.exe into «installed»: it isn't there"
+        case os_error: fail: failed = "can't copy Raza.exe into «installed»: «os_error»"
+    }
+    if File.rename_file(partial, "«installed»\\«INSTALL_EXE»") is {
+        case absent: fail: failed = "can't put Raza.exe in place in «installed»: the copy's gone"
+        case os_error: fail: failed = "can't put Raza.exe in place in «installed»: «os_error»"
+    }
     note = make_shortcuts(installed)
 }
 
@@ -388,7 +399,7 @@ installed_version :: (installed: string -> version: String.Array_String(24)) {
     version = ⟨⟩
     version.set(#program.version)
     with scratch.rewind() {
-        `scratch { if bytes := File.read_file("«installed»\\«INSTALL_VERSION»") { version.set(String.trim(string'bytes)) } else if absent or os_error { } }
+        `scratch { if bytes := File.read_file("«installed»\\«INSTALL_VERSION»") is not absent or os_error { version.set(String.trim(string'bytes)) } }
     }
 }
 
@@ -398,8 +409,7 @@ copy_folder :: (from: string, to: string) [failed] {
     with scratch.rewind()
     if !File.folder_exists(from) then return
     if File.create_folder(to) is os_error then fail: failed
-    *entries: [] File.Entry
-    `scratch { if listed := File.files_in(from) { entries = listed } else if absent or os_error { fail: failed } }
+    if entries := `scratch File.files_in(from) is absent or os_error then fail: failed
     for e: entries {
         source := `scratch "«from»\\«e.name»"
         target := `scratch "«to»\\«e.name»"
@@ -440,21 +450,15 @@ make_shortcuts :: (installed: string -> note: string) {
 // The latest release asked for; a later one downloaded, unzipped, and
 // started to finish the update.
 update_copy :: () [failed: string] {
-    *installed := ""
-    if folder := install_folder() { installed = folder } else if absent { fail: failed = "can't find the folder programs install into" }
+    if installed := install_folder() is absent then fail: failed = "can't find the folder programs install into"
     // What GitHub says is latest.
-    *json := ""
-    `scratch {
-        if status, body := Http.get(INSTALL_RELEASES, ⟨"Accept: application/vnd.github+json"⟩, agent: INSTALL_AGENT) {
-            if status != 200 { fail: failed = "GitHub said «status»" }
-            json = string'body
-        }
-        else if bad_url or unsupported { fail: failed = "can't ask GitHub" }
-        else if os_error { fail: failed = "can't reach GitHub («os_error»)" }
+    if status, body := `scratch Http.get(INSTALL_RELEASES, ⟨"Accept: application/vnd.github+json"⟩, agent: INSTALL_AGENT) is {
+        case bad_url, unsupported: fail: failed = "can't ask GitHub"
+        case os_error: fail: failed = "can't reach GitHub («os_error»)"
     }
-    *tag := ""
-    *url := ""
-    `scratch { if t, u := release_zip(json) { tag = t; url = u } else if absent or bad_json { fail: failed = "GitHub has no release with a zip" } }
+    if status != 200 then fail: failed = "GitHub said «status»"
+    if tag, url := `scratch release_zip(string'body) is absent or bad_json
+        fail: failed = "GitHub has no release with a zip"
     // (later than the installed Raza, which is what's updated, whichever
     // copy's asking)
     current := installed_version(installed)
@@ -465,22 +469,25 @@ update_copy :: () [failed: string] {
     // Downloaded into update\, a fresh one.
     update := "«installed»\\update"
     if File.folder_exists(update) {
-        if File.delete_folder(update, everything: true) is absent or os_error { fail: failed = "can't clear «update»" }
+        if File.delete_folder(update, everything: true) is {
+            case absent: fail: failed = "can't clear «update»: it's gone"
+            case os_error: fail: failed = "can't clear «update»: «os_error»"
+        }
     }
-    if File.create_folder(installed) is os_error { fail: failed = "can't make «installed»" }
-    if File.create_folder(update) is os_error { fail: failed = "can't make «update»" }
+    if File.create_folder(installed) is os_error then fail: failed = "can't make «installed»: «os_error»"
+    if File.create_folder(update) is os_error then fail: failed = "can't make «update»: «os_error»"
     zip := "«update»\\Raza-«tag».zip"
     report_install(.DOWNLOADING, 0)
     if got := Http.download(url, zip, progress: told_download, agent: INSTALL_AGENT) {
-        if got < 200 or got > 299 { fail: failed = "the download said «got»" }
+        if got < 200 or got > 299 then fail: failed = "the download said «got»"
     }
     else if bad_url or unsupported { fail: failed = "can't download «url»" }
     else if os_error { fail: failed = "the download failed («os_error»)" }
     // Unzipped into update\next\.
     report_install(.UNPACKING)
     next := "«update»\\next"
-    if unzip(zip, next) is failed { fail: failed = "can't unzip «zip»" }
-    if !File.file_exists("«next»\\«INSTALL_EXE»") { fail: failed = "the release has no «INSTALL_EXE»" }
+    if unzip(zip, next) is failed then fail: failed = "can't unzip «zip»"
+    if !File.file_exists("«next»\\«INSTALL_EXE»") then fail: failed = "the release has no «INSTALL_EXE»"
     // The new Raza started to finish it, once this one's quit.
     // (told this one's process, to wait for it to end)
     command := "\"«next»\\«INSTALL_EXE»\" \"-finish_update:«installed»\" -finish_after:«System.process_id()»"
@@ -499,8 +506,7 @@ update_copy :: () [failed: string] {
 unzip :: (zip: string, into: string) [failed] {
     with scratch.rewind()
     with archive := File.map_file(zip) {
-        *entries: [] Zip.Zip_Entry
-        `scratch { if listed := Zip.entries(archive) { entries = listed } else if bad_zip { fail: failed } }
+        if entries := `scratch Zip.entries(archive) is bad_zip then fail: failed
         if File.create_folder(into) is os_error then fail: failed
         for e: entries {
             with scratch.rewind()
@@ -515,8 +521,7 @@ unzip :: (zip: string, into: string) [failed] {
             // (each read into an arena of its own, released as this pass
             // ends: atlas.pack's 104 MB is more than scratch reserves an array)
             *held := arena()
-            *bytes: [] u8
-            `held { if read := Zip.read_entry(archive, e) { bytes = read } else if bad_zip or unsupported { fail: failed } }
+            if bytes := `held Zip.read_entry(archive, e) is bad_zip or unsupported then fail: failed
             if File.write_file(path, string'bytes) is absent or os_error then fail: failed
         }
     }
@@ -536,11 +541,12 @@ unzip :: (zip: string, into: string) [failed] {
 // update\next\: run from anywhere else, it does nothing.
 finish_update :: (installed: string, after: i64) {
     with scratch.rewind()
-    *here := ""
-    `scratch { if running, _ := running_from() { here = running } else if absent { return } }
+    if here, _ := `scratch running_from() is absent then return
     if !same_path(here, `scratch "«installed»\\update\\next") then return
     if after > 0 {
         if process := OS_Windows.open_process(u32'after, .SYNCHRONIZE) {
+            // (a wait that fails is as one that timed out: the copy's tried
+            // all the same)
             if _ := OS_Windows.wait_for_single_object(process, u32'(INSTALL_WAIT * 1000)) is os_error { }
             OS_Windows.close_handle(process)
         }
@@ -554,14 +560,15 @@ finish_update :: (installed: string, after: i64) {
         if mirror_release(here, installed) is failed { System.sleep(250) } else { made = true }
     }
     if made {
+        // (unwritten, the install's taken for the version before it, and
+        // this one's offered again: nothing worse)
         if File.write_file(`scratch "«installed»\\«INSTALL_VERSION»", #program.version) is { case absent, os_error: _ }
     }
     command := `scratch "\"«installed»\\«INSTALL_EXE»\""
-    if process, thread_handle := OS_Windows.create_process(command, null, null, null, folder: installed) {
+    if process, thread_handle := OS_Windows.create_process(command, null, null, null, folder: installed) is not absent or os_error {
         OS_Windows.close_handle(thread_handle)
         OS_Windows.close_handle(process)
     }
-    else if absent or os_error { }
 }
 
 // The install made a release's: each of its files copied over the
@@ -576,8 +583,10 @@ mirror_release :: (released: string, installed: string) [failed] {
 // each folder both have too; at the top, update\ left.
 delete_extras :: (theirs: string, ours: string, top := false) [failed] {
     with scratch.rewind()
-    *entries: [] File.Entry
-    `scratch { if listed := File.files_in(ours) { entries = listed } else if absent { return } else if os_error { fail: failed } }
+    if entries := `scratch File.files_in(ours) is {
+        case absent: return
+        case os_error: fail: failed
+    }
     for e: entries {
         if top and e.is_folder and same_path(e.name, "update") then continue
         if top and !e.is_folder and same_path(e.name, INSTALL_VERSION) then continue
@@ -611,16 +620,24 @@ finish_update_stays_an_option :: () #test {
 // An install made a release's: its files replaced, what the release doesn't
 // have deleted (a folder too), update\ left, what's new added.
 finishing_mirrors_the_release :: () #test {
-    *temp := ""
-    if found := System.environment("TEMP") { temp = found } else if absent or os_error { assert(false, "no TEMP"); return }
+    if temp := System.environment("TEMP") is absent or os_error {
+        assert(false, "no TEMP")
+        return
+    }
     root := "«temp»\\raza_mirror_test"
     if File.folder_exists(root) {
-        if File.delete_folder(root, everything: true) is absent or os_error { assert(false, "can't clear «root»"); return }
+        if File.delete_folder(root, everything: true) is absent or os_error {
+            assert(false, "can't clear «root»")
+            return
+        }
     }
     installed := "«root»\\Raza"
     next_folder := "«installed»\\update\\next"
     for folder: [] string⟨root, installed, "«installed»\\notices", "«installed»\\old", "«installed»\\update", next_folder, "«next_folder»\\notices"⟩ {
-        if File.create_folder(folder) is os_error { assert(false, "can't make «folder»"); return }
+        if File.create_folder(folder) is os_error {
+            assert(false, "can't make «folder»: «os_error»")
+            return
+        }
     }
     put :: (path: string, text: string) { if File.write_file(path, text) is absent or os_error { assert(false, "can't write «path»") } }
     put("«installed»\\Raza.exe", "old")
@@ -642,10 +659,9 @@ finishing_mirrors_the_release :: () #test {
 show_install_folder :: () {
     if !installer.show_folder then return
     `scratch {
-        if folder := install_folder() {
+        if folder := install_folder() is not absent {
             if OS_Windows.shell_open(folder) is os_error { }
         }
-        else if absent { }
     }
 }
 
@@ -653,8 +669,7 @@ show_install_folder :: () {
 // finished the update ends.
 clean_update :: () {
     with scratch.rewind()
-    *installed := ""
-    `scratch { if folder := install_folder() { installed = folder } else if absent { return } }
+    if installed := `scratch install_folder() is absent then return
     update := `scratch "«installed»\\update"
     started := Time.since_launch().in_seconds()
     while File.folder_exists(update) {
@@ -673,8 +688,7 @@ clean_update :: () {
 running_app :: (-> app: string, executable: string) [absent] {
     app = ""
     executable = ""
-    *exe := ""
-    `scratch { if path := OS_MacOS.executable_path() { exe = path } else if os_error { fail: absent } }
+    if exe := `scratch OS_MacOS.executable_path() is os_error then fail: absent
     macos := File.folder_of(exe)
     contents := File.folder_of(macos)
     if macos.file_name() != "MacOS" or contents.file_name() != "Contents" then fail: absent
@@ -688,8 +702,7 @@ running_app :: (-> app: string, executable: string) [absent] {
 // user's caches (~/Library/Caches/Raza/update), in the current arena.
 update_folder :: (-> folder: string) [absent] {
     folder = ""
-    *cache := ""
-    `scratch { if found := System.cache_folder() { cache = found } else if absent { fail: absent } }
+    if cache := `scratch System.cache_folder() is absent then fail: absent
     folder = "«cache»/update"
 }
 
@@ -702,13 +715,11 @@ start_installer :: () {
     with scratch.rewind()
     installer = ⟨⟩
     `scratch {
-        *app := ""
-        if found, _ := running_app() { app = found } else if absent { return }
+        if app, _ := running_app() is absent then return
         if !File.file_exists("«app»/Contents/Resources/«PACK_FILE»") then return
         installer.phase = .INSTALLED
         installer.settled = .INSTALLED
-        *update := ""
-        if folder := update_folder() { update = folder } else if absent { return }
+        if update := update_folder() is absent then return
         if File.folder_exists(update) and !app.starts_with("«update»/") then begin_install(.CLEAN)
     }
 }
@@ -725,37 +736,32 @@ install_copy :: (-> note: string) [failed: string] {
 // The latest release asked for; a later one's app downloaded, unzipped, and
 // started to finish the update.
 update_copy :: () [failed: string] {
-    *app := ""
-    *executable := ""
-    if found, name := running_app() { app = found; executable = name } else if absent { fail: failed = "Raza isn't running as an app" }
+    if app, executable := running_app() is absent then fail: failed = "Raza isn't running as an app"
     // What GitHub says is latest.
-    *json := ""
-    `scratch {
-        if status, body := Http.get(INSTALL_RELEASES, ⟨"Accept: application/vnd.github+json"⟩, agent: INSTALL_AGENT) {
-            if status != 200 { fail: failed = "GitHub said «status»" }
-            json = string'body
-        }
-        else if bad_url or unsupported { fail: failed = "can't ask GitHub" }
-        else if os_error { fail: failed = "can't reach GitHub («os_error»)" }
+    if status, body := `scratch Http.get(INSTALL_RELEASES, ⟨"Accept: application/vnd.github+json"⟩, agent: INSTALL_AGENT) is {
+        case bad_url, unsupported: fail: failed = "can't ask GitHub"
+        case os_error: fail: failed = "can't reach GitHub («os_error»)"
     }
-    *tag := ""
-    *url := ""
-    `scratch { if t, u := release_zip(json, macos: true) { tag = t; url = u } else if absent or bad_json { fail: failed = "GitHub has no release for a Mac" } }
+    if status != 200 then fail: failed = "GitHub said «status»"
+    if tag, url := `scratch release_zip(string'body, macos: true) is absent or bad_json
+        fail: failed = "GitHub has no release for a Mac"
     if !is_later_version(tag, #program.version) {
         report_install(.UP_TO_DATE, message: "Version «#program.version» is the latest", settled: .UP_TO_DATE)
         return
     }
     // Downloaded into the caches' update/, a fresh one.
-    *update := ""
-    if folder := update_folder() { update = folder } else if absent { fail: failed = "can't find the caches' folder" }
+    if update := update_folder() is absent then fail: failed = "can't find the caches' folder"
     if File.folder_exists(update) {
-        if File.delete_folder(update, everything: true) is absent or os_error { fail: failed = "can't clear «update»" }
+        if File.delete_folder(update, everything: true) is {
+            case absent: fail: failed = "can't clear «update»: it's gone"
+            case os_error: fail: failed = "can't clear «update»: «os_error»"
+        }
     }
-    if File.create_folder(update) is os_error { fail: failed = "can't make «update»" }
+    if File.create_folder(update) is os_error then fail: failed = "can't make «update»: «os_error»"
     zip := "«update»/Raza-«tag»-macos.zip"
     report_install(.DOWNLOADING, 0)
     if got := Http.download(url, zip, progress: told_download, agent: INSTALL_AGENT) {
-        if got < 200 or got > 299 { fail: failed = "the download said «got»" }
+        if got < 200 or got > 299 then fail: failed = "the download said «got»"
     }
     else if bad_url or unsupported { fail: failed = "can't download «url»" }
     else if os_error { fail: failed = "the download failed («os_error»)" }
@@ -765,17 +771,18 @@ update_copy :: () [failed: string] {
     next := "«update»/next"
     `scratch {
         if code, _, errors := System.run("/usr/bin/ditto", "-x", "-k", zip, next) {
-            if code != 0 { fail: failed = "can't unzip «zip»: «errors.trim()»" }
+            if code != 0 then fail: failed = "can't unzip «zip»: «errors.trim()»"
         }
         else if absent or os_error { fail: failed = "can't run ditto to unzip «zip»" }
     }
     new_app := "«next»/Raza.app"
-    if !File.file_exists("«new_app»/Contents/MacOS/«executable»") { fail: failed = "the release has no Raza.app" }
+    if !File.file_exists("«new_app»/Contents/MacOS/«executable»")
+        fail: failed = "the release has no Raza.app"
     // The new Raza started to finish it, once this one's quit: through Launch
     // Services (open), apart from this one, so it outlives it.
     `scratch {
         if started, _, said := System.run("/usr/bin/open", "-n", new_app, "--args", "-finish_update:«app»", "-finish_after:«System.process_id()»") {
-            if started != 0 { fail: failed = "can't start the new Raza: «said.trim()»" }
+            if started != 0 then fail: failed = "can't start the new Raza: «said.trim()»"
         }
         else if absent or os_error { fail: failed = "can't start the new Raza" }
     }
@@ -791,10 +798,8 @@ update_copy :: () [failed: string] {
 // anywhere else, it does nothing.
 finish_update :: (installed: string, after: i64) {
     with scratch.rewind()
-    *here := ""
-    `scratch { if found, _ := running_app() { here = found } else if absent { return } }
-    *update := ""
-    `scratch { if folder := update_folder() { update = folder } else if absent { return } }
+    if here, _ := `scratch running_app() is absent then return
+    if update := `scratch update_folder() is absent then return
     next_app := `scratch "«update»/next/Raza.app"
     if here != next_app or !installed.ends_with(".app") then return
     waited_from := Time.since_launch().in_seconds()
@@ -806,13 +811,20 @@ finish_update :: (installed: string, after: i64) {
         if File.folder_exists(old) {
             if File.delete_folder(old, everything: true) is { case absent, os_error: _ }
         }
-        if File.rename_file(installed, old) is { case absent, os_error: _ } else {
-            if File.rename_file(here, installed) is { case absent, os_error: if File.rename_file(old, installed) is { case absent, os_error: _ } } else { moved = true }
+        if File.rename_file(installed, old) is not absent or os_error {
+            if File.rename_file(here, installed) is absent or os_error {
+                // (the app there put back as it was, for the next try)
+                if File.rename_file(old, installed) is { case absent, os_error: _ }
+            }
+            else {
+                moved = true
+            }
         }
         if moved or Time.since_launch().in_seconds() - started > 30 then break
         System.sleep(250)
     }
-    // (-n: a new one, not this, which is the app there now and is ending)
+    // (-n: a new one, not this, which is the app there now and is ending;
+    // where it can't be started there's no one to tell)
     `scratch { if _, _, _ := System.run("/usr/bin/open", "-n", installed) is { case absent, os_error: _ } }
 }
 
@@ -820,8 +832,7 @@ finish_update :: (installed: string, after: i64) {
 // finished the update ends.
 clean_update :: () {
     with scratch.rewind()
-    *update := ""
-    `scratch { if folder := update_folder() { update = folder } else if absent { return } }
+    if update := `scratch update_folder() is absent then return
     started := Time.since_launch().in_seconds()
     while File.folder_exists(update) {
         if File.delete_folder(update, everything: true) is { case absent, os_error: _ }
@@ -831,7 +842,7 @@ clean_update :: () {
 }
 
 }
-#elseif #program.os == .LINUX or #program.os == .ANDROID {
+#elseif #program.os == .LINUX or #program.os == .ANDROID or #program.os == .WEB {
 
 start_installer :: () { installer = ⟨⟩ }
 finish_update :: (installed: string, after: i64) { }
@@ -905,8 +916,7 @@ install_work :: (task: Install_Task) {
             }
         case .UPDATE:
             if update_copy() is failed then report_install(.FAILED, message: failed, settled: .INSTALLED)
-        case .CLEAN:
-            clean_update()
+        case .CLEAN: clean_update()
     }
     // (done: the main thread joins it once it's read this)
     finished := Install_Report⟨finished: true⟩
@@ -936,10 +946,9 @@ process_running :: (id: u32 -> bool) {
     with scratch.rewind()
     *running := false
     `scratch {
-        if list := System.processes() {
+        if list := System.processes() is not os_error {
             for p: list { if p.id == id then running = true }
         }
-        else if os_error { }
     }
     return running
 }

@@ -16,6 +16,7 @@
 //
 //     rain -run tools/github_release.rain -preset:release -os:windows -mode:release
 //         -output_folder:release/ -build_folder:build/ -executable:release/Raza.exe -version:0.1.8
+
 GitHub_Release :: program {
     rain: "0.0.0"
     output_folder: "../build/"
@@ -42,21 +43,23 @@ Facts :: struct {
 REPOSITORY :: "onelivesleft/raza"
 
 main :: (args: [] string) [failed: string] {
-    *facts: Facts
-    if parsed := args.parse(Facts) { facts = parsed } else if help { fail: failed = help } else if bad_arguments { fail: failed = bad_arguments }
+    if facts := args.parse(Facts) is help { fail: failed = help } else if bad_arguments { fail: failed = bad_arguments }
     // (git and gh run in the repository's folder, the output folder's parent)
     repository := File.join_path(facts.output_folder, "..")
     tag := "v«facts.version»"
     // What goes on the release, in the build folder: Windows' zip of the
-    // output folder, or Android's APK.
-    *asset := ""
-    *files := 0
+    // output folder, a Mac's app zipped, or Android's APK.
+    asset := if facts.os is {
+        case "windows": File.join_path(facts.build_folder, "Raza-«facts.version».zip")
+        case "android": File.join_path(facts.build_folder, "Raza-«facts.version».apk")
+        case "macos": File.join_path(facts.build_folder, "Raza-«facts.version»-macos.zip")
+        case: ""
+    }
     if facts.os == "windows" {
         // (everything in the output folder but its .published record and
         // debug information)
-        asset = File.join_path(facts.build_folder, "Raza-«facts.version».zip")
-        *entries: [] File.Entry
-        if listed := File.files_in(facts.output_folder) { entries = listed } else if absent or os_error { fail: failed = "can't list «facts.output_folder»" }
+        if entries := File.files_in(facts.output_folder) is absent or os_error then fail: failed = "can't list «facts.output_folder»"
+        *files := 0
         *tar: [..] string
         tar.add("-a")
         tar.add("-c")
@@ -76,18 +79,14 @@ main :: (args: [] string) [failed: string] {
     else if facts.os == "android" {
         // (the APK, named for its version)
         apk := if facts.executable.ends_with(".apk") then facts.executable else "«facts.executable».apk"
-        asset = File.join_path(facts.build_folder, "Raza-«facts.version».apk")
         if File.copy_file(apk, asset) is absent or os_error then fail: failed = "can't copy «apk» to «asset»"
-        files = 1
     }
     else if facts.os == "macos" {
         // (the app, Raza.app, zipped whole: it's the program's folder's
         // folder's folder, Raza.app/Contents/MacOS/Raza)
         app := File.folder_of(File.folder_of(File.folder_of(facts.executable)))
         if !app.ends_with(".app") then fail: failed = "«facts.executable» isn't in an app"
-        asset = File.join_path(facts.build_folder, "Raza-«facts.version»-macos.zip")
         if _ := run_in(repository, "/usr/bin/ditto", [] string⟨"-c", "-k", "--keepParent", app, asset⟩) is failed then fail: failed
-        files = 1
     }
     else {
         echo("not a Windows, macOS or Android build: no GitHub release")
@@ -108,28 +107,27 @@ main :: (args: [] string) [failed: string] {
     // (git stash create takes tracked files alone: a file the build reads
     // not yet added (its source, textures, fonts, the catalog) would be in
     // the build but not the tag, so it's refused)
-    *untracked := ""
-    if listed := run_in(repository, "git", [] string⟨"ls-files", "--others", "--exclude-standard", "--", "src", "tools", "commanders", "textures", "fonts", "art"⟩) { untracked = listed.trim() } else if failed { fail: failed }
-    if untracked != "" then fail: failed = "files the release's tag wouldn't have (git add them, or ignore them): «untracked»"
-    // The code published, as a commit.
-    *commit := ""
-    if made := run_in(repository, "git", [] string⟨"stash", "create", "Raza «facts.version» as published"⟩) { commit = made.trim() } else if failed { fail: failed }
+    if untracked := run_in(repository, "git", [] string⟨"ls-files", "--others", "--exclude-standard", "--", "src", "tools", "commanders", "textures", "fonts", "art"⟩) is failed
+        fail: failed
+    if untracked.trim() != "" then fail: failed = "files the release's tag wouldn't have (git add them, or ignore them): «untracked.trim()»"
+    // The code published, as a commit (HEAD where nothing's changed).
+    if stashed := run_in(repository, "git", [] string⟨"stash", "create", "Raza «facts.version» as published"⟩) is failed then fail: failed
+    *commit := stashed.trim()
     if commit == "" {
-        if head := run_in(repository, "git", [] string⟨"rev-parse", "HEAD"⟩) { commit = head.trim() } else if failed { fail: failed }
+        if head := run_in(repository, "git", [] string⟨"rev-parse", "HEAD"⟩) is failed then fail: failed
+        commit = head.trim()
     }
     // (the tag pushed by an earlier run whose release then failed: kept, as
     // a new commit's would be refused, and the release made on it, if it's
     // of the same code (the same tree); of other code, refused)
-    *tagged := ""
-    if remote := run_in(repository, "git", [] string⟨"ls-remote", "--tags", "origin", "refs/tags/«tag»"⟩) { tagged = remote.trim() } else if failed { fail: failed }
+    if remote := run_in(repository, "git", [] string⟨"ls-remote", "--tags", "origin", "refs/tags/«tag»"⟩) is failed then fail: failed
+    tagged := remote.trim()
     if tagged != "" {
         on := tagged.split("\t")[0]
         if _ := run_in(repository, "git", [] string⟨"fetch", "origin", "refs/tags/«tag»"⟩) is failed then fail: failed
-        *ours := ""
-        *theirs := ""
-        if tree := run_in(repository, "git", [] string⟨"rev-parse", "«commit»^{tree}"⟩) { ours = tree.trim() } else if failed { fail: failed }
-        if tagged_tree := run_in(repository, "git", [] string⟨"rev-parse", "«on»^{tree}"⟩) { theirs = tagged_tree.trim() } else if failed { fail: failed }
-        if ours != theirs then fail: failed = "«tag» is on origin already, on other code than this: delete it there, or publish what it has"
+        if ours := run_in(repository, "git", [] string⟨"rev-parse", "«commit»^{tree}"⟩) is failed then fail: failed
+        if theirs := run_in(repository, "git", [] string⟨"rev-parse", "«on»^{tree}"⟩) is failed then fail: failed
+        if ours.trim() != theirs.trim() then fail: failed = "«tag» is on origin already, on other code than this: delete it there, or publish what it has"
         commit = on
         echo("«tag» is on origin already (an earlier run's, of this code): released on it")
     }
