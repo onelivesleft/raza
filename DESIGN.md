@@ -434,7 +434,8 @@ throws**, each colour as its own element, as damage or commander damage.
   commander's name longer than that starts its field cut to fit, so no key
   loses more than its own character). It reveals the field pencils and the two-tap Delete button to its
   left. New profiles start with editing on. A focused name has the same dark
-  face and bronze edging as the search field, behind its text; past it (or, without the room, below it) the decks' status ("2
+  face and bronze edging as the search field, behind its text, the plaque
+  under it dark all along, no steel showing round the box; past it (or, without the room, below it) the decks' status ("2
   decks selected", or "All decks active") and, while some are selected, a
   button that clears the selection; top right, the QR code (its panel:
   see Sharing profiles), a double gap, the list (back:
@@ -1216,7 +1217,8 @@ flight, then landing), `raza_black_0.png` to `_2` (a volley from a white,
 black and green player, its dots in their three colours, in flight and
 landing), the grid, the counts, and the settings
 (`raza_4_profiles.png` a seat's deck panel and another's profile panel
-open, `raza_4_editor.png`, `_editor_circles` and `_editor_add` the editor;
+open, `raza_4_editor.png`, `_editor_circles` and `_editor_add` the editor,
+`_editor_name` its name taking the keys;
 `raza_settings_0.png` part of the way open, `_1` open, `raza_settings_phone.png`
 the phone's narrow rows, `_scaling` with
 the scale slider held at 1.5 and the widgets shown over it), the credits over
