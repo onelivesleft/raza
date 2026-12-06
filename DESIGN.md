@@ -435,7 +435,8 @@ throws**, each colour as its own element, as damage or commander damage.
   loses more than its own character). It reveals the field pencils and the two-tap Delete button to its
   left. New profiles start with editing on. A focused name has the same dark
   face and bronze edging as the search field, behind its text, the plaque
-  under it dark all along, no steel showing round the box; past it (or, without the room, below it) the decks' status ("2
+  under it dark all along, no steel showing round the box and no groove
+  between it and the initials; past it (or, without the room, below it) the decks' status ("2
   decks selected", or "All decks active") and, while some are selected, a
   button that clears the selection; top right, the QR code (its panel:
   see Sharing profiles), a double gap, the list (back:
