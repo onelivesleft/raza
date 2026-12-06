@@ -1201,7 +1201,8 @@ error until `rain -bump:patch src/raza.rain` (or minor, or major) raises it.
 `raza_6.png`, a drag's arrow in each; `raza_2_shortcuts.png` to
 `raza_6_shortcuts.png` and the portraits' `_shortcuts`, every life shortcut
 on, the colours folded and the first player immortal; `raza_6_portrait_white.png`,
-the README's, six upright, a white player beside an artifact),
+the README's, six upright, a white player beside an artifact, no
+shortcuts),
 `raza_2_phone.png`,
 `raza_4_phone.png` and `raza_6_phone.png` (a phone's 1080×2376 at 480 dpi,
 zoomed, its lines the grid; its four players' other shots `_phone` too), `raza_confirm.png` and
