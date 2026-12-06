@@ -4561,51 +4561,157 @@ LIFE_SHORTCUTS :: [6] Action⟨.GAIN_ONE, .GAIN_TWO, .LOSE_ONE, .LOSE_TWO, .LIFE
 // options panel's order (one, two, then the number grid's), those turned on
 // packed together about the life's middle height; moved up or down as
 // little as keeps them in the part and clear of its controls (the colour
-// toggles' pentagon, open or not, and the buttons in its corners).
+// toggles' pentagon, open or not, and the buttons in its corners). Where
+// either column has no room beside the slot (square lines' narrow parts:
+// six upright are columns barely wider than the wheels), both go below the
+// life total instead, the user's "the space below the life totals could be
+// used": a row beyond the odometer and the chips at its foot, the losses
+// leftward from the life's middle and the gains rightward, each in its
+// column's order.
 LOSS_SHORTCUTS :: [3] Action⟨.LOSE_ONE, .LOSE_TWO, .LIFE_DOWN⟩
 GAIN_SHORTCUTS :: [3] Action⟨.GAIN_ONE, .GAIN_TWO, .LIFE_UP⟩
 
-life_shortcut_place :: (layout: Layout, k: i64, kind: Action, enabled: Actions, chips: [MAX_PLAYERS] V2, width: f32 -> V2) {
-    seat := layout.seats[k]
-    cell := widget_cell(layout)
-    gains := self_life_delta(kind) > 0
-    side: f32 = if gains then 1 else -1
-    // (how far out on its side the slot and the chips reach, the chips
-    // round the slot's top included)
-    *reach := width / 2
-    for chip, j: chips[:layout.count] {
-        if j != k then reach = Math.max(reach, side * local_of(seat.middle, seat.angle, chip).x + CHIP_RADIUS * cell)
-    }
-    pitch := f32'OPTION_PITCH * cell
-    x := side * (reach + 0.45 * cell)
-    *count: i64 = 0
-    *index: i64 = 0
-    column := if gains then GAIN_SHORTCUTS else LOSS_SHORTCUTS
-    for key: column {
-        if !has_attack(enabled, key) then continue
-        if key == kind then index = count
-        count += 1
-    }
-    *places: [3] V2
-    for j: 0 < count { places[j] = ⟨x, (f32'j - f32'(count - 1) / 2) * pitch⟩ }
-    // Intersect the allowed vertical shifts for each enabled key against
-    // every wall. The nearest feasible shift follows a moving wall continuously.
+// The shifts up or down (in a seat's own frame) that keep each of places in
+// the seat's part, 0.35 cells clear of its walls: from low to high, low
+// above high where none does.
+wall_shifts :: (seat: Seat, places: [] V2, cell: f32 -> low: f32, high: f32) #pure {
+    low = -4 * cell
+    high = 4 * cell
     points := seat.outline[:seat.count]
-    *low: f32 = -4 * cell
-    *high: f32 = 4 * cell
     for point, edge: points {
         a := local_of(seat.middle, seat.angle, point)
         b := local_of(seat.middle, seat.angle, points[(edge + 1) % points.count])
         if Math.length(b - a) < 0.001 then continue
         *normal := Math.normalize(V2⟨a.y - b.y, b.x - a.x⟩)
         if Math.dot(normal, a) > 0 then normal = normal * -1.0
-        for place: places[:count] {
+        for place: places {
             need := 0.35 * cell - Math.dot(normal, place - a)
             if normal.y > 0.00001 then low = Math.max(low, need / normal.y)
             else if normal.y < -0.00001 then high = Math.min(high, need / normal.y)
             else if need > 0 then low = 1e30
         }
     }
+}
+
+// How far left and right (in a seat's own frame) a point at height y can be
+// and stay in the seat's part, 0.35 cells clear of its walls: left above
+// right where it can't.
+wall_room :: (seat: Seat, y: f32, cell: f32 -> left: f32, right: f32) #pure {
+    left = -1e30
+    right = 1e30
+    points := seat.outline[:seat.count]
+    for point, edge: points {
+        a := local_of(seat.middle, seat.angle, point)
+        b := local_of(seat.middle, seat.angle, points[(edge + 1) % points.count])
+        if Math.length(b - a) < 0.001 then continue
+        *normal := Math.normalize(V2⟨a.y - b.y, b.x - a.x⟩)
+        if Math.dot(normal, a) > 0 then normal = normal * -1.0
+        need := 0.35 * cell + normal.x * a.x - normal.y * (y - a.y)
+        if normal.x > 0.00001 then left = Math.max(left, need / normal.x)
+        else if normal.x < -0.00001 then right = Math.min(right, need / normal.x)
+        else if need > 0 then left = 1e30
+    }
+}
+
+// The closest the row below a life lets its shortcuts come, hemmed in by
+// its part's corner controls (in widget cells, as OPTION_PITCH is).
+ROW_LEAST_PITCH :: 0.55
+
+life_shortcut_place :: (layout: Layout, k: i64, kind: Action, enabled: Actions, chips: [MAX_PLAYERS] V2, width: f32 -> V2) {
+    seat := layout.seats[k]
+    cell := widget_cell(layout)
+    gains := self_life_delta(kind) > 0
+    side: f32 = if gains then 1 else -1
+    pitch := f32'OPTION_PITCH * cell
+    // Each side's column (the losses', then the gains'): how many of its
+    // keys are on, where kind is among them, and how far out it stands,
+    // beyond the slot and the chips on that side (round the slot's top
+    // included); and whether the part has room for it there.
+    *counts: [2] i64
+    *indices: [2] i64
+    *xs: [2] f32
+    *beside := true
+    for s, c: [2] f32⟨-1, 1⟩ {
+        *reach := width / 2
+        for chip, j: chips[:layout.count] {
+            if j != k then reach = Math.max(reach, s * local_of(seat.middle, seat.angle, chip).x + CHIP_RADIUS * cell)
+        }
+        xs[c] = s * (reach + 0.45 * cell)
+        keys := if s > 0 then GAIN_SHORTCUTS else LOSS_SHORTCUTS
+        for key: keys {
+            if !has_attack(enabled, key) then continue
+            if key == kind then indices[c] = counts[c]
+            counts[c] += 1
+        }
+        if counts[c] == 0 then continue
+        *column: [3] V2
+        for j: 0 < counts[c] { column[j] = ⟨xs[c], (f32'j - f32'(counts[c] - 1) / 2) * pitch⟩ }
+        room_low, room_high := wall_shifts(seat, column[:counts[c]], cell)
+        if room_low > room_high then beside = false
+    }
+    if !beside {
+        // (the row below: beyond the odometer, and any chip under the
+        // slot, moved up or down as little as keeps it in the part)
+        _, foot := slot_extent_for(f32'layout.life_size)
+        *down := foot
+        for chip, j: chips[:layout.count] {
+            if j == k then continue
+            local := local_of(seat.middle, seat.angle, chip)
+            if Math.abs(local.x) < width / 2 + CHIP_RADIUS * cell then down = Math.max(down, local.y + CHIP_RADIUS * cell)
+        }
+        *y := down + 0.45 * cell
+        *row: [6] V2
+        *used: i64 = 0
+        for s, c: [2] f32⟨-1, 1⟩ {
+            for j: 0 < counts[c] {
+                row[used] = ⟨s * (f32'j + 0.5) * pitch, y⟩
+                used += 1
+            }
+        }
+        row_low, row_high := wall_shifts(seat, row[:used], cell)
+        if row_low <= row_high then y += Math.clamp(0, row_low, row_high)
+        // (between the part's walls and the corner controls level with it,
+        // the open pentagon's too where that leaves room enough: moved
+        // sideways as little as keeps it clear, and closed up where it must
+        // be, to ROW_LEAST_PITCH)
+        wall_left, wall_right := wall_room(seat, y, cell)
+        base := cell_of(layout)
+        button := FIVE_COLOURS_SIDE / 2 * base
+        controls := [4] V2⟨toggle_middle(layout, k), toggle_folded(layout, k), commander_button_place(layout, k), options_folded(layout, k)⟩
+        radii := [4] f32⟨TOGGLE_PANE / 0.809017 * cell, button, commander_button_radius(layout), button⟩
+        clear := 0.45 * f32'OPTION_PITCH * cell
+        *spacing := pitch
+        *offset: f32 = 0
+        for with_pane: [2] bool⟨true, false⟩ {
+            *left := wall_left
+            *right := wall_right
+            for control, c: controls {
+                if c == 0 and !with_pane then continue
+                centre := local_of(seat.middle, seat.angle, control)
+                r := radii[c] + clear
+                dy := centre.y - y
+                if Math.abs(dy) >= r then continue
+                h := Math.sqrt(r * r - dy * dy)
+                if centre.x + h <= 0 then left = Math.max(left, centre.x + h)
+                else if centre.x - h >= 0 then right = Math.min(right, centre.x - h)
+            }
+            spacing = pitch
+            if used > 1 then spacing = Math.clamp((right - left) / f32'(used - 1), ROW_LEAST_PITCH * cell, pitch)
+            lowest := left + (f32'counts[0] - 0.5) * spacing
+            highest := right - (f32'counts[1] - 0.5) * spacing
+            offset = if lowest <= highest then Math.clamp(0, lowest, highest) else (lowest + highest) / 2
+            if lowest <= highest then break
+        }
+        return placed(seat.middle, seat.angle, V2⟨offset + side * (f32'indices[i64'gains] + 0.5) * spacing, y⟩)
+    }
+    x := xs[i64'gains]
+    count := counts[i64'gains]
+    index := indices[i64'gains]
+    *places: [3] V2
+    for j: 0 < count { places[j] = ⟨x, (f32'j - f32'(count - 1) / 2) * pitch⟩ }
+    // Intersect the allowed vertical shifts for each enabled key against
+    // every wall. The nearest feasible shift follows a moving wall continuously.
+    low, high := wall_shifts(seat, places[:count], cell)
     if low <= high {
         // (and the shifts that would put one over a control, each a
         // stretch to keep out of: of those left, the nearest none; clear of
