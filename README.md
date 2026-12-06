@@ -28,7 +28,7 @@ part: the further the drag goes, the more damage.
   release can install itself and check GitHub for updates.
 
 <p>
-<img src="docs/screenshots/raza_6_portrait_shortcuts.jpg" alt="Six players in portrait, with life shortcuts" width="32%">
+<img src="docs/screenshots/raza_6_portrait_square.jpg" alt="Six players in portrait, with square lines" width="32%">
 <img src="docs/screenshots/raza_spin.jpg" alt="A new game's starting player chosen" width="66%">
 </p>
 
