@@ -28,8 +28,8 @@ part: the further the drag goes, the more damage.
   release can install itself and check GitHub for updates.
 
 <p>
-<img src="docs/screenshots/raza_6_portrait_square.jpg" alt="Six players in portrait, with square lines and life shortcuts" width="32%">
-<img src="docs/screenshots/raza_spin.jpg" alt="A new game's starting player chosen" width="66%">
+<img src="docs/screenshots/raza_6_portrait_white.jpg" alt="Six players in portrait, with life shortcuts" width="32%">
+<img src="docs/screenshots/raza_spin_square.jpg" alt="A new game's starting player chosen, each player's profile and deck at their part" width="66%">
 </p>
 
 ![A player's profile: their decks, each with its commander's art](docs/screenshots/raza_4_editor_landscape.jpg)
