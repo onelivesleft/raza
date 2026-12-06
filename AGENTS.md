@@ -88,6 +88,7 @@ build/raza_debug.exe -scene:table -quit_after:6 -live_shot:folder    the live wi
 | `src/commanders.rain` | The commanders' catalog (`art/atlas/index.bin`, carried in the program) and their art's pages (from `atlas.pack` beside a published exe, mapped, or a dev build's `art/atlas/`), read on a thread as they're wanted; portraits (art or avatar circle) drawn |
 | `src/atlas_pack.rain`, `tools/pack.rain` | The pack of the art's pages, `release/atlas.pack`: its layout, and the `before_publish` hook that writes it as `rain -publish` runs |
 | `tools/github_release.rain` | The `after_publish` hook: the version just published made a GitHub release, the release folder zipped onto it (Windows), or its APK (Android) |
+| `tools/screenshots.rain` | The README's screenshots: four snapshots made half-size JPEGs in `docs/screenshots/` |
 | `src/profiles.rain` | Player profiles: their data, sessions and the shuffle, storing them, each seat's profile and commander buttons and panels |
 | `src/profile_editor.rain` | The profile editor: name, initials, decks (add, remove, star, enable), drawn turned to its player |
 | `commanders/` | The catalog and art: `build_atlas.rain` packs Scryfall's download into `art/atlas/` (see its README) |
