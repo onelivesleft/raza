@@ -32,7 +32,7 @@ part: the further the drag goes, the more damage.
 <img src="docs/screenshots/raza_spin.jpg" alt="A new game's starting player chosen" width="66%">
 </p>
 
-![The settings, opened between the players](docs/screenshots/raza_settings_1.jpg)
+![A player's profile: their decks, each with its commander's art](docs/screenshots/raza_4_editor_landscape.jpg)
 
 ## Getting it
 
