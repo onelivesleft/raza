@@ -161,7 +161,6 @@ Part_Params :: struct {
     gold: Gold_Look
     state:  V4
     raise:  V4                   // its first and closing channels raised (0 grooves, 1 piping)
-    clip:   V4                   // a disc it's cut to (a commander damage chip's face): its middle, radius (0: none), and opacity
 }
 
 // The seat whose channels are raised into piping (a landed start spin's),
@@ -244,9 +243,7 @@ part_shade :: (from: Draw.Quad_Between, part: Shader.Uniforms(Part_Params), atla
         }
     }
     signed := if crossings % 2 == 1 then 0 - closest else closest
-    *coverage := Math.clamp(0.5 - signed, 0, 1)
-    // (cut to a disc, and faded: a commander damage chip's face)
-    if part.clip.z > 0 then coverage = Math.min(coverage, Math.clamp(part.clip.z - Math.length(p - part.clip.xy) + 0.5, 0, 1)) * part.clip.w
+    coverage := Math.clamp(0.5 - signed, 0, 1)
     if coverage <= 0 then return ⟨0, 0, 0, 0⟩
     // (its colours across it)
     angle := part.frame.x
@@ -486,13 +483,7 @@ draw_part :: (canvas: *Draw.Canvas, layout: Layout, k: i64, colours: [] Draw.RGB
         low = Math.min(low, q)
         high = Math.max(high, q)
     }
-    *left: f32 = 1e30
-    *right: f32 = -1e30
-    for q: points {
-        l := local_of(seat.middle, seat.angle, q)
-        left = Math.min(left, l.x)
-        right = Math.max(right, l.x)
-    }
+    left, right := across_outline(seat)
     params.middle = V4⟨seat.middle.x, seat.middle.y, layout.centre.x, layout.centre.y⟩
     params.toward = V4⟨seat.toward.x, seat.toward.y, Math.max(seat.reach, 1), f32'u8'surface⟩
     params.frame = V4⟨seat.angle, left, right, f32'seat.count⟩
@@ -534,54 +525,23 @@ look_params :: (params: *Part_Params, colours: [] Draw.RGBA, pattern: Draw.Patte
     params.more = V4⟨pattern.time, pattern.broad, pattern.grain, f32'Math.min(colours.count, 5)⟩
 }
 
-// A disc of a part's surface (another player's, a commander damage chip's
-// face), its colours across it as its reader sees it (`angle`), its
-// features `features` of their size on the part, faded to `shows`: the
-// part's shader over a square round it, cut to the disc, with no bevel or
-// channel (its square's edges are outside the disc).
-draw_part_disc :: (canvas: *Draw.Canvas, layout: Layout, middle: V2, radius: f32, angle: f32, colours: [] Draw.RGBA, pattern: Draw.Pattern, surface: Surface,
-                   identity: Identity, shows: f32, features: f32 = 1) {
-    if radius <= 0 or shows <= 0 then return
-    if plain_until_ready and !Draw.shader_ready(PART_SURFACE.code) {
-        canvas.fill_circle(middle, radius, faded(colours[0], shows))
-        return
+// How far a part's outline reaches across it as its player sees it, from
+// its life total's middle: its least (left) and greatest (right).
+across_outline :: (seat: Seat -> left: f32, right: f32) #pure {
+    left = 1e30
+    right = -1e30
+    for q: seat.outline[:seat.count] {
+        l := local_of(seat.middle, seat.angle, q)
+        left = Math.min(left, l.x)
+        right = Math.max(right, l.x)
     }
-    *params: Part_Params
-    *smaller := pattern
-    smaller.scale = pattern.scale * features
-    look_params(params, colours, smaller, identity)
-    // (the square a little past the disc: what's inside it is the disc)
-    reach := radius + 2
-    corners := [4] V2⌈middle + V2⟨-reach, -reach⟩, middle + V2⟨reach, -reach⟩, middle + V2⟨reach, reach⟩, middle + V2⟨-reach, reach⟩⌋
-    *perimeter: f32 = 0
-    for q, i: corners {
-        length := Math.length(corners[(i + 1) % 4] - q)
-        params.points[i] = V4⟨q.x, q.y, perimeter, length⟩
-        perimeter += length
-    }
-    // (no vignette toward an edge: its middle's own, a reach past it)
-    toward := V2⟨Math.sin(angle), Math.cos(angle)⟩
-    params.middle = V4⟨middle.x, middle.y, middle.x, middle.y⟩
-    params.toward = V4⟨toward.x, toward.y, 1e6, f32'u8'surface⟩
-    params.frame = V4⟨angle, 0 - radius, radius, 4⟩
-    params.state = V4⟨0, 0, 0, cell_of(layout) * features⟩
-    params.material = V4⟨f32'material_tile(identity), 0, perimeter, 0⟩
-    params.clip = V4⟨middle.x, middle.y, radius, Math.min(shows, 1)⟩
-    low := middle - V2⟨radius + 1, radius + 1⟩
-    canvas.draw_shader_image(low, V2⟨2, 2⟩ * (radius + 1), PART_SURFACE.code, PART_SURFACE.bindings.part, params, material_image, PART_SURFACE.bindings.atlas, PART_SURFACE.bindings.filtering)
 }
 
 // A part in its colours alone, across it as its player sees it (left to
 // right), dimmed as the shader dims one that's out.
 draw_plain_part :: (canvas: *Draw.Canvas, seat: Seat, colours: [] Draw.RGBA, out: bool) {
     points := seat.outline[:seat.count]
-    *left: f32 = 1e30
-    *right: f32 = -1e30
-    for q: points {
-        l := local_of(seat.middle, seat.angle, q)
-        left = Math.min(left, l.x)
-        right = Math.max(right, l.x)
-    }
+    left, right := across_outline(seat)
     *shown: [Draw.MAX_GRADIENT_COLOURS] Draw.RGBA
     count := Math.min(colours.count, Draw.MAX_GRADIENT_COLOURS)
     for c, i: colours[:count] { shown[i] = if out then Math.mix(c, BACKGROUND, 0.7) else c }
@@ -1082,18 +1042,14 @@ draw_part_light :: (canvas: *Draw.Canvas, surfaces: *Draw.Canvas, layout: Layout
     bump_params.gold = GOLD
     *low := points[0]
     *high := points[0]
-    *left: f32 = 1e30
-    *right: f32 = -1e30
     for q, i: points {
         light_params.points[i] = V4⟨q.x, q.y, 0, 0⟩
         if i == 0 then light_params.points[0] = V4⟨q.x, q.y, f32'(seat.first_edge + 1), f32'(seat.last_edge + 1)⟩
         bump_params.points[i] = V4⟨q.x, q.y, 0, 0⟩
         low = Math.min(low, q)
         high = Math.max(high, q)
-        l := local_of(seat.middle, seat.angle, q)
-        left = Math.min(left, l.x)
-        right = Math.max(right, l.x)
     }
+    left, right := across_outline(seat)
     *colour_count: i64 = 0
     *hybrid_pair: [2] f32
     for mana: [5] Mana⌈.WHITE, .BLUE, .BLACK, .RED, .GREEN⌋ {

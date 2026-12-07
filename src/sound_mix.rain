@@ -22,6 +22,9 @@ sound_mix: struct {
     voices: [24] Mix_Channel
     variant: [Sound_Sample] u8
     next_allowed: [Sound_Sample] [MAX_PLAYERS + 1] f64
+    // (each player's wheel: a notch left out since its last was heard, the
+    // wheel turning faster than its notches can be, so the next is a ratchet)
+    notch_left_out: [MAX_PLAYERS + 1] bool
     random: u32 = 0x7021DC
     scale: f32 = 1
     now: f64
@@ -79,34 +82,53 @@ stop_sounds :: () {
     }
     sound_mix.scale = 1
     sound_mix.next_allowed = ⟨⟩
+    sound_mix.notch_left_out = ⟨⟩
+}
+
+// Whether a kind is damage landing on a player (its contact, crests and
+// counters played together, quieter as more land at once).
+is_hit :: (kind: Sound_Kind -> bool) #pure {
+    return if kind is {
+        case .STRIKE, .COMMANDER, .POISON, .LIFELINK: true
+        case .TICK, .GAIN, .LOSE, .ELIMINATED, .UNDO, .REDO, .OPEN, .LAUNCH, .RETURN_LIFE, .TAX_UP, .TAX_DOWN: false
+    }
 }
 
 start_sample :: (sample: Sound_Sample, gain: f32, pan: f32, pitch: f32 = 1, seat: i64 = -1,
                   travel := false, toward: f32 = 0) {
     *kind := sample
     *speed := pitch
-    *cooldown: f64 = 0
-    if kind == .DRUM_NOTCH then cooldown = 0.038
-    if kind == .SLIDER_TICK or kind == .DRAG_AIM then cooldown = 0.042
-    if kind == .TIP_FOCUS or kind == .EDGE_BOUNCE then cooldown = 0.050
-    if kind == .UNDO_PREVIEW or kind == .INTRO_THROW then cooldown = 0.050
+    // (the least time between two of a sample, for each player apart: those
+    // sooner left out)
+    cooldown: f64 = if kind is {
+        case .DRUM_NOTCH: 0.038
+        case .SLIDER_TICK, .DRAG_AIM: 0.042
+        case .TIP_FOCUS, .EDGE_BOUNCE, .UNDO_PREVIEW, .INTRO_THROW: 0.050
+        case: 0
+    }
     if cooldown > 0 {
         k := Math.clamp(seat + 1, 0, MAX_PLAYERS)
-        if sound_mix.now < sound_mix.next_allowed[kind][k] then return
-        if kind == .DRUM_NOTCH and sound_mix.now < sound_mix.next_allowed[kind][k] + 0.010 and sound_mix.next_allowed[kind][k] > 0 {
-            kind = .RATCHET
+        if sound_mix.now < sound_mix.next_allowed[kind][k] {
+            if kind == .DRUM_NOTCH then sound_mix.notch_left_out[k] = true
+            return
+        }
+        // (a wheel's notch after one left out: it's turning faster than its
+        // notches can be heard, whatever the frame rate, so it ratchets)
+        if kind == .DRUM_NOTCH {
+            if sound_mix.notch_left_out[k] then kind = .RATCHET
+            sound_mix.notch_left_out[k] = false
         }
         sound_mix.next_allowed[sample][k] = sound_mix.now + cooldown
     }
-    if kind == .TICK or kind == .DRUM_NOTCH or kind == .TYPE_TICK or kind == .SHUFFLE_FLICK or
-       kind == .STRIKE_POKE or kind == .STRIKE_HIT or kind == .STRIKE_SLAM or kind == .STRIKE_CRUSH {
-        index := sound_mix.variant[kind]
-        sound_mix.variant[kind] = (index + 1) % 3
-        kind = Sound_Sample'(u8'kind + index)
-        speed *= pitch_jitter()
-    }
-    else if !travel and SOUND_RECIPES[kind].seconds < 0.3 {
-        speed *= pitch_jitter()
+    // (the samples with variants, B and C after them, taken in turn)
+    if kind is {
+        case .TICK, .DRUM_NOTCH, .TYPE_TICK, .SHUFFLE_FLICK, .STRIKE_POKE, .STRIKE_HIT, .STRIKE_SLAM, .STRIKE_CRUSH:
+            index := sound_mix.variant[kind]
+            sound_mix.variant[kind] = (index + 1) % 3
+            kind = Sound_Sample'(u8'kind + index)
+            speed *= pitch_jitter()
+        case:
+            if !travel and SOUND_RECIPES[kind].seconds < 0.3 then speed *= pitch_jitter()
     }
     clip := sound_clips.samples[kind]
     if clip.id == 0 or gain <= 0 then return
@@ -176,28 +198,26 @@ start_crests :: (cue: Sound_Cue, pan: f32, toward: f32, gain: f32, launch: bool)
 play_cue :: (cue: Sound_Cue, width: f32, impact_gain: f32) {
     pan := sound_pan(cue.at, width)
     toward := sound_pan(cue.toward, width)
-    if cue.voice == .SILENT and cue.kind != .GAIN and cue.kind != .LOSE then return
-    if cue.voice == .DETAIL {
-        if cue.volume > 0 then start_sample(cue.detail, cue.volume, pan, cue.pitch, seat: cue.seat)
-        return
+    if cue.voice is {
+        case .DETAIL:
+            if cue.volume > 0 then start_sample(cue.detail, cue.volume, pan, cue.pitch, seat: cue.seat)
+            return
+        case .RETURN_FLIGHT:
+            start_sample(.RETURN_FLIGHT, cue.volume, pan, travel: true, toward: toward)
+            return
+        case .NOTCH:
+            start_sample(.DRUM_NOTCH, cue.volume, pan, seat: cue.seat)
+            return
+        case .STANDARD: _
     }
-    if cue.voice == .RETURN_FLIGHT {
-        start_sample(.RETURN_FLIGHT, cue.volume, pan, travel: true, toward: toward)
-        return
-    }
-    if cue.voice == .NOTCH {
-        start_sample(.DRUM_NOTCH, cue.volume, pan, seat: cue.seat)
-        return
-    }
-    if cue.voice == .CONFIRM then return // detailed confirm gesture below
     if cue.kind == .LAUNCH {
         start_sample(.LAUNCH, cue.volume, pan, travel: true, toward: toward)
-        // A two-colour volley with multiple bolts plays each colour on departure.
-        *elements: [5] Element
-        if cue.bolts <= 1 or elements_of(cue.identity, elements[:]) != 2 then start_crests(cue, pan, toward, cue.volume, true)
+        // Each colour plays on departure, flying with it (both of a
+        // two-colour volley's, however many bolts).
+        start_crests(cue, pan, toward, cue.volume, true)
         return
     }
-    if cue.kind == .STRIKE or cue.kind == .COMMANDER or cue.kind == .POISON or cue.kind == .LIFELINK {
+    if is_hit(cue.kind) {
         gain := impact_gain * cue.volume
         *body := strike_sample(cue.magnitude)
         if cue.attack == .COMMANDER_ONLY then body = .COMMANDER_ONLY
@@ -226,7 +246,7 @@ play_sound_frame :: (width: f32, now: f64) {
     for *v: sound_mix.voices { if v.voice.id != 0 and !Audio.playing(v.voice) then v = ⟨⟩ }
     *hits: i32 = 0
     for cue: sound_cues.list[:sound_cues.count] {
-        if cue.kind == .STRIKE or cue.kind == .COMMANDER or cue.kind == .POISON or cue.kind == .LIFELINK then hits += 1
+        if is_hit(cue.kind) then hits += 1
     }
     impact_gain := 1 / Math.sqrt(f32'Math.max(hits, 1))
     for cue: sound_cues.list[:sound_cues.count] {

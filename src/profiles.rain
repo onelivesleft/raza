@@ -790,7 +790,7 @@ seated_alone :: (index: i64, players: i64 -> bool) {
 
 // A game ended (at a restart, a reset, or the end of a run): each part's
 // deck played, this session.
-end_profile_game :: (players: i64, now: i64) {
+end_profile_game :: (players: i64) {
     for k: 0 < players {
         p := profile_at(k)
         if p == null then continue
@@ -865,8 +865,8 @@ reseat_profiles :: (order: Seating) {
 
 // Every player taken off the table (Reset's): the game ended first, its
 // decks played; then no part has a profile, a deck or a shuffle under way.
-unseat_everyone :: (players: i64, now: i64) {
-    end_profile_game(players, now)
+unseat_everyone :: (players: i64) {
+    end_profile_game(players)
     for k: 0 < MAX_PLAYERS {
         forget_part(k)
         profiles.seat[k] = -1
@@ -906,7 +906,7 @@ reset_unseats_everyone :: () #test {
     profiles.seat[2] = index
     profiles.deck[2] = 7
     shuffles[1].active = true
-    unseat_everyone(4, 2000)
+    unseat_everyone(4)
     for k: 0 < MAX_PLAYERS {
         assert(profiles.seat[k] == -1 and profiles.deck[k] == -1 and seat_deck(k) == -1, "part «k» unseated")
     }
@@ -930,7 +930,7 @@ reset_undone_reseats :: () #test {
     *game := new_game(4)
     *lines: Lines
     timeline.remember(game, lines, ⟨title: .TABLE_RESET⟩, seating_now())
-    unseat_everyone(4, 2000)
+    unseat_everyone(4)
     game.life[0] = 31
     assert(timeline.undo(game, lines) and profiles.seat[0] == index and profiles.seat[2] == index and seat_deck(2) == 7 and seat_deck(0) == 3,
            "undone: seated again, their decks too")
@@ -957,7 +957,7 @@ sessions_are_kept :: () #test {
     // (a restart: the table touched, the game ended, the next started)
     restart :: (now: i64) {
         note_activity(now)
-        end_profile_game(4, now)
+        end_profile_game(4)
         start_profile_game()
     }
     note_activity(1000)
@@ -976,8 +976,8 @@ sessions_are_kept :: () #test {
     // (closing and opening Raza isn't use: the session goes on)
     restart(profiles.last_active + 10)
     assert(p.decks[0].played, "played again")
-    end_profile_game(4, profiles.last_active + 20)
-    load_profiles_from(`scratch profiles_json(), profiles.last_active + 30)
+    end_profile_game(4)
+    assert(!load_profiles_from(`scratch profiles_json(), profiles.last_active + 30), "read back")
     p = ^profiles.list[index]
     assert(p.decks[0].played, "reopened soon after: the same session")
 }
@@ -1475,6 +1475,13 @@ profiles_json :: (-> text: string) {
     text = Json.to_json(stored)
 }
 
+// Options as they were stored: `otherwise` where the number isn't an
+// Actions' (text not Raza's own), rather than a narrowing fault.
+stored_actions :: (stored: i64, otherwise: Actions -> Actions) #pure {
+    if stored < 0 or stored > 0xFFFF then return otherwise
+    return Actions'stored
+}
+
 // The profiles read back from their JSON (a deck whose commander isn't in
 // the catalog left out); bad_profiles if it isn't theirs.
 read_profiles :: (text: string -> read: Profiles) [bad_profiles] {
@@ -1489,7 +1496,7 @@ read_profiles :: (text: string -> read: Profiles) [bad_profiles] {
         return -1
     }
     for s: stored.profiles[:Math.min(stored.profiles.count, MAX_PROFILES)] {
-        *p := Profile⟨id: s.id, own_initials: s.own_initials, attacks: Actions's.attacks & ~GAME_STATE_BITS⟩
+        *p := Profile⟨id: s.id, own_initials: s.own_initials, attacks: stored_actions(s.attacks, STARTING_ACTIONS) & ~GAME_STATE_BITS⟩
         p.name.set(s.name)
         p.initials.set(s.initials)
         // (initials not typed made from the name again: one left empty as
@@ -1498,7 +1505,7 @@ read_profiles :: (text: string -> read: Profiles) [bad_profiles] {
         for name, i: s.decks {
             d := find(name)
             if d < 0 or p.deck_count >= MAX_DECKS or deck_index(^p, d) >= 0 then continue
-            raw_attacks := if i < s.deck_attacks.count then Actions's.deck_attacks[i] else p.attacks
+            raw_attacks := if i < s.deck_attacks.count then stored_actions(s.deck_attacks[i], p.attacks) else p.attacks
             attacks := raw_attacks & ~GAME_STATE_BITS
             *deck := Deck⟨commander: d, attacks: attacks, enabled: has_name(s.enabled, name), played: has_name(s.played, name)⟩
             if i < s.deck_names.count then deck.title.set(s.deck_names[i])
@@ -1588,21 +1595,47 @@ decks_are_alphabetical :: () #test {
 
 // The profiles read as Raza starts (none, where there are none or they
 // can't be read), the session ended if it was long ago.
+// Stored text that can't be read is kept, under a key of its own
+// ("profiles-unreadable-" and the time), never written over by the empty
+// list Raza starts with; where it can't be moved there, nothing's stored
+// this run (profiles_unstored).
 load_profiles :: (now: i64) {
     with scratch.rewind()
     text := `scratch Storage.get(Setting.PROFILES, "")
-    load_profiles_from(text, now)
+    if load_profiles_from(text, now) {
+        kept := `scratch String.copy("profiles-unreadable-«now»")
+        if Storage.rename(Setting.PROFILES, kept) is {
+            case absent: _
+            case os_error: profiles_unstored = true
+        }
+    }
 }
 
+// Set where stored profiles that couldn't be read couldn't be kept aside
+// either: store_profiles then writes nothing over them.
+profiles_unstored: bool
+
 // The profiles read from their stored text ("": none), as Raza starts: a
-// session's due if the table was last used SESSION_GAP ago or more.
-load_profiles_from :: (text: string, now: i64) {
+// session's due if the table was last used SESSION_GAP ago or more. Whether
+// the text couldn't be read (none read from it).
+load_profiles_from :: (text: string, now: i64 -> unreadable: bool) {
+    unreadable = false
     profiles = ⟨⟩
     if text != "" {
-        if read := read_profiles(text) is not bad_profiles { profiles = read }
+        if read := read_profiles(text) { profiles = read } else if bad_profiles { unreadable = true }
     }
     erase_nameless()
     if profiles.last_active > 0 and now - profiles.last_active >= SESSION_GAP then profiles.session_due = true
+}
+
+// Text that isn't stored profiles says so (load_profiles keeps it aside);
+// options stored out of an Actions' range fall back, rather than fault.
+unreadable_profiles_are_told :: () #test {
+    saved := profiles
+    defer profiles = saved
+    assert(load_profiles_from("not JSON", 1000) and profiles.count == 0, "unreadable")
+    assert(!load_profiles_from("", 1000), "none stored: nothing to keep")
+    assert(stored_actions(70000, STARTING_ACTIONS) == STARTING_ACTIONS and stored_actions(-1, 0) == 0 and stored_actions(5, 0) == 5, "out of range")
 }
 
 // Every profile with no name (or spaces alone) erased, but the one the
@@ -1646,23 +1679,16 @@ nameless_profiles_are_erased :: () #test {
 }
 
 // The decks' full art asked for and kept (drawn or not this frame) only for
-// the profile the editor's open on, whose decks it shows large: every other
-// deck is drawn small, from the thumbnails, always there. (Every profile's
-// decks' pages kept was dozens of big JPEGs read and uploaded as Raza
-// started, frames stalling as each came.) Called each frame.
+// those the profile page drew large in its last frame (editor.large_from's):
+// every other deck is drawn small, from the thumbnails, always there. (Every
+// deck of the profile kept was up to 48 big pages on the GPU, each read and
+// uploaded, most never shown.) Called each frame.
 keep_profile_pages :: () {
-    if !editor.open then return
-    keep_offer_pages()
-    if editor.profile < 0 or editor.profile >= profiles.count then return
+    if !editor.open or editor.mode != .DECKS or editor.profile < 0 or editor.profile >= profiles.count then return
     p := ^profiles.list[editor.profile]
-    for deck: p.decks[:p.deck_count] { keep_commander_pages(deck.commander) }
-}
-
-// A commander's full art's pages asked for and kept this frame, each face's.
-keep_commander_pages :: (commander: i32) {
-    if commander < 0 or i64'commander >= catalog.commanders.count then return
-    c := catalog.commanders[commander]
-    for face: 0 < c.images { _ := page_ready(catalog.portraits[c.first_image + face].page) }
+    from := Math.clamp(editor.large_from, 0, p.deck_count)
+    to := Math.clamp(editor.large_from + editor.large_count, from, p.deck_count)
+    for deck: p.decks[from:to] { want_full_art(i64'deck.commander) }
 }
 
 // The profiles stored, if they've changed.
@@ -1671,8 +1697,9 @@ store_profiles :: (now: i64, write: bool = true) {
     if !profiles.changed then return
     profiles.changed = false
     // (a frame replayed, or measured, changes the profiles as a live one
-    // did, but writes nothing)
-    if !write then return
+    // did, but writes nothing; nor one whose stored profiles couldn't be
+    // read or kept aside: load_profiles')
+    if !write or profiles_unstored then return
     text := `scratch profiles_json()
     // (unstored, as the rest of what's kept: written whole at the next change)
     if Storage.set(Setting.PROFILES, text) is os_error { }
@@ -1911,7 +1938,6 @@ draw_bronze_icon_button :: (canvas: *Draw.Canvas, drawn: Icons.Icon, at: V2, rad
     draw_icon_at(canvas, drawn, at + V2⟨0.02, 0.03⟩ * cell, radius * 1.12, Draw.rgba(0x080604, 0.60 * shows), angle)
     draw_icon_at(canvas, drawn, at, radius * 1.12, Draw.rgba(0xFFF8EC, shows), angle)
 }
-PENCIL_BRONZE :: Draw.rgb(0xD09A5C)
 
 draw_bronze_button :: (canvas: *Draw.Canvas, glyph: Bronze_Glyph, at: V2, radius: f32, angle: f32, shows: f32, cell: f32) {
     col := if glyph == .MANUAL then GLASS_ICE else GLASS_AMBER
@@ -1998,7 +2024,7 @@ draw_profile_controls :: (canvas: *Draw.Canvas, layout: Layout, game: Game, font
         s := Math.smoothstep(0, 1, opened)
         alpha := s * shows
         places, middle, half := profile_panel(layout, k)
-        draw_pane(canvas, middle, seat.angle, ⟨0, 0⟩, half * s, 0.17 * widget * s, ⟨0, 0, 0, 0⟩, kept_surfaces.kept.canvas, surfaces_kept_now, widget, alpha)
+        draw_pane(canvas, middle, seat.angle, ⟨0, 0⟩, half * s, 0.17 * widget * s, ⟨0, 0, 0, 0⟩, widget, alpha)
         for i: 0 < profiles.count {
             at := Math.mix(middle, places[i], s)
             draw_initials(canvas, fonts.widget.small, at, r * (0.5 + 0.5 * s), seat.angle, initials_of(^profiles.list[i]), profiles.seat[k] == i, alpha, widget)
@@ -2013,7 +2039,7 @@ draw_profile_controls :: (canvas: *Draw.Canvas, layout: Layout, game: Game, font
         alpha := s * shows
         decks, count := available_decks(p)
         places, middle, half := deck_panel(layout, k, count)
-        draw_pane(canvas, middle, seat.angle, ⟨0, 0⟩, half * s, 0.17 * widget * s, ⟨0, 0, 0, 0⟩, kept_surfaces.kept.canvas, surfaces_kept_now, widget, alpha)
+        draw_pane(canvas, middle, seat.angle, ⟨0, 0⟩, half * s, 0.17 * widget * s, ⟨0, 0, 0, 0⟩, widget, alpha)
         chosen := seat_deck(k)
         radius_now := r * (0.5 + 0.5 * s)
         for d, i: decks[:count] {

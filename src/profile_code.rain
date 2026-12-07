@@ -29,6 +29,7 @@ number_of: [] i64           // by the catalog's place: its number, or -1
 numbered: [] i32            // by number: its place in the catalog, or -1 (not in this one)
 
 read_numbers :: () {
+    with scratch.rewind()
     if numbers_read then return
     numbers_read = true
     ensure_catalog()
@@ -37,17 +38,47 @@ read_numbers :: () {
     text := string'NUMBERS[:]
     if names := `scratch text.parse_json([] string) is bad_json or mismatch { names = ⟨⟩ }
     *by_number: [names.count] i32 in global
+    sorted := catalog_sorted()
     for name, k: names {
-        if place := commander_named(name) {
-            by_number[k] = i32'place
-            by_place[place] = k
-        }
-        else if absent {
-            by_number[k] = -1
-        }
+        place := if sorted then sorted_place(name) else linear_place(name)
+        by_number[k] = i32'place
+        if place >= 0 then by_place[place] = k
     }
     number_of = by_place
     numbered = by_number
+}
+
+// Whether the catalog's lower-case names are in order (as it's made): then
+// a name's found by halving, not by reading every name (thousands of them,
+// for each of thousands, was a frame's stall as a code was first made).
+catalog_sorted :: (-> bool) {
+    for i: 1 < catalog.lower.count { if catalog.lower[i] < catalog.lower[i - 1] then return false }
+    return true
+}
+
+// A commander's place in the sorted catalog by its name (-1: not in it):
+// the first whose lower-case name isn't before its own, then those after
+// it of the same lower-case name.
+sorted_place :: (name: string -> i64) {
+    with scratch.rewind()
+    key := `scratch String.to_lower(name)
+    *low: i64 = 0
+    *high := catalog.lower.count
+    while low < high {
+        middle := (low + high) / 2
+        if catalog.lower[middle] < key then low = middle + 1 else high = middle
+    }
+    while low < catalog.lower.count and catalog.lower[low] == key {
+        if catalog.commanders[low].name == name then return low
+        low += 1
+    }
+    return -1
+}
+
+// ...and in a catalog not in order, by reading it.
+linear_place :: (name: string -> i64) {
+    if place := commander_named(name) is not absent then return place
+    return -1
 }
 
 // A commander's number (-1: none, which a catalog's commander always has).
@@ -226,16 +257,11 @@ profile_of_code :: (bytes: [] u8 -> code: Profile_Code) [fault: Code_Fault] {
 
 // A profile made what a code says, keeping its place and id: its name,
 // initials, options and decks the code's, what's this session's (enabled,
-// played, the last deck) begun again, and a part it's at that picked a deck
-// the code hasn't back to its first.
+// played, the last deck) begun again. (Only a new profile, add_code's, which
+// no part is at.)
 take_code :: (index: i64, code: ^Profile_Code) {
     if index < 0 or index >= profiles.count then return
     fill_from_code(profiles.list[index], code)
-    for *d, k: profiles.deck {
-        if profiles.seat[k] == index and d >= 0 and d != OWN_COLOURS and deck_index(^profiles.list[index], d) < 0 then d = -1
-        // (and its options taken afresh, the code's)
-        if profiles.seat[k] == index then forget_part(k)
-    }
     profiles.changed = true
 }
 

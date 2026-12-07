@@ -102,6 +102,11 @@ Share :: struct {
     code_count: i64
     squares:   [QR_MOST_WIDTH * QR_MOST_WIDTH] bool
     width:     i64               // squares across (0: none made)
+    // (its dark squares as an image, each `square_pixels` across, its middle
+    // clear: made again only as the squares or their size change)
+    picture:   Draw.Image
+    pictured:  bool
+    square_pixels: i64
     // (the camera: those attached, the one used, its capture and its
     // picture; what its last frame's codes were)
     devices:   [] Camera.Device
@@ -157,24 +162,34 @@ COPY_ICON      :: icon(Mdi.CONTENT_COPY)
 RESCAN_ICON    :: icon(Mdi.REFRESH)
 
 // The clipboard read again if it's changed since it was last: the first
-// profile's code pictured on it, if there's one.
+// profile's code pictured on it, if there's one. A read that fails (another
+// program holding the clipboard a moment) is tried again the next frame,
+// the change not yet seen.
 watch_clipboard :: () {
     with scratch.rewind()
     changes := Window.clipboard_changes()
     if clipboard_offer.checked and changes == clipboard_offer.seen then return
-    clipboard_offer.seen = changes
-    clipboard_offer.checked = true
-    clipboard_offer.valid = false
-    if size, pixels := `scratch Window.clipboard_image() is not absent or os_error {
+    *valid := false
+    if size, pixels := `scratch Window.clipboard_image() is {
+        case absent: _
+        case os_error:
+            // (what it held before isn't offered meanwhile)
+            clipboard_offer.valid = false
+            return
+    }
+    else {
         found, _ := `scratch QR.decode_all(size, pixels)
         for f: found {
             if code := `scratch profile_of_code(f.bytes) is not fault {
                 clipboard_offer.code = code
-                clipboard_offer.valid = true
+                valid = true
                 break
             }
         }
     }
+    clipboard_offer.valid = valid
+    clipboard_offer.seen = changes
+    clipboard_offer.checked = true
 }
 
 // Whether a profile can be shared: it has initials, a name (not spaces
@@ -316,13 +331,14 @@ stop_capture :: () {
     sharing.outline_count = 0
 }
 
-// The panel closed, its camera let go.
+// The panel closed, its camera and its code's picture let go.
 close_share :: () {
     stop_capture()
     if sharing.previewing {
         Draw.destroy(sharing.preview)
         sharing.previewing = false
     }
+    forget_code_picture()
     sharing.panel = .NONE
     sharing.live = false
     sharing.offering = false
@@ -364,9 +380,7 @@ note_of_fault :: (fault: Code_Fault -> Share_Note) #pure {
 import_code :: (code: ^Profile_Code, now: f64) {
     if index := add_code(code) {
         close_share()
-        editor.mode = .DECKS
-        editor.scroll = 0
-        editor.held = false
+        back_to_decks()
         enter_profile(index)
         import_notice = ⟨.MISSING, code.missing, now⟩
     }
@@ -381,9 +395,7 @@ bring_decks :: (code: ^Profile_Code, now: f64, replacing: bool) {
     if editor.profile < 0 or editor.profile >= profiles.count then return
     take_decks(editor.profile, code, replacing)
     close_share()
-    editor.mode = .DECKS
-    editor.scroll = 0
-    editor.held = false
+    back_to_decks()
     import_notice = ⟨.MISSING, code.missing, now⟩
 }
 
@@ -477,6 +489,7 @@ make_code_squares :: (p: ^Profile) {
     for b, i: bytes { sharing.code_bytes[i] = b }
     sharing.code_count = bytes.count
     sharing.width = 0
+    forget_code_picture()
     if code := `scratch QR.encode_bytes(bytes, profile_code_level(bytes.count)) is not too_long {
         if code.width <= QR_MOST_WIDTH {
             for y: 0 < code.width {
@@ -485,6 +498,41 @@ make_code_squares :: (p: ^Profile) {
             sharing.width = code.width
         }
     }
+}
+
+forget_code_picture :: () {
+    if sharing.pictured {
+        Draw.destroy(sharing.picture)
+        sharing.pictured = false
+    }
+}
+
+// The code's squares as an image, each `square` pixels across, the dark
+// ones black and the rest (its middle, code_hole's, too) clear, over the
+// white its square's filled with: made only as the squares or their size
+// change (a box drawn for each dark square, every frame, was thousands of
+// them). Whether there's one.
+code_picture :: (square: i64 -> bool) {
+    with scratch.rewind()
+    if sharing.pictured and sharing.square_pixels == square then return true
+    forget_code_picture()
+    if sharing.width <= 0 or square <= 0 then return false
+    across := sharing.width * square
+    *pixels: [across * across] u32 in scratch
+    for y: 0 < across {
+        for x: 0 < across {
+            qx := x / square
+            qy := y / square
+            dark := sharing.squares[qy * sharing.width + qx] and !in_code_hole(qx, qy, sharing.width)
+            pixels[y * across + x] = if dark then 0xFF00_0000 else 0x00FF_FFFF
+        }
+    }
+    if made := Draw.image_from_pixels(⟨i32'across, i32'across⟩, pixels) is not bad_image {
+        sharing.picture = made
+        sharing.pictured = true
+        sharing.square_pixels = square
+    }
+    return sharing.pictured
 }
 
 // The profile's code's picture put on the clipboard (each square 8 pixels,
@@ -690,18 +738,13 @@ draw_share :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
                 side := Math.min(code_box.z, code_box.w)
                 square := Math.max(1, Math.floor(side / f32'across))
                 drawn := square * f32'sharing.width
-                at := Math.floor(editor_place(layout, code_box.xy + code_box.zw / 2 - V2⟨drawn, drawn⟩ / 2))
-                for y: 0 < sharing.width {
-                    for x: 0 < sharing.width {
-                        if sharing.squares[y * sharing.width + x] and !in_code_hole(x, y, sharing.width) {
-                            fill_turned_box(canvas, at, angle, V2⟨f32'x * square, f32'y * square⟩, V2⟨square, square⟩, 0, Draw.rgb(0x000000))
-                        }
-                    }
-                }
-                hole_from, hole_count := code_hole(sharing.width)
-                hole := square * f32'hole_count
-                corner := f32'hole_from * square
-                draw_code_middle(canvas, fonts, placed(at, angle, ⟨corner + hole / 2, corner + hole / 2⟩), hole, initials_of(shared), angle)
+                // (its picture turned the page's way about the square's
+                // middle; whole pixels, so a quarter turn keeps its edges
+                // sharp)
+                at := Math.floor(editor_place(layout, code_box.xy + code_box.zw / 2) - V2⟨drawn, drawn⟩ / 2)
+                if code_picture(i64'square) then canvas.draw_image(sharing.picture, at, V2⟨drawn, drawn⟩, angle)
+                _, hole_count := code_hole(sharing.width)
+                draw_code_middle(canvas, fonts, at + V2⟨drawn, drawn⟩ / 2, square * f32'hole_count, initials_of(shared), angle)
             }
             page_tip(.CODE, layout, code_box)
         }
@@ -877,7 +920,7 @@ draw_square_offer :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, box
     for deck, i: code.decks[:code.deck_count] {
         spot := V2⟨box.x + inset + dot + f32'(i % across) * dot_pitch, top + dot + f32'(i / across) * dot_pitch⟩
         if spot.y + dot > bottom then break
-        draw_card_circle(canvas, i64'deck.commander, editor_place(layout, spot), dot, editor.angle, 0.05 * cell, cell)
+        draw_card_circle(canvas, i64'deck.commander, editor_place(layout, spot), dot, editor.angle, 0.05 * cell, cell, full_page: false)
     }
 }
 
@@ -1215,16 +1258,4 @@ next_camera :: () {
     sharing.device = (sharing.device + 1) % sharing.devices.count
     sharing.offering = false
     start_capture()
-}
-
-// The code's commanders' pages kept, as a profile's are, while they're
-// shown: the clipboard's offer, and the camera's.
-keep_offer_pages :: () {
-    if sharing.panel == .NONE then return
-    if panel_offers() then keep_code_pages(^clipboard_offer.code)
-    if sharing.offering then keep_code_pages(^sharing.offer)
-}
-
-keep_code_pages :: (code: ^Profile_Code) {
-    for deck: code.decks[:code.deck_count] { keep_commander_pages(deck.commander) }
 }

@@ -90,13 +90,9 @@ bolt_scale :: (value: i32 -> f32) #pure {
 bolt_delay :: (j: i64, count: i64 -> f32) #pure {
     return f32'j * Math.min(0.07, 0.36 / f32'Math.max(count - 1, 1))
 }
-volley_landing :: (v: Volley -> f32) #pure { return VOLLEY_GATHER + VOLLEY_TRAVEL }
-// (from its first bolt landing to its last: none, as they land at once)
-volley_land :: (v: Volley -> f32) #pure { return 0 }
-// When bolt j lands: with every other, at the volley's landing.
-bolt_impact :: (v: Volley, j: i64 -> f32) #pure {
-    return volley_landing(v)
-}
+// When a volley lands, from its start: every bolt at once, after the
+// gathering and the flight.
+VOLLEY_LANDING :: f32'(VOLLEY_GATHER + VOLLEY_TRAVEL)
 
 // Bolt j's curve: from the attacker's icon, back past it and out to its
 // side (each bolt its own way, fanned across them), then bowed out on that
@@ -154,7 +150,7 @@ life_recoil :: (volleys: Volleys, player: i64, cell: f32 -> offset: V2, turn: f3
     turn = 0
     for v: volleys.list {
         if v.to != player or v.landed == 0 then continue
-        age := v.age - volley_landing(v)
+        age := v.age - VOLLEY_LANDING
         if age < 0 or age >= 2 then continue
         spring := Math.exp(0 - age * 4) * Math.sin(age * 16)
         kick := hit_scale(v.amount)
@@ -202,7 +198,7 @@ strike :: (game: *Game, volleys: *Volleys, layout: Layout, from: i64, to: i64, a
 // done.
 steer_volleys :: (volleys: *Volleys, seconds: f32) {
     for *volley: volleys.list {
-        landing := volley_landing(volley)
+        landing := VOLLEY_LANDING
         before := volley.age
         volley.age += Math.max(seconds, 0)
         if before < VOLLEY_GATHER + bolt_delay(1, 2) and volley.age >= VOLLEY_GATHER {
@@ -221,7 +217,7 @@ steer_volleys :: (volleys: *Volleys, seconds: f32) {
         if volley.age >= landing {
             bolts := bolt_count(volley)
             *should := i64'volley.landed
-            while should < bolts and volley.age >= bolt_impact(volley, should) { should += 1 }
+            while should < bolts and volley.age >= VOLLEY_LANDING { should += 1 }
             if should > i64'volley.landed {
                 newly := bolt_points(volley, should) - bolt_points(volley, i64'volley.landed)
                 if takes_life(volley.kind) then volleys.pending[volley.to][volley.from] = Math.max(volleys.pending[volley.to][volley.from] - newly, 0)
@@ -241,12 +237,12 @@ steer_volleys :: (volleys: *Volleys, seconds: f32) {
                 cue_sound(.RETURN_LIFE, volley.end, toward: volley.home, voice: .RETURN_FLIGHT, own_voice: true)
             }
             before_return := volley.returned
-            while volley.returned < volley.landed and volley.age >= bolt_impact(volley, i64'volley.returned) + LIFELINK_ARRIVAL {
+            while volley.returned < volley.landed and volley.age >= VOLLEY_LANDING + LIFELINK_ARRIVAL {
                 volley.returned += 1
             }
             if volley.returned > before_return then cue_sound(.RETURN_LIFE, volley.home, magnitude: volley.amount)
         }
-        if volley.age >= landing + volley_land(volley) + LOSS_DURATION then remove volley
+        if volley.age >= landing + LOSS_DURATION then remove volley
     }
 }
 
@@ -288,7 +284,7 @@ lifelink_sound_follows_the_shown_life :: () #test {
     *hits: Volleys
     strike(game, hits, layout, 1, 0, 8, .LIFELINK)
     assert(sound_cues.count == 1 and sound_cues.list[0].toward == layout.seats[0].middle)
-    steer_volleys(hits, volley_landing(hits.list[0]) + 0.001)
+    steer_volleys(hits, VOLLEY_LANDING + 0.001)
     assert(sound_cues.count == 2 and sound_cues.list[1].kind == .LIFELINK)
     assert(shown_game(game, hits).life[0] == 32 and shown_game(game, hits).life[1] == 40)
     assert(own_voice_cues.count == 0)
@@ -314,7 +310,7 @@ elimination_starts_as_the_volley_lands :: () #test {
         game.poison[0] = 8
         hits.pending = ⟨⟩
         strike(game, hits, layout, 1, 0, 4, kind)
-        steer_volleys(hits, volley_landing(hits.list[0]) - 0.01)
+        steer_volleys(hits, VOLLEY_LANDING - 0.01)
         assert(!is_out(shown_game(game, hits), 0), "still in flight: not out yet")
         steer_volleys(hits, 0.02)
         v := hits.list[0]

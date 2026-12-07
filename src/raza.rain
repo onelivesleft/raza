@@ -190,13 +190,8 @@ REGISTER_FAMILY :: "Raza Register"
 TEXT_FAMILY :: "Crimson Pro"
 ICON_FAMILY :: "Mana"            // Magic's own symbols (the colours'); other icons are the Icons module's
 
-// Each colour's symbol (Mana's ms-w to ms-g), in WUBRG order, and its
-// circle's colour (Magic's own, as the cards' mana symbols are printed).
-MANA_GLYPHS  :: [Mana] string⌈WHITE: "\u{E600}", BLUE: "\u{E601}", BLACK: "\u{E602}", RED: "\u{E603}", GREEN: "\u{E604}"⌋
-MANA_CIRCLES :: [Mana] Draw.RGBA⌈
-    WHITE: Draw.rgb(0xFFFBD5), BLUE: Draw.rgb(0xAAE0FA), BLACK: Draw.rgb(0xCBC2BF), RED: Draw.rgb(0xF9AA8F), GREEN: Draw.rgb(0x9BD3AE),
-⌋
-MANA_INK     :: Draw.rgb(0x111111)
+// Each colour's symbol (Mana's ms-w to ms-g), in WUBRG order.
+MANA_GLYPHS :: [Mana] string⌈WHITE: "\u{E600}", BLUE: "\u{E601}", BLACK: "\u{E602}", RED: "\u{E603}", GREEN: "\u{E604}"⌋
 
 // The life total's ink on a light part (white's).
 DARK_INK :: Draw.rgb(0x1C1A17)
@@ -596,7 +591,7 @@ concede_size_at :: (cell: f32, open: f32, conceded: bool -> V2) {
 }
 
 // "Concede"'s width in the widgets' small font, in widget cells: measured
-// as it's drawn (the touch on it reads it; till then, about right).
+// as that font's made (load_widget_fonts'; till then, about right).
 concede_text_cells: f32 = 1.4
 rejoin_text_cells: f32 = 1.1      // ...and "Rejoin"'s
 CONCEDE_TEXT_MOST :: 1.6    // ...at most, for keeping the button on the screen
@@ -945,9 +940,50 @@ attack_rows :: (layout: Layout, k: i64, count: i64, together: i64 -> across: i64
     down = 0
 }
 
+// Each part's attack icons' lines (attack_rows'), kept: attack_rows searches
+// (every icon tried at each squeeze, then at each step down), and what it
+// lays them by changes only as the part, the screen, the cell or the
+// widgets' scale does, or how many icons its player has on; while they
+// don't, each frame's icons, drawn and touched, are where they were.
+Attack_Rows_Key :: struct {
+    seat:     Seat
+    size:     V2
+    centre:   V2
+    cell:     f32
+    widget:   f32
+    count:    i64
+    together: i64
+}
+
+Attack_Rows_Cache :: struct {
+    made:    [MAX_PLAYERS] bool
+    keys:    [MAX_PLAYERS] Attack_Rows_Key
+    across:  [MAX_PLAYERS] i64
+    squeeze: [MAX_PLAYERS] f32
+    down:    [MAX_PLAYERS] f32
+}
+
+attack_rows_cache: Attack_Rows_Cache
+
+// A part's attack icons' lines (attack_rows'), from the cache.
+attack_rows_of :: (layout: Layout, k: i64, count: i64, together: i64 -> across: i64, squeeze: f32, down: f32) {
+    key := Attack_Rows_Key⟨layout.seats[k], layout.size, layout.centre, cell_of(layout), widget_cell(layout), count, together⟩
+    if !attack_rows_cache.made[k] or !(attack_rows_cache.keys[k] == key) {
+        found_across, found_squeeze, found_down := attack_rows(layout, k, count, together)
+        attack_rows_cache.made[k] = true
+        attack_rows_cache.keys[k] = key
+        attack_rows_cache.across[k] = found_across
+        attack_rows_cache.squeeze[k] = found_squeeze
+        attack_rows_cache.down[k] = found_down
+    }
+    across = attack_rows_cache.across[k]
+    squeeze = attack_rows_cache.squeeze[k]
+    down = attack_rows_cache.down[k]
+}
+
 // Where a player's icon for an attack is (one they've turned on; plain
 // damage's for one they haven't).
-attack_icon :: (layout: Layout, game: Game, k: i64, kind: Action -> V2) #pure {
+attack_icon :: (layout: Layout, game: Game, k: i64, kind: Action -> V2) {
     seat := layout.seats[k]
     kinds, count := attacks_of(game.attacks[k])
     *n: i64 = 0
@@ -960,9 +996,8 @@ attack_icon :: (layout: Layout, game: Game, k: i64, kind: Action -> V2) #pure {
         if each == .DAMAGE or is_commander(each) then together += 1
         n += 1
     }
-    across, squeeze, down := attack_rows(layout, k, n, together)
+    across, squeeze, down := attack_rows_of(layout, k, n, together)
     return placed(seat.icon, seat.angle, row_place(i, n, together, across, squeeze, down, widget_cell(layout)))
-
 }
 
 // An attack's symbol (Mana's): plain damage's, a commander's (with a
@@ -1203,28 +1238,29 @@ ATTACK_ACCENT :: [Action] Draw.RGBA⌈
 draw_damage_icons :: (canvas: *Draw.Canvas, layout: Layout, game: Game, screen: Screen_State, fonts: Fonts) {
     cell := widget_cell(layout)
     for k: 0 < layout.count {
-        // (a player who isn't out)
-        if is_out(game, k) then continue
+        // (a player who isn't out, in a part with room for its displays, as
+        // draw_seat draws them)
+        if is_out(game, k) or !has_room(layout, k) then continue
         seat := layout.seats[k]
         kinds, count := attacks_of(game.attacks[k])
         for kind: kinds[:count] {
             if self_life_delta(kind) != 0 then continue
             at := attack_icon(layout, game, k, kind)
-            shows: f32 = 1
-            draw_glass_damage_symbol(canvas, as_widget(fonts), at, seat.angle, cell, kind, shows)
-            if shows >= 0.5 then button_tip(.ATTACK, at, DAMAGE_ICON_RADIUS * cell, seat.angle, u8'kind)
+            draw_glass_damage_symbol(canvas, as_widget(fonts), at, seat.angle, cell, kind, 1)
+            button_tip(.ATTACK, at, DAMAGE_ICON_RADIUS * cell, seat.angle, u8'kind)
         }
     }
 }
 
 // The attack icon at a point, of a player who isn't out: its player, and
-// its attack; or absent.
+// its attack; or absent. (None of a part too thin for them, nor of a seat
+// the game hasn't: the lines still morphing from another count's.)
 icon_at :: (layout: Layout, game: Game, p: V2 -> player: i64, kind: Action) [absent] {
     player = -1
     kind = .DAMAGE
     reach := DAMAGE_ICON_RADIUS * widget_cell(layout)
     for k: 0 < layout.count {
-        if is_out(game, k) then continue
+        if k >= game.players or is_out(game, k) or !has_room(layout, k) then continue
         kinds, count := attacks_of(game.attacks[k])
         for which: kinds[:count] {
             if self_life_delta(which) != 0 then continue
@@ -1456,8 +1492,7 @@ draw_colours :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts,
         // (on a pentagon of backlit frosted glass, a corner behind each toggle,
         // growing out of the button with them)
         apothem := TOGGLE_PANE * cell * s
-        draw_pentagon_pane(canvas, Math.mix(hub, toggle_middle(layout, k), s), seat.angle, apothem, TOGGLE_PANE_ROUND * cell * s,
-                           kept_surfaces.kept.canvas, surfaces_kept_now, cell, alpha)
+        draw_pentagon_pane(canvas, Math.mix(hub, toggle_middle(layout, k), s), seat.angle, apothem, TOGGLE_PANE_ROUND * cell * s, cell, alpha)
         for place, i: places {
             colour := Mana'i
             at := Math.mix(hub, place, s)
@@ -1507,7 +1542,7 @@ draw_options :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts,
     if alpha > 0 {
         centre := options_middle(layout, k)
         draw_pane(canvas, centre, seat.angle, ⟨0, 0⟩, option_panel_half(cell) * s,
-                  0.17 * cell * s, ⟨0, 0, 0, 0⟩, kept_surfaces.kept.canvas, surfaces_kept_now, cell, alpha)
+                  0.17 * cell * s, ⟨0, 0, 0, 0⟩, cell, alpha)
         for kind, i: OPTION_KINDS {
             at := Math.mix(centre, spots[i], s)
             selected := has_attack(game.attacks[k], kind)
@@ -1543,8 +1578,6 @@ draw_options :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts,
         // opens to the flag and "Concede" (as wide as they need) a moment,
         // and touched again concedes; lit coral once they have.
         font := as_widget(fonts).small
-        concede_text_cells = f32'font.text_width("Concede") / cell
-        rejoin_text_cells = f32'font.text_width("Rejoin") / cell
         conceded := has_conceded(game, k)
         word := if conceded then "Rejoin" else "Concede"
         open := concede_opened(screen, game, k, now_seconds())
@@ -1759,6 +1792,10 @@ load_widget_fonts :: (family: string, layout: Layout -> widget: Widget_Fonts) [o
     if attack := Draw.load_font(ICON_FAMILY, i32'(cell * ATTACK_EM)) { widget.attack = attack } else if os_error { fail: os_error }
     if badge := Draw.load_font(ICON_FAMILY, i32'(cell * 0.25)) { widget.commander_badge = badge } else if os_error { fail: os_error }
     if small := Draw.load_font(family, i32'(cell * 0.3), 600) { widget.small = small } else if os_error { fail: os_error }
+    // (the concede button's words measured in it, for its size wherever
+    // it's wanted: concede_size_at's)
+    concede_text_cells = f32'widget.small.text_width("Concede") / cell
+    rejoin_text_cells = f32'widget.small.text_width("Rejoin") / cell
 }
 
 destroy_widget_fonts :: (widget: *Widget_Fonts) {
@@ -1823,6 +1860,13 @@ CARD_EM :: 0.26
 reload_fonts :: (fonts: *Fonts, family: string, layout: Layout) [os_error: Draw.Draw_Error] {
     // (the life totals' kept, scaled till their size is made: resize_life's)
     lives := fonts.life_made
+    destroy_fonts(fonts)
+    if loaded := load_fonts(family, layout, lives) { fonts = loaded } else if os_error { fail: os_error }
+}
+
+// The fonts load_fonts makes, destroyed (not the life totals': resize_life's,
+// kept in life_made).
+destroy_fonts :: (fonts: *Fonts) {
     fonts.small.destroy()
     fonts.tip_bold.destroy()
     fonts.label.destroy()
@@ -1839,7 +1883,6 @@ reload_fonts :: (fonts: *Fonts, family: string, layout: Layout) [os_error: Draw.
     fonts.card.destroy()
     fonts.loss.destroy()
     destroy_widget_fonts(fonts.widget)
-    if loaded := load_fonts(family, layout, lives) { fonts = loaded } else if os_error { fail: os_error }
 }
 
 ////////////////////////////////
@@ -2852,15 +2895,16 @@ RECESS :: Recess(Draw.SHADER_TARGET)
 // runner.
 draw_recess :: (canvas: *Draw.Canvas, layout: Layout, counts: f32) {
     shape, column := recess_shape(layout, counts)
-    // (over the pill, and the runner's ends)
-    margin := shape.z + 2
-    *low := shape.xy - V2⟨margin, margin⟩
-    *high := shape.xy + V2⟨margin, margin⟩
+    wall := V4⟨RECESS_WALL * cell_of(layout), 0, 0, 0⟩
+    // (over the pill and the piping's shadow past it, recess_shade's reach;
+    // and the runner's ends)
+    reach := Math.max(wall.x, 1) * 1.2 + 2
+    *low := shape.xy - shape.zw - V2⟨reach, reach⟩
+    *high := shape.xy + shape.zw + V2⟨reach, reach⟩
     if column.w > 0 {
         low.y = Math.min(low.y, shape.y - column.x - column.z - 2)
         high.y = Math.max(high.y, shape.y + column.x + column.z + 2)
     }
-    wall := V4⟨RECESS_WALL * cell_of(layout), 0, 0, 0⟩
     canvas.draw_shader_image(low, high - low, RECESS.code, RECESS.bindings.recess, Recess_Params⟨shape, column, wall⟩, material_image, RECESS.bindings.texture,
                              RECESS.bindings.filtering)
 }
@@ -2899,7 +2943,7 @@ lines_moving :: (counts: Count_Picker, players: i64 -> bool) #pure {
 // The lines as the picker shows them: a count's, or part of the way to the
 // next's (eased), the slot that comes or goes (GOING's) the one that opens
 // or closes.
-shown_splits :: (counts: Count_Picker, splits: [] Splits, size: V2 -> Splits) #pure {
+shown_splits :: (counts: Count_Picker, splits: [] Splits, size: V2 -> Splits) {
     if counts.toward == counts.laid or Math.abs(counts.toward - counts.laid) != 1 then return splits_for(splits, counts.laid, size)
     t := Math.smoothstep(0, 1, counts.progress)
     more := Math.max(counts.laid, counts.toward)
@@ -2913,9 +2957,42 @@ shown_splits :: (counts: Count_Picker, splits: [] Splits, size: V2 -> Splits) #p
 // The seat of a count's whose slot goes as the count comes down by one
 // (GOING's), by its index; where no seat has its name, -1, morph_choice's
 // "whichever moves the lines least".
-slot_going :: (size: V2, count: i64 -> i64) #pure {
+slot_going :: (size: V2, count: i64 -> i64) {
+    if count < 0 or count > MAX_PLAYERS then return going_seat(size, count)
+    if counts_kept.size != size then counts_kept = ⟨size: size⟩
+    if !counts_kept.going_made[count] {
+        counts_kept.going[count] = going_seat(size, count)
+        counts_kept.going_made[count] = true
+    }
+    return counts_kept.going[count]
+}
+
+going_seat :: (size: V2, count: i64 -> i64) #pure {
     if seat := seat_of(starting_colours(size, count), count, GOING[count]) is not absent then return seat
     return -1
+}
+
+// Each count's equal lines (equal_splits') and the seat whose slot goes
+// from them (slot_going's), kept for a screen's size: each lays a count's
+// lines out hundreds of times to find, and the count column held at another
+// count asks for them several times a frame (shown_splits', seating_for's).
+counts_kept: struct {
+    size:       V2
+    equal_made: [MAX_PLAYERS + 1] bool
+    equal:      [MAX_PLAYERS + 1] Splits
+    going_made: [MAX_PLAYERS + 1] bool
+    going:      [MAX_PLAYERS + 1] i64
+}
+
+// A count's equal lines on a screen of a size, from counts_kept.
+kept_equal_splits :: (count: i64, size: V2 -> Splits) {
+    if count < 0 or count > MAX_PLAYERS then return equal_splits(count, size)
+    if counts_kept.size != size then counts_kept = ⟨size: size⟩
+    if !counts_kept.equal_made[count] {
+        counts_kept.equal[count] = equal_splits(count, size)
+        counts_kept.equal_made[count] = true
+    }
+    return counts_kept.equal[count]
 }
 
 // The game of to players a game becomes (each count's lines as splits_for
@@ -2923,14 +3000,14 @@ slot_going :: (size: V2, count: i64 -> i64) #pure {
 // down, the slot going (GOING's) leaving the table and each other seat's
 // player, as they are, carried to the seat it becomes; up, the last to
 // leave coming back as they were. No one's life, damage or colours change.
-game_for :: (game: Game, to: i64, splits: [] Splits, size: V2 -> next: Game) #pure {
+game_for :: (game: Game, to: i64, splits: [] Splits, size: V2 -> next: Game) {
     next = reseated(game, seating_for(game.players, to, splits, size), Math.clamp(to, 2, MAX_PLAYERS))
 }
 
 // Where each seat's player comes from as a count of players becomes
 // another (reseated's order): game_for's, and the profiles' (reseat_profiles,
 // so each player's profile and deck go with them).
-seating_for :: (players: i64, to: i64, splits: [] Splits, size: V2 -> order: Seating) #pure {
+seating_for :: (players: i64, to: i64, splits: [] Splits, size: V2 -> order: Seating) {
     order = SEATED_AS_THEY_ARE
     *n := Math.clamp(players, 2, MAX_PLAYERS)
     target := Math.clamp(to, 2, MAX_PLAYERS)
@@ -2986,10 +3063,10 @@ count_place :: (layout: Layout, shown: f32, count: i64 -> V2) #pure {
 }
 
 // A count's lines: as they were left (splits[count]), or as equal_splits
-// starts them.
-splits_for :: (splits: [] Splits, count: i64, size: V2 -> Splits) #pure {
+// starts them (kept: kept_equal_splits').
+splits_for :: (splits: [] Splits, count: i64, size: V2 -> Splits) {
     if splits_fit(splits[count], count) then return splits[count]
-    return equal_splits(count, size)
+    return kept_equal_splits(count, size)
 }
 
 ////////////////////////////////
@@ -3123,43 +3200,39 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
     // the life total is)
     area_drop := life_area_drop(fonts)
     chips := chip_places(layout, k, life_width, life_area_height(fonts), game.poison[k] > 0, area_drop)
-    chip_shows: f32 = 1
-    if chip_shows > 0 {
-        for from: 0 < layout.count {
-            if from == k then continue
-            d := if from < game.players then game.commander[k][from] else 0
-            middle := chips[from]
-            radius := CHIP_RADIUS * widget
-            if d <= 0 {
-                draw_glass_circle(canvas, middle, radius * 0.86, seat.angle, GLASS_ICE, 0.12, 0.24 * chip_shows, widget)
-                continue
-            }
-            // Backlit stained-crystal cabochon glowing in the attacking
-            // commander's own identity colours (or blazing crimson when lethal).
-            lethal := d >= LETHAL_COMMANDER_DAMAGE
-            if lethal {
-                draw_glass_circle(canvas, middle, radius * 1.06, seat.angle, GLASS_CORAL, 1.0, chip_shows, widget, Draw.rgb(0xFFA090))
-            }
-            else {
-                p_col, s_col := identity_glass_colours(game.identity[from])
-                draw_glass_circle(canvas, middle, radius, seat.angle, p_col, 0.86, chip_shows, widget, s_col)
-            }
-            damage := "«d»"
-            damage_width := f32'fonts.widget.small.text_width(damage)
-            canvas.draw_text(fonts.widget.small, placed(middle, seat.angle, ⟨-damage_width / 2, f32'fonts.widget.small.cap_height / 2⟩), damage,
-                             faded(Draw.rgb(0xFFFFFF), chip_shows), glass_glyph_style(widget, chip_shows), seat.angle)
-            if !has_conceded(game, k) {
-                button_tip(.COMMANDER_CHIP, middle, CHIP_RADIUS * widget, seat.angle)
-            }
+    for from: 0 < layout.count {
+        if from == k then continue
+        d := if from < game.players then game.commander[k][from] else 0
+        middle := chips[from]
+        radius := CHIP_RADIUS * widget
+        if d <= 0 {
+            draw_glass_circle(canvas, middle, radius * 0.86, seat.angle, GLASS_ICE, 0.12, 0.24, widget)
+            continue
+        }
+        // Backlit stained-crystal cabochon glowing in the attacking
+        // commander's own identity colours (or blazing crimson when lethal).
+        lethal := d >= LETHAL_COMMANDER_DAMAGE
+        if lethal {
+            draw_glass_circle(canvas, middle, radius * 1.06, seat.angle, GLASS_CORAL, 1.0, 1, widget, Draw.rgb(0xFFA090))
+        }
+        else {
+            p_col, s_col := identity_glass_colours(game.identity[from])
+            draw_glass_circle(canvas, middle, radius, seat.angle, p_col, 0.86, 1, widget, s_col)
+        }
+        damage := "«d»"
+        damage_width := f32'fonts.widget.small.text_width(damage)
+        canvas.draw_text(fonts.widget.small, placed(middle, seat.angle, ⟨-damage_width / 2, f32'fonts.widget.small.cap_height / 2⟩), damage,
+                         Draw.rgb(0xFFFFFF), glass_glyph_style(widget, 1), seat.angle)
+        if !has_conceded(game, k) {
+            button_tip(.COMMANDER_CHIP, middle, CHIP_RADIUS * widget, seat.angle)
         }
     }
     if !out {
-        visibility: f32 = 1
         for kind: LIFE_SHORTCUTS {
-            if visibility <= 0 or !has_attack(game.attacks[k], kind) then continue
+            if !has_attack(game.attacks[k], kind) then continue
             at := life_shortcut_place(layout, k, kind, game.attacks[k], chips, life_width)
-            draw_life_shortcut(canvas, as_widget(fonts), at, seat.angle, widget, kind, visibility, ⟨⟩, in_glass: true)
-            if visibility >= 0.5 then button_tip(.SHORTCUT, at, OPTION_PITCH * 0.5 * widget, seat.angle, u8'kind)
+            draw_life_shortcut(canvas, as_widget(fonts), at, seat.angle, widget, kind, 1, ⟨⟩, in_glass: true)
+            button_tip(.SHORTCUT, at, OPTION_PITCH * 0.5 * widget, seat.angle, u8'kind)
         }
         button_tip(.LIFE, seat.middle, Math.max(life_width / 2, cap * 0.6), seat.angle)
     }
@@ -4040,9 +4113,49 @@ DRUM :: Drum(Draw.SHADER_TARGET)
 
 // Each part's wheels' rows, drawn flat (a layer each: what's drawn from one
 // is read as the canvas is presented, so the parts can't share one), and
-// its odometer's.
-drum_sources: [MAX_PLAYERS] Kept_Canvas
-counter_sources: [MAX_PLAYERS] Kept_Canvas
+// its odometer's; each with what it was last engraved for, so it's engraved
+// again only as that changes (a turn, a roll, new fonts), not each frame.
+Wheel_Source :: struct {
+    kept:  Kept_Canvas
+    drawn: Wheel_Row_Key
+    valid: bool               // drawn is what the canvas holds
+}
+
+// What a row of wheels engraved into its layer depends on: the number and
+// how far it's turned, the wheels' measures, the fonts' sizes, the stamp,
+// and the layer's size.
+Wheel_Row_Key :: struct {
+    life:       bool
+    signed:     bool
+    below:      bool
+    blank_zero: bool
+    base:       i32
+    next:       i32
+    frac:       f32
+    wheels:     i64
+    left:       f32
+    pitch:      f32
+    width:      f32
+    shown:      f32
+    row_pitch:  f32
+    cap:        f32
+    life_size:  i32
+    life_from:  i32
+    life_scale: f32
+    change_for: i32
+    change_cap: i32
+    stamp:      Wide.i32x2
+    layer:      Wide.i32x2
+}
+
+drum_sources: [MAX_PLAYERS] Wheel_Source
+counter_sources: [MAX_PLAYERS] Wheel_Source
+
+// Its canvas destroyed, if it was made, and what it held forgotten.
+release :: (source: *Wheel_Source) {
+    source.kept.release()
+    source.valid = false
+}
 
 // A slot cut into the part about a point (its frame turned by angle): half
 // its size, its corners rounded to radius, its bronze lining lip wide, and
@@ -4063,7 +4176,7 @@ draw_groove :: (canvas: *Draw.Canvas, middle: V2, angle: f32, half: V2, radius: 
 // the wheels' material and the digits' ink; blank_zero: a 0 with nothing
 // but 0s above it isn't drawn (the odometer at rest shows nothing). Each
 // digit row engraved flat into the layer, then wrapped round the wheels.
-draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2, angle: f32, fonts: Fonts, life: bool,
+draw_wheel_row :: (canvas: *Draw.Canvas, source: *Wheel_Source, still: V2, at: V2, angle: f32, fonts: Fonts, life: bool,
                    base: i32, next: i32, frac: f32, wheels: i64, left: f32, pitch: f32, width: f32, radius: f32, shown: f32,
                    row_pitch: f32, step: f32, cap: f32, material: V4, ink: V4, blank_zero: bool, face: V4 = ⟨⟩, signed := false, below := false) {
     // (each part in the channels: fill red, edge green, the lip below blue)
@@ -4076,12 +4189,16 @@ draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2
     source_height := Math.ceil((f32'DRUM_ROWS + 1) * row_pitch * 2)
     source_width := Math.ceil(f32'wheels * pitch + cap * 2)
     // (its wheels their own size, changing as its digits do: the canvas
-    // grown to the largest, each drawing taking what it needs)
-    if !source.prepare_at_least(⟨i32'source_width, i32'source_height⟩) then return
+    // grown to the largest, each drawing taking what it needs; made or grown,
+    // it holds nothing)
+    was_made := source.kept.made
+    was_size := source.kept.canvas.size
+    if !source.kept.prepare_at_least(⟨i32'source_width, i32'source_height⟩) then return
+    if !was_made or source.kept.canvas.size != was_size then source.valid = false
     // (each branch its own: a canvas's label is a #constant field, given a
     // literal, not a value worked out)
-    if life { source.canvas.label = "life wheels" } else { source.canvas.label = "change wheels" }
-    layer_size := V2⟨f32'source.canvas.size[0], f32'source.canvas.size[1]⟩
+    if life { source.kept.canvas.label = "life wheels" } else { source.kept.canvas.label = "change wheels" }
+    layer_size := V2⟨f32'source.kept.canvas.size[0], f32'source.kept.canvas.size[1]⟩
     // (on whole pixels: the layer, the row's middle on the screen and each
     // digit's place in the layer, so a wheel facing its player square on is
     // sampled texel for texel, its digits as sharp as their glyphs; only a
@@ -4096,8 +4213,42 @@ draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2
         y := if resting then Math.round(p.y) else p.y
         return V2⟨Math.round(p.x), y⟩
     }
-    source.canvas.clear(Draw.rgb(0x000000))
+    // (where each wheel's turned to, the first four, for the shader: the
+    // signed roller's frac, a life's wheel_at's)
     *turns: [4] f32
+    if signed {
+        turns[0] = frac
+    }
+    else {
+        for i: 0 < Math.min(wheels, 4) { turns[i] = wheel_at(base, next, wheels - 1 - i, frac) }
+    }
+    // (the layer wrapped round the wheels: the screen's box round the row's
+    // window, to whole pixels and 2 more)
+    wrap :: () {
+        reach := V2⟨2, 2⟩
+        box_low, box_high := turned_bounds(still_px, angle, box_corners(V2⟨left, 0 - shown⟩ - reach, V2⟨left + f32'wheels * pitch, shown⟩ + reach)[:])
+        low := Math.floor(box_low)
+        high := Math.ceil(box_high)
+        turn := V2⟨Math.cos(angle), Math.sin(angle)⟩
+        params := Drum_Params⟨V4⟨at_px.x, at_px.y, radius, shown⟩,
+                              V4⟨turn.x, turn.y, layer_size.x, layer_size.y⟩,
+                              V4⟨source_middle.x, source_middle.y, left, width⟩,
+                              V4⟨pitch, row_pitch, f32'wheels, step⟩,
+                              V4⟨still_px.x, still_px.y, angled, 0⟩,
+                              V4⟨turns[0], turns[1], turns[2], turns[3]⟩, material, ink, face⟩
+        canvas.draw_shader_canvas(low, high - low, DRUM.code, DRUM.bindings.drum, params, source.kept.canvas, DRUM.bindings.layer, DRUM.bindings.filtering)
+    }
+    // (engraved already, as it's to be: only wrapped again)
+    key := Wheel_Row_Key⟨life, signed, below, blank_zero, base, next, frac, wheels, left, pitch, width, shown, row_pitch, cap, fonts.life_size,
+                         fonts.life_from, fonts.life_scale, fonts.change_for, fonts.change.cap_height, raza_stamp_image.size,
+                         source.kept.canvas.size⟩
+    if source.valid and source.drawn == key {
+        wrap()
+        return
+    }
+    source.drawn = key
+    source.valid = true
+    source.kept.canvas.clear(Draw.rgb(0x000000))
     // Each wheel: its digit where it's turned to, the digits round it above
     // (bigger) and below; a leading wheel's 0 blank, and nothing below the 0
     // of a wheel whose higher wheels are all 0 (a turn stops there: the
@@ -4108,7 +4259,6 @@ draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2
     // blank face COUNTER_BLANK taller either way, so the rows round it lie
     // further round, by register_travel's measure)
     if signed {
-        turns[0] = frac
         nearest := i64'Math.round(frac)
         resting := Math.abs(frac - Math.round(frac)) < 0.001
         for k: -DRUM_ROWS <= DRUM_ROWS {
@@ -4119,13 +4269,13 @@ draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2
                 if raza_stamp_image.size[0] > 0 {
                     side := Math.min(cap * 1.50, Math.min(width * 0.72, shown * 1.66))
                     at_stamp := snapped(source_middle + V2⟨left + width / 2 - side / 2, y - side / 2⟩, resting)
-                    source.canvas.draw_image(raza_stamp_image, at_stamp, V2⟨side, side⟩, 0, Draw.rgb(0xFF0000))
+                    source.kept.canvas.draw_image(raza_stamp_image, at_stamp, V2⟨side, side⟩, 0, Draw.rgb(0xFF0000))
                 }
                 continue
             }
             text := change_text(v)
             text_width := f32'fonts.change.text_width(text)
-            source.canvas.draw_text(font, snapped(source_middle + V2⟨left + width / 2 - text_width / 2, y + cap / 2⟩, resting), text, Draw.rgb(0xFF0000),
+            source.kept.canvas.draw_text(font, snapped(source_middle + V2⟨left + width / 2 - text_width / 2, y + cap / 2⟩, resting), text, Draw.rgb(0xFF0000),
                                     engraved(cap), 0, font_scale)
         }
     }
@@ -4141,7 +4291,7 @@ draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2
     minus_at :: (middle: V2, scale: f32, resting: bool) {
         sized: f32 = if fonts.change_for > 0 then f32'fonts.life_size / f32'fonts.change_for * scale else scale
         half := V2⟨f32'fonts.minus.text_width("-") * sized / 2, f32'fonts.minus.cap_height * sized / 2⟩
-        source.canvas.draw_text(fonts.minus, snapped(middle + V2⟨0 - half.x, half.y⟩, resting), "-", Draw.rgb(0xFF0000), engraved(cap * scale), 0, sized)
+        source.kept.canvas.draw_text(fonts.minus, snapped(middle + V2⟨0 - half.x, half.y⟩, resting), "-", Draw.rgb(0xFF0000), engraved(cap * scale), 0, sized)
     }
     minus_width :: (scale: f32 -> f32) {
         sized: f32 = if fonts.change_for > 0 then f32'fonts.life_size / f32'fonts.change_for * scale else scale
@@ -4156,7 +4306,6 @@ draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2
         // all the wheels above it 0 too)
         q := wheel_at(base, next, wheel, frac)
         nearest := i64'Math.round(q)
-        if i < 4 then turns[i] = q
         for k: -DRUM_ROWS <= DRUM_ROWS {
             d := nearest + k
             if !below and d < 0 then continue
@@ -4180,7 +4329,7 @@ draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2
             leads := life and row_leads(d, wheel)
             pad := cap * (FACE_RIM + MINUS_PAD)
             digit_left := if leads then middle_x + width / 2 - pad - text_width else middle_x - text_width / 2
-            source.canvas.draw_text(font, snapped(source_middle + V2⟨digit_left, y + cap / 2⟩, resting), text, Draw.rgb(0xFF0000),
+            source.kept.canvas.draw_text(font, snapped(source_middle + V2⟨digit_left, y + cap / 2⟩, resting), text, Draw.rgb(0xFF0000),
                                     engraved(cap), 0, font_scale)
             if leads {
                 inner_left := middle_x - width / 2 + pad
@@ -4190,20 +4339,7 @@ draw_wheel_row :: (canvas: *Draw.Canvas, source: *Kept_Canvas, still: V2, at: V2
             }
         }
     }
-    // (the quad: the screen's box round the row's window, to whole pixels
-    // and 2 more)
-    reach := V2⟨2, 2⟩
-    box_low, box_high := turned_bounds(still_px, angle, box_corners(V2⟨left, 0 - shown⟩ - reach, V2⟨left + f32'wheels * pitch, shown⟩ + reach)[:])
-    low := Math.floor(box_low)
-    high := Math.ceil(box_high)
-    turn := V2⟨Math.cos(angle), Math.sin(angle)⟩
-    params := Drum_Params⟨V4⟨at_px.x, at_px.y, radius, shown⟩,
-                          V4⟨turn.x, turn.y, layer_size.x, layer_size.y⟩,
-                          V4⟨source_middle.x, source_middle.y, left, width⟩,
-                          V4⟨pitch, row_pitch, f32'wheels, step⟩,
-                          V4⟨still_px.x, still_px.y, angled, 0⟩,
-                          V4⟨turns[0], turns[1], turns[2], turns[3]⟩, material, ink, face⟩
-    canvas.draw_shader_canvas(low, high - low, DRUM.code, DRUM.bindings.drum, params, source.canvas, DRUM.bindings.layer, DRUM.bindings.filtering)
+    wrap()
 }
 
 // A thin bronze strip across a slot, between two wheels, about a point: a
@@ -4223,7 +4359,7 @@ draw_bronze_strip :: (canvas: *Draw.Canvas, middle: V2, angle: f32, half: V2) {
 // (draw_wheel_row's). The odometer's a
 // bronze roller, its change etched, in a window of its own, lined as the
 // slot is (blank at 0).
-draw_life_wheels :: (canvas: *Draw.Canvas, source: *Kept_Canvas, middle: V2, angle: f32, fonts: Fonts, drum: Life_Drum, material: V4, recoil: V2 = ⟨0, 0⟩) {
+draw_life_wheels :: (canvas: *Draw.Canvas, source: *Wheel_Source, middle: V2, angle: f32, fonts: Fonts, drum: Life_Drum, material: V4, recoil: V2 = ⟨0, 0⟩) {
     cap := life_cap(fonts)
     shape := drum_shape(fonts, drum)
     base, frac := drum_between(drum)
@@ -4272,7 +4408,7 @@ poison_hit_bump :: (volleys: Volleys, player: i64 -> f32) #pure {
     *bump: f32 = 0
     for v: volleys.list {
         if v.to != player or v.kind != .POISON or v.landed == 0 then continue
-        age := v.age - bolt_impact(v, i64'v.landed - 1)
+        age := v.age - VOLLEY_LANDING
         if age >= 0 and age < 0.22 {
             bump = Math.max(bump, 1 - Math.smoothstep(0, 0.22, age))
         }
@@ -4281,7 +4417,6 @@ poison_hit_bump :: (volleys: Volleys, player: i64 -> f32) #pure {
 }
 
 POISON_BADGE_FACE :: Draw.rgb(0x10281D)
-POISON_BADGE_RIM :: Draw.rgb(0x427942)
 
 draw_poison_badge :: (canvas: *Draw.Canvas, slot: V2, angle: f32, fonts: Fonts, count: i32, cell: f32, bump: f32) {
     text := "«count»"
@@ -4314,8 +4449,6 @@ draw_poison_badge :: (canvas: *Draw.Canvas, slot: V2, angle: f32, fonts: Fonts, 
 CHIP_RADIUS :: 0.28 * 2.0 / 3.0
 CHIP_GAP    :: 0.06
 CHIP_BESIDE :: 0.12
-CHIP_FEATURES :: 0.25     // a chip's surface's features, against their size on its commander's part
-CHIP_FACE   :: Draw.rgb(0x1A1D22)
 
 // Each part's chips (and its poison's place), kept: placing them searches
 // (own_poison_place's grid, at worst thousands of fits), and what they're
@@ -4804,8 +4937,9 @@ life_shortcut_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_St
 
 tax_button_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_State, at: V2 -> player: i64) [absent] {
     for k: 0 < layout.count {
-        // (a part too thin for its displays draws none, and takes no touch for them)
-        if is_out(game, k) or !has_room(layout, k) then continue
+        // (a part too thin for its displays draws none, and takes no touch for
+        // them; nor does a seat the game hasn't, the lines still morphing)
+        if k >= game.players or is_out(game, k) or !has_room(layout, k) then continue
         cell := widget_cell(layout)
         drum := wheels_of(screen.drums[:], game, k)
         button := tax_place(layout.seats[k], fonts, drum, cell, game.tax[k])
@@ -5043,56 +5177,11 @@ draw_amount_label :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, label:
     canvas.draw_text(fonts.output, number_at, text, Draw.rgb(0xFFFFFF), style, angle)
 }
 
-// A pane of frosted glass behind the number grid: the table under it
-// blurred (seven by seven samples, a gaussian, GLASS_BLUR cells apart),
-// lifted a little toward a cool pale grey and darkened, a fine bright rim
-// round it lit from the top left.
+// The backlit glass's blur of the table under it: its samples GLASS_BLUR
+// cells apart (backlit_glass.rain's); and the glass's margin round the
+// number grid's keys, in cells.
 GLASS_BLUR :: 0.05
 GLASS_PAD  :: 0.15
-// The glass where there's no kept table to blur (it can't be kept: no
-// canvas could be made; or a snapshot that doesn't keep it): a plain pane, a
-// slate grey about as light as the glass reads over a part, a little clear.
-GLASS_FALLBACK :: Draw.rgba(0x2B3038, 0.74)
-
-Glass_Params :: struct {
-    box:   V4    // its middle and half size (pixels)
-    style: V4    // its corners' radius, the blur's step (pixels), the scene's size
-    turn:  V4    // the cosine and sine of its turn (as placed's), how much it shows (0 to 1), its shape (0 a rounded box; 1 a pentagon, box.z its sides' distance)
-    tint:  V4    // a colour it's tinted, and how much (0: clear)
-}
-
-glass_shade :: (from: Draw.Quad_Between, glass: Shader.Uniforms(Glass_Params), scene: Shader.Texture_2D, filtering: Shader.Sampler -> colour: V4) {
-    // (into the pane's own frame)
-    offset := from.pixel - glass.box.xy
-    p := V2⟨offset.x * glass.turn.x + offset.y * glass.turn.y, offset.y * glass.turn.x - offset.x * glass.turn.y⟩
-    d := if glass.turn.w > 0.5 then round_pentagon_distance(p, glass.box.z, glass.style.x) else round_box_distance(p, glass.box.zw, glass.style.x)
-    if d > 1 then return ⟨0, 0, 0, 0⟩
-    coverage := Math.clamp(0.5 - d, 0, 1)
-    *sum := V3⟨0, 0, 0⟩
-    *weights: f32 = 0
-    for i: 0 < 7 {
-        for j: 0 < 7 {
-            x := f32'i - 3
-            y := f32'j - 3
-            w := Math.exp(0 - (x * x + y * y) / 8)
-            at := from.pixel + V2⟨x, y⟩ * glass.style.y
-            sum = sum + Shader.sample_level(scene, filtering, at / glass.style.zw, 0).xyz * w
-            weights += w
-        }
-    }
-    *rgb := Math.mix(sum / weights, V3⟨0.82, 0.85, 0.9⟩, 0.18) * 0.8
-    luma := Math.dot(rgb, LUMA)
-    rgb = Math.mix(rgb, V3⟨luma, luma, luma⟩, glass.tint.w * 0.78)
-    rgb = Math.mix(rgb, glass.tint.xyz, glass.tint.w)
-    // (the rim: brightest where it faces the light)
-    rim := 1 - Math.smoothstep(0, 2.5, 0 - d)
-    lit := Math.max(Math.dot(Math.normalize(p / glass.box.zw + V2⟨0.00001, 0⟩), PART_LIGHT), 0)
-    rgb = rgb + V3⟨1, 1, 1⟩ * (rim * (0.1 + 0.3 * lit))
-    colour = V4⟨rgb.x, rgb.y, rgb.z, 1⟩ * (coverage * glass.turn.z)
-}
-
-Glass :: shader { vertex: Draw.quad_place; fragment: glass_shade }
-GLASS :: Glass(Draw.SHADER_TARGET)
 
 // Which way Raza's drawn (the settings' choice, kept between runs): AUTO,
 // as its window is (the display turning as the tablet's held); LANDSCAPE
@@ -5231,8 +5320,8 @@ draw_picker :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, picker: Pick
 
 // A pane of backlit frosted glass, in a frame (origin, angle): its middle
 // and half size there, its corners' radius, tinted (a colour, and how much).
-draw_pane :: (canvas: *Draw.Canvas, origin: V2, angle: f32, middle: V2, half: V2, radius: f32, tint: V4, scene: *Draw.Canvas, holds_table: bool,
-              cell: f32, shows: f32 = 1) {
+draw_pane :: (canvas: *Draw.Canvas, origin: V2, angle: f32, middle: V2, half: V2, radius: f32, tint: V4, cell: f32,
+              shows: f32 = 1) {
     centre := placed(origin, angle, middle)
     glow_col := if tint.w > 0.01 then Draw.RGBA⟨tint.x, tint.y, tint.z, 1⟩ else GLASS_ICE
     glow_str: f32 = if tint.w > 0.01 then Math.clamp(0.32 + tint.w * 0.68, 0, 1) else 0.34
@@ -5243,7 +5332,7 @@ draw_pane :: (canvas: *Draw.Canvas, origin: V2, angle: f32, middle: V2, half: V2
 // turned as its player's text (a corner at their top, as the colour toggles'
 // pentagon has white): its sides `apothem` from its middle, corners rounded
 // to `radius`.
-draw_pentagon_pane :: (canvas: *Draw.Canvas, centre: V2, angle: f32, apothem: f32, radius: f32, scene: *Draw.Canvas, holds_table: bool, cell: f32, shows: f32) {
+draw_pentagon_pane :: (canvas: *Draw.Canvas, centre: V2, angle: f32, apothem: f32, radius: f32, cell: f32, shows: f32) {
     draw_glass_box(canvas, centre, angle, V2⟨apothem, apothem⟩, radius, GLASS_ICE, 0.34, shows, cell, panel: true, shape: 1)
 }
 
@@ -5369,24 +5458,22 @@ faded :: (colour: Draw.RGBA, share: f32 -> Draw.RGBA) #pure {
 // Its selected engraving stays readable throughout the opening transition.
 draw_counts :: (canvas: *Draw.Canvas, layout: Layout, screen: Screen_State, game: Game) {
     cell := cell_of(layout)
-    shows: f32 = 1
     opened := Math.clamp(screen.counts_shown, 0, 1)
     shown := if opened > 0 then screen.counts.shown else f32'game.players
     middle := (count_place(layout, shown, 2) + count_place(layout, shown, MAX_PLAYERS)) / 2
     half := V2⟨BAR_WIDTH, BAR_HALF⟩ * cell
     // A close contact shadow lifts the slider above the steel and narrow guide groove.
-    fill_box(canvas, middle + V2⟨0.025, 0.045⟩ * cell, 0, half, half.x, Draw.rgba(0x000000, 0.38 * shows))
-    draw_metal_bar(canvas, middle, half, shows, layout.centre, COUNT_SLIDER_GRAIN)
+    fill_box(canvas, middle + V2⟨0.025, 0.045⟩ * cell, 0, half, half.x, Draw.rgba(0x000000, 0.38))
+    draw_metal_bar(canvas, middle, half, 1, layout.centre, COUNT_SLIDER_GRAIN)
     for count: 2 <= MAX_PLAYERS {
         away := Math.abs(f32'count - shown)
         selected := 1 - Math.smoothstep(0, 0.65, away)
         position := count_place(layout, shown, count)
-        strength := (0.56 + selected * 0.4) * shows
+        strength := 0.56 + selected * 0.4
         // A shallow engraved highlight beneath the dark cut.
         draw_people(canvas, position + V2⟨0, 0.015 * cell⟩, count, cell * (0.90 + selected * 0.10), Draw.rgba(0xFFF1D8, strength * 0.33))
         draw_people(canvas, position, count, cell * (0.90 + selected * 0.10), Draw.rgba(0x171C22, strength))
     }
-
 }
 
 // The count bar's half width, in cells: a little inside the runner's.
@@ -5436,7 +5523,6 @@ Screen_State :: struct {
     spin_waits:    bool          // ...waiting for the decks Restart shuffled (their toggles on) to land
     debug_lit:     i64 = -1      // debug build's L key: the seat held lit (0..players-1), or -1 for off
     debug_light_time: f32        // seconds into debug_lit's spotlight sweep across the part
-    foil_phase: f32
     foil_time:  f32           // seconds, for the drag's damage label's foil (wrapping round, a while on)
     surface_time:  f32           // how far they've moved, in features
     fps:           f32           // frames a second, over the last half second (0: none yet, not shown)
@@ -6430,7 +6516,6 @@ elimination_cause :: (game: Game, k: i64 -> title: string, source: string, symbo
 // middle on the change's odometer's row, over the odometer and where the
 // tax was (the user's "draw the death message across the top of the tax
 // and odometer, centered below the life total").
-OUT_CRIMSON :: Draw.rgb(0xC8423C)
 draw_out_label :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, k: i64) {
     with scratch.rewind()
     seat := layout.seats[k]
@@ -6899,7 +6984,7 @@ reset_table :: (timeline: *Timeline, game: *Game, splits: *Lines, other_lines: *
     // (laid as the lines' style lays them)
     lay_style_lines(screen.lines_style, splits, other_lines, game.players, size)
     layout = table_layout(size, splits[game.players], screen.widget_scale, screen.lines_style)
-    unseat_everyone(game.players, unix_seconds())
+    unseat_everyone(game.players)
     game = new_game(game.players, starting_colours(size, game.players))
     call_off_volleys(volleys)
     screen.drums = ⟨⟩
@@ -6991,7 +7076,6 @@ run: struct {
     fonts:         Fonts
     fonts_for:     V2
     fonts_zoom:    f32
-    fonts_players: i64
     layer:         Draw.Canvas
     failed:        String.Array_String(200)
     gaps:          [STEP_FRAMES] f64   // the last frames' gaps from one start to the next (the step's)
@@ -7069,11 +7153,10 @@ layout_for :: (world: World, window: Wide.i32x2 -> Layout) {
 // stutter. Drawn into the canvas, which the logo then covers whole.
 draw_table_unseen :: (canvas: *Draw.Canvas, world: World, window: Wide.i32x2) [failed: string] {
     layout := layout_for(world, window)
-    if layout.size != run.fonts_for or layout.zoom != run.fonts_zoom or world.game.players != run.fonts_players {
+    if layout.size != run.fonts_for or layout.zoom != run.fonts_zoom {
         if run.fonts.reload_fonts(TEXT_FAMILY, layout) is os_error then fail: failed = "no font: «os_error»"
         run.fonts_for = layout.size
         run.fonts_zoom = layout.zoom
-        run.fonts_players = world.game.players
     }
     if run.fonts.resize_widget_fonts(layout) is os_error then fail: failed = "no font: «os_error»"
     run.fonts.take_lives()
@@ -7120,7 +7203,8 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
         colours_pending = false
     }
     // The screen laid out each frame (its lines may be moving), and its
-    // fonts made again for a new size or count, or once a line's let go.
+    // fonts made again for a new size or zoom (their cell's: not the count's,
+    // whose life totals resize_life sizes, below).
     // (a count with none, laid square where that's the style: equal_splits'
     // otherwise, as they're laid out)
     if screen.lines_style == .SQUARE {
@@ -7132,14 +7216,13 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
     }
     if !splits_fit(splits[game.players], game.players) then splits[game.players] = equal_splits(game.players, size)
     layout = table_layout(size, splits[game.players], screen.widget_scale, screen.lines_style)
-    if size != run.fonts_for or layout.zoom != run.fonts_zoom or game.players != run.fonts_players {
+    if size != run.fonts_for or layout.zoom != run.fonts_zoom {
         if run.fonts.reload_fonts(TEXT_FAMILY, layout) is os_error {
             fail_frame("no font", os_error)
             return
         }
         run.fonts_for = size
         run.fonts_zoom = layout.zoom
-        run.fonts_players = game.players
     }
     if run.fonts.resize_widget_fonts(layout) is os_error {
         fail_frame("no font", os_error)
@@ -7291,20 +7374,25 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
         still := if run_of < MAX_PLAYERS then screen.toggles.open[run_of] else screen.options.open[run_of - MAX_PLAYERS]
         if !still then timeline.colours_of = -1
     }
+    // (while the lines show another count, shown's seats are that count's,
+    // its players moved: wheels a finger's on, or spinning, are their own
+    // seat's player's still, and follow and settle into the game as it's
+    // seated, with what's in flight)
+    seated := if screen.previewing then shown_game(game, volleys) else shown
     for *drum, k: screen.drums {
         // (each player's wheels their own, from their life as it's first
         // seen; following the life as it's shown, so an attack moves them
         // as it lands, not as it's made)
         if drum.player != k and k < shown.players then drum = resting_drum(k, shown.life[k])
-        step_drum(drum, shown, seconds)
+        if drum.pressed or drum.spinning { step_drum(drum, seated, seconds) } else { step_drum(drum, shown, seconds) }
         life_run_ends(timeline, drum, k)
         // (a spin settled on a row: that's the life, undone as a turn is; the
         // change it makes the game's, what's in flight still to land)
         if drum.settled {
             drum.settled = false
             timeline.remember_life(game, splits, k)
-            game.life[k] += drum.settled_life - shown.life[k]
-            shown.life[k] = drum.settled_life
+            game.life[k] += drum.settled_life - seated.life[k]
+            if !screen.previewing then shown.life[k] = drum.settled_life
         }
     }
     // (Restart's spin, waiting for the decks Restart shuffled: begun once
@@ -7316,7 +7404,6 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
         screen.debug_light_time = Math.fract((screen.debug_light_time + seconds) / DEBUG_LIGHT_PERIOD) * DEBUG_LIGHT_PERIOD
     }
     screen.surface_time += seconds * MOTION_RATES[screen.motion]
-    screen.foil_phase = Math.fract(screen.foil_phase + seconds * 0.65)
     screen.confirm_puff.left = Math.max(0, screen.confirm_puff.left - seconds)
     screen.foil_time = Math.fract((screen.foil_time + seconds) / 600) * 600
 }
@@ -7509,9 +7596,9 @@ main :: (args: [] string) [failed: string] {
     run.orientation = world.screen.orientation
     // (the logo decoded while GDI still shows it, so the renderer's first
     // present, over its black window, doesn't wait on a decode)
-    if splash.shown then decode_raza_logo()
     *canvas: Draw.Canvas
     if c := Draw.create_canvas(w.size, w.handle) { canvas = c } else if os_error { fail: failed = "no canvas: «os_error»" }
+    defer canvas.destroy()
     canvas.label = "window"
     // (the canvas's swap chain has the window now, and what GDI paints there
     // no longer shows: the window's black till it's presented. So the splash
@@ -7537,7 +7624,11 @@ main :: (args: [] string) [failed: string] {
     show_splash()
     // (the light the volleys give, drawn each frame, then added with its bloom)
     if l := Draw.create_canvas(w.size) { run.layer = l } else if os_error { fail: failed = "no light layer: «os_error»" }
+    defer run.layer.destroy()
     run.layer.label = "light layer"
+    // (the fonts the frames make, run.fonts, and the pill's glow, gone with them)
+    defer destroy_fonts(run.fonts)
+    defer pill_glow.kept.release()
     // (the table drawn the other way about from the window, made when it's
     // first needed, to be turned onto it)
     *turned_table: Kept_Canvas
@@ -8015,7 +8106,7 @@ main :: (args: [] string) [failed: string] {
     // left as it is, nothing stored: its profiles are a scene's own; and a
     // replay's, rain -replay:'s, or the overlay's frame, one gone by)
     if storing and !replayed and !Record.reviewing() {
-        end_profile_game(world.game.players, unix_seconds())
+        end_profile_game(world.game.players)
         store_profiles(unix_seconds())
     }
     // (and where Raza was installed this run, the install's folder shown,

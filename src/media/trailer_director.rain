@@ -9,6 +9,10 @@ TRAILER_FRAMES :: i64'(TRAILER_SECONDS * f64'TRAILER_FPS)
 TRAILER_DT :: f32'(1.0 / f64'TRAILER_FPS)
 AUDIO_SPF :: 48000 / TRAILER_FPS   // 800 stereo frames per video frame (exact!)
 
+// Each scene's start, in seconds: scene 1 at 0, scene 17 (the closing
+// title) at 96.8.
+SCENE_STARTS :: [17] f64⌈0.0, 5.0, 13.5, 22.0, 29.0, 34.0, 39.5, 44.0, 51.0, 57.5, 63.0, 68.0, 75.0, 81.5, 87.5, 92.5, 96.8⌋
+
 // Smoothstep helper
 t_smooth :: (a: f64, b: f64, x: f64 -> f32) #pure {
     if b <= a then return if x >= b then 1 else 0
@@ -86,7 +90,7 @@ draw_callout :: (canvas: *Draw.Canvas, size: V2, title_font: Draw.Font, sub_font
     }
 }
 
-// Hero Title Screen (opening 0-5s & closing 96.5-104s) with Raza's official brushed-bronze logo + warm glow + dust motes
+// Hero Title Screen (opening 0-5s & closing 96.8-104s) with Raza's official brushed-bronze logo + warm glow + dust motes
 draw_hero_title :: (canvas: *Draw.Canvas, size: V2, sub_font: Draw.Font, tiny_font: Draw.Font,
                     local_t: f64, alpha: f32, closing: bool) {
     canvas.clear(Draw.rgb(0x0D0E13))
@@ -214,7 +218,7 @@ setup_trailer_profiles :: () {
 }
 
 // Compute a clean drag finger point along the line from attacker's attack icon into target's part
-drag_target_point :: (layout: Layout, game: Game, from: i64, to: i64, kind: Action, along: f32 -> V2) #pure {
+drag_target_point :: (layout: Layout, game: Game, from: i64, to: i64, kind: Action, along: f32 -> V2) {
     atk_pt := attack_icon(layout, game, from, kind)
     target := layout.seats[to]
     entry := entry_point(atk_pt, target.middle, target.outline[:target.count])
@@ -240,6 +244,11 @@ main :: (args: [] string) [failed: string] {
     if raw := File.read_file(score_path) is absent or os_error then fail: failed = "can't read score wav: «score_path»"
     if music := Audio_Files.decode_sound([] u8'raw) is bad_sound then fail: failed = "bad score wav: «score_path»"
     echo("Score loaded: «Audio_Files.seconds_of(music), ⟨precision: 2⟩»s @ «music.rate» Hz")
+    // (mixed at 48 kHz, a video frame's AUDIO_SPF frames at a time: a score
+    // of another rate resampled, a mono one heard in both ears)
+    if music.channels != 1 and music.channels != 2 then fail: failed = "the score wav has «music.channels» channels: it can be mono or stereo"
+    score := if music.rate == 48000 then music else Audio_Files.resample(music, 48000)
+    score_channels := i64'score.channels
 
     // Load Raza fonts, textures, catalog, and commander pages
     if Draw.add_font(MANA) is bad_font then fail: failed = "bad Mana font"
@@ -275,7 +284,6 @@ main :: (args: [] string) [failed: string] {
     }
 
     if take_textures(decoders) is failed then fail: failed
-    decode_raza_logo()
 
     size_i := Wide.i32x2⟨TRAILER_W, TRAILER_H⟩
     size := V2⟨f32'TRAILER_W, f32'TRAILER_H⟩
@@ -304,7 +312,16 @@ main :: (args: [] string) [failed: string] {
     // Preload all thumbnails & profile pages so EVERY commander card is crystal sharp!
     setup_trailer_profiles()
     keep_thumb_pages()
-    keep_profile_pages()
+    // (each face's full art of every deck of the profiles shown, asked for
+    // before anything's drawn, so their first frames have it)
+    for profile: profiles.list[:profiles.count] {
+        for deck: profile.decks[:profile.deck_count] {
+            commander := i64'deck.commander
+            if commander < 0 or commander >= catalog.commanders.count then continue
+            c := catalog.commanders[commander]
+            for face: 0 < c.images { _ := page_ready(catalog.portraits[c.first_image + face].page) }
+        }
+    }
     settle_pages()
 
     // Intro decks ready for Scene 16
@@ -407,25 +424,11 @@ main :: (args: [] string) [failed: string] {
                 t := f64'frame / f64'TRAILER_FPS
                 table_clock = t
 
-                // Identify current scene (1..17)
+                // Identify current scene (1..17): the last that's started
                 *sid: i64 = 1
-                if t < 5.0 then sid = 1
-                else if t < 13.5 then sid = 2
-                else if t < 22.0 then sid = 3
-                else if t < 29.0 then sid = 4
-                else if t < 34.0 then sid = 5
-                else if t < 39.5 then sid = 6
-                else if t < 44.0 then sid = 7
-                else if t < 51.0 then sid = 8
-                else if t < 57.5 then sid = 9
-                else if t < 63.0 then sid = 10
-                else if t < 68.0 then sid = 11
-                else if t < 75.0 then sid = 12
-                else if t < 81.5 then sid = 13
-                else if t < 87.5 then sid = 14
-                else if t < 92.5 then sid = 15
-                else if t < 96.8 then sid = 16
-                else sid = 17
+                for start, i: SCENE_STARTS {
+                    if t >= start then sid = i + 1
+                }
 
                 entering := sid != last_scene_id
                 if entering {
@@ -440,7 +443,7 @@ main :: (args: [] string) [failed: string] {
                     kept_surfaces.key = ⟨⟩
                     call_off_volleys(volleys)
                     shuffles = ⟨⟩
-                    deck_named_at = ⟨-100, -100, -100, -100, -100, -100⟩
+                    deck_named_at = ⌈-100, -100, -100, -100, -100, -100⌋
                     screen.show_fps = false
                     screen.brightness = 1
                     screen.settings_open = false
@@ -458,7 +461,7 @@ main :: (args: [] string) [failed: string] {
                     screen.pickers = ⟨⟩
                     screen.crest_shake = ⟨⟩
                     screen.crest_pops = ⟨⟩
-                    screen.concede_armed = ⟨-100, -100, -100, -100, -100, -100⟩
+                    screen.concede_armed = ⌈-100, -100, -100, -100, -100, -100⌋
                     screen.start_spin = ⟨⟩
                     screen.hint_shown = false
                     screen.keep_surfaces = true
@@ -884,31 +887,27 @@ main :: (args: [] string) [failed: string] {
                     // 4.4s & 5.2s: Tap UNDO twice (watch tax drop & wheels roll back up to 40!)
                     if lt >= 4.4 and !ev_s8_undo1 {
                         ev_s8_undo1 = true
-                        before := game
                         if timeline.undo(game, splits) {
-                            show_history_changes(screen, before, game, undone: true)
+                            turn_back_change_wheels(screen)
                             cue_sound(.UNDO, layout.centre, 0.85)
                         }
                     }
                     if lt >= 5.2 and !ev_s8_undo2 {
                         ev_s8_undo2 = true
-                        before := game
                         if timeline.undo(game, splits) {
-                            show_history_changes(screen, before, game, undone: true)
+                            turn_back_change_wheels(screen)
                             cue_sound(.UNDO, layout.centre, 0.85)
                         }
                         // Pop one more to undo life back to 40!
-                        before2 := game
                         if timeline.undo(game, splits) {
-                            show_history_changes(screen, before2, game, undone: true)
+                            turn_back_change_wheels(screen)
                         }
                     }
                     // 6.1s: Tap REDO (wheels roll right back down!)
                     if lt >= 6.1 and !ev_s8_redo1 {
                         ev_s8_redo1 = true
-                        before := game
                         if timeline.redo(game, splits) {
-                            show_history_changes(screen, before, game, undone: false)
+                            turn_back_change_wheels(screen)
                             cue_sound(.REDO, layout.centre, 0.85)
                         }
                     }
@@ -945,7 +944,7 @@ main :: (args: [] string) [failed: string] {
                         cue_sample(.PANEL_OPEN, layout.seats[1].middle, 0.78)
                     }
                     // Toggle life shortcuts + lifelink + poison one by one!
-                    opts_seq := [6] Action⟨.GAIN_ONE, .LOSE_ONE, .GAIN_TWO, .LOSE_TWO, .LIFE_UP, .LIFELINK⟩
+                    opts_seq := [6] Action⌈.GAIN_ONE, .LOSE_ONE, .GAIN_TWO, .LOSE_TWO, .LIFE_UP, .LIFELINK⌋
                     want_opt := Math.min(i64'Math.floor((lt - 0.5) / 0.30) + 1, opts_seq.count)
                     if lt >= 0.5 and want_opt > ev_s9_toggled and ev_s9_toggled < opts_seq.count {
                         toggle_attack(game, 1, opts_seq[ev_s9_toggled])
@@ -1125,7 +1124,6 @@ main :: (args: [] string) [failed: string] {
                     screen.confirm_puff.left = Math.max(0, screen.confirm_puff.left - TRAILER_DT)
                     screen.surface_time += TRAILER_DT * MOTION_RATES[.MEDIUM]
                     screen.foil_time = Math.fract((screen.foil_time + TRAILER_DT) / 600) * 600
-                    screen.foil_phase = Math.fract(screen.foil_phase + TRAILER_DT * 0.65)
                     draw(canvas, layer, layout, shown, fonts, screen, volleys)
                     call_title = "DRAG TO AIM  ·  ELEMENTAL VOLLEYS"
                     call_sub = "Foil Preview · Miasma Confirm · Bloom Trails & Wheel Recoil"
@@ -1192,7 +1190,6 @@ main :: (args: [] string) [failed: string] {
                     for *d: screen.drums[:4] { step_drum(d, shown, TRAILER_DT) }
                     screen.surface_time += TRAILER_DT * MOTION_RATES[.FAST]
                     screen.foil_time = Math.fract((screen.foil_time + TRAILER_DT) / 600) * 600
-                    screen.foil_phase = Math.fract(screen.foil_phase + TRAILER_DT * 0.65)
                     draw(canvas, layer, layout, shown, fonts, screen, volleys)
                     call_title = "SIMULTANEOUS MULTI-TOUCH  ·  LIFELINK  ·  POISON"
                     call_sub = "Everyone Acts At Once · Mid-Air Lifelink Coin Flip"
@@ -1389,10 +1386,11 @@ main :: (args: [] string) [failed: string] {
                 if touch2_on then draw_touch(canvas, touch2_at, 1.0, 0)
                 if call_alpha > 0.005 then draw_callout(canvas, size, title_font, sub_font, call_title, call_sub, call_alpha, top: call_top, custom_y: call_y)
 
-                // Clean subtle dip-to-black at major act/scene cuts (never on the 92.5s flash cut!)
-                cuts := [14] f64⟨5.0, 13.5, 22.0, 29.0, 34.0, 39.5, 44.0, 51.0, 57.5, 63.0, 68.0, 75.0, 81.5, 87.5⟩
+                // Clean subtle dip-to-black at every scene's start but the first and the
+                // last two (never on the 92.5s flash cut, nor as the coin burst fades
+                // into the closing title)
                 *dip: f32 = 0
-                for cut_t: cuts {
+                for cut_t: SCENE_STARTS[1:15] {
                     dist := Math.abs(t - cut_t)
                     if dist < 0.20 {
                         d := 1.0 - f32'(dist / 0.20)
@@ -1410,7 +1408,8 @@ main :: (args: [] string) [failed: string] {
                 // Mix Gladiator orchestral score + real Raza SFX cleanly!
                 base_idx := frame * AUDIO_SPF * 2
                 for k: 0 < AUDIO_SPF * 2 {
-                    m := if base_idx + k < music.samples.count then music.samples[base_idx + k] else f32'0
+                    m_at := (frame * AUDIO_SPF + k / 2) * score_channels + Math.min(k % 2, score_channels - 1)
+                    m := if m_at < score.samples.count then score.samples[m_at] else f32'0
                     s := sfx_block[k]
                     // Gentle soft-clip blend: music proud & cinematic, Raza tactile SFX crisp on top!
                     v := m * 0.84 + s * 0.72

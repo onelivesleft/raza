@@ -84,11 +84,32 @@ life_text_width :: (fonts: Fonts, text: string -> f32) {
 // middle). The user's "if there is a magic number size nearby that will
 // make it render better, use that". Each size's capitals are the font's own
 // (its rounding isn't a size's fixed share), measured as the asked size
-// changes, and kept.
+// changes, each size asked once (magic_known), and kept. A size only passed
+// through (measure false: a line moving) is taken as asked, with no font
+// loaded for it, till it's settled on.
 LIFE_SIZE_GIVE :: 3
 
-magic_life_size :: (fonts: *Fonts, family: string, asked: i32 -> i32) [os_error: Draw.Draw_Error] {
+// What magic_life_size has found, for one family: by the size asked, the
+// size it gives (0: not measured yet).
+LIFE_SIZES_KNOWN :: 1024
+magic_known: struct {
+    family: String.Array_String(64)
+    sizes:  [LIFE_SIZES_KNOWN] i32
+}
+
+magic_life_size :: (fonts: *Fonts, family: string, asked: i32, measure := true -> i32) [os_error: Draw.Draw_Error] {
     if asked == fonts.magic_asked then return fonts.magic_size
+    if magic_known.family.as_string() != family {
+        magic_known = ⟨⟩
+        magic_known.family.set(family)
+    }
+    known := asked >= 0 and asked < LIFE_SIZES_KNOWN
+    if known and magic_known.sizes[asked] != 0 {
+        fonts.magic_asked = asked
+        fonts.magic_size = magic_known.sizes[asked]
+        return fonts.magic_size
+    }
+    if !measure then return asked
     fonts.magic_asked = asked
     fonts.magic_size = asked
     for give: 0 <= LIFE_SIZE_GIVE {
@@ -102,6 +123,7 @@ magic_life_size :: (fonts: *Fonts, family: string, asked: i32 -> i32) [os_error:
             break
         }
     }
+    if known then magic_known.sizes[asked] = fonts.magic_size
     return fonts.magic_size
 }
 
@@ -118,6 +140,13 @@ magic_life_size_has_even_capitals :: () #test {
         }
         else if os_error { assert(false, "no font: «os_error»") }
     }
+    // (each measured once: known again with no font loaded, as a drag that
+    // passes through it asks)
+    *again: Fonts
+    if got := magic_life_size(again, TEXT_FAMILY, 101, measure: false) {
+        assert(got == magic_known.sizes[101] and got != 0, "101 known: «got»")
+    }
+    else if os_error { assert(false, "no font: «os_error»") }
 }
 
 // The life totals' font for the layout's size (magic_life_size's, nearby):
@@ -126,7 +155,10 @@ magic_life_size_has_even_capitals :: () #test {
 // life maker; with `wait` (or no font made yet), it's made here and now, its
 // glyphs as they're drawn.
 resize_life :: (fonts: *Fonts, family: string, layout: Layout, settled := true, wait := false) [os_error: Draw.Draw_Error] {
-    if size := magic_life_size(fonts, family, life_size_of(layout)) is os_error then fail: os_error
+    // (measured only as it's settled on, or wanted at once: not each frame
+    // of a drag)
+    measure := settled or wait or fonts.life_made.largest_size == 0
+    if size := magic_life_size(fonts, family, life_size_of(layout), measure) is os_error then fail: os_error
     steady := size == fonts.life_size
     fonts.life_size = size
     if size != fonts.life_made.exact_size {

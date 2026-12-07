@@ -76,6 +76,10 @@ Backlit_Glass_Params :: struct {
     sky:    V4    // sky time (seconds), cell size (pixels), unused, unused
 }
 
+// The sky's light with no cloud in it (sky_cloud_sample's): what the spill
+// outside the glass is tinted by, where the sky isn't sampled.
+CLEAR_SKY_LIGHT :: 0.96
+
 // Layered drifting sky & clouds seen through frosted backlit glass:
 // returns sky_light (0.50..1.20 passing sunlight intensity), cloud_cover (0..1
 // distinct billowing cloud shapes over open sky), cloud_lit (0..1 sunlit top
@@ -177,11 +181,23 @@ backlit_glass_shade :: (from: Draw.Quad_Between, g: Shader.Uniforms(Backlit_Glas
     bevel_band := (1 - Math.smoothstep(0, bevel_w, 0 - d)) * (1 - rim_sharp * 0.35)
 
     // Continuous world-space sky coordinates with gentle convex lens refraction
-    sky_cell := Math.max(g.sky.y, 24)
-    sky_scale: f32 = if is_panel then sky_cell * 0.92 else sky_cell * 0.78
-    lens_warp := (1 - edge_depth) * (1 - edge_depth) * 0.20
-    sky_coord := from.pixel / sky_scale - n_screen * lens_warp
-    sky_light, cloud_cover, cloud_lit, silver_edge := sky_cloud_sample(sky_coord, g.sky.x)
+    // (only where there's glass, the dearest work here: outside it, where the
+    // sky only tints the spill, a clear sky's light)
+    *sky_light: f32 = CLEAR_SKY_LIGHT
+    *cloud_cover: f32 = 0
+    *cloud_lit: f32 = 1
+    *silver_edge: f32 = 0
+    if cov > 0.001 {
+        sky_cell := Math.max(g.sky.y, 24)
+        sky_scale: f32 = if is_panel then sky_cell * 0.92 else sky_cell * 0.78
+        lens_warp := (1 - edge_depth) * (1 - edge_depth) * 0.20
+        sky_coord := from.pixel / sky_scale - n_screen * lens_warp
+        sampled_light, sampled_cover, sampled_lit, sampled_edge := sky_cloud_sample(sky_coord, g.sky.x)
+        sky_light = sampled_light
+        cloud_cover = sampled_cover
+        cloud_lit = sampled_lit
+        silver_edge = sampled_edge
+    }
 
     // Watch-glass dome overlay (used over commander portraits so the art stays clear)
     if is_dome {
@@ -346,7 +362,8 @@ draw_glass_dome_overlay :: (canvas: *Draw.Canvas, centre: V2, radius: f32, angle
 
 ////////////////////////////////////////////////////////////////////////////////
 // Direct backlit frosted-glass icons (no backing circle):
-// Each icon silhouette is baked once at startup into a 128x128 SDF atlas cell
+// Each icon silhouette is baked once at startup (make_glass_icon_atlas, as
+// the textures are made: take_textures') into a 128x128 SDF atlas cell
 // (R = crisp coverage, G = smooth interior bevel height, B = exterior glow/shadow
 // falloff). The GLASS_ICON shader carves the icon itself out of thick frosted
 // crystal with the living sky & moving clouds casting straight through it.
@@ -363,9 +380,9 @@ Glass_Icon :: enum u8 {
     OPTIONS
 }
 
-GLASS_ICON_COUNT :: 9
+GLASS_ICON_COUNT :: #values_of(Glass_Icon).count
 GLASS_ICON_COLS  :: 5
-GLASS_ICON_ROWS  :: 2
+GLASS_ICON_ROWS  :: (GLASS_ICON_COUNT + GLASS_ICON_COLS - 1) / GLASS_ICON_COLS
 GLASS_ICON_CELL  :: 128
 GLASS_ICON_EM    :: 72        // glyph em rendered inside each 128x128 cell (28px margin for glow/shadow)
 GLASS_ATLAS_W    :: GLASS_ICON_COLS * GLASS_ICON_CELL
@@ -421,11 +438,14 @@ chamfer_cell_distance :: (mask: [] u8, inward: bool, out_dist: [] *i32) {
     }
 }
 
-// Bake all 9 player icon silhouettes into the SDF glass atlas once on first draw.
-ensure_glass_icon_atlas :: () {
+// Bake every player icon silhouette into the SDF glass atlas, once, as Raza
+// starts (take_textures'), not in a frame's drawing. Where it can't be
+// made, it's left empty, and the glass icons aren't drawn: it isn't tried
+// again.
+make_glass_icon_atlas :: () {
     if glass_icon_atlas.size[0] > 0 then return
     *temp: Draw.Canvas
-    if made := Draw.create_canvas(⟨GLASS_ATLAS_W, GLASS_ATLAS_H⟩) { temp = made } else if os_error { return }
+    if made := Draw.create_canvas(⟨GLASS_ATLAS_W, i32'GLASS_ATLAS_H⟩) { temp = made } else if os_error { return }
     defer temp.destroy()
     *font: Draw.Font
     if loaded := Draw.load_font(ICON_FAMILY, GLASS_ICON_EM) { font = loaded } else if os_error { return }
@@ -441,16 +461,25 @@ ensure_glass_icon_atlas :: () {
         w := f32'font.text_width(glyph)
         temp.draw_text(font, mid + V2⟨0 - w / 2, f32'font.cap_height / 2⟩, glyph, Draw.rgb(0xFFFFFF))
     }
-    draw_glyph_cell(i64'Glass_Icon.DAMAGE, DAMAGE_GLYPH)
-    draw_glyph_cell(i64'Glass_Icon.COMMANDER, COMMANDER_GLYPH)
-    draw_glyph_cell(i64'Glass_Icon.FIRST_STRIKE, FIRST_STRIKE_GLYPH)
-    draw_glyph_cell(i64'Glass_Icon.LIFELINK_BADGE, LIFELINK_GLYPH)
-    draw_glyph_cell(i64'Glass_Icon.POISON, POISON_GLYPH)
-    draw_glyph_cell(i64'Glass_Icon.IMMORTAL, IMMORTAL_GLYPH)
-    draw_glyph_cell(i64'Glass_Icon.OPTIONS, OPTIONS_GLYPH)
     svg_size := f32'GLASS_ICON_EM * 1000 / 1024
-    Icons.draw_svg(temp, LIFELINK_HEART, cell_mid(i64'Glass_Icon.LIFELINK_HEART) - V2⟨svg_size, svg_size⟩ / 2, svg_size, Draw.rgb(0xFFFFFF))
-    Icons.draw_svg(temp, LIFELINK_HANDS, cell_mid(i64'Glass_Icon.LIFELINK_HANDS) - V2⟨svg_size, svg_size⟩ / 2, svg_size, Draw.rgb(0xFFFFFF))
+    draw_svg_cell :: (slot: i64, svg: string) {
+        Icons.draw_svg(temp, svg, cell_mid(slot) - V2⟨svg_size, svg_size⟩ / 2, svg_size, Draw.rgb(0xFFFFFF))
+    }
+    // (each icon its cell: one added to Glass_Icon is an error here till
+    // it's drawn)
+    for slot: 0 < GLASS_ICON_COUNT {
+        if Glass_Icon'slot is {
+            case .DAMAGE: draw_glyph_cell(slot, DAMAGE_GLYPH)
+            case .COMMANDER: draw_glyph_cell(slot, COMMANDER_GLYPH)
+            case .FIRST_STRIKE: draw_glyph_cell(slot, FIRST_STRIKE_GLYPH)
+            case .LIFELINK_BADGE: draw_glyph_cell(slot, LIFELINK_GLYPH)
+            case .LIFELINK_HEART: draw_svg_cell(slot, LIFELINK_HEART)
+            case .LIFELINK_HANDS: draw_svg_cell(slot, LIFELINK_HANDS)
+            case .POISON: draw_glyph_cell(slot, POISON_GLYPH)
+            case .IMMORTAL: draw_glyph_cell(slot, IMMORTAL_GLYPH)
+            case .OPTIONS: draw_glyph_cell(slot, OPTIONS_GLYPH)
+        }
+    }
 
     *work := arena()
     `work {
@@ -484,7 +513,7 @@ ensure_glass_icon_atlas :: () {
                 }
             }
         }
-        if img := Draw.image_from_pixels(⟨GLASS_ATLAS_W, GLASS_ATLAS_H⟩, packed[:]) {
+        if img := Draw.image_from_pixels(⟨GLASS_ATLAS_W, i32'GLASS_ATLAS_H⟩, packed[:]) {
             glass_icon_atlas = img
         }
         else if bad_image { }
@@ -525,24 +554,28 @@ glass_icon_shade :: (from: Draw.Quad_Between, g: Shader.Uniforms(Glass_Icon_Para
     contact_edge := Math.smoothstep(0.76, 0.98, out_fall) * (1 - cov) * 0.58
     spill := Math.pow(out_fall, 2.6) * (0.22 + 0.34 * g.glow.w)
 
-    // Continuous world-space moving sky + sunlit clouds shining straight through the glass icon
-    sky_cell := Math.max(g.box.w, 24)
-    step := g.cell.zw * (2.2 / f32'GLASS_ICON_CELL)
-    hx := Shader.sample_level(atlas, filtering, uv + V2⟨step.x, 0⟩, 0).y - Shader.sample_level(atlas, filtering, uv - V2⟨step.x, 0⟩, 0).y
-    hy := Shader.sample_level(atlas, filtering, uv + V2⟨0, step.y⟩, 0).y - Shader.sample_level(atlas, filtering, uv - V2⟨0, step.y⟩, 0).y
-    // Outward bevel normal in icon space -> rotated into screen space for PART_LIGHT
-    n_len := Math.sqrt(hx * hx + hy * hy + 0.0001)
-    n_local := V2⟨0 - hx, 0 - hy⟩ / n_len
-    n_screen := V2⟨n_local.x * c - n_local.y * sn, n_local.x * sn + n_local.y * c⟩
-    slope_mag := Math.clamp(n_len * 3.2, 0, 1)
-
-    // Refract sky coordinates slightly across the icon's curved glass bevels
-    sky_coord := from.pixel / (sky_cell * 0.72) - n_screen * (slope_mag * 0.26)
-    sky_light, cloud_cover, cloud_lit, silver_edge := sky_cloud_sample(sky_coord, g.turn.w)
-
     *glass_rgb := V3⟨0, 0, 0⟩
     *glass_a: f32 = 0
+    // (outside the glass, where the sky only tints the spill, a clear sky's
+    // light: the sky and the bevel's samples only where there's glass)
+    *sky_light: f32 = CLEAR_SKY_LIGHT
     if cov > 0.001 {
+        // Continuous world-space moving sky + sunlit clouds shining straight through the glass icon
+        sky_cell := Math.max(g.box.w, 24)
+        step := g.cell.zw * (2.2 / f32'GLASS_ICON_CELL)
+        hx := Shader.sample_level(atlas, filtering, uv + V2⟨step.x, 0⟩, 0).y - Shader.sample_level(atlas, filtering, uv - V2⟨step.x, 0⟩, 0).y
+        hy := Shader.sample_level(atlas, filtering, uv + V2⟨0, step.y⟩, 0).y - Shader.sample_level(atlas, filtering, uv - V2⟨0, step.y⟩, 0).y
+        // Outward bevel normal in icon space -> rotated into screen space for PART_LIGHT
+        n_len := Math.sqrt(hx * hx + hy * hy + 0.0001)
+        n_local := V2⟨0 - hx, 0 - hy⟩ / n_len
+        n_screen := V2⟨n_local.x * c - n_local.y * sn, n_local.x * sn + n_local.y * c⟩
+        slope_mag := Math.clamp(n_len * 3.2, 0, 1)
+
+        // Refract sky coordinates slightly across the icon's curved glass bevels
+        sky_coord := from.pixel / (sky_cell * 0.72) - n_screen * (slope_mag * 0.26)
+        sampled_light, cloud_cover, cloud_lit, silver_edge := sky_cloud_sample(sky_coord, g.turn.w)
+        sky_light = sampled_light
+
         glow_col := g.glow.xyz
         intensity := g.glow.w
 
@@ -599,9 +632,7 @@ GLASS_ICON :: Glass_Icon_Shader(Draw.SHADER_TARGET)
 // Draw a player icon directly carved out of sky-backlit frosted glass (no backing circle).
 draw_glass_icon :: (canvas: *Draw.Canvas, which: Glass_Icon, at: V2, angle: f32, em: f32, glow_colour: Draw.RGBA,
                     glow_strength: f32, shows: f32, cell: f32) {
-    if shows <= 0.002 or em <= 0 then return
-    ensure_glass_icon_atlas()
-    if glass_icon_atlas.size[0] <= 0 then return
+    if shows <= 0.002 or em <= 0 or glass_icon_atlas.size[0] <= 0 then return
     slot := i64'which
     uv_w := f32'GLASS_ICON_CELL / f32'GLASS_ATLAS_W
     uv_h := f32'GLASS_ICON_CELL / f32'GLASS_ATLAS_H

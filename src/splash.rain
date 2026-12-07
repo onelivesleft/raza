@@ -16,32 +16,31 @@ SPLASH_FADE_OUT :: 0.6      // seconds the whole takes to go, once what's under 
 // The logo's GPU image (shared by the splash and the credits panel).
 raza_logo_image: Draw.Image
 
-// The logo decoded ahead (decode_raza_logo's), so its image is made from it
-// at once: the renderer's window is black till it's first presented, and a
-// decode then (120 ms in a debug build) flickered the splash.
-raza_logo_decoded: struct {
+// The logo's pixels, decoded once: by the GDI painter, which sends a copy
+// here as it's decoded them (in an arena handed over with it), so the image
+// is made from them at once (the renderer's window is black till it's first
+// presented, and a decode then, 120 ms in a debug build, flickered the
+// splash); else, with no painter's, decoded as the image is made.
+Logo_Pixels :: struct {
     size:   Wide.i32x2
     pixels: [] u32
-    made:   bool
 }
 
-decode_raza_logo :: () {
-    if raza_logo_decoded.made then return
-    raza_logo_decoded.made = true
-    `global {
-        if size, pixels := Image_Files.decode_image(RAZA_LOGO_BYTES[:]) is not bad_image {
-            raza_logo_decoded.size = size
-            raza_logo_decoded.pixels = pixels
-        }
-    }
-}
+painted_logo: Channel(Logo_Pixels) = ⟨max_count: 1⟩
 
+// The logo's image made, once, from the painter's pixels if it sent them,
+// else decoded here; its pixels let go once it's made.
 ensure_raza_logo_image :: () {
     if raza_logo_image.size[0] > 0 then return
-    decode_raza_logo()
-    if raza_logo_decoded.pixels.count == 0 then return
-    if image := Draw.image_from_pixels(raza_logo_decoded.size, raza_logo_decoded.pixels) is not bad_image {
-        raza_logo_image = image
+    if job, sent := painted_logo.receive() is not empty {
+        if image := Draw.image_from_pixels(sent.size, sent.pixels) is not bad_image { raza_logo_image = image }
+        return
+    }
+    *decoding := arena()
+    `decoding {
+        if size, pixels := Image_Files.decode_image(RAZA_LOGO_BYTES[:]) is not bad_image {
+            if image := Draw.image_from_pixels(size, pixels) is not bad_image { raza_logo_image = image }
+        }
     }
 }
 
@@ -163,6 +162,12 @@ paint_splash :: (window: Window.Window_Handle, splash: Splash) {
             else if bad_image { return }
         }
         if logo_pixels.count == 0 or logo_size[0] <= 0 or logo_size[1] <= 0 then return
+        // (a copy sent to the main thread, which makes Draw's image of it:
+        // decoded once)
+        *handed := arena()
+        *copied: [logo_pixels.count] u32 in handed
+        for p, i: logo_pixels { copied[i] = p }
+        if painted_logo.send(handed, ⟨logo_size, copied[:]⟩) is full { }
         // (the fade timed from the first paint, the logo ready: till then
         // only the slate)
         *fading := splash
