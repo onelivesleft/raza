@@ -5015,59 +5015,6 @@ chip_fits :: (at: V2, points: [] V2, r: f32 -> bool) #pure {
     return inside(at, points) and clearance(at, points) >= 0.8 * r
 }
 
-// A sleek smoked-obsidian capsule badge for an attack drag's pending damage,
-// rimmed in the attack's own luminous colour(s) with a soft floating shadow.
-Foil_Params :: struct {
-    box:    V4   // centre.xy, half size.zw
-    turn:   V4   // cos(angle), sin(angle), cell, animation time
-    accent: V4   // primary rim RGB, w = 1 if lifelink
-    second: V4   // secondary rim RGB (for multicoloured commanders), w = distinct colour count
-}
-foil_shade :: (from: Draw.Quad_Between, foil: Shader.Uniforms(Foil_Params) -> colour: V4) {
-    offset := from.pixel - foil.box.xy
-    p := V2⟨Math.dot(offset, foil.turn.xy), offset.y * foil.turn.x - offset.x * foil.turn.y⟩
-    cell := Math.max(foil.turn.z, 1)
-    // True capsule pill (semicircular ends) matching the table's dark-metal pills.
-    radius := Math.min(foil.box.z, foil.box.w)
-    d := round_box_distance(p, foil.box.zw, radius)
-    coverage := Math.clamp(0.5 - d, 0, 1)
-
-    // Soft floating drop shadow underneath the pill so it separates cleanly
-    // from bright Plains, busy Forest, and dark Swamp alike.
-    shadow_d := round_box_distance(p - V2⟨0, 0.05 * cell⟩, foil.box.zw, radius)
-    shadow := Math.exp(0 - (Math.max(shadow_d, 0) * Math.max(shadow_d, 0)) / (0.12 * cell * 0.12 * cell)) * 0.46
-
-    // Velvety obsidian glass interior with a subtle top-lit bevel gradient.
-    up_grad := Math.clamp(0.5 - p.y / Math.max(foil.box.w * 2, 1), 0, 1)
-    obsidian := Math.mix(V3⟨0.07, 0.08, 0.11⟩, V3⟨0.15, 0.17, 0.22⟩, up_grad * up_grad)
-
-    // Luminous rim colour matching the arrow: gradient across two colours for
-    // multicolour commanders, clean single accent otherwise.
-    along := Math.clamp(0.5 + p.x / Math.max(foil.box.z * 2, 1), 0, 1)
-    rim_col := if foil.second.w > 1.5 then Math.mix(foil.accent.xyz, foil.second.xyz, along) else foil.accent.xyz
-
-    // Subtle coloured inner edge tint + razor-clean bright rim stroke + tiny outer halo.
-    rim_w := Math.max(1.8, cell * 0.032)
-    rim := Math.smoothstep(0 - rim_w * 1.4, 0 - rim_w * 0.25, d) * coverage
-    inner_glow := Math.exp(0 - (Math.max(0 - d, 0) * Math.max(0 - d, 0)) / (0.14 * cell * 0.14 * cell)) * coverage
-    outer_glow := Math.exp(0 - (Math.max(d, 0) * Math.max(d, 0)) / (0.06 * cell * 0.06 * cell)) * (1 - coverage)
-
-    // Subtle specular gleam sweeping softly along the top rim.
-    top_spec := Math.pow(up_grad, 3.0) * rim * 0.35
-    body_rgb := obsidian + rim_col * (inner_glow * 0.18)
-    pill_rgb := Math.mix(body_rgb, rim_col * 0.95 + V3⟨0.12, 0.12, 0.12⟩, rim * 0.90) + V3⟨1, 0.99, 0.96⟩ * top_spec
-    pill_a := coverage * 0.94
-
-    // Composite shadow + tiny coloured rim bloom outside the pill, crisp pill inside.
-    bg_a := Math.clamp(shadow + outer_glow * 0.26, 0, 1)
-    bg_rgb := rim_col * (outer_glow * 0.26 / Math.max(bg_a, 0.001))
-    out_a := pill_a + bg_a * (1 - pill_a)
-    out_rgb := (pill_rgb * pill_a + bg_rgb * bg_a * (1 - pill_a)) / Math.max(out_a, 0.001)
-    return V4⟨out_rgb.x, out_rgb.y, out_rgb.z, 1⟩ * out_a
-}
-Attack_Foil :: shader { vertex: Draw.quad_place; fragment: foil_shade }
-ATTACK_FOIL :: Attack_Foil(Draw.SHADER_TARGET)
-
 target_tip :: (layout: Layout, fonts: Fonts, to: i64 -> V2) #pure {
     return layout.seats[to].middle - layout.seats[to].toward * (life_cap(fonts) * 0.62 + 0.1 * cell_of(layout))
 }
@@ -5087,10 +5034,10 @@ draw_drag_arrow :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fon
     }
 }
 
-// Draw a drag's pending damage badges: one compact glowing-rimmed obsidian pill
-// paired just behind the defender's life total (facing them), and one cleanly
-// anchoring the arrow's launch at the attacker's icon (facing the attacker).
-draw_drag_labels :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, drag: Drag, foil_time: f32) {
+// Draw a drag's pending damage badges: one backlit glass capsule just behind
+// the defender's life total (facing them), and one at the arrow's launch, the
+// attacker's icon (facing the attacker).
+draw_drag_labels :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, drag: Drag) {
     cell := cell_of(layout)
     seat := layout.seats[drag.from]
     if to, amount := aim(layout, game, drag.from, drag.finger, drag.kind) is not missed {
@@ -5100,15 +5047,13 @@ draw_drag_labels :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fo
         life_reach := Math.max(life_cap(fonts) * 0.62 + 0.1 * cell, slot)
         text := if amount is { case damage: "«damage»"; case asked: "«first_asked(drag.kind)»+" }
         label := drag_badge_label(fonts, cell, drag.kind, text)
-        // (its part's own colours, as its arrow's are)
-        strands := attack_strand_colours(drag.kind, game.identity[drag.from])
         victim_angle := layout.seats[to].angle
         c := Math.cos(victim_angle)
         sn := Math.sin(victim_angle)
         ahead := layout.seats[to].toward
         across := Math.abs(Math.dot(ahead, V2⟨c, sn⟩)) * label.half.x + Math.abs(Math.dot(ahead, V2⟨0 - sn, c⟩)) * label.half.y
-        draw_amount_label(canvas, layout, fonts, label, drag.kind, text, layout.seats[to].middle + ahead * (life_reach + across + 0.08 * cell), victim_angle, foil_time, strands[0], strands[1])
-        draw_amount_label(canvas, layout, fonts, label, drag.kind, text, attack_icon(layout, game, drag.from, drag.kind), seat.angle, foil_time, strands[0], strands[1])
+        draw_amount_label(canvas, layout, fonts, label, drag.kind, text, layout.seats[to].middle + ahead * (life_reach + across + 0.08 * cell), victim_angle)
+        draw_amount_label(canvas, layout, fonts, label, drag.kind, text, attack_icon(layout, game, drag.from, drag.kind), seat.angle)
     }
 }
 
@@ -5153,28 +5098,25 @@ drag_badge_label :: (fonts: Fonts, cell: f32, kind: Action, text: string -> labe
     label.half = V2⟨0 - label.left + pad_x, half_h⟩
 }
 
-// A drag's amount on its obsidian capsule badge, its middle at a point (kept on
-// the screen, its edges a little inside it), turned as its reader's text is.
-draw_amount_label :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, label: Amount_Label, kind: Action, text: string, at: V2, angle: f32,
-                      foil_time: f32, accent: V4 = V4⟨1.0, 0.88, 0.20, 0⟩, second: V4 = V4⟨1.0, 0.88, 0.20, 1⟩) {
+// A drag's amount on a capsule of backlit glass in its attack's colour (as
+// the tax's "+N" and the poison count are), its middle at a point (kept on
+// the screen, its edges a little inside it), turned as its reader's text is:
+// the attack's symbol carved from glass, as its icon is, then the number.
+draw_amount_label :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, label: Amount_Label, kind: Action, text: string, at: V2, angle: f32) {
     cell := cell_of(layout)
     c := Math.cos(angle)
     sn := Math.sin(angle)
     half := label.half
-    margin := 0.24 * cell
-    pad := V2⟨Math.abs(c) * half.x + Math.abs(sn) * half.y, Math.abs(sn) * half.x + Math.abs(c) * half.y⟩ + V2⟨margin, margin⟩
     edge := V2⟨Math.abs(c) * half.x + Math.abs(sn) * half.y, Math.abs(sn) * half.x + Math.abs(c) * half.y⟩ + V2⟨0.12, 0.12⟩ * cell
     middle := Math.clamp(at, edge, layout.size - edge)
-    params := Foil_Params⟨⟨middle.x, middle.y, half.x, half.y⟩, ⟨c, sn, cell, foil_time⟩, accent, second⟩
-    canvas.draw_shader(middle - pad, pad * 2, ATTACK_FOIL.code, ATTACK_FOIL.bindings.foil, params)
+    draw_glass_box(canvas, middle, angle, half, half.y, action_glass_colour(kind), 0.82, 1, cell)
     cap := f32'fonts.output.cap_height
-    style := Draw.Text_Style⟨outline: Draw.rgb(0x000000), outline_width: Math.max(1.4, 0.022 * cell),
-                             shadow: Draw.rgba(0x000000, 0.55), shadow_offset: V2⟨0.05, 0.08⟩ * cap, shadow_soft: 0.06 * cap⟩
     symbol_at := placed(middle, angle, ⟨label.left + label.symbol_width / 2, 0⟩)
     number_left := label.left + label.symbol_width + label.gap + (label.room - f32'fonts.output.text_width(text)) / 2
     number_at := placed(middle, angle, ⟨number_left, cap / 2⟩)
-    draw_damage_symbol(canvas, fonts, symbol_at, angle, cell, kind, 0.84, style)
-    canvas.draw_text(fonts.output, number_at, text, Draw.rgb(0xFFFFFF), style, angle)
+    // (the symbol a little smaller than the icon's, as the badge's room for it is)
+    draw_glass_damage_symbol(canvas, fonts, symbol_at, angle, cell * 0.85, kind, 1)
+    canvas.draw_text(fonts.output, number_at, text, Draw.rgb(0xFFFFFF), glass_glyph_style(cell, 1), angle)
 }
 
 // The backlit glass's blur of the table under it: its samples GLASS_BLUR
