@@ -40,7 +40,7 @@ BLOOM_STRENGTH :: 1.0
 // The volleys in flight and landing, then the light they give added with
 // its bloom. (At rest, a player's damage spot is its two icons,
 // draw_damage_icons'.)
-draw_elements :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, volleys: Volleys) {
+draw_elements :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, screen: Screen_State, volleys: Volleys) {
     // (no volley, nothing lit: no light to add)
     if volleys.list.count == 0 then return
     cell := cell_of(layout)
@@ -52,7 +52,7 @@ draw_elements :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, gam
     // each its own rendering on the GPU)
     for light: [2] bool⌈false, true⌋ {
         for v: volleys.list {
-            if v.kind == .POISON { draw_poison_volley(canvas, layer, layout, fonts, v, light) } else { draw_volley(canvas, layer, layout, game, fonts, v, light) }
+            if v.kind == .POISON { draw_poison_volley(canvas, layer, layout, game, fonts, screen, v, light) } else { draw_volley(canvas, layer, layout, game, fonts, v, light) }
         }
     }
     canvas.add_light(layer, BLOOM_CELLS * cell, BLOOM_STRENGTH)
@@ -274,26 +274,380 @@ draw_flare :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, fonts:
 POISON_GREEN :: Draw.rgb(0x84DC38)
 POISON_INK   :: Draw.rgb(0x10200A)
 
-// A poison volley: a poison token a point (a green counter with poison's
-// symbol, facing its attacker), each flying its curve as a damage orb
-// does, all landing at once with a green flash.
-draw_poison_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, fonts: Fonts, v: Volley, light_pass: bool) {
+// Smooth minimum for organic liquid metaball blending.
+liquid_smin :: (a: f32, b: f32, k: f32 -> f32) #pure {
+    h := Math.clamp(0.5 + 0.5 * (b - a) / Math.max(k, 0.0001), 0, 1)
+    return Math.mix(b, a, h) - k * h * (1 - h)
+}
+
+// Signed distance (in radius units) for either a flying liquid venom glob
+// (mode < 0.5: wobbling teardrop fused with trailing surface-tension beads)
+// or a flat organic venom puddle/splat on the table (mode >= 0.5: multi-lobed
+// pool with tiny satellite micro-spatters).
+poison_liquid_sdf :: (q: V2, stretch: f32, phase: f32, seed: f32, is_puddle: bool -> f32) #pure {
+    ang := Math.atan2(q.y, q.x)
+    if is_puddle {
+        lobe := 0.13 * Math.sin(ang * 2 + seed * 6.283) +
+                0.095 * Math.sin(ang * 3 - seed * 11.7) +
+                0.055 * Math.sin(ang * 5 + seed * 19.3)
+        d0 := Math.length(V2⟨q.x / Math.max(stretch, 1.0), q.y⟩) - (0.76 + lobe)
+        a1 := seed * 17.3 + 0.9
+        dist1 := 0.94 + 0.34 * Math.fract(seed * 7.13)
+        r1 := 0.19 + 0.08 * Math.fract(seed * 13.7)
+        d1 := Math.length(q - V2⟨Math.cos(a1), Math.sin(a1)⟩ * dist1) - r1
+        a2 := a1 + 2.15 + 1.15 * Math.fract(seed * 5.31)
+        dist2 := 1.00 + 0.36 * Math.fract(seed * 11.17)
+        r2 := 0.14 + 0.07 * Math.fract(seed * 19.1)
+        d2 := Math.length(q - V2⟨Math.cos(a2), Math.sin(a2)⟩ * dist2) - r2
+        return liquid_smin(liquid_smin(d0, d1, 0.10), d2, 0.08)
+    }
+    wobble := 0.075 * Math.sin(ang * 2 + phase * 6.5 + seed * 5.0) +
+              0.05 * Math.sin(ang * 3 - phase * 9.2 + seed * 11.3)
+    tail_amt := Math.clamp((stretch - 1.0) / 0.40, 0, 1)
+    head_stretch := Math.mix(1.0, 1.18, tail_amt)
+    d0 := Math.length(V2⟨(q.x - 0.14 * tail_amt) / head_stretch, q.y⟩) - (0.76 + wobble)
+    if tail_amt <= 0.01 then return d0
+    tail_sway := 0.14 * Math.sin(phase * 7.4 + seed * 7.1)
+    tail_q := q - V2⟨0 - 0.56 * stretch, tail_sway⟩
+    d1 := Math.length(V2⟨tail_q.x / 1.28, tail_q.y⟩) - (0.45 * tail_amt)
+    pinch := 0.5 + 0.5 * Math.sin(phase * 5.8 + seed * 3.7)
+    bead_q := q - V2⟨0 - (1.02 + 0.44 * pinch) * stretch, 0 - tail_sway * 1.15⟩
+    d2 := Math.length(bead_q) - ((0.27 - 0.06 * pinch) * tail_amt)
+    d_body := liquid_smin(d0, d1, 0.42 * tail_amt)
+    return liquid_smin(d_body, d2, 0.24 * tail_amt)
+}
+
+Poison_Glob_Params :: struct {
+    place: V4   // centre.xy (pixels), radius (pixels), opacity (0..1)
+    dir:   V4   // heading.xy (unit forward vector), stretch (>=1), mode (0=flying glob, 1=table puddle)
+    anim:  V4   // wobble phase (seconds), seed, elevation height (0..1), unused
+}
+
+poison_glob_shade :: (from: Draw.Quad_Between, g: Shader.Uniforms(Poison_Glob_Params) -> colour: V4) {
+    r := Math.max(g.place.z, 1)
+    offset := from.pixel - g.place.xy
+    fx := g.dir.x
+    fy := g.dir.y
+    // Local coordinates: +x forward along flight/splat heading, +y across
+    q := V2⟨offset.x * fx + offset.y * fy, offset.y * fx - offset.x * fy⟩ / r
+    stretch := Math.max(g.dir.z, 1)
+    is_puddle := g.dir.w > 0.5
+    phase := g.anim.x
+    seed := g.anim.y
+
+    d_norm := poison_liquid_sdf(q, stretch, phase, seed, is_puddle)
+    d_px := d_norm * r
+    cov := Math.clamp(0.5 - d_px, 0, 1)
+    if cov <= 0.001 and !is_puddle then return V4⟨0, 0, 0, 0⟩
+
+    // Subtle tight wet-meniscus contact shadow under puddles on the table
+    *sh_a: f32 = 0
+    if is_puddle and cov < 0.999 {
+        sh_off := V2⟨0.06, 0.09⟩
+        sh_local := V2⟨sh_off.x * fx + sh_off.y * fy, sh_off.y * fx - sh_off.x * fy⟩
+        sh_d := poison_liquid_sdf(q - sh_local, stretch, phase, seed, true) * r
+        sh_a = Math.exp(0 - Math.max(sh_d, 0) * Math.max(sh_d, 0) / Math.max(r * 0.22 * r * 0.22, 4)) * 0.34
+    }
+    if cov <= 0.001 and sh_a <= 0.002 then return V4⟨0, 0, 0, 0⟩
+
+    *liq_rgb := V3⟨0, 0, 0⟩
+    *liq_a: f32 = 0
+    if cov > 0.001 {
+        // Analytical screen-space surface normal from SDF gradient so specular
+        // highlights align consistently with the upper-left overhead table light.
+        eps: f32 = 0.028
+        gx := poison_liquid_sdf(q + V2⟨eps, 0⟩, stretch, phase, seed, is_puddle) -
+              poison_liquid_sdf(q - V2⟨eps, 0⟩, stretch, phase, seed, is_puddle)
+        gy := poison_liquid_sdf(q + V2⟨0, eps⟩, stretch, phase, seed, is_puddle) -
+              poison_liquid_sdf(q - V2⟨0, eps⟩, stretch, phase, seed, is_puddle)
+        g_screen := V2⟨gx * fx - gy * fy, gx * fy + gy * fx⟩
+        g_len := Math.max(Math.length(g_screen), 0.0001)
+
+        depth := Math.clamp(0 - d_norm, 0, 1)
+        // Plump spherical dome for flying globs; flatter glossy pool with a raised
+        // wet surface-tension meniscus rim for table puddles.
+        slope_puddle := Math.pow(1 - Math.smoothstep(0, 0.58, depth), 1.35) * 0.94
+        slope_glob := Math.smoothstep(0, 0.74, 1 - depth) * 1.12
+        slope := if is_puddle then slope_puddle else slope_glob
+        n_xy := (g_screen / g_len) * Math.min(slope, 0.96)
+        nz := Math.sqrt(Math.max(1 - Math.dot(n_xy, n_xy), 0.04))
+        n := Math.normalize(V3⟨n_xy.x, n_xy.y, nz⟩)
+
+        // Overhead upper-left key light + opposite soft bounce light
+        l_key := Math.normalize(V3⟨0 - 0.50, 0 - 0.68, 0.54⟩)
+        h_key := Math.normalize(l_key + V3⟨0, 0, 1⟩)
+        l_fill := Math.normalize(V3⟨0.60, 0.58, 0.55⟩)
+        h_fill := Math.normalize(l_fill + V3⟨0, 0, 1⟩)
+
+        ndotl := Math.max(Math.dot(n, l_key), 0)
+        ndoth := Math.max(Math.dot(n, h_key), 0)
+        ndoth2 := Math.max(Math.dot(n, h_fill), 0)
+
+        // Deep emerald-venom body with bright refracted acid-green internal caustic
+        deep_venom := V3⟨0.04, 0.22, 0.03⟩
+        rich_venom := V3⟨0.30, 0.80, 0.14⟩
+        caustic_col := V3⟨0.76, 1.0, 0.28⟩
+        thickness := Math.pow(depth, 0.52)
+        *body := Math.mix(deep_venom, rich_venom, 0.30 + 0.70 * thickness * (0.52 + 0.48 * ndotl))
+        refract_focus := Math.max(0 - Math.dot(n, l_key), 0) * Math.smoothstep(0.05, 0.44, depth)
+        caustic_str: f32 = if is_puddle then 0.40 else 0.72
+        body = body + caustic_col * (refract_focus * caustic_str + Math.smoothstep(0.24, 0.78, depth) * 0.14)
+
+        // Crisp glossy wet specular highlights & rim sheen
+        spec_broad := Math.pow(ndoth, 16.0) * 0.48
+        spec_sharp := Math.pow(ndoth, 84.0) * 1.30
+        spec_glint := Math.smoothstep(0.945, 0.980, ndoth) * 1.15
+        spec_bounce := Math.pow(ndoth2, 28.0) * 0.38
+        fresnel := Math.pow(1 - nz, 3.0)
+
+        lit := body + V3⟨0.96, 1.0, 0.90⟩ * (spec_broad + spec_sharp + spec_glint) +
+               V3⟨0.74, 1.0, 0.46⟩ * (spec_bounce + fresnel * 0.30)
+        // Thin dark wet meniscus edge keeps glossy liquid crisp on pale marble or green seats
+        edge_dark := Math.smoothstep(0, 0.14, depth)
+        framed := Math.mix(V3⟨0.03, 0.14, 0.02⟩, lit, 0.34 + 0.66 * edge_dark)
+        liq_rgb = framed / (V3⟨1, 1, 1⟩ + framed * 0.12)
+        puddle_a := 0.70 + 0.20 * (1 - Math.smoothstep(0.08, 0.50, depth))
+        base_a: f32 = if is_puddle then puddle_a else 0.96
+        liq_a = cov * base_a
+    }
+
+    out_a := liq_a + sh_a * (1 - liq_a)
+    out_rgb := (liq_rgb * liq_a) / Math.max(out_a, 0.001)
+    colour = V4⟨out_rgb.x, out_rgb.y, out_rgb.z, 1⟩ * (out_a * g.place.w)
+}
+
+Poison_Glob :: shader { vertex: Draw.quad_place; fragment: poison_glob_shade }
+POISON_GLOB :: Poison_Glob(Draw.SHADER_TARGET)
+
+draw_poison_glob :: (canvas: *Draw.Canvas, centre: V2, heading: V2, radius: f32, opacity: f32,
+                     stretch: f32 = 1.0, is_puddle := false, phase: f32 = 0, seed: f32 = 0, height: f32 = 0) {
+    if opacity <= 0.002 or radius <= 0.5 then return
+    dir := if Math.length(heading) > 0.001 then Math.normalize(heading) else V2⟨1, 0⟩
+    reach_mult: f32 = if is_puddle then 1.95 * stretch else 1.85 * stretch + 0.95
+    reach := radius * reach_mult
+    mode: f32 = if is_puddle then 1 else 0
+    params := Poison_Glob_Params⟨
+        V4⟨centre.x, centre.y, radius, opacity⟩,
+        V4⟨dir.x, dir.y, stretch, mode⟩,
+        V4⟨phase, seed, height, 0⟩
+    ⟩
+    canvas.draw_shader(centre - V2⟨reach, reach⟩, V2⟨reach * 2, reach * 2⟩,
+                       POISON_GLOB.code, POISON_GLOB.bindings.g, params)
+}
+
+// Whether a drop of radius r at a point lands on the bare table: on the
+// screen, and neither it nor its rim on anything a touch would take (a life
+// total, an attack icon, a crest, a tax button, a chip or badge, a toggle,
+// a shortcut, an open panel, the capsule's buttons) or on a line. (The
+// user's "only land on the table".)
+on_bare_table :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_State, at: V2, r: f32 -> bool) {
+    for way: [5] V2⌈⟨0, 0⟩, ⟨1, 0⟩, ⟨-1, 0⟩, ⟨0, 1⟩, ⟨0, -1⟩⌋ {
+        p := at + way * r
+        // (an open options, profile or deck panel covers its part; the colour
+        // toggles, out or folded, are toggle_at's and pentagon_middle_at's)
+        if seat := seat_at(layout, p) {
+            if screen.options.open[seat] or screen.profile_panels.open[seat] or screen.deck_panels.open[seat] { return false }
+        }
+        else if absent {
+            return false
+        }
+        if _ := pentagon_middle_at(layout, screen, p) is not absent { return false }
+        if _ := capsule_part_at(layout, p) is not absent { return false }
+        if _ := line_at(layout, p, r) is not absent { return false }
+        if _ := crest_at(layout, fonts, game, p, screen.drums) is not absent { return false }
+        if _, _ := icon_at(layout, game, p) is not absent { return false }
+        if _ := tax_button_at(layout, fonts, game, screen, p) is not absent { return false }
+        if _ := poison_badge_at(layout, fonts, game, screen, p) is not absent { return false }
+        if _, _ := commander_chip_at(layout, fonts, game, screen, p) is not absent { return false }
+        if _, _ := toggle_at(layout, screen, p) is not absent { return false }
+        if _ := five_colours_at(layout, screen, p) is not absent { return false }
+        if _ := options_button_at(layout, screen, p) is not absent { return false }
+        if _, _ := life_shortcut_at(layout, fonts, game, screen, p) is not absent { return false }
+        if _, _ := life_wheel_at(layout, fonts, game, screen.drums, p) is not absent { return false }
+        if profile_touch_at(layout, screen, p) is {
+            case none: _
+            case profile_button, commander_button, profile, edit, deck, colours, shuffle, shuffle_toggle, panel: return false
+        }
+    }
+    return true
+}
+
+// A poison volley: glossy globs of shiny toxic-green liquid soaring in arcs
+// above the table, dripping wet venom droplets that fall and splatter into
+// glistening puddles on the table behind them, and bursting into wet splatter
+// on impact.
+draw_poison_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, screen: Screen_State, v: Volley, light_pass: bool) {
     cell := cell_of(layout)
-    r := 0.2 * cell
-    angle := layout.seats[v.from].angle
     bolts := bolt_count(v)
+    // (a few drips in all, a bolt's fewer the more there are: the user's
+    // "make the drops a lot rarer"; each only where it lands on the bare
+    // table, on_bare_table's)
+    drips_per_bolt := Math.clamp(6 / Math.max(bolts, 1), 1, 3)
+
+    // Pass 1: Landed venom puddles sitting on the table along each glob's flight path
+    for j: 0 < bolts {
+        delay := bolt_delay(j, bolts)
+        for s: 0 < drips_per_bolt {
+            // Space drips evenly in physical arc distance (compensating for bolt_eased's
+            // quadratic launch) so puddles trail cleanly across the table instead of
+            // clumping at the attacker's icon.
+            u_space := 0.12 + (f32's + 0.22 + 0.48 * scatter(f32'j + f32'v.id * 0.37, f32's * 1.7)) / f32'drips_per_bolt * 0.82
+            along := Math.pow(u_space, 0.56)
+            emit_time := VOLLEY_GATHER + delay + along * (VOLLEY_TRAVEL - delay)
+            since := v.age - emit_time
+            if since < 0 then continue
+            h0 := Math.sin(along * f32'Math.PI)
+            fall_time := 0.13 + 0.10 * h0
+            if since < fall_time then continue
+            puddle_life := 1.65 + 0.65 * scatter(f32's, f32'j + f32'v.id * 0.53)
+            on_table := since - fall_time
+            if on_table >= puddle_life then continue
+
+            emit_at := bolt_at(v, j, cell, bolt_eased(along))
+            ahead_at := bolt_at(v, j, cell, bolt_eased(Math.min(along + 0.025, 1)))
+            heading := if Math.length(ahead_at - emit_at) > 0.001 then Math.normalize(ahead_at - emit_at) else V2⟨1, 0⟩
+            side := V2⟨0 - heading.y, heading.x⟩
+            side_fling := (scatter(f32'j * 3.1 + f32's, f32'v.id + 1.3) * 2 - 1) * 0.58 * cell
+            fwd_fling := (0.20 + 0.42 * scatter(f32's * 2.3, f32'j + 7.1)) * cell
+            land_at := emit_at + heading * (fwd_fling * fall_time) + side * (side_fling * fall_time) + V2⟨0.16, 0.23⟩ * (h0 * cell)
+
+            drip_r := cell * (0.055 + 0.048 * scatter(f32'j + 2.7, f32's * 3.3))
+            if !on_bare_table(layout, fonts, game, screen, land_at, drip_r * 1.81) then continue
+            splat := Math.smoothstep(0, 0.08, on_table)
+            fade := 1 - Math.smoothstep(puddle_life * 0.52, puddle_life, on_table)
+            puddle_r := drip_r * (1.26 + 0.55 * splat)
+            if light_pass {
+                fresh := (1 - Math.smoothstep(0, 0.40, on_table)) * 0.24 * fade
+                if fresh > 0.01 then layer.fill_glow(land_at, puddle_r * 1.4, faded(POISON_GREEN, fresh), 1)
+                continue
+            }
+            puddle_seed := f32'j * 13.7 + f32's * 4.3 + f32'v.id * 0.71
+            puddle_stretch := 1.06 + 0.18 * scatter(f32's + 1.9, f32'j + 5.1)
+            draw_poison_glob(canvas, land_at, heading, puddle_r, fade, stretch: puddle_stretch, is_puddle: true, seed: puddle_seed)
+        }
+    }
+
+    // Pass 1b: Impact splatter puddles flung onto the table around the victim on landing
+    impact_age := v.age - VOLLEY_LANDING
+    if impact_age >= 0 {
+        splash_count := Math.clamp(8 + bolts * 2, 10, 18)
+        seat := layout.seats[v.to]
+        half := drum_shape(fonts, resting_drum(v.to, v.life_before)).half
+        outward := V2⟨0, 0⟩ - volley_direction(v, cell)
+        local := Math.abs(local_of(seat.middle, seat.angle, seat.middle + outward))
+        reach := Math.min(half.x / Math.max(local.x, 0.0001), half.y / Math.max(local.y, 0.0001))
+        lip := seat.middle + outward * reach
+        tangent := V2⟨0 - outward.y, outward.x⟩
+        for s: 0 < splash_count {
+            ang := ((f32's + scatter(f32'v.id * 0.7, f32's)) / f32'splash_count - 0.5) * 2.55
+            way := outward * Math.cos(ang) + tangent * Math.sin(ang)
+            dist := cell * (0.35 + 1.25 * scatter(f32's * 2.1, f32'v.id + 4.3)) * Math.sqrt(hit_scale(v.amount))
+            air_time := 0.12 + 0.14 * scatter(f32'v.id + 1.9, f32's * 3.7)
+            puddle_life := 1.65 + 0.65 * scatter(f32's * 4.1, f32'v.id + 2.3)
+            if impact_age >= air_time + puddle_life then continue
+            base_r := cell * (0.060 + 0.055 * scatter(f32's + 5.1, f32'v.id * 1.1))
+            if !on_bare_table(layout, fonts, game, screen, lip + way * dist, base_r * 1.68) then continue
+            splash_seed := f32's * 9.7 + f32'v.id * 1.93 + 77.0
+            if impact_age < air_time {
+                u := impact_age / air_time
+                at := lip + way * (dist * u)
+                arc_h := Math.sin(u * f32'Math.PI) * 0.65
+                if light_pass {
+                    layer.fill_glow(at, base_r * 1.4, faded(POISON_GREEN, 0.28), 1)
+                }
+                else {
+                    canvas.fill_glow(at + V2⟨0.10, 0.15⟩ * (arc_h * cell), base_r * 1.5, Draw.rgba(0x000000, 0.28))
+                    draw_poison_glob(canvas, at, way, base_r * (0.95 + 0.20 * arc_h), 1, stretch: 1.25, phase: impact_age * 2, seed: splash_seed, height: arc_h)
+                }
+            }
+            else {
+                on_table := impact_age - air_time
+                splat := Math.smoothstep(0, 0.07, on_table)
+                fade := 1 - Math.smoothstep(puddle_life * 0.50, puddle_life, on_table)
+                land_at := lip + way * dist
+                puddle_r := base_r * (1.20 + 0.48 * splat)
+                if !light_pass {
+                    draw_poison_glob(canvas, land_at, way, puddle_r, fade, stretch: 1.14, is_puddle: true, seed: splash_seed)
+                }
+            }
+        }
+    }
+
+    // Pass 2: Airborne drips mid-fall from the flying globs down toward the table
+    for j: 0 < bolts {
+        delay := bolt_delay(j, bolts)
+        for s: 0 < drips_per_bolt {
+            u_space := 0.12 + (f32's + 0.22 + 0.48 * scatter(f32'j + f32'v.id * 0.37, f32's * 1.7)) / f32'drips_per_bolt * 0.82
+            along := Math.pow(u_space, 0.56)
+            emit_time := VOLLEY_GATHER + delay + along * (VOLLEY_TRAVEL - delay)
+            since := v.age - emit_time
+            if since < 0 then continue
+            h0 := Math.sin(along * f32'Math.PI)
+            fall_time := 0.13 + 0.10 * h0
+            if since >= fall_time then continue
+
+            emit_at := bolt_at(v, j, cell, bolt_eased(along))
+            ahead_at := bolt_at(v, j, cell, bolt_eased(Math.min(along + 0.025, 1)))
+            heading := if Math.length(ahead_at - emit_at) > 0.001 then Math.normalize(ahead_at - emit_at) else V2⟨1, 0⟩
+            side := V2⟨0 - heading.y, heading.x⟩
+            side_fling := (scatter(f32'j * 3.1 + f32's, f32'v.id + 1.3) * 2 - 1) * 0.58 * cell
+            fwd_fling := (0.20 + 0.42 * scatter(f32's * 2.3, f32'j + 7.1)) * cell
+            land_at := emit_at + heading * (fwd_fling * fall_time) + side * (side_fling * fall_time) + V2⟨0.16, 0.23⟩ * (h0 * cell)
+
+            u := since / fall_time
+            gravity := u * u
+            drip_at := Math.mix(emit_at, land_at, gravity)
+            drip_r := cell * (0.055 + 0.048 * scatter(f32'j + 2.7, f32's * 3.3))
+            if !on_bare_table(layout, fonts, game, screen, land_at, drip_r * 1.81) then continue
+            if light_pass {
+                layer.fill_glow(drip_at, drip_r * 1.3, faded(POISON_GREEN, 0.26), 1)
+                continue
+            }
+            // Tightening shadow on the table as the droplet falls toward its landing point
+            canvas.fill_glow(land_at, drip_r * (1.25 + 0.45 * (1 - gravity)), Draw.rgba(0x000000, 0.24 + 0.14 * gravity))
+            fall_dir := if Math.length(land_at - emit_at) > 0.001 then Math.normalize(land_at - emit_at) else heading
+            drip_seed := f32'j * 13.7 + f32's * 4.3 + f32'v.id * 0.71
+            draw_poison_glob(canvas, drip_at, fall_dir, drip_r * (0.90 + 0.18 * (1 - gravity)), 1,
+                             stretch: 1.06 + 0.24 * gravity, phase: v.age * 1.8, seed: drip_seed, height: h0 * (1 - gravity))
+        }
+    }
+
+    // Pass 3: Main glossy flying venom globs soaring above the table
     for j: 0 < bolts {
         p := bolt_along(v.age, j, bolts)
-        if p < 0 or p >= 1 then continue
-        at := bolt_at(v, j, cell, bolt_eased(Math.max(p, 0)))
-        if light_pass {
-            layer.fill_glow(at, r * 1.2, faded(POISON_GREEN, 0.5), 1)
+        if p >= 1 then continue
+        glob_seed := f32'j * 5.3 + f32'v.id * 0.37
+        size_var := 0.88 + 0.26 * scatter(f32'j + 1.1, f32'v.id * 0.61)
+        if p < 0 {
+            // Gathering: a shimmering glob of venom wells up at the attacker's icon
+            swell := Math.smoothstep(0, VOLLEY_GATHER, v.age)
+            if swell <= 0.02 then continue
+            at := bolt_at(v, j, cell, 0.03)
+            ahead := bolt_at(v, j, cell, 0.08)
+            heading := if Math.length(ahead - at) > 0.001 then Math.normalize(ahead - at) else V2⟨1, 0⟩
+            r := cell * 0.175 * size_var * (0.35 + 0.65 * swell)
+            if light_pass {
+                layer.fill_glow(at, r * 1.4, faded(POISON_GREEN, 0.30 * swell), 1)
+                continue
+            }
+            canvas.fill_glow(at + V2⟨0.04, 0.06⟩ * cell, r * 1.5, Draw.rgba(0x000000, 0.32 * swell))
+            draw_poison_glob(canvas, at, heading, r, swell, stretch: 1.04, phase: v.age + f32'j * 0.7, seed: glob_seed)
             continue
         }
-        canvas.fill_glow(at + V2⟨0.06, 0.09⟩ * cell, r * 1.5, Draw.rgba(0x000000, 0.35))
-        canvas.fill_circle(at, r + Math.max(1.5, cell * 0.025), POISON_INK)
-        canvas.fill_circle(at, r, POISON_GREEN)
-        draw_centred(canvas, fonts.commander_badge, at, angle, POISON_GLYPH, POISON_INK)
+        at := bolt_at(v, j, cell, bolt_eased(p))
+        ahead := bolt_at(v, j, cell, bolt_eased(Math.min(p + 0.025, 1)))
+        heading := if Math.length(ahead - at) > 0.001 then Math.normalize(ahead - at) else V2⟨1, 0⟩
+        h := Math.sin(p * f32'Math.PI)
+        r := cell * 0.215 * size_var * (0.76 + 0.24 * Math.smoothstep(0, 0.22, p)) * (1 + 0.16 * h)
+        if light_pass {
+            layer.fill_glow(at, r * 1.5, faded(POISON_GREEN, 0.38), 1)
+            continue
+        }
+        // Soft elevated cast shadow on the table below the arcing glob
+        shadow_at := at + V2⟨0.16, 0.23⟩ * ((0.18 + 0.82 * h) * cell)
+        canvas.fill_glow(shadow_at, r * (1.70 + 0.55 * h), Draw.rgba(0x000000, 0.40 - 0.12 * h))
+        stretch := 1.38 + 0.28 * h
+        draw_poison_glob(canvas, at, heading, r, 1, stretch: stretch, phase: v.age + f32'j * 0.8, seed: glob_seed, height: h)
     }
     draw_flare(canvas, layer, layout, fonts, v, .WIND, light_pass)
 }
