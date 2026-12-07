@@ -18,10 +18,12 @@
 //     rain -run tools/github_release.rain -preset:release -os:windows -mode:release
 //         -output_folder:release/ -build_folder:build/ -executable:release/Raza.exe -version:0.1.8
 
+
 GitHub_Release :: program {
     rain: "0.0.0"
     output_folder: "../build/"
 }
+
 
 #import Arguments
 #import Console
@@ -32,22 +34,36 @@ GitHub_Release :: program {
 // What -publish gives a hook, all of it, as Arguments takes nothing it
 // isn't given a field for.
 Facts :: struct {
-    preset:        string
-    os:            string
-    mode:          string
+    preset: string
+    os: string
+    mode: string
     output_folder: string
-    build_folder:  string
-    executable:    string
-    version:       string
+    build_folder: string
+    executable: string
+    version: string
 }
 
 REPOSITORY :: "onelivesleft/raza"
 
+// A program run in a folder: what it wrote, or failing with what it said
+// where it exits with anything but 0.
+run_in :: (folder: string, program: string, arguments: [] string -> output: string) [failed: string] {
+    if code, out, errors, _, _ := System.run_with(⟨folder: folder⟩, program, arguments..) is absent { fail: failed = "there's no «program» to run" }
+    else if os_error { fail: failed = "can't run «program»: «os_error»" }
+
+    if code != 0 then fail: failed = "«program» «arguments[0]» failed («code»): «errors.trim()» «out.trim()»"
+
+    output = out
+}
+
 main :: (args: [] string) [failed: string] {
-    if facts := args.parse(Facts) is help { fail: failed = help } else if bad_arguments { fail: failed = bad_arguments }
+    if facts := args.parse(Facts) is help { fail: failed = help }
+    else if bad_arguments { fail: failed = bad_arguments }
+
     // (git and gh run in the repository's folder, the output folder's parent)
     repository := File.join_path(facts.output_folder, "..")
     tag := "v«facts.version»"
+
     // What goes on the release, in the build folder: Windows' zip of the
     // output folder, a Mac's app zipped, or Android's APK.
     asset := if facts.os is {
@@ -56,10 +72,13 @@ main :: (args: [] string) [failed: string] {
         case "macos": File.join_path(facts.build_folder, "Raza-«facts.version»-macos.zip")
         case: ""
     }
+
     if facts.os == "windows" {
         // (everything in the output folder but its .published record and
         // debug information)
-        if entries := File.files_in(facts.output_folder) is absent or os_error then fail: failed = "can't list «facts.output_folder»"
+        if entries := File.files_in(facts.output_folder) is absent or os_error
+            fail: failed = "can't list «facts.output_folder»"
+
         *files := 0
         *tar: [..] string
         tar.add("-a")
@@ -70,88 +89,111 @@ main :: (args: [] string) [failed: string] {
         tar.add(facts.output_folder)
         for e: entries {
             kind := e.name.extension()
-            if !e.is_folder and (kind == "published" or kind == "pdb" or kind == "rdi") then continue
+            if !e.is_folder and (kind == "published" or kind == "pdb" or kind == "rdi")
+                continue
+
             tar.add(e.name)
             files += 1
         }
+
         if files == 0 then fail: failed = "there's nothing in «facts.output_folder» to release"
-        if _ := run_in(repository, "C:/Windows/System32/tar.exe", tar) is failed then fail: failed
+
+        if _ := run_in(repository, "C:/Windows/System32/tar.exe", tar) is failed
+            fail: failed
     }
     else if facts.os == "android" {
         // (the APK, named for its version)
         apk := if facts.executable.ends_with(".apk") then facts.executable else "«facts.executable».apk"
-        if File.copy_file(apk, asset) is absent or os_error then fail: failed = "can't copy «apk» to «asset»"
+        if File.copy_file(apk, asset) is absent or os_error
+            fail: failed = "can't copy «apk» to «asset»"
     }
     else if facts.os == "macos" {
         // (the app, Raza.app, zipped whole: it's the program's folder's
         // folder's folder, Raza.app/Contents/MacOS/Raza)
         app := File.folder_of(File.folder_of(File.folder_of(facts.executable)))
         if !app.ends_with(".app") then fail: failed = "«facts.executable» isn't in an app"
-        if _ := run_in(repository, "/usr/bin/ditto", [] string⌈"-c", "-k", "--keepParent", app, asset⌋) is failed then fail: failed
+
+        if _ := run_in(repository, "/usr/bin/ditto", [] string⌈"-c", "-k", "--keepParent", app, asset⌋) is failed
+            fail: failed
     }
     else {
         echo("not a Windows, macOS or Android build: no GitHub release")
         return
     }
+
     // The code published, a commit, its tag pushed, and the release.
     // (git stash create takes tracked files alone: a file the build reads
     // not yet added (its source, textures, fonts, the catalog) would be in
     // the build but not the tag, so it's refused)
     if untracked := run_in(repository, "git", [] string⌈"ls-files", "--others", "--exclude-standard", "--", "src", "tools", "commanders", "textures", "fonts", "art"⌋) is failed
         fail: failed
-    if untracked.trim() != "" then fail: failed = "files the release's tag wouldn't have (git add them, or ignore them): «untracked.trim()»"
+
+    if untracked.trim() != ""
+        fail: failed = "files the release's tag wouldn't have (git add them, or ignore them): «untracked.trim()»"
+
     // The code published, as a commit (HEAD where nothing's changed).
-    if stashed := run_in(repository, "git", [] string⌈"stash", "create", "Raza «facts.version» as published"⌋) is failed then fail: failed
+    if stashed := run_in(repository, "git", [] string⌈"stash", "create", "Raza «facts.version» as published"⌋) is failed
+        fail: failed
+
     *commit := stashed.trim()
     if commit == "" {
-        if head := run_in(repository, "git", [] string⌈"rev-parse", "HEAD"⌋) is failed then fail: failed
+        if head := run_in(repository, "git", [] string⌈"rev-parse", "HEAD"⌋) is failed
+            fail: failed
+
         commit = head.trim()
     }
+
     // (the tag on origin already, the other system's release's or an
     // earlier run's whose release then failed: kept, as a new commit's would
     // be refused, and this released on it, if it's of the same code (the
     // same tree); of other code, refused, so no release holds two systems'
     // builds of different code)
-    if remote := run_in(repository, "git", [] string⌈"ls-remote", "--tags", "origin", "refs/tags/«tag»"⌋) is failed then fail: failed
+    if remote := run_in(repository, "git", [] string⌈"ls-remote", "--tags", "origin", "refs/tags/«tag»"⌋) is failed
+        fail: failed
+
     tagged := remote.trim()
     if tagged != "" {
         on := tagged.split("\t")[0]
-        if _ := run_in(repository, "git", [] string⌈"fetch", "origin", "refs/tags/«tag»"⌋) is failed then fail: failed
-        if ours := run_in(repository, "git", [] string⌈"rev-parse", "«commit»^{tree}"⌋) is failed then fail: failed
-        if theirs := run_in(repository, "git", [] string⌈"rev-parse", "«on»^{tree}"⌋) is failed then fail: failed
-        if ours.trim() != theirs.trim() then fail: failed = "«tag» is on origin already, on other code than this: delete it there (and its release), or publish what it has"
+        if _ := run_in(repository, "git", [] string⌈"fetch", "origin", "refs/tags/«tag»"⌋) is failed
+            fail: failed
+
+        if ours := run_in(repository, "git", [] string⌈"rev-parse", "«commit»^{tree}"⌋) is failed
+            fail: failed
+
+        if theirs := run_in(repository, "git", [] string⌈"rev-parse", "«on»^{tree}"⌋) is failed
+            fail: failed
+
+        if ours.trim() != theirs.trim()
+            fail: failed = "«tag» is on origin already, on other code than this: delete it there (and its release), or publish what it has"
+
         commit = on
     }
+
     // Already released (the other system's published first), on this code:
     // its asset added, or replaced.
-    if code, _, _, _, _ := System.run_with(⟨folder: repository⟩, "gh", "release", "view", tag, "--repo", REPOSITORY) {
-        if code == 0 {
-            if _ := run_in(repository, "gh", [] string⌈"release", "upload", tag, asset, "--clobber", "--repo", REPOSITORY⌋) is failed then fail: failed
-            echo("put «asset.file_name()» on https://github.com/«REPOSITORY»/releases/tag/«tag»")
-            return
-        }
-    }
-    else if absent { fail: failed = "there's no gh to run" }
+    if code, _, _, _, _ := System.run_with(⟨folder: repository⟩, "gh", "release", "view", tag, "--repo", REPOSITORY) is absent { fail: failed = "there's no gh to run" }
     else if os_error { fail: failed = "can't run gh: «os_error»" }
+
+    if code == 0 {
+        if _ := run_in(repository, "gh", [] string⌈"release", "upload", tag, asset, "--clobber", "--repo", REPOSITORY⌋) is failed
+            fail: failed
+
+        echo("put «asset.file_name()» on https://github.com/«REPOSITORY»/releases/tag/«tag»")
+
+        return
+    }
+
     if tagged != "" {
         echo("«tag» is on origin already (an earlier run's, of this code): released on it")
     }
     else {
-        if _ := run_in(repository, "git", [] string⌈"push", "origin", "«commit»:refs/tags/«tag»"⌋) is failed then fail: failed
+        if _ := run_in(repository, "git", [] string⌈"push", "origin", "«commit»:refs/tags/«tag»"⌋) is failed
+            fail: failed
     }
-    notes := "Raza for Windows: unzip Raza-«facts.version».zip anywhere and run Raza.exe (atlas.pack, the commanders' art, stays beside it). Raza for a Mac: unzip Raza-«facts.version»-macos.zip and move Raza.app into Applications; it isn't notarized, so the first time, Control-click it and choose Open. Raza for Android: open Raza-«facts.version».apk on the phone to install it (allowing installs from what opened it)."
-    if _ := run_in(repository, "gh", [] string⌈"release", "create", tag, asset, "--repo", REPOSITORY, "--verify-tag", "--title", "Raza «facts.version»",
-                                         "--notes", notes, "--generate-notes"⌋) is failed then fail: failed
-    echo("released https://github.com/«REPOSITORY»/releases/tag/«tag» with «asset.file_name()», tagged on «commit»")
-}
 
-// A program run in a folder: what it wrote, or failing with what it said
-// where it exits with anything but 0.
-run_in :: (folder: string, program: string, arguments: [] string -> output: string) [failed: string] {
-    if code, out, errors, _, _ := System.run_with(⟨folder: folder⟩, program, arguments..) {
-        if code != 0 then fail: failed = "«program» «arguments[0]» failed («code»): «errors.trim()» «out.trim()»"
-        output = out
-    }
-    else if absent { fail: failed = "there's no «program» to run" }
-    else if os_error { fail: failed = "can't run «program»: «os_error»" }
+    notes := "Raza for Windows: unzip Raza-«facts.version».zip anywhere and run Raza.exe (atlas.pack, the commanders' art, stays beside it). Raza for a Mac: unzip Raza-«facts.version»-macos.zip and move Raza.app into Applications; it isn't notarized, so the first time, Control-click it and choose Open. Raza for Android: open Raza-«facts.version».apk on the phone to install it (allowing installs from what opened it)."
+    if _ := run_in(repository, "gh", [] string⌈"release", "create", tag, asset, "--repo", REPOSITORY, "--verify-tag", "--title", "Raza «facts.version»", "--notes", notes, "--generate-notes"⌋) is failed
+        fail: failed
+
+    echo("released https://github.com/«REPOSITORY»/releases/tag/«tag» with «asset.file_name()», tagged on «commit»")
 }
