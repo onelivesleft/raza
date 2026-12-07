@@ -74,6 +74,8 @@ Backlit_Glass_Params :: struct {
     glow:   V4    // primary backlight RGB, w = backlight intensity (0.0..1.0)
     accent: V4    // secondary/rim backlight RGB, w = mode (0=jewel no-scene, 1=jewel live-scene, 2=panel live-scene, 3=panel no-scene, 4=dome lens overlay)
     sky:    V4    // sky time (seconds), cell size (pixels), unused, unused
+    border: V4    // a border of its own: RGB, w = 1 (0: none, the glow's rim)
+    border2: V4   // the border's far end: RGB, w = how many colours (past 1.5, the border runs across from one to the other)
 }
 
 // The sky's light with no cloud in it (sky_cloud_sample's): what the spill
@@ -229,6 +231,13 @@ backlit_glass_shade :: (from: Draw.Quad_Between, g: Shader.Uniforms(Backlit_Glas
     spill_base := if is_panel then 0.09 + 0.22 * intensity else 0.12 + 0.34 * intensity
     spill := Math.exp(0 - Math.max(d, 0) * Math.max(d, 0) / (spill_r * spill_r)) * spill_base * (0.76 + 0.28 * sky_light)
 
+    // (a border of its own, a drag's amount's: a clean bright stroke in its
+    // colours, across from one to the other where there are two, its light
+    // what spills round it)
+    bordered := g.border.w > 0.5
+    border_col := if g.border2.w > 1.5 then Math.mix(g.border.xyz, g.border2.xyz, along) else g.border.xyz
+    spill_col := if bordered then border_col else glow_col
+
     *glass_rgb := V3⟨0, 0, 0⟩
     *glass_a: f32 = 0
     if cov > 0.001 {
@@ -290,13 +299,18 @@ backlit_glass_shade :: (from: Draw.Quad_Between, g: Shader.Uniforms(Backlit_Glas
         sheen := V3⟨0.94, 0.98, 1.0⟩ * (gloss * sheen_str)
 
         glass_rgb = body_rgb + edge_light + sheen
+        if bordered {
+            stroke := Math.max(1.8, g.sky.y * 0.032)
+            ring := Math.smoothstep(0 - stroke * 1.4, 0 - stroke * 0.25, d)
+            glass_rgb = Math.mix(glass_rgb, border_col * 0.95 + V3⟨0.12, 0.12, 0.12⟩, ring * 0.90)
+        }
         no_scene_a: f32 = if is_panel then 0.86 else 0.92
         base_a: f32 = if has_scene then 0.96 else no_scene_a
         glass_a = cov * base_a
     }
 
     bg_a := Math.clamp(shadow + spill, 0, 0.88)
-    bg_rgb := glow_col * (spill / Math.max(bg_a, 0.001))
+    bg_rgb := spill_col * (spill / Math.max(bg_a, 0.001))
     out_a := glass_a + bg_a * (1 - glass_a)
     out_rgb := (glass_rgb * glass_a + bg_rgb * bg_a * (1 - glass_a)) / Math.max(out_a, 0.001)
     colour = V4⟨out_rgb.x, out_rgb.y, out_rgb.z, 1⟩ * (out_a * g.turn.z)
@@ -306,7 +320,8 @@ Backlit_Glass :: shader { vertex: Draw.quad_place; fragment: backlit_glass_shade
 BACKLIT_GLASS :: Backlit_Glass(Draw.SHADER_TARGET)
 
 draw_glass_box :: (canvas: *Draw.Canvas, centre: V2, angle: f32, half: V2, radius: f32, glow_colour: Draw.RGBA, glow_strength: f32,
-                   shows: f32, cell: f32, rim_colour: Draw.RGBA = ⟨-1, 0, 0, 0⟩, panel := false, shape: f32 = 0) {
+                   shows: f32, cell: f32, rim_colour: Draw.RGBA = ⟨-1, 0, 0, 0⟩, panel := false, shape: f32 = 0,
+                   border: V4 = ⟨⟩, border2: V4 = ⟨⟩) {
     if shows <= 0.002 or half.x <= 0 or half.y <= 0 then return
     rim := if rim_colour.r >= 0 then rim_colour else glow_colour
     c := Math.cos(angle)
@@ -325,7 +340,9 @@ draw_glass_box :: (canvas: *Draw.Canvas, centre: V2, angle: f32, half: V2, radiu
         V4⟨c, sn, shows, shape⟩,
         V4⟨glow_colour.r, glow_colour.g, glow_colour.b, glow_strength⟩,
         V4⟨rim.r, rim.g, rim.b, mode⟩,
-        V4⟨glass_sky_time, cell, 0, 0⟩
+        V4⟨glass_sky_time, cell, 0, 0⟩,
+        border,
+        border2
     ⟩
     if surfaces_kept_now {
         canvas.draw_shader_canvas(centre - extent, extent * 2, BACKLIT_GLASS.code, BACKLIT_GLASS.bindings.g, params,
@@ -354,7 +371,9 @@ draw_glass_dome_overlay :: (canvas: *Draw.Canvas, centre: V2, radius: f32, angle
         V4⟨Math.cos(angle), Math.sin(angle), shows, 0⟩,
         V4⟨glow_colour.r, glow_colour.g, glow_colour.b, glow_strength⟩,
         V4⟨rim.r, rim.g, rim.b, 4⟩,
-        V4⟨glass_sky_time, cell, 0, 0⟩
+        V4⟨glass_sky_time, cell, 0, 0⟩,
+        ⟨⟩,
+        ⟨⟩
     ⟩
     canvas.draw_shader_image(centre - extent, extent * 2, BACKLIT_GLASS.code, BACKLIT_GLASS.bindings.g, params,
                              material_image, BACKLIT_GLASS.bindings.scene, BACKLIT_GLASS.bindings.filtering)
