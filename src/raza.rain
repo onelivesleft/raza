@@ -1322,7 +1322,8 @@ icon_dragged :: (screen: Screen_State, player: i64, kind: Action -> bool) #pure 
 }
 
 // The attack icons arrows come from, drawn over their arrows (each arrow
-// starts at its icon's middle, so it comes out from under it).
+// starts at its icon's middle, so it comes out from under it), lit (their
+// backlight TOUCH_LIGHT's) for as long as their arrows are drawn.
 draw_dragged_icons :: (canvas: *Draw.Canvas, layout: Layout, game: Game, screen: Screen_State, fonts: Fonts) {
     cell := widget_cell(layout)
     for k: 0 < layout.count {
@@ -1330,9 +1331,33 @@ draw_dragged_icons :: (canvas: *Draw.Canvas, layout: Layout, game: Game, screen:
         kinds, count := attacks_of(game.attacks[k])
         for kind: kinds[:count] {
             if self_life_delta(kind) != 0 or !icon_dragged(screen, k, kind) then continue
-            draw_glass_damage_symbol(canvas, as_widget(fonts), attack_icon(layout, game, k, kind), layout.seats[k].angle, cell, kind, 1)
+            draw_glass_damage_symbol(canvas, as_widget(fonts), attack_icon(layout, game, k, kind), layout.seats[k].angle, cell, kind, 1,
+                                     glow_scale: TOUCH_LIGHT)
         }
     }
+}
+
+// Where fingers are on the table this frame (and the mouse, its left button
+// down), step_input's: a control a finger's on is lit, the backlight of its
+// frosted glass TOUCH_LIGHT times its own.
+Fingers :: struct {
+    at:    [8] V2
+    count: i64
+}
+
+TOUCH_LIGHT :: 2
+
+// Whether a finger's on a control: within its reach of its middle.
+fingered :: (fingers: Fingers, at: V2, reach: f32 -> bool) #pure {
+    for f: fingers.at[:fingers.count] {
+        if Math.length(f - at) <= reach then return true
+    }
+    return false
+}
+
+// A control's backlight, times TOUCH_LIGHT where it's touched.
+touch_lit :: (glow: f32, touched: bool -> f32) #pure {
+    return if touched then glow * TOUCH_LIGHT else glow
 }
 
 // The attack icon at a point, of a player who isn't out: its player, and
@@ -1629,15 +1654,16 @@ draw_options :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts,
         for kind, i: OPTION_KINDS {
             at := Math.mix(centre, spots[i], s)
             selected := has_attack(game.attacks[k], kind)
+            touched := fingered(screen.fingers, at, r)
             if selected {
-                draw_glass_circle(canvas, at, r, seat.angle, action_glass_colour(kind), 0.56, alpha, cell)
+                draw_glass_circle(canvas, at, r, seat.angle, action_glass_colour(kind), touch_lit(0.56, touched), alpha, cell)
             }
             else {
-                draw_glass_circle(canvas, at, r, seat.angle, GLASS_ICE, 0.12, alpha, cell)
+                draw_glass_circle(canvas, at, r, seat.angle, GLASS_ICE, touch_lit(0.12, touched), alpha, cell)
             }
             symbol_alpha := if selected then alpha else 0.58 * alpha
             symbol_glow: f32 = if selected then 1.0 else 0.34
-            draw_option_symbol(canvas, as_widget(fonts), at, seat.angle, cell, kind, symbol_alpha, symbol_glow)
+            draw_option_symbol(canvas, as_widget(fonts), at, seat.angle, cell, kind, symbol_alpha, touch_lit(symbol_glow, touched))
             if alpha >= 0.5 then button_tip(.OPTION, at, r, seat.angle, u8'kind)
         }
         // The Immortal toggle in slot 10 (column 2, row 2): per-game flag
@@ -1645,15 +1671,16 @@ draw_options :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts,
         {
             imm_at := Math.mix(centre, spots[IMMORTAL_OPTION_INDEX], s)
             immortal := is_immortal(game, k)
+            imm_touched := fingered(screen.fingers, imm_at, r)
             if immortal {
-                draw_glass_circle(canvas, imm_at, r, seat.angle, GLASS_GOLD, 0.62, alpha, cell)
+                draw_glass_circle(canvas, imm_at, r, seat.angle, GLASS_GOLD, touch_lit(0.62, imm_touched), alpha, cell)
             }
             else {
-                draw_glass_circle(canvas, imm_at, r, seat.angle, GLASS_ICE, 0.12, alpha, cell)
+                draw_glass_circle(canvas, imm_at, r, seat.angle, GLASS_ICE, touch_lit(0.12, imm_touched), alpha, cell)
             }
             imm_alpha := if immortal then alpha else 0.60 * alpha
             imm_glow: f32 = if immortal then 1.0 else 0.36
-            draw_glass_icon(canvas, .IMMORTAL, imm_at, seat.angle, cell * MANA_EM, GLASS_GOLD, imm_glow, imm_alpha, cell)
+            draw_glass_icon(canvas, .IMMORTAL, imm_at, seat.angle, cell * MANA_EM, GLASS_GOLD, touch_lit(imm_glow, imm_touched), imm_alpha, cell)
             if alpha >= 0.5 then button_tip(.IMMORTAL, imm_at, r, seat.angle)
         }
         // The concede button, left of the options button, its left edge the
@@ -1702,7 +1729,8 @@ draw_options_button :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, scre
     opened := screen.options.shown[k]
     glass_col := Math.mix(GLASS_ICE, GLASS_AMBER, opened)
     button_shows := Math.mix(0.76, 1.0, opened) * shows
-    draw_glass_icon(canvas, .OPTIONS, hub, seat.angle, cell * ATTACK_EM, glass_col, Math.mix(0.68, 0.96, opened), button_shows, cell)
+    draw_glass_icon(canvas, .OPTIONS, hub, seat.angle, cell * ATTACK_EM, glass_col, touch_lit(Math.mix(0.68, 0.96, opened), fingered(screen.fingers, hub, 0.4 * cell)),
+                    button_shows, cell)
     if shows >= 0.5 then button_tip(.OPTIONS, hub, 0.4 * cell, seat.angle)
 }
 
@@ -3248,7 +3276,7 @@ crest_at :: (layout: Layout, fonts: Fonts, game: Game, p: V2, drums: [] Life_Dru
 
 draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, k: i64, targeted: i64, time: f32,
               drum: Life_Drum = ⟨⟩, surface_kept := false, recoil: V2 = ⟨0, 0⟩, recoil_turn: f32 = 0, poison_bump: f32 = 0,
-              crest_shake: f32 = 0) {
+              crest_shake: f32 = 0, fingers: Fingers = ⟨⟩) {
     seat := layout.seats[k]
     cell := cell_of(layout)
     out := is_out(game, k)
@@ -3323,8 +3351,10 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
         for kind: LIFE_SHORTCUTS {
             if !has_attack(game.attacks[k], kind) then continue
             at := life_shortcut_place(layout, k, kind, game.attacks[k], chips, life_width)
-            draw_life_shortcut(canvas, as_widget(fonts), at, seat.angle, widget, kind, 1, ⟨⟩, in_glass: true)
-            button_tip(.SHORTCUT, at, OPTION_PITCH * 0.5 * widget, seat.angle, u8'kind)
+            reach := OPTION_PITCH * 0.5 * widget
+            draw_life_shortcut(canvas, as_widget(fonts), at, seat.angle, widget, kind, 1, ⟨⟩, in_glass: true,
+                               glow_scale: touch_lit(1, fingered(fingers, at, reach)))
+            button_tip(.SHORTCUT, at, reach, seat.angle, u8'kind)
         }
         button_tip(.LIFE, seat.middle, Math.max(life_width / 2, cap * 0.6), seat.angle)
     }
@@ -3341,7 +3371,8 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
         }
         crest := placed(seat.middle + recoil, seat.angle + recoil_turn, crest_corner(slot)) + jitter
         crest_glow: f32 = if surviving then 1.0 else 0.88
-        draw_glass_icon(canvas, .IMMORTAL, crest, seat.angle + recoil_turn, widget * ATTACK_EM, GLASS_GOLD, crest_glow, 1, widget)
+        draw_glass_icon(canvas, .IMMORTAL, crest, seat.angle + recoil_turn, widget * ATTACK_EM, GLASS_GOLD,
+                        touch_lit(crest_glow, fingered(fingers, crest, shield_w * 0.6)), 1, widget)
         button_tip(.IMMORTAL_CREST, crest, shield_w * 0.6, seat.angle)
     }
     poison_visible := game.poison[k] > 0
@@ -3353,7 +3384,7 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
         if !has_conceded(game, k) then button_tip(.POISON_CHIP, poison_at, POISON_HALF * widget, seat.angle)
     }
     if !out {
-        draw_tax_button(canvas, as_widget(fonts), tax_at, seat.angle, widget, game.tax[k], 1)
+        draw_tax_button(canvas, as_widget(fonts), tax_at, seat.angle, widget, game.tax[k], 1, fingered(fingers, tax_at, 0.42 * widget))
         button_tip(.TAX, tax_at, 0.42 * widget, seat.angle)
     }
     // (out: what put them out, over the odometer and the tax's place, over
@@ -4685,10 +4716,10 @@ tax_capsule :: (cell: f32, text_width: f32 -> first: V2, last: V2, radius: f32, 
 
 // A backlit frosted amber-glass commander shield with its compact backlit
 // glass "+N" capsule tucked at its lower-right corner.
-draw_tax_button :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, cell: f32, tax: i32, shows: f32) {
+draw_tax_button :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, cell: f32, tax: i32, shows: f32, touched := false) {
     if shows <= 0 then return
     glow_str: f32 = if tax > 0 then 0.90 else 0.72
-    draw_glass_icon(canvas, .COMMANDER, at, angle, cell * ATTACK_EM, GLASS_AMBER, glow_str, shows, cell)
+    draw_glass_icon(canvas, .COMMANDER, at, angle, cell * ATTACK_EM, GLASS_AMBER, touch_lit(glow_str, touched), shows, cell)
     text := "+«tax»"
     font := fonts.small
     badge_width := f32'font.text_width(text)
@@ -4698,7 +4729,7 @@ draw_tax_button :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, cell
     badge := (a + b) / 2
     pill_half := V2⟨Math.length(b - a) / 2 + radius + rim, radius + rim⟩
     tax_pill_glow: f32 = if tax > 0 then 0.82 else 0.48
-    draw_glass_box(canvas, badge, angle, pill_half, radius + rim, GLASS_AMBER, tax_pill_glow, shows, cell)
+    draw_glass_box(canvas, badge, angle, pill_half, radius + rim, GLASS_AMBER, touch_lit(tax_pill_glow, touched), shows, cell)
     canvas.draw_text(font, placed(badge, angle, ⟨-badge_width / 2, f32'font.cap_height / 2⟩),
                      text, Draw.rgba(0xFFFFFF, shows), glass_glyph_style(cell, shows), angle)
 }
@@ -5549,6 +5580,7 @@ BAR_WIDTH :: 0.5
 // What's happening on the screen besides the game: what's being dragged,
 // and what's open.
 Screen_State :: struct {
+    fingers:      Fingers           // where fingers are this frame: what's under one lit
     tax_ready_at: [MAX_PLAYERS] f64 // real-time debounce, independent of animation speed
     crest_shake:  [MAX_PLAYERS] f32        // an immortal's crest held: how hard it shakes (0 to 1; follow_crests')
     crest_pops:   [MAX_PLAYERS] Crest_Pop  // ...and popped, their immortality ended
@@ -6629,7 +6661,7 @@ draw_player_ui :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, ga
         // same glyphs)
         recoil, _ := life_recoil(volleys, k, cell)
         draw_seat(canvas, layer, layout, game, fonts, k, targeted, screen.surface_time, screen.drums[k], true, recoil, 0, poison_hit_bump(volleys, k),
-                  screen.crest_shake[k])
+                  screen.crest_shake[k], screen.fingers)
     }
     // (an immortal's crest bursting, their immortality ended: the user's
     // "the pop on the immortal is kinda lame". A white flash; a gold
