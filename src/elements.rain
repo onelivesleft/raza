@@ -345,6 +345,44 @@ poison_liquid_sdf :: (q: V2, stretch: f32, phase: f32, seed: f32, is_puddle: boo
     return liquid_smin(d_body, d2, 0.24 * tail_amt)
 }
 
+// Venom lit, at a point of its surface facing n (a unit normal, z up out of
+// the table), depth into it (0 at its edge, 1 deep), its caustic as strong
+// as given: an overhead upper-left key light and an opposite soft bounce.
+liquid_light :: (n: V3, depth: f32, caustic_strength: f32 -> V3) #pure {
+    l_key := Math.normalize(V3⟨0 - 0.50, 0 - 0.68, 0.54⟩)
+    h_key := Math.normalize(l_key + V3⟨0, 0, 1⟩)
+    l_fill := Math.normalize(V3⟨0.60, 0.58, 0.55⟩)
+    h_fill := Math.normalize(l_fill + V3⟨0, 0, 1⟩)
+    ndotl := Math.max(Math.dot(n, l_key), 0)
+    ndoth := Math.max(Math.dot(n, h_key), 0)
+    ndoth2 := Math.max(Math.dot(n, h_fill), 0)
+
+    // Deep emerald-venom body with bright refracted acid-green internal
+    // caustic
+    deep_venom := V3⟨0.04, 0.22, 0.03⟩
+    rich_venom := V3⟨0.30, 0.80, 0.14⟩
+    caustic_col := V3⟨0.76, 1.0, 0.28⟩
+    thickness := Math.pow(depth, 0.52)
+    *body := Math.mix(deep_venom, rich_venom, 0.30 + 0.70 * thickness * (0.52 + 0.48 * ndotl))
+    refract_focus := Math.max(0 - Math.dot(n, l_key), 0) * Math.smoothstep(0.05, 0.44, depth)
+    body = body + caustic_col * (refract_focus * caustic_strength + Math.smoothstep(0.24, 0.78, depth) * 0.14)
+
+    // Crisp glossy wet specular highlights & rim sheen
+    spec_broad := Math.pow(ndoth, 16.0) * 0.48
+    spec_sharp := Math.pow(ndoth, 84.0) * 1.30
+    spec_glint := Math.smoothstep(0.945, 0.980, ndoth) * 1.15
+    spec_bounce := Math.pow(ndoth2, 28.0) * 0.38
+    fresnel := Math.pow(1 - n.z, 3.0)
+    lit := body + V3⟨0.96, 1.0, 0.90⟩ * (spec_broad + spec_sharp + spec_glint) + V3⟨0.74, 1.0, 0.46⟩ * (spec_bounce + fresnel * 0.30)
+
+    // Thin dark wet meniscus edge keeps glossy liquid crisp on pale marble
+    // or green seats
+    edge_dark := Math.smoothstep(0, 0.14, depth)
+    framed := Math.mix(V3⟨0.03, 0.14, 0.02⟩, lit, 0.34 + 0.66 * edge_dark)
+
+    return framed / (V3⟨1, 1, 1⟩ + framed * 0.12)
+}
+
 Poison_Glob_Params :: struct {
     place: V4 // centre.xy (pixels), radius (pixels), opacity (0..1)
     dir: V4 // heading.xy (unit forward vector), stretch (>=1), mode (0=flying glob, 1=table puddle)
@@ -404,42 +442,8 @@ poison_glob_shade :: (from: Draw.Quad_Between, g: Shader.Uniforms(Poison_Glob_Pa
         n_xy := (g_screen / g_len) * Math.min(slope, 0.96)
         nz := Math.sqrt(Math.max(1 - Math.dot(n_xy, n_xy), 0.04))
         n := Math.normalize(V3⟨n_xy.x, n_xy.y, nz⟩)
-
-        // Overhead upper-left key light + opposite soft bounce light
-        l_key := Math.normalize(V3⟨0 - 0.50, 0 - 0.68, 0.54⟩)
-        h_key := Math.normalize(l_key + V3⟨0, 0, 1⟩)
-        l_fill := Math.normalize(V3⟨0.60, 0.58, 0.55⟩)
-        h_fill := Math.normalize(l_fill + V3⟨0, 0, 1⟩)
-
-        ndotl := Math.max(Math.dot(n, l_key), 0)
-        ndoth := Math.max(Math.dot(n, h_key), 0)
-        ndoth2 := Math.max(Math.dot(n, h_fill), 0)
-
-        // Deep emerald-venom body with bright refracted acid-green internal
-        // caustic
-        deep_venom := V3⟨0.04, 0.22, 0.03⟩
-        rich_venom := V3⟨0.30, 0.80, 0.14⟩
-        caustic_col := V3⟨0.76, 1.0, 0.28⟩
-        thickness := Math.pow(depth, 0.52)
-        *body := Math.mix(deep_venom, rich_venom, 0.30 + 0.70 * thickness * (0.52 + 0.48 * ndotl))
-        refract_focus := Math.max(0 - Math.dot(n, l_key), 0) * Math.smoothstep(0.05, 0.44, depth)
         caustic_str: f32 = if is_puddle then 0.40 else 0.72
-        body = body + caustic_col * (refract_focus * caustic_str + Math.smoothstep(0.24, 0.78, depth) * 0.14)
-
-        // Crisp glossy wet specular highlights & rim sheen
-        spec_broad := Math.pow(ndoth, 16.0) * 0.48
-        spec_sharp := Math.pow(ndoth, 84.0) * 1.30
-        spec_glint := Math.smoothstep(0.945, 0.980, ndoth) * 1.15
-        spec_bounce := Math.pow(ndoth2, 28.0) * 0.38
-        fresnel := Math.pow(1 - nz, 3.0)
-
-        lit := body + V3⟨0.96, 1.0, 0.90⟩ * (spec_broad + spec_sharp + spec_glint) + V3⟨0.74, 1.0, 0.46⟩ * (spec_bounce + fresnel * 0.30)
-
-        // Thin dark wet meniscus edge keeps glossy liquid crisp on pale marble
-        // or green seats
-        edge_dark := Math.smoothstep(0, 0.14, depth)
-        framed := Math.mix(V3⟨0.03, 0.14, 0.02⟩, lit, 0.34 + 0.66 * edge_dark)
-        liq_rgb = framed / (V3⟨1, 1, 1⟩ + framed * 0.12)
+        liq_rgb = liquid_light(n, depth, caustic_str)
         puddle_a := 0.70 + 0.20 * (1 - Math.smoothstep(0.08, 0.50, depth))
         base_a: f32 = if is_puddle then puddle_a else 0.96
         liq_a = cov * base_a
@@ -534,164 +538,567 @@ on_bare_table :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_State
     return true
 }
 
+////////////////////////////////
+// Venom on the table: what a poison volley's globs drip and its landing
+// splashes, lying as liquid (the user's "actual fluid"). The table slopes
+// very slightly toward its channels, so each pool runs down to the nearest,
+// drawing out a tail behind it as it goes; two that touch run together as
+// one; and one that reaches a channel pours down into it, quickly, and is
+// gone. Drawn as one liquid, opaque and glossy.
+//
+// Each starts very slowly toward its channel, the faster the nearer it
+// landed to its part's centre, and gathers speed as it goes (the user's
+// "each drop should start with a very slow speed ... the nearer to the
+// center of the panel the drop is the faster its initial movement"); it
+// keeps its size all the way, leaving nothing of itself behind ("drops
+// shouldnt leave behind other drops", "shouldnt shrink or fade"). Each is
+// a blob of its own lobed shape, not a sphere ("varied blobs like before"),
+// its lobes rolling round it as it runs, so it deforms as it goes; and as
+// mercury's surface tension holds it (the user's "and this", a video of
+// it), two don't reach for each other till they touch, then snap together
+// as one, ringing.
+
+VENOM_MAX :: 48
+
+Venom_Drop :: struct {
+    at: V2 // its front (pixels)
+    tail: V2 // ...and where its tail's drawn out to, behind it as it runs (or as it pours into its channel)
+    velocity: V2 // pixels a second
+    radius: f32 // pixels: as it would lie round (its area's)
+    drain: f32 // 0, or how far it's poured into a channel, to 1
+    seed: f32
+    age: f32
+    wobble: f32 // how hard it's ringing, run together just now, 1, dying away
+    start_speed: f32 // pixels a second, as it landed (landing_speed's)
+    turn: f32 // how far its lobes have rolled round it as it's run (radians)
+}
+
+// How it runs, in cells and seconds: its speed as it lands at its part's
+// centre (a second; at the part's edge, a tenth of that), the speed it
+// gathers to (a pool of VENOM_TYPICAL's radius; a bigger one runs faster, a
+// smaller one slower) and how long it takes to gather it, how fast its tail
+// follows it, how long it takes to pour into a channel once it's reached
+// it, and the largest pools run together make.
+VENOM_START :: 0.10
+VENOM_SPEED :: 0.45
+VENOM_GATHER :: 5.0
+VENOM_TAIL :: 2.2
+VENOM_DRAIN :: 0.3
+VENOM_TYPICAL :: 0.12
+VENOM_LARGEST :: 0.42
+
+// A poison volley's drips, from each of its globs (a few in all: the user's
+// "make the drops a lot rarer").
+venom_drips :: (bolts: i64 -> i64) #pure {
+    return Math.clamp(6 / Math.max(bolts, 1), 1, 3)
+}
+
+// A drip from a poison volley's glob j, its s'th of drips: as it leaves the
+// glob, its fall, and where it lands.
+Venom_Drip :: struct {
+    leaves: f32 // when it leaves its glob (the volley's seconds)
+    falls: f32 // ...and how long it falls for
+    from: V2 // where it leaves its glob
+    lands: V2 // ...and lands on the table
+    heading: V2 // its glob's way, then
+    radius: f32
+    height: f32 // its glob's height above the table as it leaves, 0 to 1
+    seed: f32
+}
+
+venom_drip :: (v: Volley, j: i64, s: i64, drips: i64, cell: f32 -> Venom_Drip) #pure {
+    delay := bolt_delay(j, bolt_count(v))
+
+    // (spaced evenly in distance along the arc, bolt_eased's quick launch
+    // undone, so they trail across the table rather than clumping at the
+    // attacker's icon)
+    u_space := 0.12 + (f32's + 0.22 + 0.48 * scatter(f32'j + f32'v.id * 0.37, f32's * 1.7)) / f32'drips * 0.82
+    along := Math.pow(u_space, 0.56)
+    height := Math.sin(along * f32'Math.PI)
+    falls := 0.13 + 0.10 * height
+    from := bolt_at(v, j, cell, bolt_eased(along))
+    ahead := bolt_at(v, j, cell, bolt_eased(Math.min(along + 0.025, 1)))
+    heading := if Math.length(ahead - from) > 0.001 then Math.normalize(ahead - from) else V2⟨1, 0⟩
+    side := V2⟨0 - heading.y, heading.x⟩
+    side_fling := (scatter(f32'j * 3.1 + f32's, f32'v.id + 1.3) * 2 - 1) * 0.58 * cell
+    forward_fling := (0.20 + 0.42 * scatter(f32's * 2.3, f32'j + 7.1)) * cell
+    lands := from + heading * (forward_fling * falls) + side * (side_fling * falls) + V2⟨0.16, 0.23⟩ * (height * cell)
+
+    return ⟨
+        leaves: VOLLEY_GATHER + delay + along * (VOLLEY_TRAVEL - delay),
+        falls: falls,
+        from: from,
+        lands: lands,
+        heading: heading,
+        radius: cell * (0.055 + 0.048 * scatter(f32'j + 2.7, f32's * 3.3)),
+        height: height,
+        seed: f32'j * 13.7 + f32's * 4.3 + f32'v.id * 0.71,
+    ⟩
+}
+
+// How many splashes a poison volley throws as it lands, from the lip of its
+// victim's life total (splash_lip's), out across the table.
+venom_splashes :: (bolts: i64 -> i64) #pure {
+    return Math.clamp(8 + bolts * 2, 10, 18)
+}
+
+splash_lip :: (v: Volley, layout: Layout, fonts: Fonts, cell: f32 -> lip: V2, outward: V2) {
+    seat := layout.seats[v.to]
+    half := drum_shape(fonts, resting_drum(v.to, v.life_before)).half
+    outward = V2⟨0, 0⟩ - volley_direction(v, cell)
+    local := Math.abs(local_of(seat.middle, seat.angle, seat.middle + outward))
+    reach := Math.min(half.x / Math.max(local.x, 0.0001), half.y / Math.max(local.y, 0.0001))
+    lip = seat.middle + outward * reach
+}
+
+// A poison volley's splash s of count: the way it's flung from the lip, how
+// far, how long it's in the air, and how big it is.
+Venom_Splash :: struct {
+    way: V2
+    distance: f32
+    flies: f32
+    radius: f32
+    seed: f32
+}
+
+venom_splash :: (v: Volley, s: i64, count: i64, outward: V2, cell: f32 -> Venom_Splash) #pure {
+    tangent := V2⟨0 - outward.y, outward.x⟩
+    angle := ((f32's + scatter(f32'v.id * 0.7, f32's)) / f32'count - 0.5) * 2.55
+
+    return ⟨
+        way: outward * Math.cos(angle) + tangent * Math.sin(angle),
+        distance: cell * (0.35 + 1.25 * scatter(f32's * 2.1, f32'v.id + 4.3)) * Math.sqrt(hit_scale(v.amount)),
+        flies: 0.12 + 0.14 * scatter(f32'v.id + 1.9, f32's * 3.7),
+        radius: cell * (0.060 + 0.055 * scatter(f32's + 5.1, f32'v.id * 1.1)),
+        seed: f32's * 9.7 + f32'v.id * 1.93 + 77.0,
+    ⟩
+}
+
+// A pool of venom put on the table, starting at a speed (pixels a second);
+// none past VENOM_MAX: it's full enough.
+add_venom :: (volleys: *Volleys, at: V2, radius: f32, seed: f32, start_speed: f32) {
+    if volleys.venom.count >= VENOM_MAX then return
+
+    `global volleys.venom.add(⟨at: at, tail: at, radius: radius, seed: seed, start_speed: start_speed⟩)
+}
+
+// How fast a pool landing at a point starts toward its channel (pixels a
+// second): VENOM_START at its part's centre, a tenth of it at the part's
+// edge, between them by how far toward the centre it is.
+landing_speed :: (layout: Layout, at: V2 -> f32) {
+    cell := cell_of(layout)
+    if seat := seat_at(layout, at) is absent
+        return VENOM_START * cell * 0.1
+
+    outline := layout.seats[seat].outline[:layout.seats[seat].count]
+    centre := centroid(outline)
+
+    // (how far toward the centre: its distance from it against the
+    // centre's from the channels, the part's own depth)
+    depth := Math.max(Math.length(nearest_channel(layout, centre) - centre), cell)
+    toward_centre := Math.clamp(1 - Math.length(at - centre) / depth, 0, 1)
+
+    return VENOM_START * cell * (0.1 + 0.9 * toward_centre)
+}
+
+// The nearest point to p on the segment from a to b.
+nearest_on_segment :: (p: V2, a: V2, b: V2 -> V2) #pure {
+    along := b - a
+    t := Math.clamp(Math.dot(p - a, along) / Math.max(Math.dot(along, along), 0.0001), 0, 1)
+
+    return a + along * t
+}
+
+// The nearest point to p in any of the table's channels: its lines, and
+// laid square, its spine.
+nearest_channel :: (layout: Layout, p: V2 -> V2) #pure {
+    *best := p
+    *gap: f32 = 1e30
+    for k: 0 < layout.count {
+        point := nearest_on_segment(p, layout.starts[k], layout.ends[k])
+        if Math.length(point - p) < gap {
+            gap = Math.length(point - p)
+            best = point
+        }
+    }
+
+    if layout.square {
+        point := nearest_on_segment(p, layout.spine[0], layout.spine[1])
+        if Math.length(point - p) < gap then best = point
+    }
+
+    return best
+}
+
+// The venom on the table moved on by a frame's seconds: what the poison
+// volleys dripped or splashed onto the table this frame put down as pools
+// (where they land on the bare table: on_bare_table's), each pool run down
+// the slope toward its nearest channel, wandering a little, its tail
+// following, its lobes rolling round it; pools that touch run together; and
+// those that reach a channel poured down into it, quickly, till they're
+// gone.
+flow_venom :: (volleys: *Volleys, layout: Layout, fonts: Fonts, game: Game, screen: Screen_State, seconds: f32) {
+    cell := cell_of(layout)
+    dt := Math.max(seconds, 0)
+
+    // (what landed this frame: the volleys are copied, as pools are added
+    // to the struct that holds them)
+    for i: 0 < volleys.list.count {
+        v := volleys.list[i]
+        if v.kind != .POISON then continue
+
+        was := v.age - dt
+        bolts := bolt_count(v)
+        drips := venom_drips(bolts)
+        for j: 0 < bolts {
+            for s: 0 < drips {
+                drip := venom_drip(v, j, s, drips, cell)
+                lands := drip.leaves + drip.falls
+                if was < lands and v.age >= lands and on_bare_table(layout, fonts, game, screen, drip.lands, drip.radius * 1.81) {
+                    add_venom(volleys, drip.lands, drip.radius * 1.4, drip.seed, landing_speed(layout, drip.lands))
+                }
+            }
+        }
+
+        if v.age < VOLLEY_LANDING then continue
+
+        lip, outward := splash_lip(v, layout, fonts, cell)
+        count := venom_splashes(bolts)
+        for s: 0 < count {
+            splash := venom_splash(v, s, count, outward, cell)
+            lands := VOLLEY_LANDING + splash.flies
+            at := lip + splash.way * splash.distance
+            if was < lands and v.age >= lands and on_bare_table(layout, fonts, game, screen, at, splash.radius * 1.68) {
+                add_venom(volleys, at, splash.radius * 1.3, splash.seed, landing_speed(layout, at))
+            }
+        }
+    }
+
+    // (each run on, or poured away)
+    for i: 0 < volleys.venom.count {
+        *drop := volleys.venom[i]
+        drop.age += dt
+        drop.wobble *= Math.exp(0 - 3.5 * dt)
+        channel := nearest_channel(layout, drop.at)
+        toward := channel - drop.at
+        gap := Math.length(toward)
+        down := if gap > 0.001 then toward / gap else V2⟨0, 0⟩
+        if drop.drain > 0 or gap < drop.radius * 0.8 {
+            // (at the channel: drawn into its groove at once, and poured
+            // down it, drawn out along it as it goes)
+            if drop.drain == 0 {
+                along := V2⟨0 - down.y, down.x⟩
+                drop.velocity = if Math.dot(drop.velocity, along) >= 0 then along else along * -1
+            }
+
+            drop.drain = Math.min(drop.drain + dt / VENOM_DRAIN, 1)
+            drop.at += toward * (1 - Math.exp(0 - 14 * dt))
+            drop.tail = drop.at + drop.velocity * (drop.radius * 3 * drop.drain)
+            volleys.venom[i] = drop
+            continue i
+        }
+        else {
+            // (down the slope, from its landing speed gathering speed as it
+            // goes, the bigger the faster, wandering a little)
+            across := V2⟨0 - down.y, down.x⟩
+            weight := Math.clamp(drop.radius / (VENOM_TYPICAL * cell), 0.6, 1.8)
+            gathered := Math.smoothstep(0, VENOM_GATHER, drop.age)
+            speed := Math.mix(drop.start_speed, VENOM_SPEED * cell * weight, gathered)
+            wander := 0.25 * Math.sin(drop.age * 1.3 + drop.seed * 6.283) + 0.12 * Math.sin(drop.age * 2.9 + drop.seed * 2.1)
+            wanted := Math.normalize(down + across * wander) * speed
+            drop.velocity += (wanted - drop.velocity) * (1 - Math.exp(0 - 4 * dt))
+            drop.at += drop.velocity * dt
+
+            // (its lobes rolling round it, the further the further it runs)
+            drop.turn += Math.length(drop.velocity) * dt / Math.max(drop.radius, 1) * 0.7
+        }
+
+        // (its tail drawn out behind it as it runs, and gathered in as it
+        // slows)
+        drop.tail += (drop.at - drop.tail) * (1 - Math.exp(0 - VENOM_TAIL * dt))
+        lag := drop.at - drop.tail
+        longest := drop.radius * 1.4
+        if Math.length(lag) > longest then drop.tail = drop.at - lag * (longest / Math.length(lag))
+        volleys.venom[i] = drop
+    }
+
+    // (pools that touch run together, as one of their area, where their
+    // weight was: the other marked gone, drained past 1)
+    for a: 0 < volleys.venom.count {
+        for b: a + 1 < volleys.venom.count {
+            p := volleys.venom[a]
+            q := volleys.venom[b]
+            if p.drain > 1 then continue a
+
+            if q.drain > 1 then continue b
+
+            near := Math.min(distance_to_segment(p.at, q.tail, q.at), distance_to_segment(q.at, p.tail, p.at))
+            if near >= (p.radius + q.radius) * 0.9
+                continue b
+
+            wp := p.radius * p.radius
+            wq := q.radius * q.radius
+            share := wq / (wp + wq)
+            bigger := if wp >= wq then p else q
+            volleys.venom[a] = ⟨
+                at: Math.mix(p.at, q.at, share),
+                tail: Math.mix(p.tail, q.tail, share),
+                velocity: Math.mix(p.velocity, q.velocity, share),
+                radius: Math.min(Math.sqrt(wp + wq), VENOM_LARGEST * cell),
+                drain: Math.max(p.drain, q.drain),
+                seed: bigger.seed,
+                age: Math.max(p.age, q.age),
+                wobble: 1,
+                start_speed: Math.max(p.start_speed, q.start_speed),
+                turn: bigger.turn,
+            ⟩
+            volleys.venom[b].drain = 2
+        }
+    }
+
+    // (gone: drained, run into another, or run off the screen)
+    for drop: volleys.venom {
+        off := drop.at.x < 0 - drop.radius or drop.at.y < 0 - drop.radius or drop.at.x > layout.size.x + drop.radius or drop.at.y > layout.size.y + drop.radius
+        if drop.drain >= 1 or off then remove drop
+    }
+}
+
+// The pools drawn together, a group of those near enough to join at a time:
+// each a blob of its own lobed shape, a lump or two at its edge, its lobes
+// rolling round it as it runs, drawn thin back to its tail; the group's run
+// together where they come within VENOM_BLEND of each other.
+VENOM_GROUP :: 12
+VENOM_BLEND :: 0.03
+
+Venom_Params :: struct {
+    info: V4 // how many, the blend (pixels), unused, a cell (pixels)
+    heads: [VENOM_GROUP] V4 // each pool's front: x, y, radius (pixels), its shape's seed (0 to 1)
+    tails: [VENOM_GROUP] V4 // ...its tail: x, y, the tail's radius (pixels), how far it's squashed as it rings
+    turns: [VENOM_GROUP] V4 // ...how far its lobes have rolled (radians), unused
+}
+
+// How far a point is outside a group's liquid (pixels; inside, negative),
+// and the radius of the pool it's nearest.
+venom_field :: (p: V2, g: Shader.Uniforms(Venom_Params) -> d: f32, radius: f32) {
+    count := i32'(g.info.x + 0.5)
+    blend := g.info.y
+    d = 1e6
+    radius = 1
+    *nearest: f32 = 1e6
+    for i: 0 < count {
+        head := g.heads[i]
+        tail := g.tails[i]
+        turn := g.turns[i].x
+        s := head.w
+        r := head.z
+        to_p := p - head.xy
+
+        // (a pool just run together rings: squashed one way, then the
+        // other, about its own axis)
+        angle := s * 6.283
+        axis := V2⟨Math.cos(angle), Math.sin(angle)⟩
+        squash := 1 + tail.w
+        q := V2⟨Math.dot(to_p, axis) / squash, (to_p.y * axis.x - to_p.x * axis.y) * squash⟩
+
+        // (its own lobed shape, the lobes rolling round it as it runs)
+        a := Math.atan2(q.y, q.x)
+        lobe := 0.16 * Math.sin(a * 2 + s * 6.283 + turn) + 0.12 * Math.sin(a * 3 - s * 11.7 - turn * 0.7) + 0.07 * Math.sin(a * 5 + s * 19.3 + turn * 1.3)
+        round := Math.length(q) - r * (0.92 + lobe)
+
+        // (and a lump or two at its edge, rolling with them)
+        a1 := s * 17.3 + 0.9 + turn * 0.4
+        lump1 := Math.length(q - V2⟨Math.cos(a1), Math.sin(a1)⟩ * (r * (0.72 + 0.22 * Math.fract(s * 7.13)))) - r * (0.22 + 0.08 * Math.fract(s * 13.7))
+        a2 := a1 + 2.15 + 1.15 * Math.fract(s * 5.31)
+        lump2 := Math.length(q - V2⟨Math.cos(a2), Math.sin(a2)⟩ * (r * (0.78 + 0.20 * Math.fract(s * 11.17)))) - r * (0.17 + 0.07 * Math.fract(s * 19.1))
+        body := liquid_smin(liquid_smin(round, lump1, r * 0.25), lump2, r * 0.22)
+        along := tail.xy - head.xy
+        t := Math.clamp(Math.dot(to_p, along) / Math.max(Math.dot(along, along), 0.0001), 0, 1)
+        thin := Math.length(to_p - along * t) - Math.mix(r * 0.8, tail.z, t)
+        one := liquid_smin(body, thin, r * 0.35)
+        if one < nearest {
+            nearest = one
+            radius = head.z
+        }
+
+        d = liquid_smin(d, one, blend)
+    }
+}
+
+venom_shade :: (from: Draw.Quad_Between, g: Shader.Uniforms(Venom_Params) -> colour: V4) {
+    p := from.pixel
+    cell := g.info.w
+    d, _ := venom_field(p, g)
+    cov := Math.clamp(0.5 - d, 0, 1)
+
+    // (a tight wet shadow on the table at its edge, down and right of it)
+    shadow_at, _ := venom_field(p - V2⟨0.018, 0.027⟩ * cell, g)
+    shadow_d := Math.max(shadow_at, 0)
+    spread := Math.max(cell * 0.035, 1.5)
+    shadow := Math.exp(0 - shadow_d * shadow_d / (spread * spread)) * 0.34
+    if cov <= 0.001 and shadow <= 0.002
+        return V4⟨0, 0, 0, 0⟩
+
+    *liquid := V3⟨0, 0, 0⟩
+    *alpha: f32 = 0
+    if cov > 0.001 {
+        // (a flat pool with a raised meniscus at its rim: its surface's
+        // normal leaning out where its edge curves down to the table)
+        right, _ := venom_field(p + V2⟨1, 0⟩, g)
+        left, _ := venom_field(p - V2⟨1, 0⟩, g)
+        down, _ := venom_field(p + V2⟨0, 1⟩, g)
+        up, _ := venom_field(p - V2⟨0, 1⟩, g)
+        slope_way := V2⟨right - left, down - up⟩
+        slope_length := Math.max(Math.length(slope_way), 0.0001)
+        depth := Math.clamp((0 - d) / Math.max(cell * 0.10, 1), 0, 1)
+        slope := Math.pow(1 - Math.smoothstep(0, 0.58, depth), 1.35) * 0.94
+        n_xy := (slope_way / slope_length) * Math.min(slope, 0.96)
+        nz := Math.sqrt(Math.max(1 - Math.dot(n_xy, n_xy), 0.04))
+        liquid = liquid_light(Math.normalize(V3⟨n_xy.x, n_xy.y, nz⟩), depth, 0.40)
+        alpha = cov
+    }
+
+    out_a := alpha + shadow * (1 - alpha)
+    out_rgb := (liquid * alpha) / Math.max(out_a, 0.001)
+    colour = V4⟨out_rgb.x, out_rgb.y, out_rgb.z, 1⟩ * out_a
+}
+
+Venom :: shader { vertex: Draw.quad_place; fragment: venom_shade }
+VENOM :: Venom(Draw.SHADER_TARGET)
+
+// The venom on the table drawn, on the table, under what stands on it:
+// opaque, glossy.
+draw_venom :: (canvas: *Draw.Canvas, layout: Layout, volleys: Volleys) {
+    count := volleys.venom.count
+    if count == 0 then return
+
+    cell := cell_of(layout)
+    blend := VENOM_BLEND * cell
+
+    // (a pool as drawn: its size kept but as it pours into a channel, its
+    // tail thinner)
+    shape :: (drop: Venom_Drop -> head: V4, tail: V4, turn: V4) {
+        r := drop.radius * Math.sqrt(Math.max(1 - drop.drain, 0))
+        head = ⟨drop.at.x, drop.at.y, r, Math.fract(drop.seed * 0.137)⟩
+        ringing := 0.28 * drop.wobble * Math.sin(drop.age * 24 + drop.seed * 9)
+        tail = ⟨drop.tail.x, drop.tail.y, r * 0.55, ringing⟩
+        turn = ⟨drop.turn, 0, 0, 0⟩
+    }
+
+    // (grouped: pools near enough to join are drawn together)
+    *group_of: [VENOM_MAX] i64
+    for i: 0 < count { group_of[i] = i }
+
+    root :: (i: i64 -> i64) {
+        *k := i
+        while group_of[k] != k { k = group_of[k] }
+
+        return k
+    }
+
+    for i: 0 < count {
+        for j: i + 1 < count {
+            p := volleys.venom[i]
+            q := volleys.venom[j]
+            near := Math.min(distance_to_segment(p.at, q.tail, q.at), distance_to_segment(q.at, p.tail, p.at))
+            if near < p.radius + q.radius + 2 * blend {
+                a := root(i)
+                b := root(j)
+                if a != b then group_of[b] = a
+            }
+        }
+    }
+
+    *drawn: [VENOM_MAX] bool
+    for i: 0 < count {
+        if drawn[i] then continue
+
+        group := root(i)
+        *params := Venom_Params⟨info: ⟨0, blend, 0, cell⟩⟩
+        *low := V2⟨1e30, 1e30⟩
+        *high := V2⟨-1e30, -1e30⟩
+        *n: i64 = 0
+        for j: i < count {
+            if drawn[j] or root(j) != group or n >= VENOM_GROUP
+                continue j
+
+            drawn[j] = true
+            head, tail, turn := shape(volleys.venom[j])
+            params.heads[n] = head
+            params.tails[n] = tail
+            params.turns[n] = turn
+            reach := head.z * 1.6 + blend + 0.05 * cell + 2
+            low = Math.min(low, Math.min(head.xy, tail.xy) - V2⟨reach, reach⟩)
+            high = Math.max(high, Math.max(head.xy, tail.xy) + V2⟨reach, reach⟩)
+            n += 1
+        }
+
+        params.info.x = f32'n
+        canvas.draw_shader(low, high - low, VENOM.code, VENOM.bindings.g, params)
+    }
+}
+
 // A poison volley: glossy globs of shiny toxic-green liquid soaring in arcs
-// above the table, dripping wet venom droplets that fall and splatter into
-// glistening puddles on the table behind them, and bursting into wet splatter
-// on impact.
+// above the table, dripping wet venom droplets that fall to the table behind
+// them, and bursting into wet splatter on impact. (What lands is the table's
+// venom, flow_venom's, drawn by draw_venom.)
 draw_poison_volley :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, screen: Screen_State, v: Volley, light_pass: bool) {
     cell := cell_of(layout)
     bolts := bolt_count(v)
 
-    // (a few drips in all, a bolt's fewer the more there are: the user's
-    // "make the drops a lot rarer"; each only where it lands on the bare
-    // table, on_bare_table's)
-    drips_per_bolt := Math.clamp(6 / Math.max(bolts, 1), 1, 3)
-
-    // Pass 1: Landed venom puddles sitting on the table along each glob's
-    // flight path
-    for j: 0 < bolts {
-        delay := bolt_delay(j, bolts)
-        for s: 0 < drips_per_bolt {
-            // Space drips evenly in physical arc distance (compensating for
-            // bolt_eased's quadratic launch) so puddles trail cleanly across
-            // the table instead of clumping at the attacker's icon.
-            u_space := 0.12 + (f32's + 0.22 + 0.48 * scatter(f32'j + f32'v.id * 0.37, f32's * 1.7)) / f32'drips_per_bolt * 0.82
-            along := Math.pow(u_space, 0.56)
-            emit_time := VOLLEY_GATHER + delay + along * (VOLLEY_TRAVEL - delay)
-            since := v.age - emit_time
-            if since < 0 then continue s
-
-            h0 := Math.sin(along * f32'Math.PI)
-            fall_time := 0.13 + 0.10 * h0
-            if since < fall_time then continue s
-
-            puddle_life := 1.65 + 0.65 * scatter(f32's, f32'j + f32'v.id * 0.53)
-            on_table := since - fall_time
-            if on_table >= puddle_life then continue s
-
-            emit_at := bolt_at(v, j, cell, bolt_eased(along))
-            ahead_at := bolt_at(v, j, cell, bolt_eased(Math.min(along + 0.025, 1)))
-            heading := if Math.length(ahead_at - emit_at) > 0.001 then Math.normalize(ahead_at - emit_at) else V2⟨1, 0⟩
-            side := V2⟨0 - heading.y, heading.x⟩
-            side_fling := (scatter(f32'j * 3.1 + f32's, f32'v.id + 1.3) * 2 - 1) * 0.58 * cell
-            fwd_fling := (0.20 + 0.42 * scatter(f32's * 2.3, f32'j + 7.1)) * cell
-            land_at := emit_at + heading * (fwd_fling * fall_time) + side * (side_fling * fall_time) + V2⟨0.16, 0.23⟩ * (h0 * cell)
-
-            drip_r := cell * (0.055 + 0.048 * scatter(f32'j + 2.7, f32's * 3.3))
-            if !on_bare_table(layout, fonts, game, screen, land_at, drip_r * 1.81)
-                continue s
-
-            splat := Math.smoothstep(0, 0.08, on_table)
-            fade := 1 - Math.smoothstep(puddle_life * 0.52, puddle_life, on_table)
-            puddle_r := drip_r * (1.26 + 0.55 * splat)
-            if light_pass {
-                fresh := (1 - Math.smoothstep(0, 0.40, on_table)) * 0.24 * fade
-                if fresh > 0.01 then layer.fill_glow(land_at, puddle_r * 1.4, faded(POISON_GREEN, fresh), add: 1)
-                continue s
-            }
-
-            puddle_seed := f32'j * 13.7 + f32's * 4.3 + f32'v.id * 0.71
-            puddle_stretch := 1.06 + 0.18 * scatter(f32's + 1.9, f32'j + 5.1)
-            draw_poison_glob(canvas, land_at, heading, puddle_r, fade, stretch: puddle_stretch, is_puddle: true, seed: puddle_seed)
-        }
-    }
-
-    // Pass 1b: Impact splatter puddles flung onto the table around the victim
-    // on landing
+    // Splatter flung out from the victim's life total as it lands, in the
+    // air (each only where it lands on the bare table, on_bare_table's)
     impact_age := v.age - VOLLEY_LANDING
     if impact_age >= 0 {
-        splash_count := Math.clamp(8 + bolts * 2, 10, 18)
-        seat := layout.seats[v.to]
-        half := drum_shape(fonts, resting_drum(v.to, v.life_before)).half
-        outward := V2⟨0, 0⟩ - volley_direction(v, cell)
-        local := Math.abs(local_of(seat.middle, seat.angle, seat.middle + outward))
-        reach := Math.min(half.x / Math.max(local.x, 0.0001), half.y / Math.max(local.y, 0.0001))
-        lip := seat.middle + outward * reach
-        tangent := V2⟨0 - outward.y, outward.x⟩
-        for s: 0 < splash_count {
-            ang := ((f32's + scatter(f32'v.id * 0.7, f32's)) / f32'splash_count - 0.5) * 2.55
-            way := outward * Math.cos(ang) + tangent * Math.sin(ang)
-            dist := cell * (0.35 + 1.25 * scatter(f32's * 2.1, f32'v.id + 4.3)) * Math.sqrt(hit_scale(v.amount))
-            air_time := 0.12 + 0.14 * scatter(f32'v.id + 1.9, f32's * 3.7)
-            puddle_life := 1.65 + 0.65 * scatter(f32's * 4.1, f32'v.id + 2.3)
-            if impact_age >= air_time + puddle_life
+        lip, outward := splash_lip(v, layout, fonts, cell)
+        count := venom_splashes(bolts)
+        for s: 0 < count {
+            splash := venom_splash(v, s, count, outward, cell)
+            if impact_age >= splash.flies then continue
+
+            if !on_bare_table(layout, fonts, game, screen, lip + splash.way * splash.distance, splash.radius * 1.68)
                 continue
 
-            base_r := cell * (0.060 + 0.055 * scatter(f32's + 5.1, f32'v.id * 1.1))
-            if !on_bare_table(layout, fonts, game, screen, lip + way * dist, base_r * 1.68)
-                continue
-
-            splash_seed := f32's * 9.7 + f32'v.id * 1.93 + 77.0
-            if impact_age < air_time {
-                u := impact_age / air_time
-                at := lip + way * (dist * u)
-                arc_h := Math.sin(u * f32'Math.PI) * 0.65
-                if light_pass {
-                    layer.fill_glow(at, base_r * 1.4, faded(POISON_GREEN, 0.28), add: 1)
-                }
-                else {
-                    canvas.fill_glow(at + V2⟨0.10, 0.15⟩ * (arc_h * cell), base_r * 1.5, Draw.rgba(0x000000, 0.28))
-                    draw_poison_glob(canvas, at, way, base_r * (0.95 + 0.20 * arc_h), 1, stretch: 1.25, phase: impact_age * 2, seed: splash_seed, height: arc_h)
-                }
+            u := impact_age / splash.flies
+            at := lip + splash.way * (splash.distance * u)
+            arc_h := Math.sin(u * f32'Math.PI) * 0.65
+            if light_pass {
+                layer.fill_glow(at, splash.radius * 1.4, faded(POISON_GREEN, 0.28), add: 1)
             }
             else {
-                on_table := impact_age - air_time
-                splat := Math.smoothstep(0, 0.07, on_table)
-                fade := 1 - Math.smoothstep(puddle_life * 0.50, puddle_life, on_table)
-                land_at := lip + way * dist
-                puddle_r := base_r * (1.20 + 0.48 * splat)
-                if !light_pass {
-                    draw_poison_glob(canvas, land_at, way, puddle_r, fade, stretch: 1.14, is_puddle: true, seed: splash_seed)
-                }
+                canvas.fill_glow(at + V2⟨0.10, 0.15⟩ * (arc_h * cell), splash.radius * 1.5, Draw.rgba(0x000000, 0.28))
+                draw_poison_glob(canvas, at, splash.way, splash.radius * (0.95 + 0.20 * arc_h), 1, stretch: 1.25, phase: impact_age * 2, seed: splash.seed, height: arc_h)
             }
         }
     }
 
-    // Pass 2: Airborne drips mid-fall from the flying globs down toward the
-    // table
+    // Drips falling from the flying globs down to the table
+    drips := venom_drips(bolts)
     for j: 0 < bolts {
-        delay := bolt_delay(j, bolts)
-        for s: 0 < drips_per_bolt {
-            u_space := 0.12 + (f32's + 0.22 + 0.48 * scatter(f32'j + f32'v.id * 0.37, f32's * 1.7)) / f32'drips_per_bolt * 0.82
-            along := Math.pow(u_space, 0.56)
-            emit_time := VOLLEY_GATHER + delay + along * (VOLLEY_TRAVEL - delay)
-            since := v.age - emit_time
-            if since < 0 then continue s
-
-            h0 := Math.sin(along * f32'Math.PI)
-            fall_time := 0.13 + 0.10 * h0
-            if since >= fall_time then continue s
-
-            emit_at := bolt_at(v, j, cell, bolt_eased(along))
-            ahead_at := bolt_at(v, j, cell, bolt_eased(Math.min(along + 0.025, 1)))
-            heading := if Math.length(ahead_at - emit_at) > 0.001 then Math.normalize(ahead_at - emit_at) else V2⟨1, 0⟩
-            side := V2⟨0 - heading.y, heading.x⟩
-            side_fling := (scatter(f32'j * 3.1 + f32's, f32'v.id + 1.3) * 2 - 1) * 0.58 * cell
-            fwd_fling := (0.20 + 0.42 * scatter(f32's * 2.3, f32'j + 7.1)) * cell
-            land_at := emit_at + heading * (fwd_fling * fall_time) + side * (side_fling * fall_time) + V2⟨0.16, 0.23⟩ * (h0 * cell)
-
-            u := since / fall_time
-            gravity := u * u
-            drip_at := Math.mix(emit_at, land_at, gravity)
-            drip_r := cell * (0.055 + 0.048 * scatter(f32'j + 2.7, f32's * 3.3))
-            if !on_bare_table(layout, fonts, game, screen, land_at, drip_r * 1.81)
+        for s: 0 < drips {
+            drip := venom_drip(v, j, s, drips, cell)
+            since := v.age - drip.leaves
+            if since < 0 or since >= drip.falls
                 continue s
 
+            if !on_bare_table(layout, fonts, game, screen, drip.lands, drip.radius * 1.81)
+                continue s
+
+            u := since / drip.falls
+            gravity := u * u
+            drip_at := Math.mix(drip.from, drip.lands, gravity)
             if light_pass {
-                layer.fill_glow(drip_at, drip_r * 1.3, faded(POISON_GREEN, 0.26), add: 1)
+                layer.fill_glow(drip_at, drip.radius * 1.3, faded(POISON_GREEN, 0.26), add: 1)
                 continue s
             }
 
-            // Tightening shadow on the table as the droplet falls toward its
-            // landing point
-            canvas.fill_glow(land_at, drip_r * (1.25 + 0.45 * (1 - gravity)), Draw.rgba(0x000000, 0.24 + 0.14 * gravity))
-            fall_dir := if Math.length(land_at - emit_at) > 0.001 then Math.normalize(land_at - emit_at) else heading
-            drip_seed := f32'j * 13.7 + f32's * 4.3 + f32'v.id * 0.71
-            draw_poison_glob(canvas, drip_at, fall_dir, drip_r * (0.90 + 0.18 * (1 - gravity)), 1, stretch: 1.06 + 0.24 * gravity, phase: v.age * 1.8, seed: drip_seed, height: h0 * (1 - gravity))
+            // (its shadow on the table tightening as it falls toward it)
+            canvas.fill_glow(drip.lands, drip.radius * (1.25 + 0.45 * (1 - gravity)), Draw.rgba(0x000000, 0.24 + 0.14 * gravity))
+            fall_dir := if Math.length(drip.lands - drip.from) > 0.001 then Math.normalize(drip.lands - drip.from) else drip.heading
+            draw_poison_glob(canvas, drip_at, fall_dir, drip.radius * (0.90 + 0.18 * (1 - gravity)), 1, stretch: 1.06 + 0.24 * gravity, phase: v.age * 1.8, seed: drip.seed, height: drip.height * (1 - gravity))
         }
     }
 
-    // Pass 3: Main glossy flying venom globs soaring above the table
+    // Main glossy flying venom globs soaring above the table
     for j: 0 < bolts {
         p := bolt_along(v.age, j, bolts)
         if p >= 1 then continue
