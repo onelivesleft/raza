@@ -102,6 +102,9 @@ Input :: struct {
     count_after_settings: Hold // the players' button pressed with the settings open: the count taken once they've closed, if it's still held...
     count_pressed_at: V2 // ...as if pressed where it was
     undo: Hold // the finger on undo, or on redo (undo_again)
+    log_scroll: Hold // the finger scrolling the log's lines...
+    log_scroll_from: f32 // ...its scroll as it touched...
+    log_scroll_y: f32 // ...and where it touched
     undo_depth: i64 // the history's length that way (past's, or future's) as it was touched
     undo_again: bool // the held button is redo
     tax: [MAX_PLAYERS] Hold
@@ -109,6 +112,7 @@ Input :: struct {
     crest: [MAX_PLAYERS] Hold // the finger on an immortal's crest (follow_crests')
     crest_shook: [MAX_PLAYERS] bool // ...that's begun to shake (its sound once)
     reset_pending: bool // Reset touched: done once the table's closed
+    log_pending: bool // Log touched: opened once the settings tray's closed
     lines_pending: bool // the lines' button touched: the lines laid again (step_parts')
     quitting: bool // Quit touched in the settings
     install_asked: bool // the info page's Install or Check for Update touched (begun by main, live: install.rain's)
@@ -136,6 +140,14 @@ escape_overlay :: (input: *Input, screen: *Screen_State, splits: *Lines -> bool)
 
     if screen.info_open {
         screen.info_open = false
+        return true
+    }
+
+    if screen.log_open {
+        screen.log_open = false
+        screen.settings_open = false
+        input.log_scroll.held = false
+
         return true
     }
 
@@ -236,7 +248,7 @@ step_keys :: (input: *Input, w: ^Window, screen: *Screen_State, timeline: *Timel
 touch_settings :: (input: *Input, screen: *Screen_State, layout: Layout, pointer: Pointer) {
     part := settings_part_at(layout, pointer.at)
     if part is {
-        case motion_cycle, sound, orientation, lines, reset, info, quit: cue_sound(.TICK)
+        case motion_cycle, sound, orientation, lines, log, reset, info, quit: cue_sound(.TICK)
         case brightness, scale, close: _
     }
 
@@ -265,6 +277,11 @@ touch_settings :: (input: *Input, screen: *Screen_State, layout: Layout, pointer
         case info:
             screen.info_open = true
             cue_sample(.PANEL_OPEN, replaces_tick: true)
+        case log:
+            // (close the settings tray first, then open the log once it's shut)
+            screen.settings_open = false
+            input.log_pending = true
+            cue_sample(.CLOSE, replaces_tick: true)
         case quit:
             input.quitting = true
         case close:
@@ -532,10 +549,9 @@ touch_capsule :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
                 if under_way(screen) then return
 
                 // (the game ended in its session, its decks played, then the
-                // next
-                // begun: a new session's, after a gap: note_activity's)
+                // next begun: a new session's, after a gap > SESSION_GAP)
                 end_profile_game(game.players)
-                start_profile_game()
+                if start_profile_game() then timeline.log.session_next = true
                 timeline.remember(game, splits, action: ⟨title: .NEW_GAME⟩)
                 game = new_game(game.players, identity: game.identity, attacks: game.attacks)
 
@@ -745,6 +761,43 @@ press_pointer :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
         screen.hint_faded_at = now
     }
 
+    // (the log open: its close button closes it and the settings, its toggle
+    // turns its details on or off, its collapse button folds it to its sessions
+    // or opens it, a touch on its lines scrolls them (collapsed, let go unmoved
+    // on a session, it opens there), and one outside it closes it and the
+    // settings, doing nothing else)
+    if screen.log_open {
+        if on_log_close(layout, fonts, at) {
+            screen.log_open = false
+            screen.settings_open = false
+            input.log_scroll.held = false
+            cue_sample(.PANEL_CLOSE, at: at)
+        }
+        else if on_log_toggle(layout, fonts, at) {
+            screen.log_details = !screen.log_details
+            screen.log_scroll = 0
+            cue_sound(.TICK, at: at)
+        }
+        else if on_log_collapse(layout, fonts, at) {
+            screen.log_collapsed = !screen.log_collapsed
+            screen.log_scroll = 0
+            cue_sound(.TICK, at: at)
+        }
+        else if in_log_panel(layout, fonts, at) {
+            input.log_scroll.take(pointer, now)
+            input.log_scroll_from = screen.log_scroll
+            input.log_scroll_y = at.y
+        }
+        else {
+            screen.log_open = false
+            screen.settings_open = false
+            input.log_scroll.held = false
+            cue_sample(.PANEL_CLOSE, at: at)
+        }
+
+        return false
+    }
+
     // (the credits open: a touch anywhere closes them, and does nothing else;
     // but on the install's button, it's touched, when it's not busy)
     if screen.info_open {
@@ -902,7 +955,7 @@ release_lines :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
     screen.moving_end = -1
     screen.turning = false
     if splits[game.players] != input.lines_before[game.players] {
-        timeline.remember(game, input.lines_before)
+        timeline.remember(game, input.lines_before, logged: false)
         cue_sample(.LINE_DROP, at: screen.line_finger, volume: 0.56, pitch: 0.94)
     }
 
@@ -1087,6 +1140,12 @@ history_seat :: (game: Game, k: i64 -> string) {
     if p != null and initials_of(p) != ""
         return initials_of(p)
 
+    return seat_colour_name(game, k)
+}
+
+// A part named by its colour, where it's the only one of it, else its
+// number.
+seat_colour_name :: (game: Game, k: i64 -> string) {
     names := [Mana] string⟦WHITE: "White", BLUE: "Blue", BLACK: "Black", RED: "Red", GREEN: "Green"⟧
     for name, colour: names {
         if game.identity[k] == mono(colour) {
@@ -1333,6 +1392,36 @@ step_input :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
     follow_crests(input, screen, timeline, game, splits, volleys, layout, fonts, pointers, now)
     follow_undo(input, screen, timeline, game, splits, volleys, layout, pointers, now)
     follow_settings_close(input, screen, pointers)
+    follow_log(input, screen, timeline, game, layout, fonts, pointers)
+}
+
+// The log's lines following the finger that touched them, up or down, as
+// far as they go.
+follow_log :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: Game, layout: Layout, fonts: Fonts, pointers: [] Pointer) {
+    if !screen.log_open or !input.log_scroll.held
+        return
+
+    if held := pointer_with(pointers, input.log_scroll.pointer) is absent {
+        input.log_scroll.held = false
+        return
+    }
+
+    most := log_scroll_most(layout, fonts, timeline.log, game, screen.log_details, screen.log_collapsed)
+    screen.log_scroll = Math.clamp(input.log_scroll_from + (held.at.y - input.log_scroll_y), 0, most)
+    if !held.released then return
+
+    input.log_scroll.held = false
+
+    // (collapsed, a session let go of unmoved: the log opened, there)
+    if !screen.log_collapsed or Math.abs(held.at.y - input.log_scroll_y) > 0.2 * cell_of(layout)
+        return
+
+    session := log_session_at(layout, fonts, timeline.log, game, screen.log_details, true, input.log_scroll_from, held.at)
+    if session < 0 then return
+
+    screen.log_collapsed = false
+    screen.log_scroll = log_scroll_to(layout, fonts, timeline.log, game, screen.log_details, session)
+    cue_sound(.TICK, at: held.at)
 }
 
 // A player out: their drag, number grid and confirm closed, and every

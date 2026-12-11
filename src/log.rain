@@ -1,0 +1,1572 @@
+////////////////////////////////
+// The log: what's been done at the table, a line each, the newest last,
+// split where each session began (each run of Raza's, from the first line it
+// adds) and each game in it (a restart, a reset), each game's start listing
+// its players and their decks or colours (the colours as the game has them:
+// a change of them folded into the list). Each moment of undo's is an event
+// in it, and each undo and redo a line of its own; with the panel's Details
+// off (as it starts), those fold away, the events undone with them, so the
+// log reads as what stands, and so do the details (a new player count, a
+// profile seated or got up, a change of colours). It's the timeline's (the
+// World's, so Record replays it), stored as text (Setting.LOG), and a ring:
+// past LOG_MOST lines, each new one takes the oldest's place.
+
+LOG_TEXT :: 160 // the bytes of a line's text
+LOG_MOST :: 5000 // the lines kept: some dozens of games
+
+// A line's kind: an event, an undo or a redo of one, a seat of a game's start,
+// or a consequence/note line (linked to its event's serial so undo/redo folds
+// it with its event, or serial 0 for a standalone note).
+Log_Kind :: enum u8 { EVENT; UNDO; REDO; ROSTER; NOTE }
+
+Log_Entry :: struct {
+    kind: Log_Kind
+    serial: i64 // its event's (an undo's, a redo's or a roster's: the event it undid, redid or began with; 0: a note, never undone)
+    at: i64 // when, Unix seconds
+    starts_game: bool // a restart's or a reset's
+    starts_session: bool // the first line of a run of Raza's
+    detail: bool // shown only with the details
+    seat: i8 // a roster's
+    text: String.Array_String(LOG_TEXT) // an event's (an undo's or a redo's is its event's)
+}
+
+// The log's lines, a ring (its oldest at `first`, once it's full), and the
+// event still going (the last, while its moment can still grow: a run of
+// wheel turns or colour taps), described as it ends, from the game as it
+// was before it and as it is then; and the game going's roster (its lines
+// said as the game is, till the next game begins). A line's place (as
+// `open_at` and `roster_at` are) counts from the oldest kept.
+Log :: struct {
+    entries: [..] Log_Entry
+    first: i64
+    most: i64 = LOG_MOST
+    next_serial: i64 = 1
+    open: bool
+    open_at: i64
+    roster_at: i64 = -1 // the game going's roster's first line (none: -1)
+    before: Game
+    seating: Profile_Seats
+    action: History_Action
+    session_next: bool // the next game started begins a session (after a gap > SESSION_GAP)
+    changed: bool // to be stored
+}
+
+// Where a line is in the ring, by its place from the oldest kept.
+ring_at :: (log: Log #reference, i: i64 -> i64) {
+    return (log.first + i) % log.entries.count
+}
+
+// A line added: past the most kept, in the oldest's place.
+add_entry :: (log: *Log, entry: Log_Entry) {
+    log.changed = true
+    *line := entry
+    if log.session_next {
+        line.starts_session = true
+        log.session_next = false
+    }
+
+    if log.entries.count < log.most {
+        log.entries.add(line)
+        return
+    }
+
+    log.entries[log.first] = line
+    log.first = (log.first + 1) % log.entries.count
+    log.open_at -= 1
+    if log.open_at < 0 then log.open = false
+    if log.roster_at >= 0 then log.roster_at -= 1
+}
+
+// Whether an event's a detail, shown only with the details: a profile seated
+// or got up, a new player count, a change of colours alone.
+is_detail :: (action: History_Action, before: Game, after: Game -> bool) {
+    if action.title == .PROFILE_SEATED then return true
+
+    if action.title != .NONE or action.from >= 0
+        return false
+
+    if before.players != after.players then return true
+
+    *recoloured := before
+    recoloured.identity = after.identity
+
+    return recoloured == after and before.identity != after.identity
+}
+
+// The event going described, from the game as it is now: it's ended, and any
+// eliminations, comebacks from lethal, or game win it caused are recorded as
+// consequence notes linked to its serial.
+close_event :: (log: *Log, game: Game) {
+    if !log.open then return
+
+    log.open = false
+    log.changed = true
+    if log.open_at < 0 or log.open_at >= log.entries.count
+        return
+
+    at := ring_at(log, log.open_at)
+    event_serial := log.entries[at].serial
+    event_at := log.entries[at].at
+    detail := is_detail(log.action, log.before, game)
+    log.entries[at].detail = log.entries[at].detail or detail
+
+    // Any real gameplay event means freshly-seated decks are actually being
+    // played in this game (so end_profile_game marks them played).
+    if log.action.title == .NONE and !detail and log.before != game then profiles.fresh_seat = ⟨⟩
+
+    seated := seating_now()
+    with scratch.rewind() {
+        log.entries[at].text.set(`scratch event_text(log.action, log.before, game, log.seating, seated))
+    }
+
+    // Record eliminations, comebacks from lethal, and wins caused by this
+    // event.
+    if log.action.title == .NEW_GAME or log.action.title == .TABLE_RESET or log.before.players != game.players or game.players < 2
+        return
+
+    *alive_before: i64 = 0
+    *alive_after: i64 = 0
+    *last_alive: i64 = -1
+    for k: 0 < game.players {
+        was_out := is_out(log.before, k)
+        now_out := is_out(game, k)
+        if !was_out then alive_before += 1
+
+        if !now_out {
+            alive_after += 1
+            last_alive = k
+        }
+
+        if !was_out and now_out and !has_conceded(game, k) {
+            *entry := Log_Entry⟨.NOTE, event_serial, event_at, false, false, false, 0, ⟨⟩⟩
+            with scratch.rewind() {
+                entry.text.set(`scratch "«`scratch log_who(seated, k)» {out} eliminated")
+            }
+
+            add_entry(log, entry)
+        }
+        else if was_out and !now_out and has_conceded(log.before, k) == has_conceded(game, k) {
+            *entry := Log_Entry⟨.NOTE, event_serial, event_at, false, false, false, 0, ⟨⟩⟩
+            with scratch.rewind() {
+                entry.text.set(`scratch "«`scratch log_who(seated, k)» {+hp} back in")
+            }
+
+            add_entry(log, entry)
+        }
+    }
+
+    if alive_before >= 2 and alive_after == 1 and last_alive >= 0 {
+        *entry := Log_Entry⟨.NOTE, event_serial, event_at, false, false, false, 0, ⟨⟩⟩
+        with scratch.rewind() {
+            entry.text.set(`scratch "«`scratch log_who(seated, last_alive)» {win} won")
+        }
+
+        add_entry(log, entry)
+    }
+}
+
+// The game going's roster said as the game it was ended as (a new one
+// beginning): no longer the game's.
+freeze_roster :: (log: *Log, game: Game) {
+    if log.roster_at < 0 then return
+
+    for k: 0 < MAX_PLAYERS {
+        place := log.roster_at + k
+        if place >= log.entries.count then break k
+
+        with scratch.rewind() {
+            log.entries[ring_at(log, place)].text.set(`scratch roster_text(game, seating_now(), k))
+        }
+    }
+
+    log.roster_at = -1
+    log.changed = true
+}
+
+// A moment of undo's begun, before what it does is done to the game: an
+// event of the log's, going till the next line's added (a game's start, its
+// roster with it). Its serial, for the moment to keep.
+log_event :: (log: *Log, game: Game, action: History_Action -> serial: i64) {
+    close_event(log, game)
+    serial = log.next_serial
+    log.next_serial += 1
+    starts := action.title == .NEW_GAME or action.title == .TABLE_RESET
+    if starts then freeze_roster(log, game)
+
+    add_entry(log, ⟨.EVENT, serial, unix_seconds(), starts, false, action.title == .PROFILE_SEATED, 0, ⟨⟩⟩)
+    log.open = true
+    log.open_at = log.entries.count - 1
+    log.before = game
+    log.seating = seating_now()
+    log.action = action
+    if !starts then return
+
+    for k: 0 < MAX_PLAYERS { add_entry(log, ⟨.ROSTER, serial, unix_seconds(), false, false, false, i8'k, ⟨⟩⟩) }
+    log.roster_at = log.entries.count - MAX_PLAYERS
+}
+
+// An undo or a redo of an event (by its serial), before the game's changed.
+log_step :: (log: *Log, game: Game, kind: Log_Kind, serial: i64) {
+    close_event(log, game)
+    add_entry(log, ⟨kind, serial, unix_seconds(), false, false, false, 0, ⟨⟩⟩)
+}
+
+// A line that's no moment of undo's (a shuffle landing on the deck already
+// played, a deck swapped when deleted, or a starting player roll), with
+// optional linked `serial` (0: never undone).
+log_note :: (log: *Log, game: Game, text: string, serial: i64 = 0) {
+    close_event(log, game)
+    *entry := Log_Entry⟨.NOTE, serial, unix_seconds(), false, false, false, 0, ⟨⟩⟩
+    entry.text.set(text)
+    add_entry(log, entry)
+}
+
+// The serial of the current game's start entry, or 0 if none.
+current_game_serial :: (log: Log #reference -> i64) {
+    for back: 0 < log.entries.count {
+        j := log.entries.count - 1 - back
+        e := log.entries[ring_at(log, j)]
+        if e.kind == .EVENT and e.starts_game
+            return e.serial
+    }
+
+    return 0
+}
+
+// Starting player spin landed on `winner`: linked to the game's restart serial
+// so undoing the restart folds it away too.
+log_first_player :: (log: *Log, game: Game, seating: Profile_Seats, winner: i64) {
+    if winner < 0 or winner >= game.players
+        return
+
+    *text: String.Array_String(LOG_TEXT)
+    with scratch.rewind() {
+        `scratch { text.set("«log_who(seating, winner)» {first} goes first") }
+    }
+
+    log_note(log, game, text.as_string(), serial: current_game_serial(log))
+}
+
+// A seated player's deck was replaced because their previous deck was removed.
+log_deck_replaced :: (log: *Log, game: Game, seating: Profile_Seats, k: i64, commander: i32) {
+    *text: String.Array_String(LOG_TEXT)
+    with scratch.rewind() {
+        `scratch {
+            who := log_who(seating, k)
+            p := seated_profile(seating, k)
+            text.set("«who» → {d:«commander»} «deck_title(p, commander)»")
+        }
+    }
+
+    log_note(log, game, text.as_string())
+}
+
+// An entry's text: its own, the going event's as it would be described now,
+// or the game going's roster's as the game is now.
+entry_text :: (log: Log #reference, i: i64, game: Game -> string) {
+    if log.open and i == log.open_at
+        return event_text(log.action, log.before, game, log.seating, seating_now())
+
+    e := log.entries[ring_at(log, i)]
+    if e.kind == .ROSTER and log.roster_at >= 0 and i >= log.roster_at and i < log.roster_at + MAX_PLAYERS
+        return roster_text(game, seating_now(), i64'e.seat)
+
+    return log.entries[ring_at(log, i)].text.as_string()
+}
+
+// Whether a line's a detail: its own, or the going event's as it is now.
+detail_at :: (log: Log #reference, i: i64, game: Game -> bool) {
+    if log.open and i == log.open_at and is_detail(log.action, log.before, game)
+        return true
+
+    return log.entries[ring_at(log, i)].detail
+}
+
+// How each of the log's lines stands, by place: STANDS, an event done and
+// not undone since (or redone); a count from 1, an event undone, the how
+// manyth undo undid it; NOT_EVENT, an undo's, a redo's or a roster's line.
+standing_events :: (log: Log #reference -> [] i64) {
+    *marks := [..] i64⟨⟩
+    *undos: i64 = 0
+    *forgotten: i64 = 0 // undos up to it can't be redone
+    for i: 0 < log.entries.count {
+        e := log.entries[ring_at(log, i)]
+        marks.add(NOT_EVENT)
+        if e.kind is {
+            case .EVENT:
+                marks[i] = STANDS
+
+                // (a new moment forgets what was undone, as the timeline does)
+                if e.serial != 0 then forgotten = undos
+            case .NOTE:
+                marks[i] = STANDS
+            case .UNDO:
+                *found := false
+                for back: 0 < i {
+                    j := i - 1 - back
+                    was := log.entries[ring_at(log, j)]
+                    if marks[j] == STANDS and (was.kind == .EVENT or was.kind == .NOTE) and was.serial == e.serial {
+                        if !found {
+                            undos += 1
+                            found = true
+                        }
+
+                        marks[j] = undos
+                        if was.kind == .EVENT then break back
+                    }
+                }
+            case .REDO:
+                // (the last undone of it that can still be redone, with its
+                // linked notes)
+                *latest_mark: i64 = 0
+                for j: 0 < i {
+                    was := log.entries[ring_at(log, j)]
+                    if marks[j] > forgotten and was.kind == .EVENT and was.serial == e.serial and marks[j] > latest_mark then latest_mark = marks[j]
+                }
+
+                if latest_mark > 0 {
+                    for j: 0 < i {
+                        was := log.entries[ring_at(log, j)]
+                        if marks[j] == latest_mark and (was.kind == .EVENT or was.kind == .NOTE) and was.serial == e.serial then marks[j] = STANDS
+                    }
+                }
+            case .ROSTER: _
+        }
+    }
+
+    return marks[:]
+}
+
+STANDS :: 0
+NOT_EVENT :: -1
+
+// A row of the log as it's shown: a line, a game's single-row players entry,
+// or the split before a session or a game (a game's player icons also appear
+// on the right of its split).
+Row_Kind :: enum u8 { LINE; ROSTER; GAME; SESSION }
+
+Log_Row :: struct {
+    entry: i64
+    kind: Row_Kind
+    game: i64 // a game's split: its number in its session
+    undone: bool // an event undone (shown with the details only)
+}
+
+// The log's rows as shown: with the details, every line, those undone
+// marked; without, the events that stand but the details. A session begun
+// splits it (before the first line shown from its first, by its first's
+// time), and a game begun splits it (with its players' icons on the header)
+// followed by a single-row players entry; the session and the game going as
+// the log's oldest line was made are split before it. Collapsed, only the
+// sessions' splits.
+log_rows :: (log: Log #reference, game: Game, details: bool, collapsed: bool -> [] Log_Row) {
+    marks := `scratch standing_events(log)
+    *rows := [..] Log_Row⟨⟩
+    *number: i64 = 0
+    *in_session := false
+    *session_from: i64 = -1
+    for i: 0 < log.entries.count {
+        e := log.entries[ring_at(log, i)]
+        if e.starts_session then session_from = i
+
+        if e.kind == .ROSTER then continue
+
+        if !details and (marks[i] != STANDS or detail_at(log, i, game))
+            continue
+
+        if session_from >= 0 or !in_session {
+            from := if session_from >= 0 then session_from else i
+            rows.add(⟨from, .SESSION, 0, false⟩)
+            in_session = true
+            session_from = -1
+            number = 0
+        }
+
+        if collapsed then continue
+
+        starts := marks[i] == STANDS and e.starts_game
+        if starts or number == 0 {
+            number += 1
+            rows.add(⟨i, .GAME, number, false⟩)
+            if starts and `scratch game_players_line(log, i, game) != "" then rows.add(⟨i, .ROSTER, number, false⟩)
+        }
+
+        if !starts then rows.add(⟨i, .LINE, number, marks[i] > 0⟩)
+    }
+
+    return rows[:]
+}
+
+// A game start's players joined onto one entry row (each player and their deck
+// circle + name or five-colour mana symbol), separated by " · ". Empty where
+// the game has no recorded roster.
+game_players_line :: (log: Log #reference, game_entry: i64, game: Game -> string) {
+    e := log.entries[ring_at(log, game_entry)]
+    if e.kind != .EVENT or !e.starts_game
+        return ""
+
+    *b: String.Builder
+    for j: game_entry + 1 < log.entries.count {
+        seat := log.entries[ring_at(log, j)]
+        if seat.kind != .ROSTER or seat.serial != e.serial
+            break j
+
+        seat_text := `scratch entry_text(log, j, game)
+        if seat_text != "" {
+            if b.count > 0 then b.add(" · ")
+            b.add(seat_text)
+        }
+    }
+
+    return b.build_and_reset()
+}
+
+// A game start's players condensed to initials + deck/colour icon for the right
+// side of the game header row (e.g. "AS {d:42}  Bo {d:12}  P3 {c:20}").
+game_header_roster :: (log: Log #reference, game_entry: i64, game: Game -> string) {
+    e := log.entries[ring_at(log, game_entry)]
+    if e.kind != .EVENT or !e.starts_game
+        return ""
+
+    *b: String.Builder
+    for j: game_entry + 1 < log.entries.count {
+        seat := log.entries[ring_at(log, j)]
+        if seat.kind != .ROSTER or seat.serial != e.serial
+            break j
+
+        seat_text := `scratch entry_text(log, j, game)
+        if seat_text == "" then continue
+
+        pieces := `scratch log_pieces(seat_text)
+        *who := ""
+        *icon_kind := Log_Token_Kind.TEXT
+        *icon_val: i64 = 0
+        for p: pieces {
+            if who == "" {
+                if p.kind == .WHO then who = who_piece_text(p, false)
+                else if p.kind == .TEXT then who = String.trim(p.text)
+            }
+
+            if icon_kind == .TEXT and (p.kind == .DECK or p.kind == .COLOURS) {
+                icon_kind = p.kind
+                icon_val = p.value
+            }
+        }
+
+        if who != "" and icon_kind != .TEXT {
+            if b.count > 0 then b.add("  ")
+            b.add(who)
+            if icon_kind == .DECK then b.add(" {d:«icon_val»}")
+            else b.add(" {c:«icon_val»}")
+        }
+    }
+
+    return b.build_and_reset()
+}
+
+// The text of the event an undo or a redo stepped over: the last line
+// before it with its serial.
+stepped_text :: (log: Log #reference, i: i64, game: Game -> string) {
+    serial := log.entries[ring_at(log, i)].serial
+    for back: 0 < i {
+        j := i - 1 - back
+        was := log.entries[ring_at(log, j)]
+        if was.kind == .EVENT and was.serial == serial
+            return entry_text(log, j, game)
+    }
+
+    return "an earlier step"
+}
+
+////////////////////////////////
+// What an event says
+
+// A part's profile as it was seated (by its id), or null.
+seated_profile :: (seating: Profile_Seats, k: i64 -> ^Profile) {
+    if k < 0 or k >= MAX_PLAYERS or !seating.kept
+        return null
+
+    id := seating.seat[k]
+    if id < 0 then return null
+
+    for *p: profiles.list[:profiles.count] {
+        if p.id == id
+            return ^p
+    }
+
+    return null
+}
+
+// The deck a part played as it was seated (seat_deck's, by the seating):
+// -1 for none, OWN_COLOURS for its own colours.
+seated_deck :: (seating: Profile_Seats, k: i64 -> i32) {
+    p := seated_profile(seating, k)
+    if p == null or p.deck_count == 0
+        return -1
+
+    picked := seating.deck[k]
+    if picked == OWN_COLOURS then return OWN_COLOURS
+
+    if picked >= 0 and deck_index(p, picked) >= 0
+        return picked
+
+    return p.decks[0].commander
+}
+
+// Who sat at a part: encoded as `{p:initials|name}` when a profile has distinct
+// initials and full name (rendered as initials normally and full name when
+// Details is on), else initials or P and the seat's number (P1..P6).
+log_who :: (seating: Profile_Seats, k: i64 -> string) {
+    p := seated_profile(seating, k)
+    if p != null {
+        short := initials_of(p)
+        full := name_of(p)
+        if short != "" and full != "" and short != full and !short.contains("|") and !short.contains("}") and !full.contains("|") and !full.contains("}")
+            return "{p:«short»|«full»}"
+
+        if full != "" then return full
+
+        if short != "" then return short
+    }
+
+    return "P«k + 1»"
+}
+
+// A shuffle landing on the deck already played: a line of its own.
+log_shuffle_again :: (log: *Log, game: Game, seating: Profile_Seats, k: i64, commander: i32) {
+    *text: String.Array_String(LOG_TEXT)
+    with scratch.rewind() {
+        `scratch {
+            who := log_who(seating, k)
+            p := seated_profile(seating, k)
+            if commander >= 0 {
+                text.set("«who» {shuf} {d:«commander»} «deck_title(p, commander)» (again)")
+            }
+            else {
+                text.set("«who» {shuf} {c:«game.identity[k]»} (again)")
+            }
+        }
+    }
+
+    log_note(log, game, text.as_string())
+}
+
+// A seat of a game's start: its player (initials normally, full name in
+// Details) and their deck's circle portrait + deck name, or else their
+// five-colour mana symbol with chosen colours lit; none where the game hasn't
+// the seat. Shown on one players row under the game header, and condensed to
+// initials + icon on the right of the game header itself.
+roster_text :: (game: Game, seating: Profile_Seats, k: i64 -> string) {
+    if k >= game.players then return ""
+
+    p := seated_profile(seating, k)
+    deck := seated_deck(seating, k)
+    if deck >= 0 then return "«log_who(seating, k)» {d:«deck»} «deck_title(p, deck)»"
+
+    return "«log_who(seating, k)» {c:«game.identity[k]»}"
+}
+
+// An event as the log says it: inline tokens ({dmg}, {cmd}, {c:N}, {d:N}, ...)
+// for icons, symbols, colour wheels and deck portraits, rendered by draw_log.
+event_text :: (action: History_Action, before: Game, after: Game, seating: Profile_Seats, seated: Profile_Seats -> string) {
+    if action.title is {
+        case .NEW_GAME: return "New game"
+        case .TABLE_RESET: return "Table reset"
+        case .DECK_PICKED, .SHUFFLED:
+            k := action.to
+            who := log_who(seated, k)
+            p := seated_profile(seated, k)
+            deck := seated_deck(seated, k)
+            if action.title == .SHUFFLED {
+                if deck >= 0 then return "«who» {shuf} {d:«deck»} «deck_title(p, deck)»"
+
+                return "«who» {shuf} {c:«after.identity[k]»}"
+            }
+
+            if deck >= 0 then return "«who» picked {d:«deck»} «deck_title(p, deck)»"
+            if deck == OWN_COLOURS then return "«who» picked {c:«after.identity[k]»}"
+
+            return "«who» picked no deck"
+        case .PROFILE_SEATED:
+            k := action.to
+            p := seated_profile(seated, k)
+            if p != null {
+                who := log_who(seated, k)
+                deck := seated_deck(seated, k)
+                if deck >= 0 then return "{who} «who» sat down · {d:«deck»} «deck_title(p, deck)»"
+
+                return "{who} «who» sat down"
+            }
+
+            return "{who} «log_who(seating, k)» got up"
+        case .NONE: _
+    }
+
+    if action.from >= 0 {
+        source := log_who(seating, action.from)
+        target := log_who(seating, action.to)
+        amount := action.amount
+        if action.from == action.to then return "«source» {-hp} −«amount»"
+
+        deck := seated_deck(seating, action.from)
+
+        return if action.attack is {
+            case .POISON: "«source» {psn} «amount» → «target»"
+            case .COMMANDER_ONLY:
+                if deck >= 0 then "«source» {d:«deck»} {cmd1} «amount» → «target»" else "«source» {cmd1} «amount» → «target»"
+            case .COMMANDER:
+                if deck >= 0 then "«source» {d:«deck»} {cmd} «amount» → «target»" else "«source» {cmd} «amount» → «target»"
+            case .COMMANDER_LIFELINK:
+                if deck >= 0 then "«source» {d:«deck»} {cmdl} «amount» → «target»" else "«source» {cmdl} «amount» → «target»"
+            case .LIFELINK: "«source» {ll} «amount» → «target»"
+            case .DAMAGE, .GAIN_ONE, .LOSE_ONE, .GAIN_TWO, .LOSE_TWO, .LIFE_UP, .LIFE_DOWN: "«source» {dmg} «amount» → «target»"
+        }
+    }
+
+    if before.players != after.players then return "{who} «before.players» → «after.players»"
+
+    for k: 0 < after.players {
+        who := log_who(seating, k)
+        if before.life[k] != after.life[k] {
+            hp_icon := if after.life[k] > before.life[k] then "{+hp}" else "{-hp}"
+            return "«who» «hp_icon» «before.life[k]» → «after.life[k]»"
+        }
+
+        if before.poison[k] != after.poison[k] then return "«who» {psn} «before.poison[k]» → «after.poison[k]»"
+
+        for j: 0 < after.players {
+            if before.commander[k][j] != after.commander[k][j] {
+                deck := seated_deck(seating, j)
+                if deck >= 0 then return "«who» {cmd1} «log_who(seating, j)» {d:«deck»} «before.commander[k][j]» → «after.commander[k][j]»"
+
+                return "«who» {cmd1} «log_who(seating, j)» «before.commander[k][j]» → «after.commander[k][j]»"
+            }
+        }
+
+        if before.tax[k] != after.tax[k] then return "«who» {tax} +«before.tax[k]» → +«after.tax[k]»"
+        if before.identity[k] != after.identity[k] then return "«who» {c:«before.identity[k]»} → {c:«after.identity[k]»}"
+
+        if has_conceded(before, k) != has_conceded(after, k) {
+            return if has_conceded(after, k) then "«who» {flag} conceded" else "«who» {join} rejoined"
+        }
+
+        if is_immortal(before, k) != is_immortal(after, k) {
+            return if is_immortal(after, k) then "«who» {imm} immortal" else "«who» {mort} mortal"
+        }
+
+        if before.attacks[k] != after.attacks[k] then return "«who» {opt} options"
+    }
+
+    return "Table layout"
+}
+
+// A line's or a game's date and time as the log shows it, on the local
+// clock: "12 Dec 21:05" normally, or "12 Dec 21:05:32" with seconds in
+// Details view; a session's, its day: "Saturday 12 December, 19:30".
+stamp_text :: (at: i64, with_seconds := false -> string) {
+    fmt := if with_seconds then "D MMM HH:mm:ss" else "D MMM HH:mm"
+    return Time.from_unix_seconds(at).local().format(fmt)
+}
+
+STAMP_WIDEST :: "28 May 28:28" // as wide as a stamp gets, near enough
+STAMP_SECONDS_WIDEST :: "28 May 28:28:28"
+
+day_text :: (at: i64 -> string) {
+    return Time.from_unix_seconds(at).local().format("dddd D MMMM, HH:mm")
+}
+
+// The log stored, as it is now (its event going as it would be described).
+store_log :: (log: *Log, game: Game) {
+    with scratch.rewind()
+    if Storage.set(Setting.LOG, `scratch log_stored_text(log, game)) is { case os_error: _ }
+    log.changed = false
+}
+
+// The seconds at least between the log's stores (it's some hundreds of
+// kilobytes, full), but as Raza's left.
+LOG_STORE_GAP :: 10.0
+
+////////////////////////////////
+// Stored: a line each, oldest first, its kind, serial, time, flags (1 it
+// began a game, 2 a session, 4 a detail), seat and text, apart by tabs (a
+// text's own tabs and line ends made spaces). The game going's roster is
+// read back as the game's again: the last game's begun in the log.
+
+log_stored_text :: (log: Log #reference, game: Game -> string) {
+    *b: String.Builder
+    for i: 0 < log.entries.count {
+        e := log.entries[ring_at(log, i)]
+        text := `scratch String.replace(String.replace(entry_text(log, i, game), "\t", " "), "\n", " ")
+        *flags: i64 = 0
+        if e.starts_game then flags += 1
+        if e.starts_session then flags += 2
+        if e.detail or detail_at(log, i, game) then flags += 4
+        b.add("«u8'e.kind»\t«e.serial»\t«e.at»\t«flags»\t«e.seat»\t«text»\n")
+    }
+
+    return b.build_and_reset()
+}
+
+// The log as it was stored (none: empty), every event ended, into `log`.
+read_log :: (log: *Log, text: string) {
+    log.entries.clear()
+    log.first = 0
+    log.open = false
+    log.roster_at = -1
+    *rest := text
+    *highest: i64 = 0
+    while rest.count > 0 {
+        *line := rest
+        if head, tail := String.split_into_two(rest, "\n") {
+            line = head
+            rest = tail
+        }
+        else if absent {
+            rest = ""
+        }
+
+        *fields: [6] string
+        *at := line
+        for f: 0 < 5 {
+            if field, others := String.split_into_two(at, "\t") {
+                fields[f] = field
+                at = others
+            }
+            else if absent {
+                fields[f] = ""
+            }
+        }
+
+        fields[5] = at
+        if kind := String.to_i64(fields[0]) is invalid or too_big then kind = -1
+        if serial := String.to_i64(fields[1]) is invalid or too_big then serial = -1
+        if when := String.to_i64(fields[2]) is invalid or too_big then when = -1
+        if flags := String.to_i64(fields[3]) is invalid or too_big then flags = -1
+        if seat := String.to_i64(fields[4]) is invalid or too_big then seat = 0
+        if kind < 0 or kind > 4 or serial < 0 or when < 0 or flags < 0 or flags > 7 or seat < 0 or seat >= MAX_PLAYERS
+            continue
+
+        *entry := Log_Entry⟨Log_Kind'u8'kind, serial, when, flags & 1 != 0, flags & 2 != 0, flags & 4 != 0, i8'seat, ⟨⟩⟩
+        entry.text.set(fields[5])
+        add_entry(log, entry)
+        highest = Math.max(highest, serial)
+        if entry.starts_game then log.roster_at = -1
+        if entry.kind == .ROSTER and log.roster_at < 0 then log.roster_at = log.entries.count - 1
+    }
+
+    log.next_serial = highest + 1
+    log.changed = false
+}
+
+logs_are_kept :: () #test {
+    with scratch.rewind()
+    `scratch {
+        *log: Log
+        game := new_game(4)
+        log_note(log, game, "Ann shuffled onto Krenko, Mob Boss")
+        log.session_next = true
+        _ := log_event(log, game, ⟨title: .NEW_GAME⟩)
+        log_step(log, game, .UNDO, 1)
+        *back: Log
+        read_log(back, log_stored_text(log, game))
+        assert(back.entries.count == 3 + MAX_PLAYERS and entry_text(back, 0, game) == "Ann shuffled onto Krenko, Mob Boss", "the lines read back")
+        begun := back.entries[1]
+        assert(begun.starts_game and begun.starts_session and entry_text(back, 1, game) == "New game", "what began, and its text")
+        assert(back.entries[2].kind == .ROSTER and back.roster_at == 2 and entry_text(back, 2, game) == "P1 {c:0}", "its roster, the game's again")
+        undid := back.entries[2 + MAX_PLAYERS]
+        assert(undid.kind == .UNDO and undid.serial == 1, "an undo's kind and serial")
+        assert(back.next_serial == 2, "serials go on past the last")
+    }
+}
+
+// Past the most kept, a line takes the oldest's place: the log a ring.
+logs_loop :: () #test {
+    with scratch.rewind()
+    `scratch {
+        *log := Log⟨most: 3⟩
+        game := new_game(4)
+        for n: 1 <= 5 { log_note(log, game, "«n»") }
+        assert(log.entries.count == 3 and entry_text(log, 0, game) == "3" and entry_text(log, 2, game) == "5", "the newest three, oldest first")
+        _ := log_event(log, game, ⟨from: 0, to: 1, amount: 2⟩)
+        _ := log_event(log, game, ⟨from: 0, to: 1, amount: 3⟩)
+        assert(entry_text(log, 1, game) == "P1 {dmg} 2 → P2" and log.open_at == 2, "an event ended as the next came, its place moving with the ring")
+    }
+}
+
+// Undone, an event folds away with its undo; redone, it's back where it
+// was; a new event after an undo forgets what was undone; a session's split
+// from Raza's run's first line.
+undos_fold_away :: () #test {
+    with scratch.rewind()
+    `scratch {
+        *log: Log
+        *game := new_game(4)
+        a := log_event(log, game, ⟨from: 0, to: 1, amount: 3⟩)
+        game.life[1] -= 3
+        b := log_event(log, game, ⟨from: 1, to: 2, amount: 4⟩)
+        game.life[2] -= 4
+        log_step(log, game, .UNDO, b)
+        log_step(log, game, .UNDO, a)
+        log_step(log, game, .REDO, a)
+        shown := log_rows(log, game, false, false)
+        assert(shown.count == 3 and shown[0].kind == .SESSION and shown[1].kind == .GAME and shown[2].entry == 0, "one stands, its session and game split before it")
+        all := log_rows(log, game, true, false)
+        assert(all.count == 7 and all[3].undone and !all[2].undone, "with the details: every line, the undone marked")
+        log.session_next = true
+        c := log_event(log, game, ⟨title: .NEW_GAME⟩)
+        log_step(log, game, .REDO, b)
+        *rows := log_rows(log, game, false, false)
+        assert(rows.count == 6 and rows[3].kind == .SESSION and rows[4].kind == .GAME and rows[4].game == 1 and rows[5].kind == .ROSTER, "a session begun: its split, its games counted again, its single-row players entry; no redo of what a new event forgot")
+        log_step(log, game, .UNDO, c)
+        assert(log_rows(log, game, false, false).count == 3, "a restart undone: no split for it, nor its roster")
+        log.session_next = true
+        _ := log_event(log, game, ⟨from: 2, to: 3, amount: 1⟩)
+        rows = log_rows(log, game, false, false)
+        assert(rows.count == 6 and rows[3].kind == .SESSION and rows[4].kind == .GAME and rows[5].kind == .LINE, "Raza run again: a session from its first line, the game going split before it")
+        collapsed := log_rows(log, game, false, true)
+        assert(collapsed.count == 2 and collapsed[0].kind == .SESSION and collapsed[1].kind == .SESSION, "collapsed: the sessions alone")
+    }
+}
+
+// A game's start lists its players on one entry row (and condensed on the game
+// header), their colours as the game has them; a change of colours, or of the
+// player count, is a detail.
+rosters_fold_colours :: () #test {
+    with scratch.rewind()
+    `scratch {
+        *log: Log
+        *game := new_game(2)
+        _ := log_event(log, game, ⟨title: .NEW_GAME⟩)
+        _ := log_event(log, game, ⟨⟩)
+        game.identity[0] = mono(.RED) | mono(.GREEN)
+        _ := log_event(log, game, ⟨⟩)
+        game.players = 3
+        close_event(log, game)
+        rows := log_rows(log, game, false, false)
+        rg := mono(.RED) | mono(.GREEN)
+        expected_entry := "P1 {c:«rg»} · P2 {c:0} · P3 {c:0}"
+        expected_header := "P1 {c:«rg»}  P2 {c:0}  P3 {c:0}"
+        assert(rows.count == 3 and rows[1].kind == .GAME and rows[2].kind == .ROSTER, "session, game header, and single-row players entry")
+        assert(game_players_line(log, rows[1].entry, game) == expected_entry, "the players entry, its colours the game's now")
+        assert(game_header_roster(log, rows[1].entry, game) == expected_header, "the game header icons")
+        assert(log_rows(log, game, true, false).count == 5, "with the details: the colours' change, and the count's")
+        _ := log_event(log, game, ⟨title: .NEW_GAME⟩)
+        game.identity[0] = mono(.BLUE)
+        assert(game_players_line(log, rows[1].entry, game) == expected_entry, "a game ended: its roster as it was")
+    }
+}
+
+// Inline tokens in log lines parse into icons, player initials/names, colour
+// symbols, deck circles and text; unknown braces stay literal text.
+log_tokens_parse :: () #test {
+    with scratch.rewind()
+    `scratch {
+        pieces := log_pieces("{p:AS|Ann Smith} {d:12} {cmdl} 7 → {c:24} {not_a_token}")
+        assert(pieces.count == 8, "pieces: «pieces.count»")
+        assert(pieces[0].kind == .WHO and who_piece_text(pieces[0], false) == "AS" and who_piece_text(pieces[0], true) == "Ann Smith")
+        assert(pieces[1].kind == .TEXT and pieces[1].text == " ")
+        assert(pieces[2].kind == .DECK and pieces[2].value == 12)
+        assert(pieces[3].kind == .TEXT and pieces[3].text == " ")
+        assert(pieces[4].kind == .COMMANDER_LIFELINK)
+        assert(pieces[5].kind == .TEXT and pieces[5].text == " 7 → ")
+        assert(pieces[6].kind == .COLOURS and pieces[6].value == 24)
+        assert(pieces[7].kind == .TEXT and pieces[7].text == " {not_a_token}")
+    }
+}
+
+// Eliminations, comebacks from lethal, and wins are recorded as consequence
+// notes that fold away on undo and come back on redo.
+eliminations_and_wins_log_and_undo :: () #test {
+    with scratch.rewind()
+    `scratch {
+        *log: Log
+        *game := new_game(2)
+        game.life[1] = 5
+        hit := log_event(log, game, ⟨from: 0, to: 1, amount: 5, attack: .DAMAGE⟩)
+        game.life[1] = 0
+        close_event(log, game)
+        rows := log_rows(log, game, false, false)
+        assert(rows.count == 5, "session, game, hit, eliminated, won: «rows.count»")
+        assert(entry_text(log, rows[3].entry, game) == "P2 {out} eliminated")
+        assert(entry_text(log, rows[4].entry, game) == "P1 {win} won")
+        log_step(log, game, .UNDO, hit)
+        assert(log_rows(log, game, false, false).count == 0, "undone: hit, eliminated, and won all fold away")
+        log_step(log, game, .REDO, hit)
+        assert(log_rows(log, game, false, false).count == 5, "redone: all three come back")
+        heal := log_event(log, game, ⟨⟩)
+        game.life[1] = 4
+        close_event(log, game)
+        after_heal := log_rows(log, game, false, false)
+        assert(after_heal.count == 7 and entry_text(log, after_heal[6].entry, game) == "P2 {+hp} back in", "back in from lethal")
+        _ := heal
+    }
+}
+
+// A log for the snapshots: two sessions of a game each, with decked players
+// and colour-only players, an undo, a redo, a change undone, a shuffle and
+// details, a minute or so between each line, from a fixed time.
+sample_log :: (log: *Log, game: Game) {
+    *g := game
+    log.session_next = true
+    _ := log_event(log, g, ⟨title: .NEW_GAME⟩)
+    log_first_player(log, g, seating_now(), 0)
+    _ := log_event(log, g, ⟨⟩)
+    g.identity[3] = mono(.BLACK) | mono(.GREEN)
+    _ := log_event(log, g, ⟨from: 0, to: 1, amount: 3, attack: .DAMAGE⟩)
+    _ := log_event(log, g, ⟨from: 0, to: 2, amount: 5, attack: .COMMANDER⟩)
+    wrong := log_event(log, g, ⟨from: 3, to: 2, amount: 4, attack: .DAMAGE⟩)
+    log_step(log, g, .UNDO, wrong)
+    _ := log_event(log, g, ⟨from: 3, to: 1, amount: 4, attack: .DAMAGE⟩)
+    _ := log_event(log, g, ⟨from: 1, to: 3, amount: 2, attack: .POISON⟩)
+    _ := log_event(log, g, ⟨⟩)
+    g.life[2] += 3
+    _ := log_event(log, g, ⟨from: 0, to: 2, amount: 6, attack: .LIFELINK⟩)
+    _ := log_event(log, g, ⟨⟩)
+    g.tax[1] += 2
+    _ := log_event(log, g, ⟨⟩)
+    set_immortal(g, 1, true)
+    log.session_next = true
+    _ := log_event(log, g, ⟨title: .NEW_GAME⟩)
+    g = game
+    log_first_player(log, g, seating_now(), 1)
+    _ := log_event(log, g, ⟨to: 0, title: .SHUFFLED⟩)
+    _ := log_event(log, g, ⟨from: 1, to: 0, amount: 7, attack: .COMMANDER_LIFELINK⟩)
+    redone := log_event(log, g, ⟨from: 2, to: 3, amount: 1, attack: .POISON⟩)
+    log_step(log, g, .UNDO, redone)
+    log_step(log, g, .REDO, redone)
+    _ := log_event(log, g, ⟨from: 3, to: 3, amount: 2⟩)
+    _ := log_event(log, g, ⟨⟩)
+    g.life[3] = 0
+    close_event(log, g)
+    for i: 0 < log.entries.count { log.entries[i].at = SAMPLE_LOG_FROM + i * 71 }
+}
+
+SAMPLE_LOG_FROM :: 1796421600 // 2026-12-04, an evening's
+
+////////////////////////////////
+// The panel: over the table, upright, bronze-piped steel as the credits'
+// is, its title bar darkened: "Log", the collapse button and the details'
+// toggle in it; the lines below, the newest at the foot, each its date and
+// time and what was done (an undo's and a redo's marked, an event undone
+// dimmed and struck through); each session's split its day and time
+// between doubled rules, each game's its number and time, its players
+// under it. Dragged, the lines scroll; collapsed, only the sessions show,
+// and one touched opens it all again there; a touch outside closes it.
+
+Log_Panel :: struct {
+    middle: V2
+    half: V2
+    bar: f32 // the title bar's foot (it's the panel's width, inside its piping, from its top)
+    body: V4 // the lines' box: its corner and size
+    close: V4 // the close button's middle and half size (top right corner)
+    toggle: V4 // the details' toggle's middle and half size (with its label: the touch's)
+    collapse: V4 // the collapse button's middle and half size
+    pitch: f32 // a line's height
+    game_pitch: f32 // a game's split's
+    session_pitch: f32 // a session's
+}
+
+log_panel :: (layout: Layout, fonts: Fonts -> panel: Log_Panel) {
+    cell := cell_of(layout)
+    pad := (INFO_PIPING + 0.45) * cell
+    panel.half = V2⟨Math.min(layout.size.x - 0.8 * cell, 18 * cell) / 2, (layout.size.y - 1.2 * cell) / 2⟩
+    panel.middle = layout.centre
+    bar_top := panel.middle.y - panel.half.y + INFO_PIPING * cell
+    panel.bar = bar_top + LOG_BAR * cell
+    bar_middle := (bar_top + panel.bar) / 2
+    left := panel.middle.x - panel.half.x + pad
+    body_top := panel.bar + 0.3 * cell
+    panel.body = ⟨left, body_top, 2 * (panel.half.x - pad), panel.middle.y + panel.half.y - pad - body_top⟩
+    close_half := 0.44 * cell
+    panel.close = ⟨panel.middle.x + panel.half.x - pad - close_half, bar_middle, close_half, close_half⟩
+    label_width := f32'fonts.small.text_width(LOG_TOGGLE_LABEL)
+    toggle_half := V2⟨(label_width + 0.25 * cell + LOG_SWITCH.x * cell) / 2, 0.4 * cell⟩
+    panel.toggle = ⟨panel.close.x - close_half - 0.5 * cell - toggle_half.x, bar_middle, toggle_half.x, toggle_half.y⟩
+    collapse_half := 0.44 * cell
+    panel.collapse = ⟨panel.toggle.x - toggle_half.x - 0.5 * cell - collapse_half, bar_middle, collapse_half, collapse_half⟩
+    panel.pitch = 2.45 * f32'fonts.small.cap_height
+    panel.game_pitch = 1.3 * panel.pitch
+    panel.session_pitch = 1.8 * panel.pitch
+}
+
+LOG_BAR :: 1.42 // the title bar's height, in cells
+LOG_TOGGLE_LABEL :: "Details"
+LOG_SWITCH :: V2⟨0.96, 0.46⟩ // the toggle's switch's size, in cells
+LOG_ICON :: icon(Mdi.SCRIPT_TEXT_OUTLINE)
+COLLAPSE_ICON :: icon(Mdi.FORMAT_LIST_BULLETED)
+FIRST_ICON :: icon(Mdi.NUMERIC_1_CIRCLE_OUTLINE)
+OUT_ICON :: icon(Mdi.SKULL_OUTLINE)
+WIN_ICON :: icon(Mdi.TROPHY)
+LOG_INK :: Draw.rgba(0xF4EFE6, 0.92) // a line's text on the dark slate
+LOG_HEADER_INK :: Draw.rgb(0xF4E6C8) // warm ivory headers and title bar text
+LOG_DIM :: Draw.rgba(0xD8DFEA, 0.48) // ...an event undone's, and the times
+LOG_SHADOW :: Draw.rgba(0x000000, 0.5) // soft shadow beneath text on dark slate
+LOG_CORAL :: LIFE_LOSS_CORAL // concede flag on dark slate
+LOG_JADE :: LIFE_GAIN_JADE // rejoin flag on dark slate
+
+// Inline tokens inside a log line's text.
+Log_Token_Kind :: enum u8 {
+    TEXT
+    WHO
+    DAMAGE
+    COMMANDER
+    COMMANDER_ONLY
+    COMMANDER_LIFELINK
+    LIFELINK
+    POISON
+    LIFE_UP
+    LIFE_DOWN
+    TAX
+    IMMORTAL
+    MORTAL
+    CONCEDE
+    REJOIN
+    SHUFFLE
+    OPTIONS
+    PLAYER
+    FIRST
+    OUT
+    WIN
+    UNDO
+    REDO
+    COLOURS
+    DECK
+}
+
+Log_Piece :: struct {
+    kind: Log_Token_Kind
+    text: string
+    value: i64
+}
+
+// Parse one {tag} token; absent if it isn't a known token (so literal braces
+// in a player's or deck's name stay plain text).
+parse_log_token :: (tag: string -> kind: Log_Token_Kind, value: i64) [absent] {
+    value = 0
+    if tag is {
+        case "dmg": return .DAMAGE, 0
+        case "cmd": return .COMMANDER, 0
+        case "cmd1": return .COMMANDER_ONLY, 0
+        case "cmdl": return .COMMANDER_LIFELINK, 0
+        case "ll": return .LIFELINK, 0
+        case "psn": return .POISON, 0
+        case "+hp": return .LIFE_UP, 0
+        case "-hp": return .LIFE_DOWN, 0
+        case "tax": return .TAX, 0
+        case "imm": return .IMMORTAL, 0
+        case "mort": return .MORTAL, 0
+        case "flag": return .CONCEDE, 0
+        case "join": return .REJOIN, 0
+        case "shuf": return .SHUFFLE, 0
+        case "opt": return .OPTIONS, 0
+        case "who": return .PLAYER, 0
+        case "first": return .FIRST, 0
+        case "out": return .OUT, 0
+        case "win": return .WIN, 0
+        case "undo": return .UNDO, 0
+        case "redo": return .REDO, 0
+        case: _
+    }
+
+    if tag.starts_with("p:") {
+        if short, full := String.split_into_two(tag[2:], "|") is not absent {
+            if short != "" and full != ""
+                return .WHO, 0
+        }
+
+        fail: absent
+    }
+
+    if tag.starts_with("c:") {
+        if mask := String.to_i64(tag[2:]) is not invalid or too_big {
+            if mask >= 0 and mask <= 31
+                return .COLOURS, mask
+        }
+
+        fail: absent
+    }
+
+    if tag.starts_with("d:") {
+        if cmdr := String.to_i64(tag[2:]) is not invalid or too_big {
+            if cmdr >= 0
+                return .DECK, cmdr
+        }
+
+        fail: absent
+    }
+
+    fail: absent
+}
+
+// The text shown for a .WHO piece: initials normally, full name in Details.
+who_piece_text :: (piece: Log_Piece, details: bool -> string) {
+    if short, full := String.split_into_two(piece.text, "|") is not absent
+        return if details then full else short
+
+    return piece.text
+}
+
+// Split a log line into alternating literal text runs and inline icon tokens.
+log_pieces :: (line: string -> [] Log_Piece) {
+    *pieces := [..] Log_Piece⟨⟩
+    *plain_from: i64 = 0
+    *i: i64 = 0
+    while i < line.count {
+        if line[i] != "{" {
+            i += 1
+            continue
+        }
+
+        *close: i64 = -1
+        *j := i + 1
+        while scan: j < line.count and j <= i + 80 {
+            if line[j] == "{" then break scan
+
+            if line[j] == "}" {
+                close = j
+                break scan
+            }
+
+            j += 1
+        }
+
+        if close > i + 1 {
+            if kind, value := parse_log_token(line[i + 1:close]) is not absent {
+                if i > plain_from then pieces.add(⟨.TEXT, line[plain_from:i], 0⟩)
+                piece_text := if kind == .WHO then line[i + 3:close] else ""
+                pieces.add(⟨kind, piece_text, value⟩)
+                i = close + 1
+                plain_from = i
+                continue
+            }
+        }
+
+        i += 1
+    }
+
+    if plain_from < line.count then pieces.add(⟨.TEXT, line[plain_from:], 0⟩)
+
+    return pieces[:]
+}
+
+// Attack action corresponding to an attack token.
+token_attack :: (kind: Log_Token_Kind -> Action) #pure {
+    return if kind is {
+        case .COMMANDER: .COMMANDER
+        case .COMMANDER_ONLY: .COMMANDER_ONLY
+        case .COMMANDER_LIFELINK: .COMMANDER_LIFELINK
+        case .LIFELINK: .LIFELINK
+        case .POISON: .POISON
+        case .TEXT, .WHO, .DAMAGE, .LIFE_UP, .LIFE_DOWN, .TAX, .IMMORTAL, .MORTAL, .CONCEDE, .REJOIN, .SHUFFLE, .OPTIONS, .PLAYER, .FIRST, .OUT, .WIN, .UNDO, .REDO, .COLOURS, .DECK: .DAMAGE
+    }
+}
+
+// Width of one inline log piece, in pixels (with breathing room round icons).
+log_piece_width :: (fonts: Fonts, panel: Log_Panel, piece: Log_Piece, details: bool -> f32) {
+    icon_cell := panel.pitch * 1.28
+    glass_pad := panel.pitch * 0.16
+    badge_pad := panel.pitch * 0.10
+
+    return if piece.kind is {
+        case .TEXT: f32'fonts.small.text_width(piece.text)
+        case .WHO: f32'fonts.small.text_width(who_piece_text(piece, details))
+        case .DAMAGE, .COMMANDER, .COMMANDER_ONLY, .COMMANDER_LIFELINK, .LIFELINK, .POISON:
+            _, half := glass_symbol_box(fonts, icon_cell, token_attack(piece.kind))
+            2 * half.x + glass_pad
+        case .LIFE_UP, .LIFE_DOWN: panel.pitch * 0.56 + glass_pad
+        case .TAX, .IMMORTAL, .MORTAL, .OPTIONS: icon_cell * ATTACK_EM + glass_pad
+        case .CONCEDE, .REJOIN, .SHUFFLE, .PLAYER, .FIRST, .OUT, .WIN, .UNDO, .REDO: panel.pitch * 0.72
+        case .COLOURS: panel.pitch * 0.90 + badge_pad
+        case .DECK: panel.pitch * 0.86 + badge_pad
+    }
+}
+
+// Total unclipped width of a rich log line, in pixels.
+log_line_width :: (fonts: Fonts, panel: Log_Panel, line: string, details: bool -> f32) {
+    pieces := `scratch log_pieces(line)
+    *total: f32 = 0
+    for piece: pieces { total += log_piece_width(fonts, panel, piece, details) }
+
+    return total
+}
+
+// Draw a log line's rich pieces (text, player initials/names, glass symbols,
+// MDI icons, five-colour mana wheels and circular deck portraits) from
+// `start_x` on `row_middle`, fitting within `max_width`; returns drawn width.
+draw_log_line :: (canvas: *Draw.Canvas, fonts: Fonts, panel: Log_Panel, start_x: f32, row_middle: f32, max_width: f32, cell: f32, line: string, undone: bool, details: bool -> f32) {
+    font := fonts.small
+    drop := Math.max(1, 0.014 * cell)
+    ink := if undone then LOG_DIM else LOG_INK
+    shade_a: f32 = if undone then 0.22 else 0.5
+    alpha: f32 = if undone then 0.42 else 1.0
+    baseline := row_middle + f32'font.cap_height / 2
+    icon_cell := panel.pitch * 1.28
+    pieces := `scratch log_pieces(line)
+    *cursor := start_x
+    limit := start_x + max_width
+
+    draw_shadow_mdi :: (drawn: Icons.Icon, at: V2, size: f32, colour: Draw.RGBA) {
+        draw_icon_at(canvas, drawn, at + V2⟨0, drop⟩, size, Draw.rgba(0x000000, shade_a))
+        draw_icon_at(canvas, drawn, at, size, colour)
+    }
+
+    for piece: pieces {
+        w := log_piece_width(fonts, panel, piece, details)
+        if piece.kind == .TEXT or piece.kind == .WHO {
+            raw := if piece.kind == .WHO then who_piece_text(piece, details) else piece.text
+            *shown := raw
+            if cursor + w > limit + 0.5 {
+                shown = `scratch fitted_text(font, raw, Math.max(0, limit - cursor))
+                canvas.draw_text(font, V2⟨cursor, baseline + drop⟩, shown, Draw.rgba(0x000000, shade_a))
+                canvas.draw_text(font, V2⟨cursor, baseline⟩, shown, ink)
+                cursor += f32'font.text_width(shown)
+                break piece
+            }
+
+            canvas.draw_text(font, V2⟨cursor, baseline + drop⟩, shown, Draw.rgba(0x000000, shade_a))
+            canvas.draw_text(font, V2⟨cursor, baseline⟩, shown, ink)
+            cursor += w
+            continue
+        }
+
+        if cursor + w > limit + 0.5 {
+            dots := "..."
+            dots_w := f32'font.text_width(dots)
+            if cursor + dots_w <= limit + 0.5 {
+                canvas.draw_text(font, V2⟨cursor, baseline + drop⟩, dots, Draw.rgba(0x000000, shade_a))
+                canvas.draw_text(font, V2⟨cursor, baseline⟩, dots, ink)
+                cursor += dots_w
+            }
+
+            break piece
+        }
+
+        mid := V2⟨cursor + w / 2, row_middle⟩
+        if piece.kind is {
+            case .DAMAGE, .COMMANDER, .COMMANDER_ONLY, .COMMANDER_LIFELINK, .LIFELINK, .POISON:
+                draw_glass_damage_symbol(canvas, fonts, mid, 0, icon_cell, token_attack(piece.kind), alpha, centred: true)
+            case .LIFE_UP, .LIFE_DOWN:
+                heart_col := if piece.kind == .LIFE_UP then GLASS_JADE else GLASS_CORAL
+                heart_size := panel.pitch * 0.56 / 0.65
+                draw_glass_icon(canvas, .LIFELINK_HEART, mid + V2⟨0, heart_size * 0.155⟩, 0, heart_size * 1024 / 1000, heart_col, 0.88, alpha, icon_cell)
+            case .TAX:
+                draw_glass_icon(canvas, .COMMANDER, mid, 0, icon_cell * ATTACK_EM, GLASS_AMBER, 0.85, alpha, icon_cell)
+            case .IMMORTAL:
+                draw_glass_icon(canvas, .IMMORTAL, mid, 0, icon_cell * ATTACK_EM, GLASS_GOLD, 0.9, alpha, icon_cell)
+            case .MORTAL:
+                draw_glass_icon(canvas, .IMMORTAL, mid, 0, icon_cell * ATTACK_EM, GLASS_STEEL, 0.4, alpha * 0.65, icon_cell)
+            case .OPTIONS:
+                draw_glass_icon(canvas, .OPTIONS, mid, 0, icon_cell * ATTACK_EM, GLASS_ICE, 0.78, alpha, icon_cell)
+            case .CONCEDE:
+                draw_shadow_mdi(CONCEDE_ICON, mid, w, faded(LOG_CORAL, alpha))
+            case .REJOIN:
+                draw_shadow_mdi(CONCEDE_ICON, mid, w, faded(LOG_JADE, alpha))
+            case .SHUFFLE:
+                draw_shadow_mdi(SHUFFLE_ICON, mid, w, ink)
+            case .PLAYER:
+                draw_shadow_mdi(PERSON_ICON, mid, w, ink)
+            case .FIRST:
+                draw_shadow_mdi(FIRST_ICON, mid, w, faded(EDITOR_LIT, alpha))
+            case .OUT:
+                draw_shadow_mdi(OUT_ICON, mid, w, faded(LOG_CORAL, alpha))
+            case .WIN:
+                draw_shadow_mdi(WIN_ICON, mid, w, faded(IMMORTAL_GOLD, alpha))
+            case .UNDO:
+                draw_shadow_mdi(UNDO_ICON, mid, w, ink)
+            case .REDO:
+                draw_shadow_mdi(REDO_ICON, mid, w, ink)
+            case .COLOURS:
+                draw_five_colours(canvas, mid, panel.pitch * 0.94, 0, alpha, Identity'u8'piece.value, vivid: true)
+            case .DECK:
+                outer := panel.pitch * 0.43
+                edge := Math.max(1.5, outer * 0.16)
+                draw_card_circle(canvas, piece.value, mid, outer - edge, 0, edge, cell, shows: alpha, full_page: false)
+            case .TEXT, .WHO: _
+        }
+
+        cursor += w
+    }
+
+    return cursor - start_x
+}
+
+log_row_pitch :: (panel: Log_Panel, row: Log_Row -> f32) #pure {
+    return if row.kind is {
+        case .LINE, .ROSTER: panel.pitch
+        case .GAME: panel.game_pitch
+        case .SESSION: panel.session_pitch
+    }
+}
+
+// How tall the rows are together.
+rows_height :: (panel: Log_Panel, rows: [] Log_Row -> f32) {
+    *tall: f32 = 0
+    for r: rows { tall += log_row_pitch(panel, r) }
+
+    return tall
+}
+
+// How far the lines may scroll up from the newest (pixels).
+log_scroll_most :: (layout: Layout, fonts: Fonts, log: Log #reference, game: Game, details: bool, collapsed: bool -> f32) {
+    with scratch.rewind()
+    panel := log_panel(layout, fonts)
+
+    return Math.max(0, rows_height(panel, `scratch log_rows(log, game, details, collapsed)) - panel.body.w)
+}
+
+// The top of the rows (the first's), as they're scrolled: the newest at
+// the body's foot, or from its top where they don't fill it.
+rows_top :: (panel: Log_Panel, tall: f32, scroll: f32 -> f32) #pure {
+    body := panel.body
+    return body.y + Math.min(0, body.w - tall) + Math.clamp(scroll, 0, Math.max(0, tall - body.w))
+}
+
+// The session's split touched in the log as it's shown, by its first line's
+// place, or -1.
+log_session_at :: (layout: Layout, fonts: Fonts, log: Log #reference, game: Game, details: bool, collapsed: bool, scroll: f32, at: V2 -> i64) {
+    with scratch.rewind()
+    panel := log_panel(layout, fonts)
+    body := panel.body
+    if at.y < body.y or at.y > body.y + body.w or Math.abs(at.x - (body.x + body.z / 2)) > body.z / 2
+        return -1
+
+    rows := `scratch log_rows(log, game, details, collapsed)
+    *y := rows_top(panel, rows_height(panel, rows), scroll)
+    for r: rows {
+        top := y
+        y += log_row_pitch(panel, r)
+        if at.y >= top and at.y < y
+            return if r.kind == .SESSION then r.entry else -1
+    }
+
+    return -1
+}
+
+// The scroll that puts a session's split (by its first line's place) at the
+// top of the lines, uncollapsed.
+log_scroll_to :: (layout: Layout, fonts: Fonts, log: Log #reference, game: Game, details: bool, session: i64 -> f32) {
+    with scratch.rewind()
+    panel := log_panel(layout, fonts)
+    rows := `scratch log_rows(log, game, details, false)
+    tall := rows_height(panel, rows)
+    *offset: f32 = 0
+    for r: rows {
+        if r.kind == .SESSION and r.entry == session
+            break r
+
+        offset += log_row_pitch(panel, r)
+    }
+
+    return Math.clamp(tall - panel.body.w - offset, 0, Math.max(0, tall - panel.body.w))
+}
+
+on_log_close :: (layout: Layout, fonts: Fonts, at: V2 -> bool) {
+    x := log_panel(layout, fonts).close
+    return Math.abs(at.x - x.x) <= x.z and Math.abs(at.y - x.y) <= x.w
+}
+
+on_log_toggle :: (layout: Layout, fonts: Fonts, at: V2 -> bool) {
+    t := log_panel(layout, fonts).toggle
+    return Math.abs(at.x - t.x) <= t.z and Math.abs(at.y - t.y) <= t.w
+}
+
+on_log_collapse :: (layout: Layout, fonts: Fonts, at: V2 -> bool) {
+    c := log_panel(layout, fonts).collapse
+    return Math.abs(at.x - c.x) <= c.z and Math.abs(at.y - c.y) <= c.w
+}
+
+in_log_panel :: (layout: Layout, fonts: Fonts, at: V2 -> bool) {
+    panel := log_panel(layout, fonts)
+    return Math.abs(at.x - panel.middle.x) <= panel.half.x and Math.abs(at.y - panel.middle.y) <= panel.half.y
+}
+
+// A warm bronze hairline rule across the dark slate, with a subtle shadow
+// under it.
+draw_log_rule :: (canvas: *Draw.Canvas, from: V2, width: f32, line: f32) {
+    fill_turned_box(canvas, from, 0, ⟨0, 0⟩, V2⟨width, line⟩, 0, Draw.rgba(0xC9A26B, 0.42))
+    fill_turned_box(canvas, from + V2⟨0, line⟩, 0, ⟨0, 0⟩, V2⟨width, line⟩, 0, Draw.rgba(0x000000, 0.45))
+}
+
+// Warm ivory text centred on a point on the dark slate, with a soft shadow.
+draw_log_heading :: (canvas: *Draw.Canvas, font: Draw.Font, middle: V2, text: string, cell: f32, colour: Draw.RGBA = LOG_HEADER_INK) {
+    draw_centred(canvas, font, middle + V2⟨0, Math.max(1, 0.016 * cell)⟩, 0, text, LOG_SHADOW)
+    draw_centred(canvas, font, middle, 0, text, colour)
+}
+
+draw_log :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, log: Log #reference, game: Game, details: bool, collapsed: bool, scroll: f32) {
+    with scratch.rewind()
+    cell := cell_of(layout)
+    panel := log_panel(layout, fonts)
+    middle := panel.middle
+    half := panel.half
+    line := Math.max(1, 0.014 * cell)
+    piping := INFO_PIPING * cell
+
+    // Styled like the player profile page: dimmed table behind, dark brushed
+    // slate with warm top-middle light and cool corner shadows, framed by the
+    // bronze piping tube.
+    fill_box(canvas, layout.centre, 0, layout.size / 2, 0, Draw.rgba(0x000000, 0.52))
+    fill_box(canvas, middle + V2⟨0.05, 0.08⟩ * cell, 0, half, INFO_RADIUS * cell, Draw.rgba(0x000000, 0.6))
+    draw_control_panel(canvas, middle, half, 0, INFO_RADIUS * cell, cell)
+    clip_screen(canvas, middle - half + V2⟨piping, piping⟩, middle + half - V2⟨piping, piping⟩)
+    reach := Math.length(half * 2)
+    canvas.fill_glow(middle + V2⟨0, -half.y * 0.4⟩, reach * 0.6, Draw.rgba(0xFFD49A, 0.14), add: 1)
+    for corner: [4] V2⟦⟨-1, -1⟩, ⟨1, -1⟩, ⟨-1, 1⟩, ⟨1, 1⟩⟧ {
+        canvas.fill_glow(middle + corner * half, reach * 0.42, Draw.rgba(0x04070C, 0.55))
+    }
+
+    canvas.unclip()
+
+    // Title bar band, darkened slightly under a bronze rule, then the bronze
+    // piping round the whole panel.
+    clip_screen(canvas, middle - half, V2⟨middle.x + half.x, panel.bar⟩)
+    fill_box(canvas, middle, 0, half - V2⟨piping, piping⟩, INFO_RADIUS * cell - piping, Draw.rgba(0x0A0D12, 0.34))
+    canvas.unclip()
+    params := Info_Panel_Params⟨V4⟨middle.x, middle.y, half.x, half.y⟩, V4⟨INFO_RADIUS * cell, piping, cell * 6, 2⟩⟩
+    canvas.draw_shader_image(middle - half - V2⟨2, 2⟩, half * 2 + V2⟨4, 4⟩, INFO_PANEL.code, INFO_PANEL.bindings.panel, params, material_image, INFO_PANEL.bindings.steel, INFO_PANEL.bindings.filtering)
+    draw_log_rule(canvas, ⟨middle.x - half.x + piping, panel.bar⟩, 2 * (half.x - piping), line)
+
+    body := panel.body
+    title := "Log"
+    title_icon := 0.56 * cell
+    title_icon_at := V2⟨body.x + title_icon / 2, panel.toggle.y⟩
+    draw_icon_at(canvas, LOG_ICON, title_icon_at + V2⟨0, line⟩, title_icon, LOG_SHADOW)
+    draw_icon_at(canvas, LOG_ICON, title_icon_at, title_icon, LOG_HEADER_INK)
+    draw_log_heading(canvas, fonts.credits, V2⟨body.x + title_icon + 0.2 * cell + f32'fonts.credits.text_width(title) / 2, panel.toggle.y⟩, title, cell)
+
+    // Collapse button: domed bronze-rimmed dark circle (as on the profile
+    // page), lit warm gold when collapsed.
+    c := panel.collapse
+    collapse_at := V2⟨c.x, c.y⟩
+    collapse_face := if collapsed then Math.mix(PAGE_BUTTON_FACE, EDITOR_LIT, 0.28) else PAGE_BUTTON_FACE
+    collapse_ink := if collapsed then EDITOR_LIT else PAGE_BUTTON_INK
+    draw_dome(canvas, collapse_at, c.z, 0, face: collapse_face)
+    draw_icon_at(canvas, COLLAPSE_ICON, collapse_at + V2⟨0.03, 0.06⟩ * c.z, c.z * 1.28, Draw.rgba(0x000000, 0.6))
+    draw_icon_at(canvas, COLLAPSE_ICON, collapse_at, c.z * 1.28, collapse_ink)
+    button_tip(.LOG_COLLAPSE, collapse_at, c.z, 0)
+
+    // Details toggle: warm ivory label + bronze-rimmed dark pill switch.
+    t := panel.toggle
+    switch_half := LOG_SWITCH * (cell / 2)
+    knob_middle := V2⟨t.x + t.z - switch_half.x, t.y⟩
+    label_width := f32'fonts.small.text_width(LOG_TOGGLE_LABEL)
+    draw_log_heading(canvas, fonts.small, V2⟨t.x - t.z + label_width / 2, t.y⟩, LOG_TOGGLE_LABEL, cell, LOG_INK)
+    switch_rim := Math.max(1.5, switch_half.y * 0.16)
+    fill_box(canvas, knob_middle + V2⟨0.02, 0.04⟩ * cell, 0, switch_half, switch_half.y, Draw.rgba(0x000000, 0.45))
+    draw_bronze(canvas, knob_middle, switch_half, 0, switch_half.y, rim: switch_rim)
+    track: Draw.RGBA = if details then Math.mix(PAGE_BUTTON_FACE, EDITOR_LIT, 0.5) else PAGE_BUTTON_FACE
+    fill_box(canvas, knob_middle, 0, switch_half - V2⟨switch_rim, switch_rim⟩, switch_half.y - switch_rim, track)
+    way: f32 = if details then 1 else -1
+    knob_at := knob_middle + V2⟨way * (switch_half.x - switch_half.y), 0⟩
+    canvas.fill_circle(knob_at + V2⟨0.02, 0.03⟩ * cell, (switch_half.y - switch_rim) * 0.82, Draw.rgba(0x000000, 0.45))
+    canvas.fill_circle(knob_at, (switch_half.y - switch_rim) * 0.82, PAGE_BUTTON_INK)
+    button_tip(.LOG_DETAILS, V2⟨t.x, t.y⟩, t.z, 0)
+
+    // Close button in the top right corner: domed bronze-rimmed dark circle.
+    x := panel.close
+    draw_page_button(canvas, V2⟨x.x, x.y⟩, x.z, CROSS_ICON, 0)
+    button_tip(.PAGE_CLOSE, V2⟨x.x, x.y⟩, x.z, 0)
+
+    rows := `scratch log_rows(log, game, details, collapsed)
+    if rows.count == 0 {
+        draw_log_heading(canvas, fonts.small, V2⟨body.x + body.z / 2, body.y + body.w / 2⟩, "Nothing's happened yet", cell, LOG_DIM)
+        return
+    }
+
+    // The lines, scrolled.
+    *y := rows_top(panel, rows_height(panel, rows), scroll)
+    font := fonts.small
+    stamp_sample := if details then STAMP_SECONDS_WIDEST else STAMP_WIDEST
+    time_width := f32'font.text_width(stamp_sample) + 0.65 * cell
+    clip_screen(canvas, V2⟨body.x - 0.1 * cell, body.y⟩, V2⟨body.x + body.z + 0.1 * cell, body.y + body.w⟩)
+    defer canvas.unclip()
+    for r: rows {
+        pitch := log_row_pitch(panel, r)
+        row_top := y
+        y += pitch
+        if y < body.y or row_top > body.y + body.w
+            continue
+
+        e := log.entries[ring_at(log, r.entry)]
+        row_middle := row_top + pitch / 2
+        if r.kind == .SESSION {
+            label := `scratch "Session · «`scratch day_text(e.at)»"
+            width := f32'fonts.credits.text_width(label)
+            draw_log_heading(canvas, fonts.credits, V2⟨body.x + body.z / 2, row_middle⟩, label, cell)
+            rule_reach := (body.z - width) / 2 - 0.3 * cell
+            if rule_reach > 0 {
+                for side: 0 < 2 {
+                    from := if side == 0 then body.x else body.x + body.z - rule_reach
+                    draw_log_rule(canvas, ⟨from, row_middle - 2.5 * line⟩, rule_reach, line)
+                    draw_log_rule(canvas, ⟨from, row_middle + 1.5 * line⟩, rule_reach, line)
+                }
+            }
+
+            continue
+        }
+
+        baseline := row_middle + f32'font.cap_height / 2
+        clock := `scratch stamp_text(e.at, with_seconds: details)
+        if r.kind == .GAME {
+            // (<timestamp> ---- Game N ------------ <player initials + icons>)
+            // Game title aligns with the normal entries column (body.x +
+            // time_width).
+            clock_w := f32'font.text_width(clock)
+            canvas.draw_text(font, V2⟨body.x, baseline + line⟩, clock, LOG_SHADOW)
+            canvas.draw_text(font, V2⟨body.x, baseline⟩, clock, LOG_DIM)
+            gap := 0.15 * cell
+            rule1_from := body.x + clock_w + gap
+            rule1_w := body.x + time_width - gap - rule1_from
+            if rule1_w > 3 then draw_log_rule(canvas, ⟨rule1_from, row_middle⟩, rule1_w, line)
+
+            *game_title := `scratch "Game «r.game»"
+            if e.kind == .EVENT and e.starts_game and `scratch entry_text(log, r.entry, game) == "Table reset" {
+                game_title = `scratch "Game «r.game» (table reset)"
+            }
+
+            title_x := body.x + time_width
+            title_w := f32'font.text_width(game_title)
+            canvas.draw_text(font, V2⟨title_x, baseline + line⟩, game_title, LOG_SHADOW)
+            canvas.draw_text(font, V2⟨title_x, baseline⟩, game_title, LOG_HEADER_INK)
+
+            roster := `scratch game_header_roster(log, r.entry, game)
+            rule2_from := title_x + title_w + 0.22 * cell
+            if roster != "" {
+                roster_w := log_line_width(fonts, panel, roster, false)
+                min_roster_x := rule2_from + 0.1 * cell
+                roster_x := Math.max(min_roster_x, body.x + body.z - roster_w)
+                rule2_w := roster_x - 0.22 * cell - rule2_from
+                if rule2_w > 3 then draw_log_rule(canvas, ⟨rule2_from, row_middle⟩, rule2_w, line)
+                _ := draw_log_line(canvas, fonts, panel, roster_x, row_middle, Math.max(0, body.x + body.z - roster_x), cell, roster, false, false)
+            }
+            else {
+                rule2_w := body.x + body.z - rule2_from
+                if rule2_w > 3 then draw_log_rule(canvas, ⟨rule2_from, row_middle⟩, rule2_w, line)
+            }
+
+            continue
+        }
+
+        // Every entry row (game-start players row and event lines) starts with
+        // its timestamp, followed by its rich text and inline icons at
+        // `body.x + time_width`.
+        canvas.draw_text(font, V2⟨body.x, baseline + line⟩, clock, LOG_SHADOW)
+        canvas.draw_text(font, V2⟨body.x, baseline⟩, clock, LOG_DIM)
+        *text := ""
+        if r.kind == .ROSTER {
+            text = `scratch game_players_line(log, r.entry, game)
+        }
+        else {
+            text = `scratch entry_text(log, r.entry, game)
+            if e.kind == .UNDO then text = `scratch "{undo} «`scratch stepped_text(log, r.entry, game)»"
+            if e.kind == .REDO then text = `scratch "{redo} «`scratch stepped_text(log, r.entry, game)»"
+        }
+
+        drawn_width := draw_log_line(canvas, fonts, panel, body.x + time_width, row_middle, body.z - time_width, cell, text, r.undone, details)
+
+        // (an event undone struck through)
+        if r.undone {
+            fill_turned_box(canvas, ⟨body.x + time_width, row_middle⟩, 0, ⟨0, 0⟩, V2⟨drawn_width, Math.max(1, 0.02 * cell)⟩, 0, LOG_DIM)
+        }
+    }
+}

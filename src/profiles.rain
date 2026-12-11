@@ -59,8 +59,9 @@ Profiles :: struct {
     next_id: i64 = 1
     seat: [MAX_PLAYERS] i64 = ⟦-1, -1, -1, -1, -1, -1⟧ // the profile at each part (its place in list), or -1
     deck: [MAX_PLAYERS] i32 = ⟦-1, -1, -1, -1, -1, -1⟧ // the commander each part's picked, or -1 (none yet: settle_seat_decks gives it its first)
+    fresh_seat: [MAX_PLAYERS] bool // randomly picked on seating (not from the shuffle queue, and not marked played if a new game starts before playing)
     last_active: i64 // Unix seconds: the table last touched (note_activity's)
-    session_due: bool // touched after a gap of SESSION_GAP or more: the next restart starts a new session
+    session_due: bool // touched after a gap of more than SESSION_GAP: the next new game starts a new session
     changed: bool // to be stored
 }
 
@@ -440,12 +441,12 @@ take_commander_colours :: (game: *Game, timeline: *Timeline, lines: Lines, k: i6
 }
 
 // A profile put at a part (any part, others it's at too; at the part it's
-// at already, taken from it): the part takes its options, and its deck's
-// colours. One step of undo, with who sat where: undone, the part's
-// profile and deck are as they were with its options, so what it had isn't
-// then kept as the profile's (follow_profile_options').
-choose_profile :: (game: *Game, timeline: *Timeline, lines: Lines, k: i64, index: i64) {
-    timeline.remember(game, lines, seating: seating_now())
+// at already, taken from it): picks a random deck from its available decks
+// (preferring one no other seat plays, ignoring the shuffle queue so a
+// subsequent game-start shuffle can still land on the same deck), and takes
+// its options and colours. One step of undo, with who sat where.
+choose_profile :: (game: *Game, timeline: *Timeline, lines: Lines, k: i64, index: i64, random: ^Random.Generator = null) {
+    timeline.remember(game, lines, action: ⟨to: k, title: .PROFILE_SEATED⟩, seating: seating_now())
     forget_part(k)
 
     // (a shuffle under way was the profile's that's going)
@@ -453,25 +454,32 @@ choose_profile :: (game: *Game, timeline: *Timeline, lines: Lines, k: i64, index
     if profiles.seat[k] == index {
         profiles.seat[k] = -1
         profiles.deck[k] = -1
+        profiles.fresh_seat[k] = false
         profiles.changed = true
 
         return
     }
 
     profiles.seat[k] = index
+    profiles.deck[k] = -1
+    profiles.fresh_seat[k] = false
 
-    // (the deck it last played, where it still has it, or its own colours;
-    // one another part with the profile plays, the first of its decks no
-    // other part plays, the enabled first)
+    // Pick randomly from all available decks (not from the shuffle queue's
+    // unplayed pool), preferring decks no other seat with this profile plays.
     p := ^profiles.list[index]
-    last := p.last_deck
-    profiles.deck[k] = if last == OWN_COLOURS or deck_index(p, last) >= 0 then last else -1
-    enabled, enabled_count, _, _ := shuffle_choices(p)
-    if profiles.deck[k] == -1 and enabled_count > 0 then profiles.deck[k] = enabled[0]
-    playing := seat_deck(k)
-    if playing >= 0 and deck_taken_elsewhere(k, playing, game.players) {
+    enabled, enabled_count := available_decks(p)
+    if enabled_count > 0 {
         free, free_count := free_decks(k, enabled[:enabled_count], game.players)
-        if free_count > 0 then profiles.deck[k] = free[0]
+        choices := if free_count > 0 then free[:free_count] else enabled[:enabled_count]
+        *local_gen: Random.Generator
+        *gen := random
+        if gen == null {
+            local_gen = Random.generator()
+            gen = ^local_gen
+        }
+
+        profiles.deck[k] = choices[gen^.below(choices.count)]
+        profiles.fresh_seat[k] = true
     }
 
     take_seat_attacks(game, timeline, lines, k, remembered: true)
@@ -482,10 +490,20 @@ choose_profile :: (game: *Game, timeline: *Timeline, lines: Lines, k: i64, index
 // A deck picked at a part (touched in its deck panel, or a shuffle landing
 // on it): its commander's colours taken, its options, and its name shown
 // beside its commander button a moment. One step of undo, with who sat
-// where (and what they played), as choose_profile's.
-pick_deck :: (game: *Game, timeline: *Timeline, lines: Lines, k: i64, commander: i32) {
-    if profiles.deck[k] != commander then timeline.remember(game, lines, seating: seating_now())
+// where (and what they played), as choose_profile's. In the log, as picked
+// or (`shuffled`) shuffled onto: a shuffle landing on the deck already
+// played, a line of its own.
+pick_deck :: (game: *Game, timeline: *Timeline, lines: Lines, k: i64, commander: i32, shuffled := false) {
+    title: Moment_Title = if shuffled then .SHUFFLED else .DECK_PICKED
+    if profiles.deck[k] != commander {
+        timeline.remember(game, lines, action: ⟨to: k, title: title⟩, seating: seating_now())
+    }
+    else if shuffled {
+        log_shuffle_again(timeline.log, game, seating_now(), k, commander)
+    }
+
     profiles.deck[k] = commander
+    profiles.fresh_seat[k] = false
     remember_deck(k, game.players)
     name_deck(k, commander, now_seconds())
     take_seat_attacks(game, timeline, lines, k, remembered: true)
@@ -493,9 +511,9 @@ pick_deck :: (game: *Game, timeline: *Timeline, lines: Lines, k: i64, commander:
     profiles.changed = true
 }
 
-// A profile seated takes the deck it last played again (or its own
-// colours); one it no longer has, or none, its first. Stored, and read back.
-last_decks_come_back :: () #test {
+// Seating a profile picks randomly from its available decks without consuming
+// from the shuffle queue (so a game-start shuffle can land on the same deck).
+seated_deck_is_random_outside_shuffle_queue :: () #test {
     with scratch.rewind()
     ensure_catalog()
     `scratch {
@@ -508,25 +526,40 @@ last_decks_come_back :: () #test {
         index := new_profile()
         toggle_deck(profiles.list[index], 5)
         toggle_deck(profiles.list[index], 9)
-        choose_profile(game, timeline, lines, 0, index)
-        last := profiles.list[index].decks[1].commander
-        pick_deck(game, timeline, lines, 0, last)
-        choose_profile(game, timeline, lines, 0, index)
-        assert(profiles.seat[0] == -1, "taken off its seat")
-        choose_profile(game, timeline, lines, 2, index)
-        assert(seat_deck(2) == last, "seated again: the deck it last played")
+        toggle_deck(profiles.list[index], 12)
+        *gen := Random.generator(42)
+        *saw_diff := false
+        *first_picked: i32 = -1
+        for 1 <= 20 {
+            profiles.seat[0] = -1
+            profiles.deck[0] = -1
+            choose_profile(game, timeline, lines, 0, index, random: ^gen)
+            picked := seat_deck(0)
+            assert(picked == 5 or picked == 9 or picked == 12, "picked from available decks")
+            assert(profiles.fresh_seat[0], "marked fresh on seating")
+            if first_picked < 0 then first_picked = picked
+            else if picked != first_picked then saw_diff = true
+        }
+
+        assert(saw_diff, "chooses randomly across available decks")
+
+        // Starting a game right after seating doesn't mark that preview deck
+        // played, so the shuffle pool still contains it.
+        end_profile_game(4)
+        for deck: profiles.list[index].decks[:profiles.list[index].deck_count] {
+            assert(!deck.played, "freshly seated deck isn't marked played")
+        }
+
+        // Stored profile settings still round-trip.
+        pick_deck(game, timeline, lines, 0, 9)
+        assert(!profiles.fresh_seat[0], "explicit pick clears fresh_seat")
         profiles.list[index].auto_shuffle = true
         if back := read_profiles(profiles_json()) {
-            assert(back.list[0].last_deck == last and back.list[0].auto_shuffle, "stored and read back")
+            assert(back.list[0].last_deck == 9 and back.list[0].auto_shuffle, "stored and read back")
         }
         else if bad_profiles {
             assert(false, "not read back")
         }
-
-        toggle_deck(profiles.list[index], last)
-        choose_profile(game, timeline, lines, 2, index)
-        choose_profile(game, timeline, lines, 2, index)
-        assert(seat_deck(2) == profiles.list[index].decks[0].commander, "a deck it no longer has: its first")
     }
 }
 
@@ -829,7 +862,7 @@ follow_profile_options :: (game: *Game) {
 // where there's one), and its commander's colours, so what it plays doesn't
 // follow the decks' order and its colours are its deck's. Not while it
 // shuffles: that lands on one.
-settle_seat_decks :: (game: *Game) {
+settle_seat_decks :: (game: *Game, log: ^Log = null) {
     // (not while the profile page is open: a deck taken out there may be
     // put back)
     if editor.open then return
@@ -850,6 +883,7 @@ settle_seat_decks :: (game: *Game) {
         chosen := if free_count > 0 then free[0] else enabled[0]
         profiles.deck[k] = chosen
         if i64'chosen < catalog.commanders.count then game.identity[k] = catalog.commanders[chosen].identity
+        if log != null then log_deck_replaced(log^, game, seating_now(), k, chosen)
         profiles.changed = true
     }
 }
@@ -869,9 +903,12 @@ seated_alone :: (index: i64, players: i64 -> bool) {
 }
 
 // A game ended (at a restart, a reset, or the end of a run): each part's
-// deck played, this session.
+// deck played, this session (unless freshly assigned on seating before any
+// gameplay).
 end_profile_game :: (players: i64) {
     for k: 0 < players {
+        if profiles.fresh_seat[k] then continue
+
         p := profile_at(k)
         if p == null then continue
 
@@ -882,12 +919,12 @@ end_profile_game :: (players: i64) {
     profiles.changed = true
 }
 
-// The table used (a touch or a key) at a time: after a gap of SESSION_GAP
-// or more since it was last, a new session is due, started at the next
-// restart (after the game going then is ended in the old one). Stored at
+// The table used (a touch or a key) at a time: after a gap of more than
+// SESSION_GAP since it was last, a new session is due, started at the next
+// new game (after the game going then is ended in the old one). Stored at
 // most a minute late, so a crash or a killed app loses little of it.
 note_activity :: (now: i64) {
-    if profiles.last_active > 0 and now - profiles.last_active >= SESSION_GAP then profiles.session_due = true
+    if profiles.last_active > 0 and now - profiles.last_active > SESSION_GAP then profiles.session_due = true
     if now - profiles.last_active >= 60 then profiles.changed = true
     profiles.last_active = Math.max(profiles.last_active, now)
 }
@@ -950,25 +987,30 @@ reseat_profiles :: (order: Seating) {
     profiles.changed = true
 }
 
-// Every player taken off the table (Reset's): the game ended first, its
-// decks played; then no part has a profile, a deck or a shuffle under way.
-unseat_everyone :: (players: i64) {
-    end_profile_game(players)
+// Every player taken off the table (Reset's): the game ended first (unless
+// already ended by the caller), its decks played; then no part has a profile,
+// a deck or a shuffle under way.
+unseat_everyone :: (players: i64, end_game := true) {
+    if end_game then end_profile_game(players)
     for k: 0 < MAX_PLAYERS {
         forget_part(k)
         profiles.seat[k] = -1
         profiles.deck[k] = -1
+        profiles.fresh_seat[k] = false
     }
 
     shuffles = ⟨⟩
     profiles.changed = true
 }
 
-// A game started: a session of its own where one's due (note_activity's:
-// the decks played and enabled forgotten).
-start_profile_game :: () {
+// A game started: starts a new session where one's due (after a gap of more
+// than SESSION_GAP: the decks played and enabled forgotten), and returns
+// whether a new session began (so the log splits at the exact same moment).
+start_profile_game :: (-> new_one: bool) {
+    new_one = profiles.session_due
     if profiles.session_due then new_session()
     profiles.session_due = false
+    profiles.fresh_seat = ⟨⟩
     profiles.changed = true
 }
 
@@ -1510,7 +1552,7 @@ step_shuffles :: (game: *Game, timeline: *Timeline, lines: Lines, seconds: f32) 
                 // changed on the profile page while it shuffled)
                 owner := profile_at(k)
                 if owner != null and deck_index(owner, s.winner) >= 0 {
-                    pick_deck(game, timeline, lines, k, s.winner)
+                    pick_deck(game, timeline, lines, k, s.winner, shuffled: true)
                     cue_sample(.DECK_PICK)
                 }
             }
@@ -1778,7 +1820,7 @@ load_profiles_from :: (text: string, now: i64 -> unreadable: bool) {
     }
 
     erase_nameless()
-    if profiles.last_active > 0 and now - profiles.last_active >= SESSION_GAP then profiles.session_due = true
+    if profiles.last_active > 0 and now - profiles.last_active > SESSION_GAP then profiles.session_due = true
 }
 
 // Text that isn't stored profiles says so (load_profiles keeps it aside);
@@ -2367,7 +2409,7 @@ touch_profiles :: (screen: *Screen_State, timeline: *Timeline, game: *Game, spli
 
             fold_now(screen.profile_panels, k)
         case profile:
-            choose_profile(game, timeline, splits, profile.seat, profile.index)
+            choose_profile(game, timeline, splits, profile.seat, profile.index, random: ^random)
             fold_now(screen.profile_panels, profile.seat)
             cue_sample(.PROFILE_PICK, at: at, replaces_tick: true)
         case edit:
@@ -2384,7 +2426,12 @@ touch_profiles :: (screen: *Screen_State, timeline: *Timeline, game: *Game, spli
             // (no deck: the part's colours its own, the picker opened to choose
             // them, the commander button the five-colour button from now on)
             shuffles[colours] = ⟨⟩
+            if profiles.deck[colours] != OWN_COLOURS {
+                timeline.remember(game, splits, action: ⟨to: colours, title: .DECK_PICKED⟩, seating: seating_now())
+            }
+
             profiles.deck[colours] = OWN_COLOURS
+            profiles.fresh_seat[colours] = false
             remember_deck(colours, game.players)
             profiles.changed = true
             fold_now(screen.deck_panels, colours)

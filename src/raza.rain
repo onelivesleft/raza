@@ -162,6 +162,7 @@ Raza :: program {
 #include "keyboard.rain"
 #include "layout.rain"
 #include "life_font.rain"
+#include "log.rain"
 #include "materials.rain"
 #include "motes.rain"
 #include "profile_code.rain"
@@ -745,7 +746,7 @@ RAZA_STAMP_BYTES :: #data "../textures/raza-stamp.png"
 raza_stamp_image: Draw.Image
 
 Five_Colours_Params :: struct {
-    box: V4 // its middle, and its half side (pixels), then unused
+    box: V4 // its middle, its half side (pixels), and vivid flag (1 in the log, 0 elsewhere)
     turn: V4 // cosine, sine, overall visibility, green-dot opacity
     dots: V4 // white, blue, black and red dot opacity
 }
@@ -776,23 +777,51 @@ five_colours_shade :: (from: Draw.Quad_Between, badge: Shader.Uniforms(Five_Colo
         }
     }
 
-    colour = Shader.sample_level(texture, filtering, uv, 0) * (badge.turn.z * opacity)
+    sample := Shader.sample_level(texture, filtering, uv, 0)
+    if badge.box.w < 0.5 {
+        colour = sample * (badge.turn.z * opacity)
+        return
+    }
+
+    // In the log only: unused colours faded further back, chosen colours
+    // lifted with richer saturation and a crisp warm rim.
+    a := sample.w
+    rgb := sample.xyz / Math.max(a, 0.001)
+    luma := rgb.x * 0.299 + rgb.y * 0.587 + rgb.z * 0.114
+    *out_rgb := rgb
+    *out_a := a * opacity
+    if opacity >= 0.5 {
+        vivid := Math.mix(V3⟨luma, luma, luma⟩, rgb, 1.38) * 1.32 + V3⟨0.05, 0.05, 0.05⟩
+        dist := Math.sqrt(nearest)
+        ring := Math.exp(0 - Math.pow((dist - 0.14) / 0.024, 2)) * 0.62
+        out_rgb = Math.clamp(vivid + V3⟨0.96, 0.92, 0.84⟩ * ring, V3⟨0, 0, 0⟩, V3⟨1, 1, 1⟩)
+        out_a = Math.min(1, Math.max(a, ring * 0.95))
+    }
+    else {
+        out_rgb = Math.mix(V3⟨luma, luma, luma⟩, rgb, 0.45)
+    }
+
+    final_a := out_a * badge.turn.z
+    colour = V4⟨out_rgb.x * final_a, out_rgb.y * final_a, out_rgb.z * final_a, final_a⟩
 }
 
 Five_Colours :: shader { vertex: Draw.quad_place; fragment: five_colours_shade }
 FIVE_COLOURS :: Five_Colours(Draw.SHADER_TARGET)
 
 // The five-colour icon drawn about a `middle`, its side `side`, turned by
-// `angle`, shown a share.
-draw_five_colours :: (canvas: *Draw.Canvas, middle: V2, side: f32, angle: f32, shows: f32, identity: Identity) {
+// `angle`, shown a share. (`vivid` is for the log only: stronger contrast
+// between chosen and unused dots.)
+draw_five_colours :: (canvas: *Draw.Canvas, middle: V2, side: f32, angle: f32, shows: f32, identity: Identity, vivid := false) {
     // (a square big enough for its corners however it's turned)
     reach := side * 0.75
+    unused_w: f32 = if vivid then 0.15 else f32'1 / 3
     *weights: [5] f32
     for *weight, i: weights {
-        weight = if has_colour(identity, Mana'i) then 1 else f32'1 / 3
+        weight = if has_colour(identity, Mana'i) then 1 else unused_w
     }
 
-    params := Five_Colours_Params⟨V4⟨middle.x, middle.y, side / 2, 0⟩, V4⟨Math.cos(angle), Math.sin(angle), shows, weights[4]⟩, V4⟨weights[0], weights[1], weights[2], weights[3]⟩⟩
+    vivid_flag: f32 = if vivid then 1 else 0
+    params := Five_Colours_Params⟨V4⟨middle.x, middle.y, side / 2, vivid_flag⟩, V4⟨Math.cos(angle), Math.sin(angle), shows, weights[4]⟩, V4⟨weights[0], weights[1], weights[2], weights[3]⟩⟩
     canvas.draw_shader_image(middle - V2⟨reach, reach⟩, V2⟨reach, reach⟩ * 2, FIVE_COLOURS.code, FIVE_COLOURS.bindings.badge, params, five_colours_image, FIVE_COLOURS.bindings.texture, FIVE_COLOURS.bindings.filtering)
 }
 
@@ -6199,6 +6228,10 @@ Screen_State :: struct {
     brightness: f32 = 1 // how bright everything's drawn (MIN_BRIGHTNESS to 1)
     widget_scale: f32 = 1 // the players' widgets' size (MIN_WIDGET_SCALE to MAX_WIDGET_SCALE): the layout's
     info_open: bool // the credits' bronze panel, over everything (the settings' info button opens it)
+    log_open: bool // the log's panel, over everything (the pill's log button opens it)
+    log_details: bool // ...its details shown: its undos and redos (off: folded away, with what they undid), player counts, profiles seated, colours
+    log_collapsed: bool // ...only its sessions shown
+    log_scroll: f32 // ...how far its lines are scrolled up from the newest (pixels)
     scale_preview: f32 // the players' widgets shown over the opened table while the scale slider's held, 0 to 1
     slider_held: i64 // the settings' slider a finger's on: 0 none, 1 brightness, 2 the widgets' scale (its value shown above its knob)
     hint_shown: bool // "Hold anywhere for help" below the pill: after a reset, till the next touch
@@ -6389,12 +6422,12 @@ draw_fps :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, fps: f32) {
 }
 
 ////////////////////////////////
-// Settings: the system's button splits the table along its horizontal
-// seam (draw_settings_split), the pill staying as it is, and in the channel
-// that opens are pause, slow, medium and fast (fast a place left of undo);
-// and right of the system's button, Reset a place right of it (every
-// count's lines back where they start, each seat its starting colours, the
-// motion slow), the orientation's a place right of Reset, the brightness
+// Settings: the system's button splits the table along its horizontal seam
+// (draw_settings_split), the pill staying as it is, and in the channel that
+// opens are pause, slow, medium and fast (fast a place left of undo); and right
+// of the system's button, the log's a place right of it, Reset beside that
+// (every count's lines back where they start, each seat its starting colours,
+// the motion slow), the orientation's a place right of Reset, the brightness
 // slider, and Quit at the channel's far right. Anywhere else, the system's
 // button too, closes the table.
 
@@ -6418,6 +6451,7 @@ Settings_Part :: union {
     scale: f32 // the scale slider, at the widget scale where it's touched
     orientation // the orientation's button: on to the next
     lines // the lines' button: angled or square, laid again
+    log // the log's button: the log
     reset
     info // the info button: the credits
     quit
@@ -6445,7 +6479,8 @@ narrow_settings :: (layout: Layout -> bool) #pure {
 // it, NARROW_ROW_Y places from its middle (clear of the pill by 0.14 of a
 // cell), three each side of the count runner's column (the nearest
 // NARROW_INNER places out, clear of it), NARROW_STEP places apart; the
-// sound's under the motion's, the brightness slider ending under Quit.
+// sound's under the motion's, Info under Quit, the brightness slider ending
+// before it.
 NARROW_ROW_Y :: (CAPSULE_HALF + 0.14 + SETTINGS_BUTTON) / CAPSULE_PITCH
 NARROW_STEP :: 1.05
 NARROW_INNER :: 0.88
@@ -6494,7 +6529,8 @@ next_motion :: (motion: Motion -> Motion) #pure {
 // Lines left of undo, and Reset, Brightness, Info and Quit right of the
 // system's button; in portrait, two rows in a taller seam: Motion,
 // Orientation and Lines above Sound and the widget scale slider on the left,
-// and Reset, Info and Quit above the brightness slider on the right. (Lines
+// and the log's, Reset and Quit above the brightness slider and Info on the
+// right, Info under Quit as Sound is under Motion. (Lines
 // between the orientation's and the pill, Reset and Brightness a place
 // nearer it: the user's "move the layout button between the orientation
 // button and the control panel. move reset and the brightness slider left".)
@@ -6525,14 +6561,25 @@ sound_place :: (layout: Layout -> V2) #pure {
 
 ORIENTATION_PLACE :: V2⟨-4, 0⟩
 LINES_PLACE :: V2⟨-3, 0⟩
-RESET_PLACE :: V2⟨3, 0⟩
+LOG_PLACE :: V2⟨3, 0⟩
+RESET_PLACE :: V2⟨3.9, 0⟩
 
-reset_place :: (layout: Layout -> V2) #pure {
+// The log's button: nearest the pill on the right, Reset beside it.
+log_place :: (layout: Layout -> V2) #pure {
     if narrow_settings(layout)
         return narrow_button(1)
 
-    return if portrait_settings(layout) then V2⟨3.10, PORTRAIT_BUTTON_Y⟩ else RESET_PLACE
+    return if portrait_settings(layout) then V2⟨3.10, PORTRAIT_BUTTON_Y⟩ else LOG_PLACE
 }
+
+reset_place :: (layout: Layout -> V2) #pure {
+    if narrow_settings(layout)
+        return narrow_button(2)
+
+    return if portrait_settings(layout) then V2⟨PORTRAIT_RESET_X, PORTRAIT_BUTTON_Y⟩ else RESET_PLACE
+}
+
+PORTRAIT_RESET_X :: 4.03
 
 orientation_place :: (layout: Layout -> V2) #pure {
     if narrow_settings(layout)
@@ -6567,7 +6614,7 @@ quit_place :: (layout: Layout -> V2) #pure {
         return narrow_button(3)
 
     if portrait_settings(layout) {
-        return V2⟨Math.max(half - QUIT_MARGIN, PORTRAIT_INFO_X + 0.93), PORTRAIT_BUTTON_Y⟩
+        return V2⟨Math.max(half - QUIT_MARGIN, PORTRAIT_RESET_X + 0.93), PORTRAIT_BUTTON_Y⟩
     }
 
     right := (layout.size.x / 2 - layout.covered.y) / (CAPSULE_PITCH * cell_of(layout))
@@ -6587,7 +6634,7 @@ SLIDER_DOME :: 0.3 // a settings slider's domed knob's radius, in cells
 brightness_track :: (layout: Layout -> from: f32, to: f32, fits: bool) #pure {
     if narrow_settings(layout) {
         from = NARROW_SLIDER_INNER
-        to = quit_place(layout).x
+        to = quit_place(layout).x - INFO_APART
         fits = to - from >= 1
 
         return
@@ -6595,7 +6642,7 @@ brightness_track :: (layout: Layout -> from: f32, to: f32, fits: bool) #pure {
 
     if portrait_settings(layout) {
         from = 3.05
-        to = quit_place(layout).x
+        to = quit_place(layout).x - INFO_APART
         fits = to - from >= 1
 
         return
@@ -6616,14 +6663,13 @@ BRIGHTNESS_GAP :: 0.5 // a button's middle to the brightness bar's end beside it
 // as Reset is left of it (the user's "in landscape, make the i button the
 // same distance from the brightness slider as the reset button is from the
 // brightness slider"), INFO_APART left of Quit at most; in portrait,
-// between Reset and Quit on the upper right row.
+// under Quit, at the lower right row's end.
 INFO_APART :: 0.85
 INFO_ICON :: icon(Mdi.INFORMATION_VARIANT)
-PORTRAIT_INFO_X :: 4.03
 
 info_place :: (layout: Layout -> place: V2, fits: bool) #pure {
     if narrow_settings(layout) {
-        place = narrow_button(2)
+        place = V2⟨narrow_button(3).x, NARROW_ROW_Y⟩
         fits = true
 
         return
@@ -6631,7 +6677,7 @@ info_place :: (layout: Layout -> place: V2, fits: bool) #pure {
 
     if portrait_settings(layout) {
         half := layout.size.x / 2 / (CAPSULE_PITCH * cell_of(layout))
-        place = V2⟨PORTRAIT_INFO_X, PORTRAIT_BUTTON_Y⟩
+        place = V2⟨quit_place(layout).x, PORTRAIT_SLIDER_Y⟩
         fits = place.x + SETTINGS_BUTTON / CAPSULE_PITCH < half
 
         return
@@ -6830,6 +6876,9 @@ settings_part_at :: (layout: Layout, p: V2 -> Settings_Part) #pure {
         return Settings_Part.scale(scale_at(layout, local.x))
     }
 
+    if on(local, log_place(layout), half_y)
+        return Settings_Part.log
+
     if on(local, reset_place(layout), half_y)
         return Settings_Part.reset
 
@@ -6971,6 +7020,7 @@ draw_settings :: (canvas: *Draw.Canvas, layout: Layout, motion: Motion, shown: f
         if shown >= 0.5 then button_tip(.SCALE, knob, 0.3 * cell, 0)
     }
 
+    log_at := log_place(layout)
     reset := reset_place(layout)
     orient := orientation_place(layout)
     quit := quit_place(layout)
@@ -6979,14 +7029,14 @@ draw_settings :: (canvas: *Draw.Canvas, layout: Layout, motion: Motion, shown: f
     domed := !old_deck_controls
     if domed then ink = faded(PAGE_BUTTON_INK, shown)
     sound_at := sound_place(layout)
-    for place: [7] V2⟦reset, orient, quit, info, lines_at, sound_at, grouped_motion_place(layout)⟧ {
+    for place: [8] V2⟦log_at, reset, orient, quit, info, lines_at, sound_at, grouped_motion_place(layout)⟧ {
         if place == info and !has_info
             continue
 
         draw_tray_shadow(canvas, c + place * pitch, SETTINGS_BUTTON * cell, cell, shown)
     }
 
-    for place: [6] V2⟦reset, orient, quit, info, lines_at, sound_at⟧ {
+    for place: [7] V2⟦log_at, reset, orient, quit, info, lines_at, sound_at⟧ {
         if place == info and !has_info
             continue
 
@@ -7048,6 +7098,7 @@ draw_settings :: (canvas: *Draw.Canvas, layout: Layout, motion: Motion, shown: f
     lines_shown := lines_shown_of(layout, lines_style)
     lines_ink := if lines_shown == .CUSTOM then faded(ADD_GOLD, shown) else ink
     draw_lines_icon(canvas, layout, c + lines_at * pitch, 0.52 * cell, lines_ink)
+    draw_icon_at(canvas, LOG_ICON, c + log_at * pitch, size, ink)
     draw_icon_at(canvas, RESET_ICON, c + reset * pitch, size, ink)
     draw_icon_at(canvas, QUIT_ICON, c + quit * pitch, size, ink)
     if has_info then draw_icon_at(canvas, INFO_ICON, c + info * pitch, size, ink)
@@ -7055,6 +7106,7 @@ draw_settings :: (canvas: *Draw.Canvas, layout: Layout, motion: Motion, shown: f
     // (what each is, for a finger held near them)
     if shown >= 0.5 {
         button := SETTINGS_BUTTON * cell
+        button_tip(.LOG, c + log_at * pitch, button, 0)
         button_tip(.RESET, c + reset * pitch, button, 0)
         button_tip(.ORIENTATION, c + orient * pitch, button, 0)
         button_tip(.LINES, c + lines_at * pitch, button, 0, detail: lines_detail(lines_shown, lines_style))
@@ -7580,10 +7632,19 @@ History_Action :: struct {
     title: Moment_Title
 }
 
-// A moment's own title, Undo's while it's held, where it isn't a damage's.
-Moment_Title :: enum u8 { NONE; NEW_GAME; TABLE_RESET }
+// A moment's own title, Undo's while it's held, where it isn't a damage's
+// (a deck picked, shuffled onto, or a profile seated: the part's, its
+// action's to).
+Moment_Title :: enum u8 {
+    NONE
+    NEW_GAME
+    TABLE_RESET
+    DECK_PICKED
+    SHUFFLED
+    PROFILE_SEATED
+}
 
-MOMENT_TITLE :: [Moment_Title] string⟦NONE: "", NEW_GAME: "New game", TABLE_RESET: "Table reset"⟧
+MOMENT_TITLE :: [Moment_Title] string⟦NONE: "", NEW_GAME: "New game", TABLE_RESET: "Table reset", DECK_PICKED: "Deck picked", SHUFFLED: "Deck shuffled", PROFILE_SEATED: "Profile seated"⟧
 
 Moment :: struct {
     action: History_Action
@@ -7593,6 +7654,7 @@ Moment :: struct {
     seating: Profile_Seats // who sat where, for a moment that changed it (Reset's)
     both: bool // the other orientation's lines kept too (other), for a moment that changed them (the lines' button's, Reset's)
     other: Lines
+    serial: i64 // its event's in the log
 }
 
 // The moments before this one, to undo to, and those undone, to redo: doing
@@ -7610,15 +7672,17 @@ Timeline :: struct {
     portrait: bool
     other: Lines // the other orientation's lines as they are (step_parts' each frame), for a moment that keeps both...
     other_restored: bool // ...and brought back by an undo or a redo of one, for step_parts to take
+    log: Log // what's been done this session, each moment an event in it (log.rain's)
 }
 
 // The game and the lines as they are, kept to undo to, before something's
 // done to them (and who sits where, seating_now's, by what changes that; and
 // with `both`, the other orientation's lines too, by what changes those: the
 // lines' button and Reset).
-remember :: (timeline: *Timeline, game: Game, lines: Lines, action: History_Action = ⟨⟩, seating: Profile_Seats = ⟨⟩, both := false) {
+remember :: (timeline: *Timeline, game: Game, lines: Lines, action: History_Action = ⟨⟩, seating: Profile_Seats = ⟨⟩, both := false, logged := true) {
     other: Lines = if both then timeline.other else ⟨⟩
-    timeline.past.add(⟨action, game, lines, timeline.portrait, seating, both, other⟩)
+    serial: i64 = if logged then log_event(timeline.log, game, action) else 0
+    timeline.past.add(⟨action, game, lines, timeline.portrait, seating, both, other, serial⟩)
     timeline.future.clear()
     timeline.colours_of = -1
     timeline.life_of = -1
@@ -7657,9 +7721,10 @@ undo :: (timeline: *Timeline, game: *Game, lines: *Lines -> bool) {
     if timeline.past.count == 0 then return false
 
     moment := timeline.past.pop()
+    if moment.serial != 0 then log_step(timeline.log, game, .UNDO, moment.serial)
     seated: Profile_Seats = if moment.seating.kept then seating_now() else ⟨⟩
     other: Lines = if moment.both then timeline.other else ⟨⟩
-    timeline.future.add(⟨moment.action, game, lines, timeline.portrait, seated, moment.both, other⟩)
+    timeline.future.add(⟨moment.action, game, lines, timeline.portrait, seated, moment.both, other, moment.serial⟩)
     game = moment.game
     take_moment_lines(timeline, lines, moment)
     if moment.seating.kept then seat_as(moment.seating)
@@ -7673,9 +7738,10 @@ redo :: (timeline: *Timeline, game: *Game, lines: *Lines -> bool) {
     if timeline.future.count == 0 then return false
 
     moment := timeline.future.pop()
+    if moment.serial != 0 then log_step(timeline.log, game, .REDO, moment.serial)
     seated: Profile_Seats = if moment.seating.kept then seating_now() else ⟨⟩
     other: Lines = if moment.both then timeline.other else ⟨⟩
-    timeline.past.add(⟨moment.action, game, lines, timeline.portrait, seated, moment.both, other⟩)
+    timeline.past.add(⟨moment.action, game, lines, timeline.portrait, seated, moment.both, other, moment.serial⟩)
     game = moment.game
     take_moment_lines(timeline, lines, moment)
     if moment.seating.kept then seat_as(moment.seating)
@@ -7711,18 +7777,19 @@ Setting :: enum {
     BRIGHTNESS
     WIDGET_SCALE
     GAME
+    LOG // the log, as text (log_stored_text's)
 }
 
 // Each Setting's key before Setting was (builds up to 0.1.12 stored them by
 // these), for move_old_settings.
-OLD_SETTING_KEYS :: [Setting] string⟦PROFILES: "profiles", ORIENTATION: "orientation", MOTION: "motion", LINES_STYLE: "lines_style", SOUND_ON: "sound_on", BRIGHTNESS: "brightness", WIDGET_SCALE: "widget_scale", GAME: "game"⟧
+OLD_SETTING_KEYS :: [Setting] string⟦PROFILES: "profiles", ORIENTATION: "orientation", MOTION: "motion", LINES_STYLE: "lines_style", SOUND_ON: "sound_on", BRIGHTNESS: "brightness", WIDGET_SCALE: "widget_scale", GAME: "game", LOG: ⟨⟩⟧
 
 // What an older build stored by its old key moved to its Setting's, as it
 // was, before anything's read: once, as the old key's then gone, and never
 // over a value already stored by its Setting.
 move_old_settings :: () {
     for old, setting: OLD_SETTING_KEYS {
-        if Storage.has(setting) or !Storage.has(old)
+        if old == "" or Storage.has(setting) or !Storage.has(old)
             continue
 
         if Storage.rename(old, setting) is { case absent, os_error: _ }
@@ -7828,7 +7895,10 @@ turn_back_change_wheels :: (screen: *Screen_State) {
 // the table forgotten, everyone at 40 with no damage or volleys, the motion
 // back to slow, and the colour toggles open.
 reset_table :: (timeline: *Timeline, game: *Game, splits: *Lines, other_lines: *Lines, screen: *Screen_State, volleys: *Volleys, layout: *Layout, size: V2) {
-    // (who sat where kept with it: undone, they're seated again)
+    // (end the previous game in its session, start a new session if one's due,
+    // and keep who sat where with the reset moment so undo restores them)
+    end_profile_game(game.players)
+    if start_profile_game() then timeline.log.session_next = true
     timeline.remember(game, splits, action: ⟨title: .TABLE_RESET⟩, seating: seating_now(), both: true)
 
     // (the table as new: a hint that long presses explain things, till the
@@ -7854,7 +7924,7 @@ reset_table :: (timeline: *Timeline, game: *Game, splits: *Lines, other_lines: *
     // (laid as the lines' style lays them)
     lay_style_lines(screen.lines_style, splits, other_lines, game.players, size)
     layout = table_layout(size, splits[game.players], widget_scale: screen.widget_scale, style: screen.lines_style)
-    unseat_everyone(game.players)
+    unseat_everyone(game.players, end_game: false)
     game = new_game(game.players, identity: starting_colours(size, game.players))
     call_off_volleys(volleys)
     screen.drums = ⟨⟩
@@ -7998,7 +8068,7 @@ draw_world :: (world: *World, canvas: *Draw.Canvas) {
             return
     }
 
-    draw(canvas, run.layer, world.layout, world.shown, run.fonts, world.screen, world.volleys)
+    draw(canvas, run.layer, world.layout, world.shown, run.fonts, world.screen, volleys: world.volleys, log: ^world.timeline.log)
 }
 
 // The layout the world would be drawn in, at a window's size, without
@@ -8044,7 +8114,7 @@ draw_table_unseen :: (canvas: *Draw.Canvas, world: World, window: Wide.i32x2) [f
     // to be)
     *game := world.game
     if world.colours_pending then game.identity = starting_colours(layout.size, game.players)
-    draw(canvas, run.layer, layout, game, run.fonts, world.screen, world.volleys)
+    draw(canvas, run.layer, layout, game, run.fonts, world.screen, volleys: world.volleys)
 }
 
 step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pending: *bool, screen: *Screen_State, timeline: *Timeline, input: *Input, splits: *Lines, other_lines: *Lines, lines_portrait: *bool, lines_swapped: *bool, volleys: *Volleys, random: *Random.Generator, layout: *Layout, fps_frames: *i64, fps_time: *f64) {
@@ -8218,13 +8288,23 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
         if screen.lines_style != .ANGLED then input.store_all_lines = true
     }
 
+    if input.log_pending and screen.settings_shown <= 0 {
+        input.log_pending = false
+        close_event(timeline.log, game)
+        timeline.colours_of = -1
+        timeline.life_of = -1
+        screen.log_open = true
+        screen.log_scroll = 0
+        cue_sample(.PANEL_OPEN)
+    }
+
     // (the lines' button, between its two styles, angled and square: lines
     // moved by hand go to the other style's, and only undo brings them back
     // (the user's "Remove the current layout from the layout cycle: the
     // layout cycle just goes through its two settings (and is undoable)"))
     if input.lines_pending {
         input.lines_pending = false
-        timeline.remember(game, splits, both: true)
+        timeline.remember(game, splits, both: true, logged: false)
         screen.lines_style = if screen.lines_style == .ANGLED then .SQUARE else .ANGLED
         lay_style_lines(screen.lines_style, splits, other_lines, game.players, size)
         if !splits_fit(splits[game.players], game.players) then splits[game.players] = style_splits(screen.lines_style, game.players, size)
@@ -8268,7 +8348,7 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
     // (the profiles: shuffles landing, each part's options its profile's,
     // and stored if they've changed: live, and not while measuring)
     step_shuffles(game, timeline, splits, seconds)
-    settle_seat_decks(game)
+    settle_seat_decks(game, log: ^timeline.log)
     follow_profile_options(game)
     store_profiles(unix_seconds(), write: run.storing and !Record.replaying())
 
@@ -8307,7 +8387,12 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
     // they've all landed)
     step_restart_wait(screen, random, game.players)
     follow_start_spin(screen.start_spin, timeline.past.count)
+    was_spinning := screen.start_spin.active and screen.start_spin.step < screen.start_spin.steps
     step_start_spin(screen.start_spin, seconds, layout)
+    if was_spinning and screen.start_spin.active and screen.start_spin.step >= screen.start_spin.steps {
+        log_first_player(timeline.log, game, seating_now(), screen.start_spin.winner)
+    }
+
     if screen.debug_lit >= 0 {
         screen.debug_light_time = Math.fract((screen.debug_light_time + seconds) / DEBUG_LIGHT_PERIOD) * DEBUG_LIGHT_PERIOD
     }
@@ -8625,6 +8710,12 @@ main :: (args: [] string) [failed: string] {
     world.game = game_kept
     world.colours_pending = pending
 
+    // (and the log, every event in it ended: a new session only begins when a
+    // new game starts after a gap of more than SESSION_GAP, matching profiles)
+    with scratch.rewind() {
+        `global { read_log(world.timeline.log, `scratch Storage.get(Setting.LOG, "")) }
+    }
+
     // (the players' profiles, as they were left, their decks' art asked for
     // at once: the parts' own decks' avatars, kept from the last run, read
     // back, and where there's none, their thumbnails' pages first, waited
@@ -8673,6 +8764,7 @@ main :: (args: [] string) [failed: string] {
 
     // (what was last stored, to store again only what's changed)
     *stored: struct {
+        log_at: f64 // when the log was last stored (Time.since_launch's seconds)
         game: Game
         motion: Motion
         lines_style: Lines_Style
@@ -8680,7 +8772,7 @@ main :: (args: [] string) [failed: string] {
         brightness: f32
         widget_scale: f32
         orientation: Orientation
-    } = ⟨world.game, world.screen.motion, world.screen.lines_style, world.screen.sound_on, world.screen.brightness, world.screen.widget_scale, world.screen.orientation⟩
+    } = ⟨0, world.game, world.screen.motion, world.screen.lines_style, world.screen.sound_on, world.screen.brightness, world.screen.widget_scale, world.screen.orientation⟩
     *last_frame := Time.since_launch().in_seconds()
 
     // (the game carried on from the last run: its colours set, so each
@@ -9016,6 +9108,16 @@ main :: (args: [] string) [failed: string] {
                 if world.game != stored.game {
                     if Storage.set(Setting.GAME, world.game) is { case os_error: _ }
                     stored.game = world.game
+                    world.timeline.log.changed = true
+                }
+
+                // (the log as it is: with the game, as the event going may
+                // say something new; at most every LOG_STORE_GAP seconds, as
+                // it's long, and as Raza's left)
+                log_due := Time.since_launch().in_seconds()
+                if world.timeline.log.changed and (leaving or log_due - stored.log_at >= LOG_STORE_GAP) {
+                    store_log(world.timeline.log, world.game)
+                    stored.log_at = log_due
                 }
 
                 if world.screen.motion != stored.motion {
@@ -9050,12 +9152,12 @@ main :: (args: [] string) [failed: string] {
             }
 
             if sideways {
-                draw(turned_table.canvas, run.layer, world.layout, world.shown, run.fonts, world.screen, world.volleys)
+                draw(turned_table.canvas, run.layer, world.layout, world.shown, run.fonts, world.screen, volleys: world.volleys, log: ^world.timeline.log)
                 window_size := V2⟨f32'w.size[0], f32'w.size[1]⟩
                 canvas.draw_shader_canvas(V2⟨0, 0⟩, window_size, TURN.code, TURN.bindings.turn, Turn_Params⟨⟩, turned_table.canvas, TURN.bindings.drawing, TURN.bindings.filtering)
             }
             else {
-                draw(canvas, run.layer, world.layout, world.shown, run.fonts, world.screen, world.volleys)
+                draw(canvas, run.layer, world.layout, world.shown, run.fonts, world.screen, volleys: world.volleys, log: ^world.timeline.log)
             }
 
             startup.table_drawn = true
@@ -9171,6 +9273,8 @@ main :: (args: [] string) [failed: string] {
     if storing and !replayed and !Record.reviewing() {
         end_profile_game(world.game.players)
         store_profiles(unix_seconds())
+        close_event(world.timeline.log, world.game)
+        if world.timeline.log.changed then store_log(world.timeline.log, world.game)
     }
 
     // (and where Raza was installed this run, the install's folder shown,

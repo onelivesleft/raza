@@ -57,7 +57,7 @@ save_attack_frames :: (folder: string) [failed: string] {
                     step_drum(screen.drums[k], shown, 1.0 / 24)
                 }
 
-                draw(canvas, layer, layout, shown, fonts, screen, volleys)
+                draw(canvas, layer, layout, shown, fonts, screen, volleys: volleys)
 
                 // (the message a literal: the shot's own is in scratch, rewound
                 // as this fails)
@@ -160,6 +160,94 @@ save_life_shots :: (folder: string) [failed: string] {
     }
 }
 
+// The log's three views (normal, details, collapsed), with two decked profiles
+// and two colour-only seats; its own procedure so it doesn't grow
+// save_snapshots's stack frame.
+shoot_log_snapshots :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, opened: Screen_State, folder: string, only: string, base: string) [failed: string] {
+    with scratch.rewind()
+
+    log_picked :: (name: string -> bool) {
+        with scratch.rewind()
+        if only == "" then return true
+
+        for word: `scratch only.split(",") {
+            if word.trim() != "" and name.contains(word.trim())
+                return true
+        }
+
+        return false
+    }
+
+    *any_wanted := false
+    for view: 0 < 3 {
+        check := if view is {
+            case 0: `scratch "«base»_log"
+            case 1: `scratch "«base»_log_details"
+            case: `scratch "«base»_log_collapsed"
+        }
+
+        if log_picked(check) then any_wanted = true
+    }
+
+    if !any_wanted then return
+
+    *saved_profiles: Profiles in scratch
+    saved_profiles = profiles
+    defer profiles = saved_profiles
+    profiles.count = 0
+    profiles.next_id = 1
+    profiles.seat = ⟦-1, -1, -1, -1, -1, -1⟧
+    profiles.deck = ⟦-1, -1, -1, -1, -1, -1⟧
+    ann := new_profile()
+    set_name(profiles.list[ann], "Ann Smith")
+    *thumbs: [MAX_PLAYERS] i64 = ⟦-1, -1, -1, -1, -1, -1⟧
+    if c := commander_named("Krenko, Mob Boss") is not absent {
+        toggle_deck(profiles.list[ann], i32'c)
+        profiles.list[ann].decks[0].title.set("Goblin Swarm")
+        profiles.deck[0] = i32'c
+        thumbs[0] = c
+    }
+
+    bo := new_profile()
+    set_name(profiles.list[bo], "Bo")
+    if c2 := commander_named("Talrand, Sky Summoner") is not absent {
+        toggle_deck(profiles.list[bo], i32'c2)
+        profiles.deck[1] = i32'c2
+        thumbs[1] = c2
+    }
+
+    profiles.seat[0] = ann
+    profiles.seat[1] = bo
+    wait_for_thumbs(thumbs[:])
+    *unsaved := false
+    with scratch.rewind() {
+        `scratch {
+            *log: Log
+            sample_log(log, game)
+            for view: 0 < 3 {
+                *logged := opened
+                logged.settings_open = false
+                logged.settings_shown = 0
+                logged.log_open = true
+                logged.log_details = view == 1
+                logged.log_collapsed = view == 2
+                name := if view is {
+                    case 0: "«base»_log"
+                    case 1: "«base»_log_details"
+                    case: "«base»_log_collapsed"
+                }
+
+                if log_picked(name) {
+                    draw(canvas, layer, layout, game, fonts, logged, log: ^log)
+                    if save_shot(canvas, folder, name) is failed then unsaved = true
+                }
+            }
+        }
+    }
+
+    if unsaved then fail: failed = "the log's shots weren't saved"
+}
+
 // Every snapshot, or those `only` picks: a comma-separated list of words, a
 // shot taken where its name holds one ("confirm,grid": raza_confirm,
 // raza_confirm_portrait, raza_grid, raza_grid_5 and raza_grid_life), the
@@ -200,10 +288,10 @@ save_snapshots :: (folder: string, only := "") [failed: string] {
 
             // (a shot, if it's wanted: the table drawn so, and written by its
             // name)
-            shoot :: (name: string, at: Layout, shown: Game, screen: Screen_State, volleys: Volleys = ⟨⟩) [failed: string] {
+            shoot :: (name: string, at: Layout, shown: Game, screen: Screen_State, volleys: Volleys = ⟨⟩, log: ^Log = null) [failed: string] {
                 if !picked(name) then return
 
-                draw(canvas, layer, at, shown, fonts, screen, volleys)
+                draw(canvas, layer, at, shown, fonts, screen, volleys: volleys, log: log)
                 if save_shot(canvas, folder, name) is failed
                     fail: failed
             }
@@ -278,6 +366,17 @@ save_snapshots :: (folder: string, only := "") [failed: string] {
                 tooltips.finger = Math.mix(diagonal.icon, diagonal.middle, 0.5)
                 begin_tips()
                 if shoot(`scratch "«names[i]»_tips", layout, game, ⟨can_undo: true⟩) is failed
+                    fail: failed
+            }
+
+            // The settings, open, and the log over them (its button touched):
+            // a session's two games, with its undos and without.
+            if counts[i] == 4 {
+                opened := Screen_State⟨settings_open: true, settings_shown: 1, motion: .SLOW, can_undo: true, brightness: 0.75, widget_scale: DEFAULT_WIDGET_SCALE⟩
+                if shoot(`scratch "«names[i]»_settings", layout, game, opened) is failed
+                    fail: failed
+
+                if shoot_log_snapshots(canvas, layer, layout, game, fonts, opened, folder, only, names[i]) is failed
                     fail: failed
             }
 
@@ -477,7 +576,7 @@ save_snapshots :: (folder: string, only := "") [failed: string] {
                     lethal.commander[0][1] = LETHAL_COMMANDER_DAMAGE - 3
                     hits := `scratch settled_volleys(layout, lethal, 1, 0, 3, 1.8)
                     lethal.deal(1, 0, 3)
-                    if shoot("raza_elimination", layout, lethal, ⟨⟩, hits) is failed
+                    if shoot("raza_elimination", layout, lethal, ⟨⟩, volleys: hits) is failed
                         fail: failed
                 }
 
@@ -487,7 +586,7 @@ save_snapshots :: (folder: string, only := "") [failed: string] {
                     volleys := settled_volleys(layout, game, 1, 0, 12, age)
                     *dealt := game
                     dealt.deal(1, 0, 12)
-                    if shoot(`scratch "raza_volley_«a»", layout, shown_game(dealt, volleys), ⟨can_undo: true⟩, volleys) is failed
+                    if shoot(`scratch "raza_volley_«a»", layout, shown_game(dealt, volleys), ⟨can_undo: true⟩, volleys: volleys) is failed
                         fail: failed
                 }
 
@@ -498,7 +597,7 @@ save_snapshots :: (folder: string, only := "") [failed: string] {
                     volleys := settled_volleys(layout, game, 2, 0, 12, age)
                     *dealt := game
                     dealt.deal(2, 0, 12)
-                    if shoot(`scratch "raza_black_«a»", layout, shown_game(dealt, volleys), ⟨can_undo: true⟩, volleys) is failed
+                    if shoot(`scratch "raza_black_«a»", layout, shown_game(dealt, volleys), ⟨can_undo: true⟩, volleys: volleys) is failed
                         fail: failed
                 }
 
@@ -516,7 +615,7 @@ save_snapshots :: (folder: string, only := "") [failed: string] {
                             flow_venom(volleys, layout, fonts, poisoned, ⟨⟩, 1.0 / 60)
                         }
 
-                        if shoot(`scratch "raza_poison_«a»", layout, shown_game(poisoned, volleys), ⟨can_undo: true, surface_time: age⟩, volleys) is failed
+                        if shoot(`scratch "raza_poison_«a»", layout, shown_game(poisoned, volleys), ⟨can_undo: true, surface_time: age⟩, volleys: volleys) is failed
                             fail: failed
                     }
                 }
@@ -599,18 +698,18 @@ save_snapshots :: (folder: string, only := "") [failed: string] {
                     volleys := settled_volleys(layout, optioned, 1, 0, 3, 1.24, .POISON)
                     *dealt := optioned
                     dealt.deal_attack(.POISON, 1, 0, 3)
-                    if shoot("raza_options", layout, shown_game(dealt, volleys), ⟨options: opened, can_undo: true, keep_surfaces: true⟩, volleys) is failed
+                    if shoot("raza_options", layout, shown_game(dealt, volleys), ⟨options: opened, can_undo: true, keep_surfaces: true⟩, volleys: volleys) is failed
                         fail: failed
 
                     // (the concede button touched, open; then conceded: Rejoin)
                     *armed: Screen_State = ⟨options: opened, can_undo: true, keep_surfaces: true⟩
                     armed.concede_armed[0] = now_seconds() - 1
-                    if shoot("raza_options_concede", layout, shown_game(dealt, volleys), armed, volleys) is failed
+                    if shoot("raza_options_concede", layout, shown_game(dealt, volleys), armed, volleys: volleys) is failed
                         fail: failed
 
                     *out := dealt
                     set_conceded(out, 0, true)
-                    if shoot("raza_options_rejoin", layout, shown_game(out, volleys), ⟨options: opened, can_undo: true, keep_surfaces: true⟩, volleys) is failed
+                    if shoot("raza_options_rejoin", layout, shown_game(out, volleys), ⟨options: opened, can_undo: true, keep_surfaces: true⟩, volleys: volleys) is failed
                         fail: failed
                 }
 

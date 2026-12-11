@@ -389,12 +389,12 @@ throws**, each colour as its own element, as damage or commander damage.
   own from then on (turned on or off there, the profile keeps them, but
   only while it's at that seat alone: shared, each seat's changes are its
   own and nothing's stored, and at one seat again, what that seat has is
-  stored), the deck it last played (or its own colours; kept with it,
-  likewise only while it's at one seat; a deck it no longer has its first;
-  one another of its seats plays, the first of its decks none plays, the
-  enabled first), and that deck's colours, and its deck panel's shuffle
-  toggle (the profile's, stored with it wherever it's seated: on as a new
-  profile starts). A shuffle at
+  stored), a deck picked randomly from its available decks (preferring one
+  no other of its seats plays, without consuming from the shuffle queue or
+  marking it played before a game is played, so a game-start shuffle can
+  still land on the same deck), and that deck's colours, and its deck
+  panel's shuffle toggle (the profile's, stored with it wherever it's
+  seated: on as a new profile starts). A shuffle at
   one of its seats never lands on a deck another plays or is shuffling to
   (of the seats in play: one past the player count takes none). Poison,
   lifelink and commander damage with lifelink are each deck's own (kept
@@ -905,7 +905,8 @@ between runs (`"widget_scale"`), and isn't undone. Each step's fonts are made on
 reached, and the toggles' and chips' places again.
 
 The info button, an i, stands right of the brightness slider in landscape, and
-between Reset and Quit on the upper right row in portrait: touched, it opens the credits, a panel in the middle of
+under Quit at the lower right row's end in portrait (as the sound's is under
+the motion's at the left): touched, it opens the credits, a panel in the middle of
 the screen over everything, the table dimmed under it: the channel's
 light brushed steel, piped round in a lit bronze tube. On its left, a
 large Raza in the gold of three colours or more (its undulations and
@@ -1061,6 +1062,81 @@ attacks a bit each of Action's values, in a u16 (a game kept when they
 were a byte is read as it was, from_bytes').
 The steps last while Raza runs.
 
+The log (log.rain; the user's "add a log of all events ... keep log for
+session, not just for game ... put clear splits on game restart ... log
+player and decks if apt ... shuffles etc", "dont clear the log on
+session either: put session markers in it too. have some large but
+reasonable maximum log size and loop in it", "the session line should only
+be inserted when Raza is ran", "on game start list all the players and their
+deck/colors. If they change their colors after game start, fold it into the
+game start entry", "the log should use icons and symbols whenever possible",
+"use the 5 color mana symbol like its drawn on the table, with the chosen
+colors lit. if they are using a deck, use the small circle deck image and
+the deck naem"): every gameplay action is a line in it (life, damage,
+commander damage, poison, tax, immortal, concede/rejoin, options, shuffles,
+player count, seating/unseating, picking a deck or switching to Manual
+Colours, starting a new game or resetting, the starting-player spin's
+winner, eliminations at 0 life / 21 commander / 10 poison, comebacks from
+lethal, game wins when one player remains, and a deleted deck's silent
+replacement; divider line drags and table layout switches stay undoable
+without logging, and auto-shuffle toggles, settings/preferences and profile
+editor / QR actions are not logged), drawn with inline icons and symbols
+from the table wherever possible — each attack's backlit glass symbol
+(sword, commander shield with sword/first-strike/lifelink badges, poison
+skull; with the attacking deck's circular portrait on commander damage),
+jade and coral hearts for life gains and losses, the amber shield for
+commander tax (`+0 → +2`), the gold crest for immortal, coral/jade flags for
+concede and rejoin, dice for shuffles, the options cog, the person icon for
+player count and seating, the starting-player badge, the elimination skull,
+the winner's trophy, the five-colour mana symbol with chosen colours lit
+for colour identities (and colour changes, before `→` after), and the small
+circular deck portrait in its card frame with the deck's name
+(`deck_title`) wherever a deck is named. Players are shown as their
+profile's initials normally and their full name when Details is on, else P
+and their seat's number (P1, P2: the user's "use P1 P2 P3 etc if no profile
+is being used", "Players in the log should just be initials unless Details
+is on"); a shuffle that lands on the deck already played is a line too,
+`(again)`. Each undo and redo is a line of its own, led by its undo or redo
+arrow icon (undoing an action also marks any consequence notes it caused,
+such as an elimination or win, as undone).
+The log's button in the settings' tray closes the settings tray first and
+then opens the log once the tray has shut (`log_pending`). Styled like the
+player profile page, it floats over the dimmed table on dark brushed slate
+with a warm top-middle light, cool corner shadows and the bronze piping
+tube round it; its title bar is deepened under a warm bronze rule, with the
+scroll icon and "Log" on the left and, on the right, domed bronze-rimmed
+controls: the collapse button (a bulleted list icon, lit gold when
+collapsed), a "Details" switch (off as it starts) and a close button (`×`)
+in the top right corner. Every entry row starts with its date and time
+("4 Dec 22:09", or with seconds "4 Dec 22:09:11" in Details view) and what
+was done, the newest at the foot. Off, the details fold out of existence:
+every undo and redo is left out, and so is every step they undid, so it
+reads as what stands, and so are a new player count, a profile seated or
+got up and a change of colours ("changing player count is detailed",
+"seating and unseating players is detailed"); on, every line, undos and
+redos led by their arrow icons, each step undone dimmed (icons and text
+together) and struck through. A session means the same thing here as in
+profiles: a new session begins only when a new game starts (Restart or
+Reset) after a gap of more than two hours (`SESSION_GAP`) since the last
+activity — actions taken after a gap without starting a new game stay in the
+same session. Each session splits from its first line by its day and time
+("Session · Friday 4 December, 22:00") in `fonts.credits` between doubled
+bronze rules; each game in it splits on one row in `fonts.small` with its
+timestamp on the left, a bronze rule to "Game N" (or "Game N (table reset)",
+aligned with the entry column below), another bronze rule, and all of the
+game's players' initials and deck or five-colour icons (the five-colour
+symbol's extra contrast is for the log only) on the right — followed by a
+single timestamped players entry listing all players for the game on one row
+with their deck portraits and deck names or five-colour symbols (colour
+changes during the game folding into both till the next game begins). The
+collapse button folds it to the sessions' splits alone; one touched opens it all again, scrolled to
+that session ("put a collapse button in the title bar..."). Dragged, its
+lines scroll; the close button, a touch outside it, or Escape closes it (and
+the settings tray if open). It's never cleared: it's a ring of the last 5000
+lines (LOG_MOST, some dozens of games), each new line in the oldest's place
+once it's full, stored (Defaults' `"log"`, as text with inline tokens, a
+line each) at most every 10 seconds it's changed, and as Raza's left.
+
 The players' button: touched, the count runner grows out of the pill's
 middle, up and down (0.11 s), the rest of the pill and its buttons staying as
 they are: a long upright groove, fixed, as long as the count bar's whole
@@ -1087,19 +1163,21 @@ on a chip of the pill's floor: in landscape, the lines' button left of
 undo, the orientation's button left of it, the motion button left of that
 (cycling pause, ▶ slow, ▶▶ medium, ▶▶▶ fast, three pips under it for how
 fast), the widgets' scale slider left of that and the sound's button at the
-far left (as Quit's at the far right), and right of the menu button Reset,
-the brightness slider, the info button and Quit; in portrait, a taller
+far left (as Quit's at the far right), and right of the menu button the
+log's button (a scroll), Reset, the brightness slider, the info button and
+Quit (the user's "put its icon left of restart ... you'll need to move
+restart over a bit"); in portrait, a taller
 two-row channel with the motion button, the orientation's button and the
 lines' button above the sound's button and the widgets' scale slider on
-the left, and Reset, the info button and Quit above the brightness slider
-on the right (the user's "move the layout button between the orientation
+the left, and the log's button, Reset and Quit above the brightness slider
+and the info button on the right (the user's "move the layout button between the orientation
 button and the control panel. move reset and the brightness slider left").
 On a portrait screen too narrow for those rows beside the pill (a phone's,
 its cell zoomed: narrow_settings), the channel is taller still and its rows
 lie clear of the pill, across the width: the motion's, the orientation's and
-the lines' buttons, then Reset, the info button and Quit, above it, three
+the lines' buttons, then the log's button, Reset and Quit, above it, three
 each side of the count runner's column; the sound's button and the scale
-slider, then the brightness slider, below it (the user's "settings tray
+slider, then the brightness slider and the info button, below it (the user's "settings tray
 isnt working in portrait mode": on the phone its ends were off the screen).
 In landscape the channel's ends, Sound's and Quit's buttons, keep
 QUIT_MARGIN in from what the system covers of the screen's sides (Window's
@@ -1222,8 +1300,12 @@ open, `raza_4_editor.png`, `_editor_circles` and `_editor_add` the editor,
 `_editor_name` its name taking the keys;
 `raza_settings_0.png` part of the way open, `_1` open, `raza_settings_phone.png`
 the phone's narrow rows, `_scaling` with
-the scale slider held at 1.5 and the widgets shown over it), the credits over
-them (`raza_info_4.png`), and the widgets at their largest scale
+the scale slider held at 1.5 and the widgets shown over it;
+`raza_4_settings.png`, `raza_4_portrait_settings.png` and
+`raza_4_phone_settings.png` the tray each way), the credits over
+them (`raza_info_4.png`), the log over them (`raza_4_log.png`, and
+`_log_details` with its details shown, `_log_collapsed` folded to its
+sessions, each way round), and the widgets at their largest scale
 (`raza_scaled.png`). The tests check
 what can be checked without looking: volleys arcing from the damage icon
 to the life total, each on its own curve, all landing at once (grouped
