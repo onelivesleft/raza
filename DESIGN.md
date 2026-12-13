@@ -795,8 +795,9 @@ selected number highlight red or green based on whether its damage or
 healing"). Each has a stable seed, so its outline swells and drifts independently as the selection moves through the picker. The center target is a
 circle, the alternatives on either side curved to fit round it (the user's
 "make the damage confirm center button circular. make the buttons on either
-side be curved to fit"): parts of two rings about its middle, one more and
-one less, then two more with a + ("8+") and two less with a - ("4-", in the
+side be curved to fit"), each hugging the one inside it, in a column no
+wider than the circle that narrows as it goes out (the user's sketch):
+parts of two rings about its middle, their sides straight, one more and one less, then two more with a + ("8+") and two less with a - ("4-", in the
 cross's old place: the user's "Make the cancel button be the next digit down
 with a - after it"), their symbols and numbers turned along the curve. The +
 and the - open the number grid at their amount, for a larger or a smaller one.

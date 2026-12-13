@@ -3052,23 +3052,27 @@ Confirm :: struct {
 }
 
 // The gap between the buttons, in cells; how thick the curved ones are, in
-// the amount's button's widths; and how far round they go either way, in
-// radians: one more's and less's, then two more's and less's outside them.
+// the amount's button's widths (one more's and less's, then two more's and
+// less's outside them), and how big what's on them is; and how far their
+// sides are from the middle line (arc_distance's, coming in by ARC_TAPER as
+// they go out), in those widths: a column no wider than the amount's.
 CONFIRM_GAP :: 0.06
-CONFIRM_BAND :: 0.42
-CONFIRM_TURNS :: [2] f32⟦0.78, 0.52⟧
+CONFIRM_BANDS :: [2] f32⟦0.36, 0.32⟧
+CONFIRM_BAND_SCALES :: [2] f32⟦1.0, 0.8⟧
+CONFIRM_SIDE :: 0.47
 
 // One of a confirm's buttons, in its frame (x across as its dragger sees
-// it, y toward them): its middle, its half size (a curved one's along its
-// middle line and across it), what it does, the damage it deals, and a
+// it, y toward them): its middle, its half size (a curved one's at its
+// middle line and across it), what it does, the damage it deals, a
 // curved one's arc about the frame's origin (Backlit_Glass_Params': zeros for
-// the amount's, a circle).
+// the amount's, a circle), and how big what's on it is.
 Confirm_Button :: struct {
     middle: V2
     half: V2
     damage: i32
     kind: Confirm_Kind = .DEAL
     arc: V4
+    scale: f32 = 1
 }
 
 // What a confirm's button does: deals its damage, or opens the number grid at
@@ -3082,11 +3086,12 @@ Confirm_Kind :: enum u8 {
 // The button `out` from the amount's (1 next to it, 2 past that), on a side of
 // it (-1 above, 1 below): curved about its middle.
 confirm_band :: (wide: f32, gap: f32, out: i64, side: f32, damage: i32, kind := Confirm_Kind.DEAL -> Confirm_Button) #pure {
-    thick := CONFIRM_BAND * wide
-    reach := wide / 2 + f32'out * gap + (f32'out - 0.5) * thick
-    turn := CONFIRM_TURNS[out - 1]
+    thick := CONFIRM_BANDS[out - 1] * wide
+    within: f32 = if out == 2 then CONFIRM_BANDS[0] * wide else 0
+    reach := wide / 2 + f32'out * gap + within + thick / 2
+    arc := V4⟨side, reach, thick / 2, CONFIRM_SIDE * wide⟩
 
-    return ⟨⟨0, side * reach⟩, ⟨turn * reach, thick / 2⟩, damage, kind, ⟨side, reach, thick / 2, turn⟩⟩
+    return ⟨⟨0, side * reach⟩, ⟨arc_side(arc, reach).x, thick / 2⟩, damage, kind, arc, CONFIRM_BAND_SCALES[out - 1]⟩
 }
 
 // The corners of the box round a confirm's button, in its frame.
@@ -3189,7 +3194,7 @@ draw_confirm :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, confirm: Co
         style_scale: f32 = if i == 0 then 1.15 else 1.0
         style := glass_glyph_style(cell * style_scale, 1)
         after := if button.kind is { case .DEAL: ""; case .MORE: "+"; case .LESS: "-" }
-        draw_confirm_amount(canvas, fonts, font, origin, angle, cell, confirm.kind, button.damage, style, after: after, arc: button.arc)
+        draw_confirm_amount(canvas, fonts, font, origin, angle, cell, confirm.kind, button.damage, style, after: after, arc: button.arc, scale: button.scale)
         if button.kind is {
             case .DEAL: button_tip(.CONFIRM, at, reach, angle, value: i64'button.damage)
             case .MORE, .LESS: button_tip(.CONFIRM_MORE, at, reach, angle)
@@ -3200,15 +3205,17 @@ draw_confirm :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, confirm: Co
 // The attack and amount on a confirmation button (`after` it a + or -, "8+",
 // for the number grid at it): centred together on a point; or, given a curved
 // button's arc (Confirm_Button's) about that point, along its middle line,
-// each turned as it curves.
-draw_confirm_amount :: (canvas: *Draw.Canvas, fonts: Fonts, font: Draw.Font, at: V2, angle: f32, cell: f32, kind: Action, amount: i32, style: Draw.Text_Style, after := "", arc: V4 = ⟨⟩) {
+// each turned as it curves, at a scale.
+draw_confirm_amount :: (canvas: *Draw.Canvas, fonts: Fonts, font: Draw.Font, at: V2, angle: f32, cell: f32, kind: Action, amount: i32, style: Draw.Text_Style, after := "", arc: V4 = ⟨⟩, scale: f32 = 1) {
     text := "«amount»«after»"
     label := amount_label(fonts, cell, kind)
     symbol_cell := cell * 0.88
     text_width := f32'font.text_width(text)
     if arc.z > 0 {
-        _, whole := glass_symbol_box(fonts, symbol_cell, kind)
-        starts := 0 - whole.x - (label.gap + text_width) / 2
+        _, whole := glass_symbol_box(fonts, symbol_cell * scale, kind)
+        gap := label.gap * scale
+        shown_width := text_width * scale
+        starts := 0 - whole.x - (gap + shown_width) / 2
 
         // (a place so far along the middle line, and the way it's turned there)
         along :: (x: f32 -> middle: V2, turned: f32) {
@@ -3218,9 +3225,9 @@ draw_confirm_amount :: (canvas: *Draw.Canvas, fonts: Fonts, font: Draw.Font, at:
         }
 
         symbol_middle, symbol_turned := along(starts + whole.x)
-        draw_glass_damage_symbol(canvas, fonts, symbol_middle, symbol_turned, symbol_cell, kind, 1, centred: true)
-        number_middle, number_turned := along(starts + 2 * whole.x + label.gap + text_width / 2)
-        canvas.draw_text(font, placed(number_middle, number_turned, ⟨0 - text_width / 2, f32'font.cap_height / 2⟩), text, Draw.rgb(0xFFFFFF), style, angle: number_turned)
+        draw_glass_damage_symbol(canvas, fonts, symbol_middle, symbol_turned, symbol_cell * scale, kind, 1, centred: true)
+        number_middle, number_turned := along(starts + 2 * whole.x + gap + shown_width / 2)
+        canvas.draw_text(font, placed(number_middle, number_turned, ⟨0 - shown_width / 2, f32'font.cap_height * scale / 2⟩), text, Draw.rgb(0xFFFFFF), style, angle: number_turned, scale: scale)
 
         return
     }

@@ -108,50 +108,75 @@ Backlit_Glass_Params :: struct {
     sky: V4 // sky time (seconds), cell size (pixels), aura strength (or key_seed for mode 5), aura phase (seconds)
     border: V4 // a border of its own: RGB, w = 1 (0: none, the glow's rim)
     border2: V4 // the border's far end: RGB, w = how many colours (past 1.5, the border runs across from one to the other)
-    arc: V4 // an arc's (shape 2), part of a ring about the centre: side (-1 above it, 1 below), mid radius, half thickness (pixels), half angle
+    arc: V4 // an arc's (shape 2), part of a ring about the centre: side (-1 above it, 1 below), mid radius, half thickness, how far its sides are from the middle line at the centre's height (pixels)
 }
 
-// A point about a ring's centre unrolled along an arc of it: x along the arc's
-// middle line, y across it (down, as a box's is, whichever side it's on), so an
+// An arc's sides are straight, coming in toward its middle line by this much
+// of how far out they go (so arcs of rings one round another, their sides at
+// one distance, narrow as one column).
+ARC_TAPER :: 0.12
+
+// A point about a ring's centre unrolled over an arc of it: x across, y out
+// from its middle line (down, as a box's is, whichever side it's on), so an
 // arc is lit as a box is, bent.
 arc_unrolled :: (p: V2, arc: V4 -> V2) #pure {
-    return ⟨Math.atan2(p.x, p.y * arc.x) * arc.y, arc.x * (Math.length(p) - arc.y)⟩
+    return ⟨p.x, arc.x * (Math.length(p) - arc.y)⟩
+}
+
+// Where an arc's right side is, `from` the centre out: x across, y out.
+arc_side :: (arc: V4, from: f32 -> V2) #pure {
+    n := Math.normalize(V2⟨1, ARC_TAPER⟩)
+    k := arc.w * n.x
+
+    return n * k + V2⟨0 - n.y, n.x⟩ * Math.sqrt(Math.max(from * from - k * k, 0))
 }
 
 // How far a point about a ring's centre is outside an arc of it (negative
-// inside), its ends straight out from the centre, its corners rounded by
-// `radius`.
+// inside), its corners rounded by `radius`: from the arc a radius in from it
+// all round, to its curves where the way to them from the centre is between
+// its sides, else to its side.
 arc_distance :: (p: V2, arc: V4, radius: f32 -> f32) #pure {
-    out := p.y * arc.x
-    s := Math.sin(arc.w)
-    c := Math.cos(arc.w)
-    past_end := Math.abs(p.x) * c - out * s + radius
-    along_end := Math.abs(p.x) * s + out * c
-    room := arc.z - radius
-    beyond := Math.max(Math.abs(along_end - arc.y) - room, 0)
-    ends := if past_end > 0 then Math.length(V2⟨past_end, beyond⟩) else past_end
+    q := V2⟨Math.abs(p.x), p.y * arc.x⟩
+    n := Math.normalize(V2⟨1, ARC_TAPER⟩)
+    k := arc.w * n.x - radius
+    inner := arc.y - arc.z + radius
+    outer := arc.y + arc.z - radius
+    r := Math.max(Math.length(q), 0.001)
+    off_curves := Math.max(inner - r, r - outer)
+    off_side := Math.dot(n, q) - k
+    if q.y > 0 and Math.dot(n, q) * (Math.clamp(r, inner, outer) / r) <= k {
+        within := if off_curves > 0 then off_curves else Math.max(off_curves, off_side)
+        return within - radius
+    }
 
-    return Math.max(Math.abs(Math.length(p) - arc.y) - room, ends) - radius
+    up := n.x * q.y - n.y * q.x
+    side_from := Math.sqrt(Math.max(inner * inner - k * k, 0))
+    side_to := Math.sqrt(Math.max(outer * outer - k * k, 0))
+
+    return Math.length(V2⟨off_side, Math.max(Math.max(side_from - up, up - side_to), 0)⟩) - radius
 }
 
 // The corners of the box round an arc, in its frame, about its ring's centre.
 arc_corners :: (arc: V4 -> [4] V2) #pure {
-    outer := arc.y + arc.z
-    across := outer * Math.sin(arc.w)
-    near := arc.x * (arc.y - arc.z) * Math.cos(arc.w)
-    far := arc.x * outer
+    widest := arc_side(arc, arc.y - arc.z)
+    near := arc.x * widest.y
+    far := arc.x * (arc.y + arc.z)
 
-    return box_corners(V2⟨0 - across, Math.min(near, far)⟩, V2⟨across, Math.max(near, far)⟩)
+    return box_corners(V2⟨0 - widest.x, Math.min(near, far)⟩, V2⟨widest.x, Math.max(near, far)⟩)
 }
 
 arc_distances :: () #test {
-    // (above its centre, 100 out, 20 thick either way, an eighth of a turn
-    // either way)
-    arc := V4⟨-1, 100, 20, f32'Math.PI / 4⟩
+    // (above its centre, 100 out, 20 thick either way, its sides 70 out at the
+    // centre's height)
+    arc := V4⟨-1, 100, 20, 70⟩
     assert(Math.abs(arc_distance(V2⟨0, -100⟩, arc, 5) + 20) < 0.01, "its middle its half thickness in")
     assert(Math.abs(arc_distance(V2⟨0, -80⟩, arc, 5)) < 0.01 and Math.abs(arc_distance(V2⟨0, -120⟩, arc, 5)) < 0.01, "its inner and outer edges")
     assert(arc_distance(V2⟨0, 100⟩, arc, 5) > 20, "nothing of it below")
-    assert(Math.abs(arc_distance(V2⟨71, -71⟩, arc, 5)) < 0.5, "its end")
+    side := arc_side(arc, 100)
+    assert(Math.abs(side.x + ARC_TAPER * side.y - 70) < 0.01 and Math.abs(Math.length(side) - 100) < 0.01, "its side, tapered")
+    assert(Math.abs(arc_distance(V2⟨side.x, 0 - side.y⟩, arc, 5)) < 0.01 and Math.abs(arc_distance(V2⟨0 - side.x, 0 - side.y⟩, arc, 5)) < 0.01, "on either side")
+    corner := arc_side(arc, 80)
+    assert(arc_distance(V2⟨corner.x, 0 - corner.y⟩, arc, 5) > 1 and Math.abs(arc_distance(V2⟨corner.x, 0 - corner.y⟩, arc, 0)) < 0.01, "its corners rounded")
     flat := arc_unrolled(V2⟨0, -110⟩, arc)
     assert(Math.abs(flat.x) < 0.01 and Math.abs(flat.y + 10) < 0.01, "further out above is up")
 }
@@ -249,9 +274,10 @@ backlit_glass_shade :: (from: Draw.Quad_Between, g: Shader.Uniforms(Backlit_Glas
     // Outward normal in screen space for consistent upper-left table lighting
     *n_local := Math.normalize(u + V2⟨0.00001, 0⟩)
     if is_arc {
-        // (bent back from the unrolled arc: along it and out from its centre)
+        // (bent back from the unrolled arc: across it, and out from its
+        // centre)
         outward := turned / Math.max(Math.length(turned), 0.001)
-        n_local = V2⟨outward.y, 0 - outward.x⟩ * (g.arc.x * n_local.x) + outward * (g.arc.x * n_local.y)
+        n_local = Math.normalize(V2⟨n_local.x + 0.00001, 0⟩ + outward * (g.arc.x * n_local.y))
     }
 
     n_screen := V2⟨n_local.x * c - n_local.y * sn, n_local.x * sn + n_local.y * c⟩
@@ -485,7 +511,7 @@ Backlit_Glass :: shader { vertex: Draw.quad_place; fragment: backlit_glass_shade
 BACKLIT_GLASS :: Backlit_Glass(Draw.SHADER_TARGET)
 
 // (Given an arc, Backlit_Glass_Params', it's that part of a ring about
-// `centre`, `half` its half length along its middle and its half thickness.)
+// `centre`, `half` its half width at its middle and its half thickness.)
 draw_glass_box :: (canvas: *Draw.Canvas, centre: V2, angle: f32, half: V2, radius: f32, glow_colour: Draw.RGBA, glow_strength: f32, shows: f32, cell: f32, rim_colour: Draw.RGBA = ⟨-1, 0, 0, 0⟩, panel := false, shape: f32 = 0, border: V4 = ⟨⟩, border2: V4 = ⟨⟩, aura: f32 = 0, aura_phase: f32 = 0, arc: V4 = ⟨⟩) {
     if shows <= 0.002 or half.x <= 0 or half.y <= 0
         return
