@@ -59,8 +59,13 @@ build/raza_debug.exe -scene:table -quit_after:6 -live_shot:folder    the live wi
   is pushed, never main), and the same version published again replaces
   its zip. Android's, published with `preset=android_release`, puts
   `Raza-<version>.apk` on the same release (the art its assets: no pack),
-  signed with this machine's Android debug key, so a phone's Raza updates
-  only from APKs made here. A Mac's, published there with
+  signed with Raza's own key, `~/.rain/android/com.raza.tracker.keystore`
+  (made by rain's tools/android/key.rain, 2026-12-13): a computer without
+  that file can't publish it, so copy it there (`key.rain send
+  com.raza.tracker CODE` seals it for the way), and never into a
+  repository. It carries the two debug keys Raza was signed with before
+  (to 0.1.17, and 0.1.18 and 0.1.19), so phones with those update and
+  keep their games. A Mac's, published there with
   `preset=macos_release`, puts `Raza-<version>-macos.zip` on it (Raza.app,
   atlas.pack in its Contents/Resources, zipped by ditto); publish Windows'
   first, as a Windows Raza from before the Mac's zip existed takes a
