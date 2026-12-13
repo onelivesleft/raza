@@ -452,7 +452,10 @@ move_split :: (splits: *Splits, k: i64, share: f32, size: V2) {
         wanted = low + Math.clamp(along_side, LEAST_SPLIT / 2, length - LEAST_SPLIT / 2)
     }
 
-    along := Math.clamp(wrapped_share(wanted - previous), LEAST_SPLIT, span - LEAST_SPLIT)
+    // (past its neighbours: to the nearer of the two, as dragged back past
+    // the previous line is most of the way round past the next)
+    beyond := wrapped_share(wanted - previous)
+    along: f32 = if beyond > (1 + span) / 2 then LEAST_SPLIT else Math.clamp(beyond, LEAST_SPLIT, span - LEAST_SPLIT)
     moved := wrapped_share(previous + along)
     if splits.square and side_of(size, moved) != side
         return
@@ -747,6 +750,14 @@ lay_out :: (size: V2, splits: Splits, widget_scale: f32 = 1, life: f32 = 0, zoom
         grown := (ATTACK_LIFE_GAP - 0.1) * (widget_cell(layout) - cell_of(layout))
         *clear := true
         for *seat: layout.seats[:n] {
+            // (a size locked isn't fitted to these parts: one whose area
+            // reaches past the screen's edge is drawn back to it)
+            over := 0 - room_before_edge(size, seat, area_half, area_foot)
+            if life > 0 and over > 0 {
+                seat.middle = seat.middle - seat.toward * (over + 0.5)
+                seat.room = room_round(seat.middle, seat.outline[:seat.count])
+            }
+
             above := Math.max(ATTACK_ABOVE_CELLS * cell_of(layout), life_half + ATTACK_LIFE_GAP * cell_of(layout)) + grown
 
             // (laid square, a part the pill reaches into, its attack spot's row
@@ -794,8 +805,7 @@ lay_out :: (size: V2, splits: Splits, widget_scale: f32 = 1, life: f32 = 0, zoom
 
             seat.icon = clear_of_controls(cell_of(layout), centre, seat.middle, seat.middle - seat.toward * reach_in)
             held_back := above - Math.dot(seat.middle - seat.icon, seat.toward)
-            room_ahead := seat.reach - area_foot - 0.3 * cell_of(layout) - Math.dot(seat.middle - centre, seat.toward)
-            down := Math.min(held_back, room_ahead)
+            down := Math.min(held_back, room_before_edge(size, seat, area_half, area_foot) - 0.3 * cell_of(layout))
             if down > 0 {
                 seat.middle = seat.middle + seat.toward * down
                 seat.room = room_round(seat.middle, seat.outline[:seat.count])
@@ -990,6 +1000,27 @@ totals_inside :: (layout: Layout, size: f32 -> bool) #pure {
     }
 
     return true
+}
+
+// How far a life total's area (its wheels, `half` its half size, and its
+// odometer down to `foot`) can go toward its player before a corner of it
+// meets the screen's edge: less than its part's reach, where the part faces
+// a corner of the screen, or an edge at a slant. (Its lines needn't be asked:
+// they part, or run level, toward the edge.)
+room_before_edge :: (size: V2, seat: Seat, half: V2, foot: f32 -> room: f32) #pure {
+    // (along one axis: how far from a place on it, going a share of each pixel)
+    along :: (at: f32, way: f32, length: f32 -> f32) #pure {
+        if Math.abs(way) < 0.000_1
+            return 1e30
+
+        return if way > 0 then (length - at) / way else 0 - at / way
+    }
+
+    room = 1e30
+    for corner: box_corners(V2⟨0 - half.x, 0 - half.y⟩, V2⟨half.x, foot⟩) {
+        at := placed(seat.middle, seat.angle, corner)
+        room = Math.min(room, Math.min(along(at.x, seat.toward.x, size.x), along(at.y, seat.toward.y, size.y)))
+    }
 }
 
 // How far a point is from the nearest side of a part's outline.

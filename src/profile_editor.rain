@@ -40,6 +40,7 @@ Editor :: struct {
     edit_names: bool // the header pencil unlocks name fields and profile deletion
     naming_deck: i64 = -1 // slot whose title is being edited
     naming_original: bool // editing the displayed title until the first change
+    partner_for: i64 = -1 // in ADD mode: deck slot picking a partner for (-1: adding a new deck)
     field: Editor_Field
     filter: String.Array_String(FILTER_BYTES)
     scroll: f32 // how far the grid's scrolled down (pixels)
@@ -140,9 +141,10 @@ editor: Editor
 
 // The profile page opened from a part: its profiles (profile -1), the
 // part's lit.
-open_profiles :: (layout: Layout, k: i64) {
+open_profiles :: (layout: Layout, k: i64, team: i64 = -1) {
+    seat := if team >= 0 then team else k
     quarter := f32'Math.PI / 2
-    angle := Math.round(layout.seats[k].angle / quarter) * quarter
+    angle := Math.round(layout.seats[seat].angle / quarter) * quarter
     editor = ⟨⟩
     erase_nameless()
     editor = ⟨open: true, profile: -1, angle: angle, highlight: profiles.seat[k]⟩
@@ -648,14 +650,17 @@ editor_items :: (-> items: [] i32) {
 
     p := ^profiles.list[editor.profile]
     if editor.mode == .ADD {
-        // (what the search finds, those the profile has left out: found
-        // again only as the search, the profile or its decks change)
-        key := Found_Key⟨editor.profile, editor.filter, p.decks, p.deck_count⟩
+        // (what the search finds, those the profile has left out — or when
+        // picking a partner, only excluding that deck's primary commander:
+        // found again only as the search, the profile or its decks change)
+        key := Found_Key⟨editor.profile, editor.filter, p.decks, p.deck_count, editor.partner_for⟩
         if !found_made or key != found_key {
             adding_found.clear()
+            primary: i32 = if editor.partner_for >= 0 and editor.partner_for < p.deck_count then p.decks[editor.partner_for].commander else -1
             `scratch {
                 for c: commanders_matching(editor.filter.as_string()) {
-                    if deck_index(p, i32'c) < 0 then `global adding_found.add(i32'c)
+                    excluded := if editor.partner_for >= 0 then i32'c == primary else deck_index(p, i32'c) >= 0
+                    if !excluded then `global adding_found.add(i32'c)
                 }
             }
 
@@ -679,6 +684,7 @@ Found_Key :: struct {
     filter: String.Array_String(FILTER_BYTES)
     decks: [MAX_DECKS] Deck
     deck_count: i64
+    partner_for: i64
 }
 
 adding_found: [..] i32
@@ -822,8 +828,8 @@ commander_identity :: (commander: i64 -> Identity) {
 // A commander's card frame drawn: a rounded box about a `middle`, half a size
 // each way (on the screen), its corners `radius` round (half its size: a
 // circle), in its colour identity's original surface, showing `shows`.
-draw_card_frame :: (canvas: *Draw.Canvas, commander: i64, middle: V2, half: V2, angle: f32, radius: f32, cell: f32, shows: f32) {
-    identity := commander_identity(commander)
+draw_card_frame :: (canvas: *Draw.Canvas, commander: i64, middle: V2, half: V2, angle: f32, radius: f32, cell: f32, shows: f32, partner: i64 = -1) {
+    identity := commander_identity(commander) | (if partner >= 0 then commander_identity(partner) else 0)
     tint := frame_colour(identity)
     frame := Card_Frame_Params⟨V4⟨middle.x, middle.y, half.x, half.y⟩, V4⟨radius, f32'material_tile(identity), 3 * cell, shows⟩, V4⟨tint.r, tint.g, tint.b, CARD_FRAME_TINT⟩, V4⟨Math.cos(angle), Math.sin(angle), 0, frame_seed(commander)⟩⟩
     extent := box_extent(half, angle) + V2⟨2, 2⟩
@@ -838,8 +844,8 @@ frame_seed :: (commander: i64 -> f32) #pure {
 
 // A card's frame as an ellipse turned by an `angle` (its half sizes across
 // and up in that frame): a circle's, squashed across as it spins.
-draw_card_frame_ellipse :: (canvas: *Draw.Canvas, commander: i64, middle: V2, half: V2, angle: f32, cell: f32, shows: f32) {
-    identity := commander_identity(commander)
+draw_card_frame_ellipse :: (canvas: *Draw.Canvas, commander: i64, middle: V2, half: V2, angle: f32, cell: f32, shows: f32, partner: i64 = -1) {
+    identity := commander_identity(commander) | (if partner >= 0 then commander_identity(partner) else 0)
     tint := frame_colour(identity)
     frame := Card_Frame_Params⟨V4⟨middle.x, middle.y, half.x, half.y⟩, V4⟨0, f32'material_tile(identity), 3 * cell, shows⟩, V4⟨tint.r, tint.g, tint.b, CARD_FRAME_TINT⟩, V4⟨Math.cos(angle), Math.sin(angle), 1, frame_seed(commander)⟩⟩
     reach := Math.max(half.x, half.y) + 2
@@ -858,12 +864,20 @@ CARD_FRAME_TINT :: 0.6
 // in its frame as a coin spinning about its upright is, its bronze edge,
 // COIN_DEPTH of its radius thick, showing behind it as it turns; `full_page`
 // as draw_portrait's)
-draw_card_circle :: (canvas: *Draw.Canvas, commander: i64, at: V2, radius: f32, angle: f32, edge: f32, cell: f32, shows: f32 = 1, across: f32 = 1, full_page := true) {
+draw_card_circle :: (canvas: *Draw.Canvas, commander: i64, at: V2, radius: f32, angle: f32, edge: f32, cell: f32, shows: f32 = 1, across: f32 = 1, full_page := true, partner: i64 = -1) {
     canvas.fill_glow(at + V2⟨0.08, 0.14⟩ * radius, radius * Math.mix(0.8, 1.3, across), Draw.rgba(0x000000, 0.7 * shows))
     outer := radius + edge
     if across >= 1 {
-        draw_card_frame(canvas, commander, at, V2⟨outer, outer⟩, angle, outer, cell, shows)
-        _ := draw_portrait(canvas, commander, at, V2⟨radius, radius⟩ * 2, angle, true, shows: shows, full_page: full_page)
+        draw_card_frame(canvas, commander, at, V2⟨outer, outer⟩, angle, outer, cell, shows, partner: partner)
+        if partner >= 0 {
+            _ := draw_portrait(canvas, commander, at, V2⟨radius, radius⟩ * 2, angle, true, shows: shows, full_page: full_page, split: -1)
+            _ := draw_portrait(canvas, partner, at, V2⟨radius, radius⟩ * 2, angle, true, shows: shows, full_page: full_page, split: 1)
+            seam := Math.max(1.2, 0.03 * radius)
+            fill_box(canvas, at, angle, V2⟨seam / 2, radius⟩, 0, Draw.rgba(0xB89B66, 0.85 * shows))
+        }
+        else {
+            _ := draw_portrait(canvas, commander, at, V2⟨radius, radius⟩ * 2, angle, true, shows: shows, full_page: full_page)
+        }
 
         return
     }
@@ -874,8 +888,14 @@ draw_card_circle :: (canvas: *Draw.Canvas, commander: i64, at: V2, radius: f32, 
     way := V2⟨Math.cos(angle), Math.sin(angle)⟩
     face := at - way * (back / 2)
     draw_coin_edge(canvas, face, V2⟨outer * across, outer⟩, angle, back, shows)
-    draw_card_frame_ellipse(canvas, commander, face, V2⟨outer * across, outer⟩, angle, cell, shows)
-    _ := draw_portrait(canvas, commander, face, V2⟨radius * across, radius⟩ * 2, angle, true, shows: shows, full_page: full_page)
+    draw_card_frame_ellipse(canvas, commander, face, V2⟨outer * across, outer⟩, angle, cell, shows, partner: partner)
+    if partner >= 0 {
+        _ := draw_portrait(canvas, commander, face, V2⟨radius * across, radius⟩ * 2, angle, true, shows: shows, full_page: full_page, split: -1)
+        _ := draw_portrait(canvas, partner, face, V2⟨radius * across, radius⟩ * 2, angle, true, shows: shows, full_page: full_page, split: 1)
+    }
+    else {
+        _ := draw_portrait(canvas, commander, face, V2⟨radius * across, radius⟩ * 2, angle, true, shows: shows, full_page: full_page)
+    }
 }
 
 COIN_DEPTH :: 0.16 // a spinning coin's thickness, of its radius
@@ -938,12 +958,21 @@ draw_coin_edge :: (canvas: *Draw.Canvas, face: V2, half: V2, angle: f32, back: f
 // several colours) round it, and its art.
 // (`strip`: how much of its foot is the frame alone, below the art)
 // (`b`: its frame's width round the art, pixels)
-draw_card_box :: (canvas: *Draw.Canvas, layout: Layout, commander: i64, box: V4, strip: f32, corner: f32, cell: f32, thumb_only: bool, b: f32 = EDITOR_BORDER) {
+draw_card_box :: (canvas: *Draw.Canvas, layout: Layout, commander: i64, box: V4, strip: f32, corner: f32, cell: f32, thumb_only: bool, b: f32 = EDITOR_BORDER, partner: i64 = -1) {
     fill_editor_box(canvas, layout, ⟨box.x + 0.03 * cell, box.y + 0.08 * cell, box.z + 0.04 * cell, box.w + 0.04 * cell⟩, corner + 0.08 * cell, Draw.rgba(0x000000, 0.2))
     fill_editor_box(canvas, layout, ⟨box.x + 0.02 * cell, box.y + 0.05 * cell, box.z, box.w⟩, corner + b, Draw.rgba(0x000000, 0.4))
-    draw_card_frame(canvas, commander, editor_place(layout, box.xy + box.zw / 2), box.zw / 2 + V2⟨b, b⟩, editor.angle, corner + b, cell, 1)
+    draw_card_frame(canvas, commander, editor_place(layout, box.xy + box.zw / 2), box.zw / 2 + V2⟨b, b⟩, editor.angle, corner + b, cell, 1, partner: partner)
     art := V2⟨box.z, box.w - strip⟩
-    _ := draw_portrait(canvas, commander, editor_place(layout, box.xy + art / 2), art, editor.angle, false, corner: corner, thumb_only: thumb_only)
+    art_mid := editor_place(layout, box.xy + art / 2)
+    if partner >= 0 {
+        _ := draw_portrait(canvas, commander, art_mid, art, editor.angle, false, corner: corner, thumb_only: thumb_only, split: -1)
+        _ := draw_portrait(canvas, partner, art_mid, art, editor.angle, false, corner: corner, thumb_only: thumb_only, split: 1)
+        seam := Math.max(1.5, 0.025 * cell)
+        fill_box(canvas, art_mid, editor.angle, V2⟨seam / 2, art.y / 2⟩, 0, Draw.rgba(0xB89B66, 0.85))
+    }
+    else {
+        _ := draw_portrait(canvas, commander, art_mid, art, editor.angle, false, corner: corner, thumb_only: thumb_only)
+    }
 }
 
 Card_Frame_Params :: struct {
@@ -1272,7 +1301,8 @@ draw_editor :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
             }
             else {
                 // (the profile's decks: the art in its frame)
-                draw_card_box(canvas, layout, i64'commander, box, parts.strip, corner, cell, false, frame_b)
+                deck_p: i64 = if in_profile then i64'p.decks[at].partner else -1
+                draw_card_box(canvas, layout, i64'commander, box, parts.strip, corner, cell, false, b: frame_b, partner: deck_p)
             }
 
             // (adding, the results are those the profile hasn't: none lit)
@@ -1306,9 +1336,10 @@ draw_editor :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
             if editor.mode == .DECKS {
                 band := V4⟨box.x, box.y + box.w - parts.strip, box.z, parts.strip⟩
                 editing := editor.field == .DECK_NAME and editor.naming_deck == i
-                title := if editing then field_text(.DECK_NAME) else deck_title(p, commander)
+                title := if editing then field_text(.DECK_NAME) else `scratch deck_title(p, commander)
                 if editing then draw_input_box(canvas, layout, band, cell)
-                ink := if editing then INK else ink_on(commander_frame(i64'commander))
+                deck_id := deck_colour_identity(p, commander)
+                ink := if editing then INK else ink_on(frame_colour(deck_id))
                 rows, count_rows := deck_title_rows(fonts.card, title, band, cell, editing)
                 for row: rows[:count_rows] {
                     if editing {
@@ -1341,6 +1372,13 @@ draw_editor :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
                         // (domed as the page's buttons are)
                         draw_page_button(canvas, editor_place(layout, bin), DECK_BADGE * cell, TRASH_ICON, angle, icon_scale: 1.2)
                     }
+
+                    // Partner add/remove button left of the trash bin.
+                    partner_btn := deck_partner_at(box, cell)
+                    has_partner := p.decks[at].partner >= 0
+                    partner_icon := if has_partner then PARTNER_REMOVE_ICON else PARTNER_ADD_ICON
+                    partner_ink := if has_partner then CONCEDE_CORAL else ADD_GOLD
+                    draw_page_button(canvas, editor_place(layout, partner_btn), DECK_BADGE * cell, partner_icon, angle, ink: partner_ink, icon_scale: 1.2)
 
                     r := DECK_BADGE * cell
                     if whole then page_tip(.REMOVE_DECK, layout, V4⟨bin.x - r, bin.y - r, 2 * r, 2 * r⟩)
@@ -1992,6 +2030,23 @@ step_editor :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer) 
                     continue
                 }
 
+                // (a deck's partner button: clears partner if set, else opens
+                // commander search to pick a partner for that deck)
+                partner_slot := deck_partner_under(parts, p.deck_count, local, cell)
+                if partner_slot >= 0 {
+                    focus_field(w, .NONE)
+                    if p.decks[partner_slot].partner >= 0 {
+                        set_deck_partner(editor.profile, partner_slot, -1)
+                        cue_sample(.TOGGLE_OFF, at: pointer.at)
+                    }
+                    else {
+                        begin_adding_partner(w, partner_slot)
+                        cue_sample(.PANEL_OPEN, at: pointer.at)
+                    }
+
+                    continue
+                }
+
                 // (a deck's own option's toggle: turned on or off at once)
                 toggled, option := deck_option_under(parts, p.deck_count, local, cell)
                 if toggled >= 0 {
@@ -2118,6 +2173,9 @@ step_editor :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer) 
                 if tap_tile(parts, p, editor.pressed) {
                     begin_adding(w)
                 }
+                else if editor.mode == .ADD and editor.partner_for >= 0 and profiles.list[editor.profile].decks[editor.partner_for].partner >= 0 {
+                    leave_adding(w)
+                }
                 else if editor.mode == .ADD and p.deck_count > decks {
                     clear_filter()
                     focus_field(w, .FILTER)
@@ -2189,12 +2247,18 @@ press_enter :: (w: ^Window, items: [] i32, p: ^Profile) {
         if editor.filter.count == 0 {
             leave_adding(w)
         }
-        else if items.count > 0 and p.deck_count < MAX_DECKS {
-            // (a profile of MAX_DECKS takes no more: the search left as it is)
+        else if items.count > 0 {
             commander := items[Math.clamp(editor.chosen, 0, items.count - 1)]
-            if deck_index(p, commander) < 0 then toggle_deck(profiles.list[editor.profile], commander)
-            clear_filter()
-            focus_field(w, .FILTER)
+            if editor.partner_for >= 0 {
+                set_deck_partner(editor.profile, editor.partner_for, commander)
+                cue_sample(.DECK_ADD)
+                leave_adding(w)
+            }
+            else if p.deck_count < MAX_DECKS {
+                if deck_index(p, commander) < 0 then toggle_deck(profiles.list[editor.profile], commander)
+                clear_filter()
+                focus_field(w, .FILTER)
+            }
         }
     }
     else {
@@ -2278,7 +2342,7 @@ store_field :: (text: [] u8) {
     if editor.field is {
         case .DECK_NAME:
             p := ^profiles.list[editor.profile]
-            editor.naming_original = string'text == commander_name(p.decks[editor.naming_deck].commander)
+            editor.naming_original = string'text == `scratch deck_default_name(p, p.decks[editor.naming_deck].commander)
             if editor.naming_original {
                 profiles.list[editor.profile].decks[editor.naming_deck].title.set("")
             }
@@ -2331,8 +2395,11 @@ tap_tile :: (parts: Editor_Parts, p: ^Profile, local: V2 -> adds: bool) {
     at := deck_index(p, commander)
     if editor.mode is {
         case .ADD:
-            // (a profile of MAX_DECKS takes no more: nothing heard)
-            if at < 0 and profiles.list[index].deck_count < MAX_DECKS {
+            if editor.partner_for >= 0 {
+                set_deck_partner(index, editor.partner_for, commander)
+                cue_sample(.DECK_ADD)
+            }
+            else if at < 0 and profiles.list[index].deck_count < MAX_DECKS {
                 toggle_deck(profiles.list[index], commander)
                 cue_sample(.DECK_ADD)
             }
@@ -2352,6 +2419,16 @@ tap_tile :: (parts: Editor_Parts, p: ^Profile, local: V2 -> adds: bool) {
 // search taking the keys.
 begin_adding :: (w: ^Window) {
     editor.mode = .ADD
+    editor.partner_for = -1
+    editor.deck_undo = ⟨⟩
+    editor.delete_armed = -100
+    clear_filter()
+    focus_field(w, .FILTER)
+}
+
+begin_adding_partner :: (w: ^Window, slot: i64) {
+    editor.mode = .ADD
+    editor.partner_for = slot
     editor.deck_undo = ⟨⟩
     editor.delete_armed = -100
     clear_filter()
@@ -2362,6 +2439,7 @@ begin_adding :: (w: ^Window) {
 leave_adding :: (w: ^Window) {
     focus_field(w, .NONE)
     editor.mode = .DECKS
+    editor.partner_for = -1
     editor.scroll = 0
 }
 
@@ -2535,6 +2613,27 @@ draw_deck_badge :: (canvas: *Draw.Canvas, layout: Layout, place: V2, drawn: Icon
     draw_icon_at(canvas, drawn, at, r * 1.35, ink, angle: angle)
 }
 
+PARTNER_ADD_ICON :: icon(Mdi.ACCOUNT_MULTIPLE_PLUS)
+PARTNER_REMOVE_ICON :: icon(Mdi.ACCOUNT_MULTIPLE_MINUS)
+
+deck_partner_at :: (box: V4, cell: f32 -> V2) #pure {
+    bin := deck_badge_at(box, cell, true)
+    return ⟨bin.x - 2.35 * DECK_BADGE * cell, bin.y⟩
+}
+
+deck_partner_under :: (parts: Editor_Parts, count: i64, local: V2, cell: f32 -> i64) {
+    if !inside_box(parts.grid, local) then return -1
+
+    for i: 0 < count {
+        top_left := tile_at(parts, i)
+        btn := deck_partner_at(V4⟨top_left.x, top_left.y, parts.tile.x, parts.tile.y⟩, cell)
+        if Math.length(local - btn) <= 1.4 * DECK_BADGE * cell
+            return i
+    }
+
+    return -1
+}
+
 // The deck whose bin (editing) is under a touch in the grid, a little
 // past its edge too; -1 for none.
 deck_bin_under :: (parts: Editor_Parts, count: i64, local: V2, cell: f32 -> i64) {
@@ -2645,7 +2744,7 @@ field_text :: (field: Editor_Field -> string) {
             // (a commander's name longer than a title holds, cut to what it
             // does, so what's edited is what's kept: no key loses more than its
             // own character)
-        case .DECK_NAME: if editor.naming_original then first_bytes(deck_title(p, p.decks[editor.naming_deck].commander), NAME_BYTES) else p.decks[editor.naming_deck].title.as_string()
+        case .DECK_NAME: if editor.naming_original then first_bytes(`scratch deck_title(p, p.decks[editor.naming_deck].commander), NAME_BYTES) else p.decks[editor.naming_deck].title.as_string()
         case .NONE: ""
     }
 }

@@ -208,6 +208,28 @@ part_shade :: (from: Draw.Quad_Between, part: Shader.Uniforms(Part_Params), atla
     p := from.pixel
     n := i32'(part.frame.w + 0.5)
 
+    // Circular swatch mode (n == 0): used by the 5-colour panel's toggle
+    // circles so each mana icon sits inside its own living background shader.
+    if n == 0 {
+        radius := Math.max(part.toward.z, 1)
+        coverage := Math.clamp(0.5 - (Math.length(p - part.middle.xy) - radius), 0, 1) * part.raise.x
+        if coverage <= 0 then return ⟨0, 0, 0, 0⟩
+
+        angle := part.frame.x
+        d := p - part.middle.xy
+        local_x := d.x * Math.cos(angle) + d.y * Math.sin(angle)
+        local_y := d.y * Math.cos(angle) - d.x * Math.sin(angle)
+        tile := i32'(part.material.x + 0.5)
+        *rgb := shade_panel_material(p, local_x, local_y, part.stops[0].xyz, part.look, part.more, angle, part.toward.w, tile, atlas, filtering)
+        if part.state.x > 0 {
+            luma := Math.dot(rgb, LUMA)
+            quiet := Math.mix(rgb, V3⟨luma, luma, luma⟩, 0.72) * 0.30
+            rgb = Math.mix(rgb, quiet, part.state.x)
+        }
+
+        return V4⟨rgb.x, rgb.y, rgb.z, 1⟩ * coverage
+    }
+
     // (which edges are the lines it starts and ends at: raise.zw, each one
     // more than its edge, 0 for none)
     first_edge := i32'(part.raise.z + 0.5) - 1
@@ -535,6 +557,36 @@ draw_part :: (canvas: *Draw.Canvas, layout: Layout, k: i64, colours: [] Draw.RGB
     first_raise, last_raise := channel_raises(k, layout.count)
     params.raise = V4⟨first_raise, last_raise, f32'(seat.first_edge + 1), f32'(seat.last_edge + 1)⟩
     canvas.draw_shader_image(low, high - low, PART_SURFACE.code, PART_SURFACE.bindings.part, params, material_image, PART_SURFACE.bindings.atlas, PART_SURFACE.bindings.filtering)
+}
+
+// Draw a circular swatch of a mana colour's living background shader (ivory
+// marble for White, open water for Blue, black marble for Black, cracked
+// volcanic rock for Red, forest floor for Green) inside a 5-colour toggle.
+draw_mana_surface_circle :: (canvas: *Draw.Canvas, middle: V2, radius: f32, angle: f32, colour: Mana, cell: f32, time: f32, selected: bool, shows: f32) {
+    if shows <= 0.002 or radius <= 0
+        return
+
+    id := mono(colour)
+    if plain_until_ready and !Draw.shader_ready(PART_SURFACE.code) {
+        ground := LOOKS.colours[colour].ground
+        ink := if selected then faded(ground, shows) else faded(Math.mix(ground, Draw.rgb(0x181C22), 0.6), shows)
+        canvas.fill_circle(middle, radius, ink)
+
+        return
+    }
+
+    *colours: [Draw.MAX_GRADIENT_COLOURS] Draw.RGBA
+    n, pattern, surface := part_fill(id, cell * 0.55, i64'u8'colour, time, angle, colours)
+    *params: Part_Params
+    look_params(params, colours[:n], pattern, id)
+    params.middle = V4⟨middle.x, middle.y, middle.x, middle.y⟩
+    params.toward = V4⟨0, 0, radius, f32'u8'surface⟩
+    params.frame = V4⟨angle, -radius, radius, 0⟩
+    params.state = V4⟨if selected then 0 else 0.78, 0, 0, cell⟩
+    params.material = V4⟨f32'material_tile(id), 0, 0, 0⟩
+    params.raise = V4⟨shows, 0, 0, 0⟩
+    reach := radius + 2
+    canvas.draw_shader_image(middle - V2⟨reach, reach⟩, V2⟨reach * 2, reach * 2⟩, PART_SURFACE.code, PART_SURFACE.bindings.part, params, material_image, PART_SURFACE.bindings.atlas, PART_SURFACE.bindings.filtering)
 }
 
 // What a part's look gives its shader: its colours (two, each half's own

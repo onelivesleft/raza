@@ -1237,11 +1237,11 @@ life_shortcuts_beside_damage :: () #test {
             cell := widget_cell(layout)
             for seat, k: layout.seats[:players] {
                 width := f32'life_size_of(layout) * 0.95
-                chips := chip_places(layout, k, width, cell)
+                chips, _ := chip_places(layout, k, width, cell)
                 for column: [2] [3] Action⟦LOSS_SHORTCUTS, GAIN_SHORTCUTS⟧ {
                     *positions: [3] V2
                     for kind, i: column {
-                        world := life_shortcut_place(layout, k, kind, 0xFFF, chips, width)
+                        world := life_shortcut_place(layout, k, kind, 0xFFF, chips, chips, width)
                         assert(world.x > 0 and world.y > 0 and world.x < layout.size.x and world.y < layout.size.y, "«players» players at «size»: «k»'s «kind» off the screen")
                         positions[i] = local_of(seat.middle, seat.angle, world)
                         side: f32 = if self_life_delta(kind) > 0 then 1 else -1
@@ -1265,7 +1265,7 @@ enabled_shortcuts_pack_in_order :: () #test {
     layout := laid_out(2, LANDSCAPE)
     cell := widget_cell(layout)
     seat := layout.seats[0]
-    chips := chip_places(layout, 0, cell, cell)
+    chips, _ := chip_places(layout, 0, cell, cell)
     for mask: 0 < 64 {
         *selection := new_game(2)
         for key, i: LIFE_SHORTCUTS {
@@ -1279,7 +1279,7 @@ enabled_shortcuts_pack_in_order :: () #test {
             for key: column {
                 if !has_attack(enabled, key) then continue key
 
-                at := local_of(seat.middle, seat.angle, life_shortcut_place(layout, 0, key, enabled, chips, cell))
+                at := local_of(seat.middle, seat.angle, life_shortcut_place(layout, 0, key, enabled, chips, chips, cell))
                 if seen {
                     assert(Math.abs(at.x - previous.x) < 0.01)
                     assert(Math.abs(at.y - previous.y - OPTION_PITCH * cell) < 0.01)
@@ -1303,9 +1303,9 @@ life_shortcuts_clear_of_the_slot :: () #test {
                 cell := widget_cell(layout)
                 half, foot := slot_extent_for(f32'life_size_of(layout))
                 for seat, k: layout.seats[:players] {
-                    chips := chip_places(layout, k, 2 * half.x, cell)
+                    chips, _ := chip_places(layout, k, 2 * half.x, cell)
                     for kind: LIFE_SHORTCUTS {
-                        world := life_shortcut_place(layout, k, kind, 0xFFF, chips, 2 * half.x)
+                        world := life_shortcut_place(layout, k, kind, 0xFFF, chips, chips, 2 * half.x)
                         at := local_of(seat.middle, seat.angle, world)
                         r := 0.25 * cell
                         assert(Math.abs(at.x) > half.x + r or at.y > foot + r or at.y < 0 - half.y - r, "«style» lines, «players» players at «size»: «k»'s «kind» over its life")
@@ -1693,6 +1693,13 @@ dragged_ends_stay_between :: () #test {
     splits.move_split(0, next + 0.1, LANDSCAPE)
     assert(splits_fit(splits, 4), "still in order: «splits.at[:4]»")
     assert(Math.abs(wrapped_share(next - splits.at[0]) - LEAST_SPLIT) < 0.0001, "stopped LEAST_SPLIT short: «splits.at[0]»")
+
+    // (and dragged back past the one before, it stops by that, not at the
+    // far end)
+    *back := equal_splits(4, LANDSCAPE)
+    previous := back.at[3]
+    back.move_split(0, previous - 0.1, LANDSCAPE)
+    assert(splits_fit(back, 4) and Math.abs(wrapped_share(back.at[0] - previous) - LEAST_SPLIT) < 0.0001, "stopped LEAST_SPLIT past: «back.at[0]»")
     assert(!splits_fit(splits, 5), "they're four players' lines, not five's")
     assert(!splits_fit(Splits⟨⟩, 4), "none aren't any count's")
 }
@@ -1722,6 +1729,36 @@ life_size_follows_the_parts :: () #test {
             for seat, k: layout.seats[:players] {
                 for corner: box_corners(V2⟨0 - half.x, 0 - half.y⟩, V2⟨half.x, foot⟩) {
                     assert(life <= cell + 0.5 or inside(placed(seat.middle, seat.angle, corner), seat.outline[:seat.count]), "«players» players at «size»: «k»'s slot for «life» reaches out of its part")
+                }
+            }
+        }
+    }
+}
+
+// On the table the totals are six players' size at every count, whatever its
+// own lines would fit: each still lies inside its part, its attack spot above
+// its wheels with room for a chip between, in either style, either way up, at
+// any widget scale (five players' side parts, held back by the pill in
+// portrait, once had theirs off the screen's edge). Four and five players'
+// side parts in portrait, facing along the pill, have only room for half a
+// chip.
+locked_totals_stay_in_their_parts :: () #test {
+    for size: [2] V2⟦LANDSCAPE, PORTRAIT⟧ {
+        for style: [2] Lines_Style⟦.ANGLED, .SQUARE⟧ {
+            for scale: [3] f32⟦MIN_WIDGET_SCALE, DEFAULT_WIDGET_SCALE, MAX_WIDGET_SCALE⟧ {
+                for players: 2 <= MAX_PLAYERS {
+                    layout := table_layout(size, style_splits(style, players, size), widget_scale: scale, style: style)
+                    half, foot := slot_extent_for(f32'life_size_of(layout))
+                    for seat, k: layout.seats[:players] {
+                        for corner: box_corners(V2⟨0 - half.x, 0 - half.y⟩, V2⟨half.x, foot⟩) {
+                            assert(inside(placed(seat.middle, seat.angle, corner), seat.outline[:seat.count]), "«style» lines, «players» players at «size», widgets at «scale»: «k»'s life reaches out of its part")
+                        }
+
+                        above := 0 - local_of(seat.middle, seat.angle, seat.icon).y - half.y
+                        along_pill := style == .ANGLED and (players == 4 or players == 5) and size == PORTRAIT
+                        chip: f32 = if along_pill then CHIP_RADIUS / 2 else 2 * CHIP_RADIUS
+                        assert(above >= (chip + DAMAGE_ICON_RADIUS) * cell_of(layout) - 1, "«style» lines, «players» players at «size», widgets at «scale»: «k»'s attack spot «above» above its wheels")
+                    }
                 }
             }
         }
@@ -1795,7 +1832,7 @@ damage_icons_are_in_their_parts :: () #test {
                             assert(!in_controls(layout, edge), "«players» players on «screen»: «k»'s «kind» icon is under the controls")
                         }
 
-                        if found, which := icon_at(layout, game, at) {
+                        if found, which, _ := icon_at(layout, game, at) {
                             assert(found == k and which == kind, "«players» players: «k»'s «kind» icon found as «found»'s «which»")
                         }
                         else if absent { assert(false, "«players» players: «k»'s «kind» icon isn't found where it's drawn") }
@@ -2703,7 +2740,7 @@ chips_are_where_their_commanders_sit :: () #test {
         cell := cell_of(layout)
         for k: 0 < players {
             seat := layout.seats[k]
-            chips := chip_places(layout, k, 2.0 * cell, 1.6 * cell)
+            chips, _ := chip_places(layout, k, 2.0 * cell, 1.6 * cell)
             assert(Math.length(chips[k] - seat.middle) > cell, "own slot reserved for tax")
             for j: 0 < players {
                 if j == k then continue j
@@ -2731,7 +2768,7 @@ chips_lie_toward_their_commanders :: () #test {
         widget := widget_cell(layout)
         for k: 0 < players {
             seat := layout.seats[k]
-            chips := chip_places(layout, k, 2.0 * cell, 1.6 * cell)
+            chips, _ := chip_places(layout, k, 2.0 * cell, 1.6 * cell)
             for j: 0 < players {
                 if j == k then continue j
 
@@ -2771,7 +2808,7 @@ chips_stay_by_the_life_total :: () #test {
                 widget := widget_cell(layout)
                 for k: 0 < players {
                     seat := layout.seats[k]
-                    chips := chip_places(layout, k, 3.0 * cell, 1.9 * cell, has_poison: false)
+                    chips, _ := chip_places(layout, k, 3.0 * cell, 1.9 * cell, has_poison: false)
                     for j: 0 < players {
                         if j == k then continue j
 
@@ -2857,7 +2894,7 @@ poison_sits_clear :: () #test {
         cell := cell_of(layout)
         for k: 0 < players {
             seat := layout.seats[k]
-            chips := chip_places(layout, k, 2.0 * cell, 1.6 * cell)
+            chips, _ := chip_places(layout, k, 2.0 * cell, 1.6 * cell)
             poison := chips[k]
             assert(inside(poison, seat.outline[:seat.count]), "«players» players, part «k»: inside it")
             game := new_game(players)
@@ -2891,7 +2928,7 @@ poison_stays_in_thin_parts :: () #test {
                     seat := layout.seats[k]
                     if !has_room(layout, k) then continue k
 
-                    chips := chip_places(layout, k, 2.0 * cell, 1.6 * cell)
+                    chips, _ := chip_places(layout, k, 2.0 * cell, 1.6 * cell)
                     at := chips[k]
                     assert(inside(at, seat.outline[:seat.count]) and clearance(at, seat.outline[:seat.count]) >= 0.8 * PAIR_REACH * cell, "«players» players, line «edge» dragged «direction»: «k»'s poison at «at» isn't in their part")
                 }
@@ -2909,7 +2946,7 @@ chips_stay_in_their_part :: () #test {
             layout := lay_out(screen, equal_splits(players, screen))
             cell := cell_of(layout)
             for k: 0 < players {
-                chips := chip_places(layout, k, 2.0 * cell, 1.6 * cell)
+                chips, _ := chip_places(layout, k, 2.0 * cell, 1.6 * cell)
                 seat := layout.seats[k]
                 for chip, from: chips[:players] {
                     if from == k then continue chip
@@ -3788,16 +3825,188 @@ restart_waits_for_its_shuffles :: () #test {
         // (Restart again, undone while it waits: no spin as it lands)
         step_input(input, screen, timeline, game, splits, volleys, layout, fonts, restart, 3, random)
         assert(screen.spin_waits and !screen.start_spin.active, "waiting again")
+        played := profiles.deck[0]
+        steps := timeline.past.count
         assert(step_history(screen, timeline, game, splits, false) and !screen.spin_waits, "Undo calls the wait off")
-        frames = 0
-        while any_shuffling() and frames < 600 {
-            step_shuffles(game, timeline, splits, 1.0 / 60)
-            frames += 1
-        }
-
+        assert(!any_shuffling(), "and the shuffles")
+        for 1 <= 120 { step_shuffles(game, timeline, splits, 1.0 / 60) }
         step_restart_wait(screen, random, game.players)
-        assert(!screen.start_spin.active, "landed after the undo: no spin")
+        assert(!screen.start_spin.active, "no spin after the undo")
+        assert(profiles.deck[0] == played and timeline.past.count == steps - 1 and timeline.future.count == 1, "no deck changed after it, and redo still there")
         shuffles = ⟨⟩
+    }
+}
+
+// A format that sets its count locks the players' button, in the pill and
+// seen through the settings; a game kept with another count isn't of it.
+count_is_locked_in_set_formats :: () #test {
+    with scratch.rewind()
+    `scratch {
+        *random := Random.generator(1)
+        for format: [2] Game_Format⟦.THG_30, .THG_40⟧ {
+            *splits: Lines
+            for players: 2 <= MAX_PLAYERS { splits[players] = equal_splits(players, LANDSCAPE) }
+            *layout := lay_out(LANDSCAPE, splits[2])
+            *fonts: Fonts
+            *game := new_game(2, format: format)
+            *screen: Screen_State
+            *timeline: Timeline
+            *volleys: Volleys
+            *input: Input
+            at := capsule_centre(layout, .PLAYERS)
+            for settings: [2] bool⟦false, true⟧ {
+                screen.settings_open = settings
+                step_input(input, screen, timeline, game, splits, volleys, layout, fonts, [1] Pointer⟦⟨1, at, true, false⟩⟧, 1, random)
+                step_input(input, screen, timeline, game, splits, volleys, layout, fonts, [1] Pointer⟦⟨1, at + V2⟨300, 0⟩, false, false⟩⟧, 2, random)
+                assert(!screen.counts.open and screen.settings_open == settings, "«format»: no count runner (the settings open: «settings»)")
+                step_input(input, screen, timeline, game, splits, volleys, layout, fonts, [1] Pointer⟦⟨1, at + V2⟨300, 0⟩, false, true⟩⟧, 2.1, random)
+                assert(game.players == 2 and timeline.past.count == 0, "«format»: still two teams")
+            }
+
+            same, fresh := kept_game(game)
+            assert(!fresh and same.format == format, "kept as it was")
+            game.players = 4
+            other, other_fresh := kept_game(game)
+            assert(!other_fresh and other.format == .COMMANDER and other.players == 4, "four players aren't «format»'s")
+        }
+    }
+}
+
+// The profile page opened while other fingers hold an attack and a line:
+// neither's left to land as it closes.
+profile_page_ends_held_gestures :: () #test {
+    with scratch.rewind()
+    ensure_catalog()
+    `scratch {
+        saved := profiles
+        saved_editor := editor
+        defer profiles = saved
+        defer editor = saved_editor
+        profiles = ⟨⟩
+        parts_taken = ⟨⟩
+        profiles.seat[2] = new_profile()
+        *random := Random.generator(1)
+        for line: [2] bool⟦false, true⟧ {
+            editor = ⟨⟩
+            *splits: Lines
+            splits[4] = equal_splits(4, LANDSCAPE)
+            *layout := lay_out(LANDSCAPE, splits[4])
+            *fonts: Fonts
+            *game := new_game(4)
+            *screen: Screen_State
+            screen.moving_end = -1
+            fold_toggles(screen.toggles)
+            *timeline: Timeline
+            *volleys: Volleys
+            *input: Input
+            from := if line then Math.mix(layout.centre, layout.ends[0], 0.6) else attack_icon(layout, game, 0, .DAMAGE)
+            to := if line then from + V2⟨30, 0⟩ else layout.seats[1].middle
+            step_input(input, screen, timeline, game, splits, volleys, layout, fonts, [1] Pointer⟦⟨1, from, true, false⟩⟧, 1, random)
+            step_input(input, screen, timeline, game, splits, volleys, layout, fonts, [1] Pointer⟦⟨1, to, false, false⟩⟧, 1.1, random)
+            assert(if line then screen.moving_end >= 0 else screen.drags[0].active, "held (a line: «line»)")
+
+            open_toggles(screen.profile_panels, 2)
+            screen.profile_panels.shown[2] = 1
+            places, _, _ := slot_profile_panel(layout, game, 2)
+            *pencil := V2⟨-1, -1⟩
+            for place: places[:profiles.count + 1] { if profile_touch_at(layout, game, screen, place) is edit then pencil = place }
+            step_input(input, screen, timeline, game, splits, volleys, layout, fonts, [2] Pointer⟦⟨1, to, false, false⟩, ⟨2, pencil, true, true⟩⟧, 1.2, random)
+            assert(editor.open, "the page open")
+            assert(screen.moving_end < 0 and !screen.drags[0].active, "nothing held under it (a line: «line»)")
+            editor = ⟨⟩
+            step_input(input, screen, timeline, game, splits, volleys, layout, fonts, [1] Pointer⟦⟨1, to, false, true⟩⟧, 1.3, random)
+            assert(volleys.list.count == 0 and !screen.pickers[1].open and game.life[1] == STARTING_LIFE, "nothing lands")
+        }
+    }
+}
+
+// What another player does while a line's dragged is a step that keeps the
+// lines from before the drag, not where it had got to.
+steps_during_a_line_drag_keep_the_lines :: () #test {
+    with scratch.rewind()
+    `scratch {
+        *random := Random.generator(1)
+        *splits: Lines
+        splits[4] = equal_splits(4, LANDSCAPE)
+        before := splits[4]
+        *layout := lay_out(LANDSCAPE, splits[4])
+        *fonts: Fonts
+        *game := new_game(4)
+        *screen: Screen_State
+        screen.moving_end = -1
+        fold_toggles(screen.toggles)
+        *timeline: Timeline
+        *volleys: Volleys
+        *input: Input
+        from := Math.mix(layout.centre, layout.ends[0], 0.6)
+        step_input(input, screen, timeline, game, splits, volleys, layout, fonts, [1] Pointer⟦⟨1, from, true, false⟩⟧, 1, random)
+        step_input(input, screen, timeline, game, splits, volleys, layout, fonts, [1] Pointer⟦⟨1, from + V2⟨40, 0⟩, false, false⟩⟧, 1.1, random)
+        assert(screen.moving_end >= 0 and splits[4] != before, "a line dragged")
+        timeline.remember(game, splits)
+        game.life[2] -= 3
+        assert(timeline.past[0].lines[4] == before, "the step keeps the lines from before")
+        step_input(input, screen, timeline, game, splits, volleys, layout, fonts, [1] Pointer⟦⟨1, from + V2⟨40, 0⟩, false, true⟩⟧, 1.2, random)
+        assert(timeline.past.count == 2 and timeline.past[1].lines[4] == before and !timeline.line_held, "the drag a step of its own")
+        timeline.remember(game, splits)
+        assert(timeline.past[2].lines[4] == splits[4], "let go, a step keeps the lines as they are")
+    }
+}
+
+// A deck's options changed on the profile page stay changed as an earlier
+// step is undone, and redone, and the profile keeps them.
+page_options_outlast_an_undo :: () #test {
+    with scratch.rewind()
+    ensure_catalog()
+    `scratch {
+        saved := profiles
+        defer profiles = saved
+        profiles = ⟨⟩
+        parts_taken = ⟨⟩
+        index := new_profile()
+        toggle_deck(profiles.list[index], 3)
+        profiles.seat[0] = index
+        profiles.deck[0] = 3
+        *splits: Lines
+        splits[4] = equal_splits(4, LANDSCAPE)
+        *game := new_game(4)
+        *screen: Screen_State
+        *timeline: Timeline
+        follow_profile_options(game, ^timeline)
+        timeline.remember(game, splits)
+        game.life[0] = 31
+        had := has_attack(game.attacks[0], .POISON)
+        toggle_deck_option(index, 0, .POISON)
+        follow_profile_options(game, ^timeline)
+        assert(has_attack(game.attacks[0], .POISON) != had, "the part takes it")
+        kept := profiles.list[index].decks[0].attacks
+        for again: [2] bool⟦false, true⟧ {
+            assert(step_history(screen, timeline, game, splits, again), "a step to go to")
+            follow_profile_options(game, ^timeline)
+            assert(game.life[0] == i32'(if again then 31 else STARTING_LIFE) and has_attack(game.attacks[0], .POISON) != had, "the life goes back, the option doesn't (redone: «again»)")
+            assert(profiles.list[index].decks[0].attacks == kept, "the deck keeps it (redone: «again»)")
+        }
+    }
+}
+
+// Lines can be dragged at every widget scale, those too big for the count's
+// standard lines to leave every attack button clear too.
+lines_move_at_every_widget_scale :: () #test {
+    for size: [2] V2⟦LANDSCAPE, PORTRAIT⟧ {
+        for scale: [5] f32⟦1, DEFAULT_WIDGET_SCALE, 1.45, 1.6, MAX_WIDGET_SCALE⟧ {
+            for players: 3 <= MAX_PLAYERS {
+                *moves := 0
+                for k: 0 < players {
+                    for by: [2] f32⟦-0.02, 0.02⟧ {
+                        *splits := equal_splits(players, size)
+                        start := splits.at[k]
+                        splits.move_split_with_clearance(k, wrapped_share(start + by), size, widget_scale: scale)
+                        if splits.at[k] != start then moves += 1
+                    }
+                }
+
+                assert(moves >= players, "«players» players at «size», widgets at «scale»: «moves» of «2 * players» drags moved")
+            }
+        }
     }
 }
 
@@ -4167,7 +4376,7 @@ tapping_poison_and_commander_chips_edits_totals :: () #test {
         // + 0 to clear it.
         width := life_area_width(fonts, game.life[0])
         cap := f32'fonts.life.cap_height
-        chips := chip_places(layout, 0, width, cap, has_poison: true)
+        chips, _ := chip_places(layout, 0, width, cap, has_poison: true)
         poison_at := chips[0]
         step_input(input, screen, timeline, game, splits, volleys, layout, fonts, [1] Pointer⟦⟨1, poison_at, true, true⟩⟧, 1.0, random)
         assert(screen.pickers[0].open and screen.pickers[0].mode == .SET_POISON and screen.pickers[0].tens == 10 and screen.pickers[0].units == 0, "poison badge opens picker at current poison")
@@ -4184,7 +4393,7 @@ tapping_poison_and_commander_chips_edits_totals :: () #test {
 
         // Tap lethal commander chip (from seat 1) -> opens picker pre-selected
         // on 21; set to 15 to revive without changing life.
-        chips2 := chip_places(layout, 0, width, cap, has_poison: false)
+        chips2, _ := chip_places(layout, 0, width, cap, has_poison: false)
         step_input(input, screen, timeline, game, splits, volleys, layout, fonts, [1] Pointer⟦⟨4, chips2[1], true, true⟩⟧, 2.0, random)
         assert(screen.pickers[0].open and screen.pickers[0].mode == .SET_COMMANDER and screen.pickers[0].subject == 1 and screen.pickers[0].tens == 20 and screen.pickers[0].units == 1, "commander chip opens picker at current commander damage")
 
@@ -4276,15 +4485,365 @@ ninety_nine_is_two_wheels :: () #test {
     assert(drum_shape(fonts, turning).wheels == 3, "turning toward 100")
 }
 
-// A strike at one's own life is shown, heard and undone as life paid.
-own_life_strikes_are_life_paid :: () #test {
+// Self-targeted strikes apply poison and commander damage as asked, and drop
+// lifelink's return heal onto oneself.
+own_life_strikes_keep_commander_and_poison :: () #test {
     with scratch.rewind()
     layout := laid_out(4, LANDSCAPE)
     *game := new_game(4)
     *volleys: Volleys
     `scratch {
-        strike(game, volleys, layout, 1, 1, 5, .POISON)
-        assert(volleys.list[0].kind == .DAMAGE and game.poison[1] == 0 and game.life[1] == STARTING_LIFE - 5, "life alone")
-        assert(volleys.pending[1][1] == 5, "taken as it lands")
+        strike(game, volleys, layout, 1, 1, 3, .POISON)
+        assert(volleys.list[0].kind == .POISON and game.poison[1] == 3 and game.life[1] == STARTING_LIFE, "self poison")
+        assert(volleys.pending[1][1] == 0, "poison takes no life")
+        strike(game, volleys, layout, 1, 1, 6, .COMMANDER)
+        assert(volleys.list[1].kind == .COMMANDER and game.commander[1][1] == 6 and game.life[1] == STARTING_LIFE - 6, "self commander damage")
+        assert(volleys.pending[1][1] == 6, "commander damage takes life as it lands")
+        strike(game, volleys, layout, 1, 1, 4, .LIFELINK)
+        assert(volleys.list[2].kind == .DAMAGE and game.life[1] == STARTING_LIFE - 10, "self lifelink drops heal")
+
+        // Self commander chip is hit-tested (both alive and lethal 21) so the
+        // player can edit or clear it via the number grid.
+        *fonts: Fonts
+        *screen: Screen_State
+        at := self_commander_place(layout, fonts, game, 1, resting_drum(1, game.life[1]), widget_cell(layout))
+        if v, a, is_p := commander_chip_at(layout, fonts, game, screen, at) {
+            assert(v == 1 and a == 1 and !is_p, "self commander chip hit while alive")
+        }
+        else if absent {
+            assert(false, "expected self commander chip hit")
+        }
+
+        game.commander[1][1] = LETHAL_COMMANDER_DAMAGE
+        lethal_at := self_commander_place(layout, fonts, game, 1, resting_drum(1, game.life[1]), widget_cell(layout))
+        if lv, la, lp := commander_chip_at(layout, fonts, game, screen, lethal_at) {
+            assert(lv == 1 and la == 1 and !lp, "self commander chip hit when lethal")
+        }
+        else if absent {
+            assert(false, "expected self commander chip hit when lethal")
+        }
+    }
+}
+
+// Holding Restart opens the format menu; choosing a format starts a game with
+// its rules and makes subsequent short presses repeat it until a new session
+// returns short presses to Commander.
+restart_hold_opens_format_menu_and_remembers_last_preset :: () #test {
+    with scratch.rewind()
+    `scratch {
+        saved := profiles
+        defer profiles = saved
+        profiles = ⟨⟩
+        profiles.last_active = unix_seconds()
+        profiles.session_due = false
+        *random := Random.generator(seed: 11)
+        *splits: Lines
+        splits[4] = equal_splits(4, LANDSCAPE)
+        splits[2] = equal_splits(2, LANDSCAPE)
+        *layout := lay_out(LANDSCAPE, splits[4])
+        *fonts: Fonts
+        *game := new_game(4)
+        *screen: Screen_State
+        *timeline: Timeline
+        *volleys: Volleys
+        *input: Input
+
+        // Hold Restart past RESTART_HOLD_SECONDS -> format menu opens.
+        down := [1] Pointer⟦⟨1, capsule_centre(layout, .RESTART), true, false⟩⟧
+        step_input(input, screen, timeline, game, splits, volleys, layout, fonts, down, 10.0, random)
+        assert(!screen.format_menu_open and input.restart.held, "pressing starts hold")
+        held := [1] Pointer⟦⟨1, capsule_centre(layout, .RESTART), false, false⟩⟧
+        step_input(input, screen, timeline, game, splits, volleys, layout, fonts, held, 10.0 + RESTART_HOLD_SECONDS + 0.05, random)
+        assert(screen.format_menu_open, "holding opens format menu")
+
+        // Tap Two-Headed Giant · 30 row -> 2 teams, 30 life, 15 poison lethal.
+        p := format_menu_panel(layout)
+        thg_row := V2⟨p.middle.x, p.rows_top + 4 * (p.row_height + p.row_gap) + p.row_height / 2⟩
+        choose := [1] Pointer⟦⟨2, thg_row, true, true⟩⟧
+        step_input(input, screen, timeline, game, splits, volleys, layout, fonts, choose, 11.0, random)
+        assert(!screen.format_menu_open and game.format == .THG_30 and game.players == 2 and game.life[0] == 30, "THG 30 started")
+        assert(restart_format(game) == .THG_30, "repeats THG 30 in same session")
+
+        // Short tap Restart -> repeats THG 30.
+        game.life[0] = 12
+        *layout2 := lay_out(LANDSCAPE, splits[2])
+        tap := [1] Pointer⟦⟨3, capsule_centre(layout2, .RESTART), true, true⟩⟧
+        step_input(input, screen, timeline, game, splits, volleys, layout2, fonts, tap, 12.0, random)
+        assert(game.format == .THG_30 and game.life[0] == 30, "short tap repeated THG 30")
+
+        // New session due -> short tap Restart returns to Commander.
+        profiles.session_due = true
+        assert(restart_format(game) == .COMMANDER, "new session defaults to Commander")
+        step_input(input, screen, timeline, game, splits, volleys, layout2, fonts, tap, 13.0, random)
+        assert(game.format == .COMMANDER and game.life[0] == 40, "short tap started Commander on new session")
+    }
+}
+
+// Partner decks combine colour identities, round-trip through JSON and QR v3,
+// expose dual commander attack icons and separate partner tax, and track
+// paired victim commander damage chips independently.
+partner_decks_round_trip_and_track_independently :: () #test {
+    with scratch.rewind()
+    ensure_catalog()
+    if Draw.add_font(MANA) is bad_font then assert(false, "Mana")
+    if Draw.add_font(CRIMSON_PRO) is bad_font then assert(false, "Crimson Pro")
+    if Draw.add_font(REGISTER_FONT) is bad_font then assert(false, "Raza Register")
+    `scratch {
+        saved := profiles
+        defer profiles = saved
+        profiles = ⟨⟩
+        tymna := { if c := commander_named("Tymna the Weaver") { i32'c } else if absent { i32'0 } }
+        thrasios := { if c := commander_named("Thrasios, Triton Hero") { i32'c } else if absent { i32'1 } }
+        index := new_profile()
+        set_name(profiles.list[index], "Ann Smith")
+        toggle_deck(profiles.list[index], tymna)
+        set_deck_partner(index, 0, thrasios)
+        profiles.seat[0] = index
+        profiles.deck[0] = tymna
+
+        // Combined colour identity (W/B + G/U = WUBG) and default title.
+        combined := deck_colour_identity(^profiles.list[index], tymna)
+        assert(combined == (commander_identity(i64'tymna) | commander_identity(i64'thrasios)), "combined partner identity")
+        assert(seat_partner(0) == thrasios, "seat_partner returns Thrasios")
+
+        // JSON round-trip.
+        json_text := profiles_json()
+        if back := read_profiles(json_text) {
+            assert(back.list[0].decks[0].partner == thrasios, "partner preserved in JSON")
+        }
+        else if bad_profiles {
+            assert(false, "profiles JSON failed")
+        }
+
+        // QR v3 round-trip.
+        qr_bytes := code_of_profile(^profiles.list[index])
+        assert(qr_bytes[2] == 3, "uses QR v3 when partner is set")
+        if decoded := profile_of_code(qr_bytes) {
+            assert(decoded.deck_count == 1 and decoded.decks[0].commander == tymna and decoded.decks[0].partner == thrasios, "partner preserved in QR")
+        }
+        else if fault {
+            assert(false, "QR decode failed")
+        }
+
+        // Dual commander attack icons, separate tax, and paired chips.
+        *game := new_game(4)
+        game.identity[0] = combined
+        *layout := lay_out(LANDSCAPE, equal_splits(4, LANDSCAPE))
+        *fonts: Fonts
+        if fonts.reload_fonts(TEXT_FAMILY, layout) is os_error then assert(false, "fonts")
+        if fonts.resize_widget_fonts(layout) is os_error then assert(false, "widget fonts")
+        if fonts.resize_life(TEXT_FAMILY, layout, wait: true) is os_error then assert(false, "life font")
+        *screen: Screen_State
+        p_icon := attack_icon(layout, game, 0, .COMMANDER, partner: true)
+        if who, which, icon_p := icon_at(layout, game, p_icon) {
+            assert(who == 0 and which == .COMMANDER and icon_p, "partner commander attack icon hit")
+        }
+        else if absent {
+            assert(false, "expected partner attack icon hit")
+        }
+
+        main_tax := tax_place_for(layout, 0, fonts, resting_drum(0, game.life[0]), widget_cell(layout), 0, has_partner: true, partner: false)
+        ptax := tax_place_for(layout, 0, fonts, resting_drum(0, game.life[0]), widget_cell(layout), 0, has_partner: true, partner: true)
+        assert(local_of(layout.seats[0].middle, layout.seats[0].angle, main_tax).x < local_of(layout.seats[0].middle, layout.seats[0].angle, ptax).x, "main commander tax sits left of partner tax")
+        if tp, tax_p := tax_button_at(layout, fonts, game, screen, main_tax) {
+            assert(tp == 0 and !tax_p, "main commander tax button hit")
+        }
+        else if absent {
+            assert(false, "expected main commander tax button hit")
+        }
+
+        if tp2, tax_p2 := tax_button_at(layout, fonts, game, screen, ptax) {
+            assert(tp2 == 0 and tax_p2, "partner tax button hit")
+        }
+        else if absent {
+            assert(false, "expected partner tax button hit")
+        }
+
+        deal_attack(game, .COMMANDER, 0, 1, 9, partner: false)
+        deal_attack(game, .COMMANDER, 0, 1, 7, partner: true)
+        _, partner_chips := chip_places(layout, 1, drawn_life_width(fonts, screen, game, 1), life_area_height(fonts), has_poison: false, drop: life_area_drop(fonts), paired: paired_chips(game, 1))
+        p_chip := partner_chips[0]
+        if v, a, chip_p := commander_chip_at(layout, fonts, game, screen, p_chip) {
+            assert(v == 1 and a == 0 and chip_p, "paired partner chip hit")
+        }
+        else if absent {
+            assert(false, "expected paired partner chip hit")
+        }
+    }
+}
+
+// A partner deck's pairs, in every count, orientation, style and widget scale,
+// every seat's both commanders having dealt everyone (themselves too) damage:
+// the two taxes inside their part and apart, the chips inside theirs, off the
+// wheels, and each pair's two apart.
+partner_pairs_fit_their_parts :: () #test {
+    with scratch.rewind()
+    if Draw.add_font(MANA) is bad_font then assert(false, "Mana")
+    if Draw.add_font(CRIMSON_PRO) is bad_font then assert(false, "Crimson Pro")
+    if Draw.add_font(REGISTER_FONT) is bad_font then assert(false, "Raza Register")
+    ensure_catalog()
+    `scratch {
+        saved := profiles
+        defer profiles = saved
+        profiles = ⟨⟩
+        both := new_profile()
+        toggle_deck(profiles.list[both], 0)
+        set_deck_partner(both, 0, 1)
+        for k: 0 < MAX_PLAYERS {
+            profiles.seat[k] = both
+            profiles.deck[k] = 0
+        }
+
+        for size: [2] V2⟦LANDSCAPE, PORTRAIT⟧ {
+            for style: [2] Lines_Style⟦.ANGLED, .SQUARE⟧ {
+                for scale: [3] f32⟦1, DEFAULT_WIDGET_SCALE, MAX_WIDGET_SCALE⟧ {
+                    *fonts: Fonts
+                    for players: 2 <= MAX_PLAYERS {
+                        *layout := table_layout(size, style_splits(style, players, size), widget_scale: scale, style: style)
+                        if fonts.reload_fonts(TEXT_FAMILY, layout) is os_error then assert(false, "fonts")
+                        if fonts.resize_widget_fonts(layout) is os_error then assert(false, "widget fonts")
+                        if fonts.resize_life(TEXT_FAMILY, layout, wait: true) is os_error then assert(false, "life font")
+                        *game := new_game(players)
+                        assert(team_second_commander(game, 0) == 1, "a partner deck at each seat")
+                        for k: 0 < players {
+                            game.tax[k] = 2
+                            game.tax_partner[k] = 4
+                            for from: 0 < players {
+                                game.commander[k][from] = 3
+                                game.commander_partner[k][from] = 4
+                            }
+                        }
+
+                        widget := widget_cell(layout)
+                        r := CHIP_RADIUS * widget
+                        for k: 0 < players {
+                            seat := layout.seats[k]
+                            points := seat.outline[:seat.count]
+                            named := `scratch "«players» players, «size», «style», widgets at «scale», part «k»"
+                            drum := resting_drum(k, game.life[k])
+                            main_tax := tax_place_for(layout, k, fonts, drum, widget, 2, has_partner: true, partner: false, partner_tax: 4)
+                            partner := tax_place_for(layout, k, fonts, drum, widget, 2, has_partner: true, partner: true, partner_tax: 4)
+
+                            // (one of them is where a lone tax would be: the
+                            // other's the one placed by room)
+                            outer := if main_tax == tax_place(seat, fonts, drum, widget, 2) then partner else main_tax
+                            assert(tax_fits(layout, k, outer, widget), "no room for the outer tax: «named», taxes «main_tax» «partner», middle «seat.middle», angle «seat.angle», outline «points»")
+                            assert(Math.length(main_tax - partner) >= 2 * TAX_REACH * widget, "the taxes overlap: «named»")
+
+                            base := self_commander_place(layout, fonts, game, k, drum, widget)
+                            own := self_chip_place(seat, base, true, false, widget, drum_shape(fonts, drum).foot)
+                            own_partner := self_chip_place(seat, base, true, true, widget, drum_shape(fonts, drum).foot)
+                            assert(chip_fits(own, points, r) and chip_fits(own_partner, points, r), "own chips past the edge: «named», at «own» and «own_partner» from «base», middle «seat.middle», outline «points»")
+                            assert(Math.length(own - own_partner) >= 2 * r, "own chips overlap: «named»")
+
+                            half := drum_shape(fonts, drum).half
+                            chips, partner_chips := chip_places(layout, k, 2 * half.x, life_area_height(fonts), has_poison: false, drop: life_area_drop(fonts), paired: paired_chips(game, k))
+                            for from: 0 < players {
+                                if from == k then continue from
+
+                                assert(Math.length(chips[from] - partner_chips[from]) >= 1.4 * r, "a pair's chips overlap: «named», from «from»")
+                                for at: [2] V2⟦chips[from], partner_chips[from]⟧ {
+                                    assert(inside(at, points), "a chip is outside its part: «named», from «from»")
+                                    local := local_of(seat.middle, seat.angle, at)
+                                    assert(Math.abs(local.x) >= half.x - 0.1 or Math.abs(local.y) >= half.y - 0.1, "a chip is on the wheels: «named», from «from»")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+thg_40_teammate_seats :: () #test {
+    with scratch.rewind()
+    ensure_catalog()
+    `scratch {
+        saved := profiles
+        defer profiles = saved
+        profiles = ⟨⟩
+        parts_taken = ⟨⟩
+        shuffles = ⟨⟩
+        krenko := i32'5
+        talrand := i32'9
+        ann := new_profile()
+        set_name(profiles.list[ann], "Ann Smith")
+        toggle_deck(profiles.list[ann], krenko)
+        bo := new_profile()
+        set_name(profiles.list[bo], "Bo")
+        toggle_deck(profiles.list[bo], talrand)
+
+        *game := new_game(2, format: .THG_40)
+        *timeline: Timeline
+        lines: Lines = ⟨⟩
+        assert(has_teammate_seats(game) and active_profile_slots(game) == 4, "2HG 40 activates 4 profile slots")
+        assert(teammate_slot_of(game, 0) == 2 and teammate_slot_of(game, 1) == 3, "teammate slots pair with teams")
+        assert(team_seat_of(game, 2) == 0 and team_seat_of(game, 3) == 1, "teammate slots map back to team seats")
+
+        choose_profile(game, timeline, lines, 0, ann)
+        choose_profile(game, timeline, lines, 2, bo)
+        assert(team_primary_commander(game, 0) == krenko and team_second_commander(game, 0) == talrand, "both teammates' commanders active on team 0")
+        expected_id := commander_identity(i64'krenko) | commander_identity(i64'talrand)
+        assert(game.identity[0] == expected_id, "team colour identity combines both teammates' decks")
+
+        for size: [2] V2⟦LANDSCAPE, PORTRAIT⟧ {
+            layout := lay_out(size, equal_splits(2, size))
+            *screen: Screen_State = ⟨toggles: FOLDED_TOGGLES⟩
+            seat := layout.seats[0]
+            p0 := slot_profile_button_place(layout, game, 0)
+            p2 := slot_profile_button_place(layout, game, 2)
+            c0 := slot_commander_button_place(layout, game, 0)
+            c2 := slot_commander_button_place(layout, game, 2)
+            assert(local_of(p0, seat.angle, p2).y < -0.1, "teammate profile sits above primary profile")
+            assert(local_of(c0, seat.angle, c2).y < -0.1, "teammate deck avatar sits above primary deck avatar")
+            assert(inside(p2, seat.outline[:seat.count]) and inside(c2, seat.outline[:seat.count]), "teammate buttons stay inside team seat")
+            assert(profile_touch_at(layout, game, screen, p2) is profile_button, "teammate profile button hit")
+            assert(profile_touch_at(layout, game, screen, c2) is commander_button, "teammate deck avatar hit")
+
+            // Unseated teammate gets a five-colour button beside its profile.
+            fc3 := slot_colour_button_place(layout, game, 3)
+            fc := profile_touch_at(layout, game, screen, fc3)
+            if fc is five_colours { assert(five_colours == 1, "unseated teammate five-colour button opens team 1 colours") } else { assert(false, "expected unseated teammate five-colour hit") }
+
+            // Bottom row's open profile panel takes clicks over the teammate
+            // row above it.
+            *panel_screen := screen
+            open_toggles(panel_screen.profile_panels, 0)
+            panel_screen.profile_panels.shown[0] = 1
+            places, _, _ := slot_profile_panel(layout, game, 0)
+            hit := profile_touch_at(layout, game, panel_screen, places[0])
+            if hit is profile { assert(profile.seat == 0 and profile.index == 0, "bottom profile panel wins over teammate button") } else { assert(false, "expected bottom profile panel hit") }
+        }
+
+        // Dual commander attack icons and side-by-side tax buttons appear for
+        // both teammates.
+        slots, count, _ := attack_slots_of(game, 0)
+        *cmd_icons := 0
+        for s: slots[:count] { if s.kind == .COMMANDER then cmd_icons += 1 }
+        assert(cmd_icons == 2, "2HG 40 team with two seated decks gets both commander attack icons")
+    }
+}
+
+confirm_auto_picks_after_five_seconds :: () #test {
+    with scratch.rewind()
+    `scratch {
+        *game := new_game(4)
+        *timeline: Timeline
+        *volleys: Volleys
+        *screen: Screen_State
+        *fonts: Fonts
+        splits := equal_splits(4, LANDSCAPE)
+        *lines := Lines⟨⟩
+        lines[4] = splits
+        layout := lay_out(LANDSCAPE, splits)
+        screen.confirms[1] = ⟨open: true, from: 1, to: 0, kind: .COMMANDER, amount: 6, at: layout.seats[0].middle⟩
+
+        step_confirms(screen, timeline, game, lines, volleys, layout, fonts, 4.9)
+        assert(screen.confirms[1].open and game.life[0] == STARTING_LIFE, "still open before 5 seconds")
+
+        step_confirms(screen, timeline, game, lines, volleys, layout, fonts, 0.2)
+        assert(!screen.confirms[1].open and game.life[0] == STARTING_LIFE - 6 and game.commander[0][1] == 6, "picks main value at 5 seconds")
+        assert(timeline.undo(game, lines) and game.life[0] == STARTING_LIFE and game.commander[0][1] == 0, "auto-picked damage is undoable")
     }
 }

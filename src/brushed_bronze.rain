@@ -42,7 +42,7 @@ bronze_bead :: (atlas: Shader.Texture_2D, filtering: Shader.Sampler, p: V2, widt
 Register_Barrel :: struct {
     middle: V4 // centre and the player's cosine, sine
     shape: V4 // half width, window half height, radius, cap height (pixels)
-    travel: f32 // arc length advanced along the cylinder (pixels)
+    light: V4 // arc length advanced (pixels), under-light (0..1), lamp x (-1.1..1.1), unused
 }
 
 register_metal :: (from: Draw.Quad_Between, barrel: Shader.Uniforms(Register_Barrel), atlas: Shader.Texture_2D, filtering: Shader.Sampler -> colour: V4) {
@@ -50,7 +50,7 @@ register_metal :: (from: Draw.Quad_Between, barrel: Shader.Uniforms(Register_Bar
     p := V2⟨d.x * barrel.middle.z + d.y * barrel.middle.w, d.y * barrel.middle.z - d.x * barrel.middle.w⟩
     cap := barrel.shape.w
     angle := Math.asin(Math.clamp(p.y / barrel.shape.z, -1, 1))
-    surface := V2⟨p.x, angle * barrel.shape.z - barrel.travel⟩ / cap
+    surface := V2⟨p.x, angle * barrel.shape.z - barrel.light.x⟩ / cap
     height := Math.clamp(0.5 + 0.5 * p.y / barrel.shape.y, 0, 1)
     across := Math.clamp(0.5 + 0.5 * p.x / barrel.shape.x, 0, 1)
 
@@ -60,7 +60,17 @@ register_metal :: (from: Draw.Quad_Between, barrel: Shader.Uniforms(Register_Bar
     end := (half.x - Math.abs(p.x)) / cap
     shoulder := (end - 0.088) / 0.023
     bevel := 0.62 + 0.38 * Math.smoothstep(0, 0.13, end) + 0.13 * Math.exp(0 - shoulder * shoulder)
-    rgb := bronze_finish(atlas, filtering, surface, cap * Math.cos(angle), across, height, bevel)
+    *rgb := bronze_finish(atlas, filtering, surface, cap * Math.cos(angle), across, height, bevel)
+    if barrel.light.y > 0 {
+        end_rim := 1 - Math.smoothstep(0, 0.24, end)
+        tb_rim := Math.smoothstep(barrel.shape.y * 0.52, barrel.shape.y, Math.abs(p.y))
+        u := p.x / Math.max(barrel.shape.x, 1)
+        lamp_x := barrel.light.z
+        sweep_bias := Math.mix(1.0, 0.45 + 0.55 * Math.exp(0 - (u - lamp_x) * (u - lamp_x) * 1.2), Math.min(Math.abs(lamp_x), 1))
+        under_glow := Math.clamp(end_rim * 0.95 + tb_rim * 0.78, 0, 1) * barrel.light.y * sweep_bias
+        rgb = Math.clamp(rgb + V3⟨1.0, 0.80, 0.34⟩ * (under_glow * 0.68), 0, 1)
+    }
+
     distance := round_box_distance(p, half, cap * 0.065)
     coverage := Math.clamp(0.5 - distance, 0, 1)
     colour = V4⟨rgb.x, rgb.y, rgb.z, 1⟩ * coverage
@@ -69,11 +79,11 @@ register_metal :: (from: Draw.Quad_Between, barrel: Shader.Uniforms(Register_Bar
 Register_Metal :: shader { vertex: Draw.quad_place; fragment: register_metal }
 REGISTER_METAL :: Register_Metal(Draw.SHADER_TARGET)
 
-draw_register_metal :: (canvas: *Draw.Canvas, centre: V2, angle: f32, half: V2, radius: f32, cap: f32, travel: f32) {
+draw_register_metal :: (canvas: *Draw.Canvas, centre: V2, angle: f32, half: V2, radius: f32, cap: f32, travel: f32, glow: f32 = 0, lamp_x: f32 = 0) {
     reach := half + V2⟨1, 1⟩
     low, high := turned_bounds(centre, angle, box_corners(V2⟨0, 0⟩ - reach, reach)[:])
     at := Math.floor(low)
-    params := Register_Barrel⟨V4⟨centre.x, centre.y, Math.cos(angle), Math.sin(angle)⟩, V4⟨half.x, half.y, radius, cap⟩, travel⟩
+    params := Register_Barrel⟨V4⟨centre.x, centre.y, Math.cos(angle), Math.sin(angle)⟩, V4⟨half.x, half.y, radius, cap⟩, V4⟨travel, glow, lamp_x, 0⟩⟩
     canvas.draw_shader_image(at, Math.ceil(high) - at, REGISTER_METAL.code, REGISTER_METAL.bindings.barrel, params, material_image, REGISTER_METAL.bindings.atlas, REGISTER_METAL.bindings.filtering)
 }
 

@@ -115,8 +115,13 @@ stays behind what's on it.
   enough above its wheels for a commander chip between them (in the
   standard lines); where the controls in the middle hold it back, the life
   total moves down toward its player instead, as far as still keeps it in
-  its part, and where that isn't far enough, the count's totals are made
-  smaller till it is.
+  its part (every corner of it, the odometer's too, 0.3 of a cell from the
+  screen's edge, however its part faces that), and where that isn't far
+  enough, the count's totals are made smaller till it is, unless their size
+  is the locked one: then the chips between have less room (four and five
+  players' side parts in portrait, angled). A locked total that would reach
+  past the screen's edge where its part puts it (five players' upper two in
+  landscape) is drawn back to it.
 - **A small screen zoomed.** On a screen small to the eye (a phone's: the
   window's scale is its density, 3 at 480 dpi) a cell would be too small to
   read or touch, so everything is zoomed till a cell is at least
@@ -167,7 +172,10 @@ stays behind what's on it.
   toggle's radius and 0.12 cells past the toggles beside them, its corners
   rounded 0.34 cells (as round as the other panes read; without the table
   kept to blur, a plain slate pentagon rounded the same), growing out
-  of the icon with them. After a reset (every seat its starting colours) they're open, and
+  of the icon with them. Each colour toggle draws inside a circular swatch of
+  its colour's own living background shader (ivory marble, open water, black
+  marble, cracked volcanic rock, or forest floor) under a watch-glass dome
+  overlay — bright and glowing when selected, muted when unselected. After a reset (every seat its starting colours) they're open, and
   stay so till they're folded: the pentagon's middle touched, or a touch
   in the part off them, folds them at once, drawing in to the icon, 0.2 s.
   The icon touched opens them; it fades as they open, and takes no touch
@@ -646,10 +654,28 @@ throws**, each colour as its own element, as damage or commander damage.
   five-colour button's size at its least, kept that much further from the
   profile button and the part's sides as it grows). It opens a panel of the
   profile's decks, as circles in their names' order, as the profile page
-  has them too (the one played ringed; one picked, or a shuffle landing,
-  shows its commander's name by the commander button, outlined, for 1.6 s,
-  then fading over 0.8 s: under it from its left edge where the name fits
-  in the part there, else on its right), the five-colour
+  has them too (the one played ringed; one picked, or a manual shuffle
+  landing, shows its commander's name by the commander button, outlined, for
+  1.6 s, then fading over 0.8 s, while a shuffle landing as part of Restart
+  keeps its deck name visible through the starting-player spin and fades it
+  in lockstep with the starting player's raised channel markers as the first
+  game action lowers them: under it from its left edge where the name fits
+  in the part there, else on its right). A deck can optionally pair a second
+  commander (`partner`: Partner / Background / Doctor's Companion / Friends
+  Forever) from the profile editor's Edit Mode (stored in profile JSON and
+  QR v3 codes; not offered for Manual Colours): its colour identity is the
+  union of both cards, its default title is "A & B", its card art and
+  commander button split left/right with a bronze hairline, its seat shows a
+  second commander-damage attack icon beside the first (each badged with its
+  commander's mini-avatar pip) and a second Commander Tax button to the left
+  of the normal one (main commander left, partner right; where the part has
+  no room there, the main's raised beside the wheels till it's clear of the
+  part's edge and its corner's buttons, and where there's none at all, the
+  partner's is below the normal one, or the odometer's other side), and each
+  commander tracks its own independent 21 commander damage (a chip each on a
+  victim when both have dealt damage, side by side along the edge of their
+  wheels' slot, never over the wheels, all closing up where there are more
+  than go round it). The panel also holds the five-colour
   button (its toggles opening as they always do), a shuffle (in bronze,
   dice), and a shuffle toggle (in bronze: shuffle-variant on, as a new
   profile starts, shuffle-disabled off; kept with the profile): the toggle in
@@ -719,10 +745,13 @@ A white arrow with a black outline starts just above the pressed attack
 button in its player's frame. It curves up from the button, over the table,
 and down to the near edge of the chosen victim's life total (not over it:
 the number the attacker's checking for lethal stays in sight), or, with the finger over the
-dragger's own life total (only there), onto it: their own life paid, the
-amount asked for by the number grid as it's let go; whatever the attack,
-it's life alone, flying, sounding and undone ("Ann paid 5 life") as plain
-damage. A soft down-right shadow falls
+dragger's own life total (only there), onto it, the amount asked for by the
+number grid as it's let go: plain damage or lifelink subtracts life alone
+("Ann paid 5 life", without healing back), poison adds poison counters to
+oneself (e.g. *Ichor Rats*), and commander damage (or commander-only) counts
+toward 21 from one's own commander (e.g. a stolen commander), appearing as a
+tappable commander chip to the right of the change odometer (or elimination
+banner when lethal) only once above zero. A soft down-right shadow falls
 over everything beneath it, including the table, controls and life counts.
 The arrow is drawn after those layers. Its shaft is 80% of an attack button's diameter. Before a victim is selected, its head points along the drag direction, away from the pressed button. It appears immediately on dragging, pointing at the finger until an eligible victim is selected. Its shadow lifts only through the arch, with both ends touching the table. The pending amount, on foil glass, sits just beyond the victim's life total (its nearest edge a little past it, along the way the arrow points: the arrow ends short of the life total, the label past it, neither over it), "10+" past nine (the number grid's to ask; a poison drag's "4+" past
 three, its last: the user's "poison should show 4+ for the final drag, not
@@ -760,7 +789,8 @@ healing"). Each has a stable seed, so its outline swells and drifts independentl
 alternative half its height. The + choice opens the grid for a larger amount.
 The arrow stays aimed at the victim. A button touched strikes with its
 damage (a step to undo); a touch anywhere else calls it off and does
-nothing more. While it's open something's under way, so undo waits. A
+nothing more. Left untouched for 5 s, it automatically picks the main release
+amount. While it's open something's under way, so undo waits. A
 drag past the life total still opens the number grid instead.
 
 ## The attack: the volley on release
@@ -845,10 +875,34 @@ take back or do again: the user's "add slight glow to the buttons in the
 control panel ... (and very slight when disabled)").
 
 A new game (the restart button) keeps each seat's colours and attacks, puts
-every player back to 40 with no damage, and chooses a random starting player
-by spinning anticlockwise round the parts (`seat_light_shade` and
+every player back to the format's starting life with no damage, and chooses a
+random starting player by spinning anticlockwise round the parts. Holding the
+restart button (0.45 s) opens a format presets menu (`Commander`, `Classic`,
+`Oathbreaker`, `Brawl`, `Two-Headed Giant · 30`, `Two-Headed Giant · 40`),
+applying each preset's rules (starting life 40 / 25–30 / 20 / 30 / 40, 15
+poison lethal and 2 teams for Two-Headed Giant, hiding commander damage chips
+and actions in Brawl, Oathbreaker, Classic and 2HG · 30, and hiding commander
+tax in Classic and 2HG · 30). In `Two-Headed Giant · 40`, each team seat also
+shows a second profile and deck avatar stacked directly above the primary pair
+(using profile slots 2 and 3) so both teammates can sit, choose or shuffle their
+own decks, combine their decks' colour identities on the team surface, and track
+both teammates' commanders and commander taxes side-by-side. Two-Headed
+Giant's two teams are locked: the players' button shows its count faint, a
+padlock under it, and does nothing, in the pill or through the settings (the
+user's "for presets which have set player counts, lock the player count
+widget"); another format's game unlocks it. At the start of a new session a short press
+plays Commander; within a session it repeats the last format played, showing a
+small subicon in the restart button's colour tucked clear of its lower-right
+corner (with no backing circle) whenever a non-Commander preset will be
+repeated. On launch the splash screen's footer randomly picks between the
+button-tips hint and the hold-Restart format hint. The spin itself uses
+`seat_light_shade` and
 `seat_bump_shade` over the kept surface, so the surfaces aren't redrawn: the
 bronze in the channels surrounding the part, never the screen's edge, lit up,
+a bright warm light projecting from beneath the table through the gaps of each
+seat's life spinner and +- odometer as the light sweeps past during random
+selection (and glowing steadily through the winner's life spinner and +-
+odometer gaps while the first player is shown),
 the whole of that part alone illuminated, and a directional sun rising at its
 clockwise edge, arcing overhead, and setting over its anticlockwise edge along
 the spin vector so each material's relief actuates from one side to the other
@@ -1000,8 +1054,12 @@ A line between parts is dragged by its end along the screen's edge. A
 second finger on a line while one's dragged turns every line together about
 the screen's centre, by as much as the two fingers' middle goes round it, so
 each player's part moves round the table with them; a turn that would crowd
-an attack button against a line stops where it is. Lifting either finger
-ends it. Each count keeps its lines for a landscape screen and its own for a
+an attack button against a line stops where it is. Widgets so large that the
+count's own standard lines crowd the buttons don't hold the lines still:
+they move wherever that leaves the buttons no more crowded than those do (or
+than they are). An end dragged past the one on either side of it stops just
+short of that one. Lifting either finger ends it, as does the profile page
+opening, which lets go every drag, line and number grid held under it. Each count keeps its lines for a landscape screen and its own for a
 portrait one, so turning the tablet over to the other and back finds them as
 they were.
 
@@ -1053,7 +1111,11 @@ come back only on a screen the same way round as it was; the lines'
 button's and a reset's keep both ways round's), and a new count's, a
 reset's, a profile's and a deck's who sat where (by profile, so a profile
 deleted since is seated nowhere): undone, each seat's profile and deck
-are as they were with its options and colours. A new count moves each
+are as they were with its options and colours. A deck's options changed on
+the profile page aren't a step, and stay changed whichever step is gone to.
+A step someone makes while a line's dragged keeps the lines from before the
+drag, which is a step of its own as it's let go. Undoing or redoing calls
+off every shuffle going, and the spin. A new count moves each
 player's profile and deck with them, as it moves their life, damage and
 colours. The motion's a setting, and isn't undone. Control+Z and
 Control+Y (Control+Shift+Z) undo and redo the table, but not while the
@@ -1144,7 +1206,8 @@ travel, joined to the pill with rounded corners. In it, the count bar, which
 the players' button stretches into, each count's ring of people engraved on
 it, slides with the finger, small pointers either side of the runner marking
 the count at the button; let go, that count's the game's, the same if it
-didn't move, and the runner goes back into the pill.
+didn't move, and the runner goes back into the pill. Locked in a format that
+sets the count (A new game, above).
 
 The pill is cut into the parts' surface as the channels between them are: a
 recess with a solid floor of its own (not see-through), its walls the
@@ -1282,7 +1345,9 @@ error until `rain -bump:patch src/raza.rain` (or minor, or major) raises it.
 `raza_6_shortcuts.png` and the portraits' `_shortcuts`, every life shortcut
 on, the colours folded and the first player immortal; `raza_6_portrait_white.png`,
 the README's, six upright, a white player beside an artifact, no
-shortcuts),
+shortcuts; `raza_5_partners.png`, `raza_6_partners.png`, the portraits' and
+the phone's, every seat a partner deck's with both taxes and every pair of
+chips, and `_partners_large`, those at the largest widgets),
 `raza_2_phone.png`,
 `raza_4_phone.png` and `raza_6_phone.png` (a phone's 1080×2376 at 480 dpi,
 zoomed, its lines the grid; its four players' other shots `_phone` too), `raza_confirm.png` and

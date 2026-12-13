@@ -36,6 +36,7 @@ Volley :: struct {
     gain: i32 // the life its lifelink gave its attacker (its amount, but for MAX_LIFE's cap)
     landed: i32 // bolts landed (bolt_points' its points)
     kind: Action // what it does as it lands (deal_attack's)
+    partner: bool // true when launched from a seat's partner commander
     age: f32
 }
 
@@ -183,34 +184,42 @@ life_recoil :: (volleys: Volleys, player: i64, cell: f32 -> offset: V2, turn: f3
 // table to their life total (bolt_path's), what it does shown happening as it
 // lands: the life counting down (by `volleys.pending`, until it has), and a
 // lifelink's attacker's life up, a poison's counters up, a commander's damage
-// chip growing (shown_game's). At their own life, whatever the attack, it's
-// their life paid (deal_attack's), shown and heard as plain damage.
+// chip growing (shown_game's). At their own life, commander damage and poison
+// apply as asked while lifelink drops its return heal.
 strike :: (game: *Game, volleys: *Volleys, layout: Layout, from: i64, to: i64, amount: i32, asked := Action.COMMANDER) {
+    strike_attack(game, volleys, layout, from, to, amount, asked, false)
+}
+
+strike_attack :: (game: *Game, volleys: *Volleys, layout: Layout, from: i64, to: i64, amount: i32, asked: Action, partner: bool) {
     if amount <= 0 then return
 
-    kind := if from == to then Action.DAMAGE else asked
+    kind := if from == to and asked == .LIFELINK then Action.DAMAGE
+    else if from == to and asked == .COMMANDER_LIFELINK then Action.COMMANDER
+    else asked
     was_out := is_out(game, to)
     life_before := game.life[to]
-    commander_needed := LETHAL_COMMANDER_DAMAGE - game.commander[to][from]
+    commander_needed := LETHAL_COMMANDER_DAMAGE - commander_damage_of(game, to, from, partner)
     attacker_before := game.life[from]
-    game.deal_attack(kind, from, to, amount)
+    game.deal_attack(kind, from, to, amount, partner: partner)
 
     // (what its lifelink gave)
     gain := if has_lifelink(kind) then game.life[from] - attacker_before else 0
     reason := if was_out or !is_out(game, to) then Elimination.NONE
     else if kind == .POISON then Elimination.POISON
-    else if is_commander(kind) and amount >= commander_needed and (game.life[to] > 0 or commander_needed <= life_before) then Elimination.COMMANDER
+    else if uses_commander_damage(game.format) and is_commander(kind) and amount >= commander_needed and (game.life[to] > 0 or commander_needed <= life_before) then Elimination.COMMANDER
     else Elimination.LIFE
     if takes_life(kind) then volleys.pending[to][from] += amount
 
     // (the path ends at their life total whatever the finger's over now)
     // (from the icon dragged: the attack asked for, though it's damage)
-    start := attack_icon(layout, game, from, asked)
+    start := attack_icon(layout, game, from, asked, partner: partner)
     end := layout.seats[to].middle
-    cue_sound(.LAUNCH, at: start, toward: end, magnitude: amount, attack: kind, identity: game.identity[from], bolts: bolt_count(⟨kind: kind, amount: amount⟩))
+    cmd := if is_commander(kind) and team_second_commander(game, from) >= 0 then team_commander_of(game, from, partner) else -1
+    cmd_id := if cmd >= 0 then commander_identity(i64'cmd) else game.identity[from]
+    cue_sound(.LAUNCH, at: start, toward: end, magnitude: amount, attack: kind, identity: cmd_id, bolts: bolt_count(⟨kind: kind, amount: amount⟩))
     id := volleys.next_id
     volleys.next_id = if volleys.next_id >= 0xFFFF then 1 else volleys.next_id + 1
-    `global volleys.list.add(⟨id: id, from: from, to: to, start: start, end: end, home: layout.seats[from].middle, amount: amount, kind: kind, elimination: reason, life_before: life_before, identity: game.identity[from], gain: gain⟩)
+    `global volleys.list.add(⟨id: id, from: from, to: to, start: start, end: end, home: layout.seats[from].middle, amount: amount, kind: kind, partner: partner, elimination: reason, life_before: life_before, identity: cmd_id, gain: gain⟩)
 }
 
 // The volleys moved on a frame: each as it lands has its points come off
@@ -285,7 +294,9 @@ shown_game :: (game: Game, volleys: Volleys -> shown: Game) #pure {
 
     for v: volleys.list {
         unlanded := v.amount - bolt_points(v, i64'v.landed)
-        if is_commander(v.kind) then shown.commander[v.to][v.from] -= unlanded
+        if is_commander(v.kind) {
+            if v.partner then shown.commander_partner[v.to][v.from] -= unlanded else shown.commander[v.to][v.from] -= unlanded
+        }
 
         // (a lifelink's life as its bolts come back, the part MAX_LIFE took
         // off coming first)

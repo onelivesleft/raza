@@ -557,34 +557,47 @@ log_shuffle_again :: (log: *Log, game: Game, seating: Profile_Seats, k: i64, com
 // the seat. Shown on one players row under the game header, and condensed to
 // initials + icon on the right of the game header itself.
 roster_text :: (game: Game, seating: Profile_Seats, k: i64 -> string) {
-    if k >= game.players then return ""
+    if k >= active_profile_slots(game)
+        return ""
 
     p := seated_profile(seating, k)
-    deck := seated_deck(seating, k)
-    if deck >= 0 then return "«log_who(seating, k)» {d:«deck»} «deck_title(p, deck)»"
+    if k >= game.players and p == null
+        return ""
 
-    return "«log_who(seating, k)» {c:«game.identity[k]»}"
+    deck := seated_deck(seating, k)
+    if deck >= 0 {
+        partner := if seating.kept then seating.partner[k] else deck_partner(p, deck)
+        if partner >= 0 then return "«log_who(seating, k)» {d:«deck»}{d:«partner»} «deck_title(p, deck)»"
+
+        return "«log_who(seating, k)» {d:«deck»} «deck_title(p, deck)»"
+    }
+
+    return "«log_who(seating, k)» {c:«game.identity[team_seat_of(game, k)]»}"
 }
 
 // An event as the log says it: inline tokens ({dmg}, {cmd}, {c:N}, {d:N}, ...)
 // for icons, symbols, colour wheels and deck portraits, rendered by draw_log.
 event_text :: (action: History_Action, before: Game, after: Game, seating: Profile_Seats, seated: Profile_Seats -> string) {
     if action.title is {
-        case .NEW_GAME: return "New game"
+        case .NEW_GAME:
+            if after.format != .COMMANDER then return "New game («format_name(after.format)»)"
+
+            return "New game"
         case .TABLE_RESET: return "Table reset"
         case .DECK_PICKED, .SHUFFLED:
             k := action.to
+            team := team_seat_of(after, k)
             who := log_who(seated, k)
             p := seated_profile(seated, k)
             deck := seated_deck(seated, k)
             if action.title == .SHUFFLED {
                 if deck >= 0 then return "«who» {shuf} {d:«deck»} «deck_title(p, deck)»"
 
-                return "«who» {shuf} {c:«after.identity[k]»}"
+                return "«who» {shuf} {c:«after.identity[team]»}"
             }
 
             if deck >= 0 then return "«who» picked {d:«deck»} «deck_title(p, deck)»"
-            if deck == OWN_COLOURS then return "«who» picked {c:«after.identity[k]»}"
+            if deck == OWN_COLOURS then return "«who» picked {c:«after.identity[team]»}"
 
             return "«who» picked no deck"
         case .PROFILE_SEATED:
@@ -606,9 +619,17 @@ event_text :: (action: History_Action, before: Game, after: Game, seating: Profi
         source := log_who(seating, action.from)
         target := log_who(seating, action.to)
         amount := action.amount
-        if action.from == action.to then return "«source» {-hp} −«amount»"
-
-        deck := seated_deck(seating, action.from)
+        deck := if action.partner and seating.kept and seating.partner[action.from] >= 0 then seating.partner[action.from] else if action.partner then seat_partner(action.from) else seated_deck(seating, action.from)
+        if action.from == action.to {
+            return if action.attack is {
+                case .POISON: "«source» {psn} +«amount»"
+                case .COMMANDER_ONLY:
+                    if deck >= 0 then "«source» {d:«deck»} {cmd1} «amount» → «target»" else "«source» {cmd1} «amount» → «target»"
+                case .COMMANDER, .COMMANDER_LIFELINK:
+                    if deck >= 0 then "«source» {d:«deck»} {cmd} «amount» → «target»" else "«source» {cmd} «amount» → «target»"
+                case .DAMAGE, .LIFELINK, .GAIN_ONE, .LOSE_ONE, .GAIN_TWO, .LOSE_TWO, .LIFE_UP, .LIFE_DOWN: "«source» {-hp} −«amount»"
+            }
+        }
 
         return if action.attack is {
             case .POISON: "«source» {psn} «amount» → «target»"
@@ -641,9 +662,31 @@ event_text :: (action: History_Action, before: Game, after: Game, seating: Profi
 
                 return "«who» {cmd1} «log_who(seating, j)» «before.commander[k][j]» → «after.commander[k][j]»"
             }
+
+            if before.commander_partner[k][j] != after.commander_partner[k][j] {
+                partner := if seating.kept then seating.partner[j] else seat_partner(j)
+                if partner >= 0 then return "«who» {cmd1} «log_who(seating, j)» {d:«partner»} «before.commander_partner[k][j]» → «after.commander_partner[k][j]»"
+
+                return "«who» {cmd1} «log_who(seating, j)» «before.commander_partner[k][j]» → «after.commander_partner[k][j]»"
+            }
         }
 
-        if before.tax[k] != after.tax[k] then return "«who» {tax} +«before.tax[k]» → +«after.tax[k]»"
+        if before.tax[k] != after.tax[k] {
+            partner := if seating.kept then seating.partner[k] else seat_partner(k)
+            deck := seated_deck(seating, k)
+            if partner >= 0 and deck >= 0
+                return "«who» {d:«deck»} {tax} +«before.tax[k]» → +«after.tax[k]»"
+
+            return "«who» {tax} +«before.tax[k]» → +«after.tax[k]»"
+        }
+
+        if before.tax_partner[k] != after.tax_partner[k] {
+            partner := if seating.kept then seating.partner[k] else seat_partner(k)
+            if partner >= 0 then return "«who» {d:«partner»} {tax} +«before.tax_partner[k]» → +«after.tax_partner[k]»"
+
+            return "«who» {tax} +«before.tax_partner[k]» → +«after.tax_partner[k]»"
+        }
+
         if before.identity[k] != after.identity[k] then return "«who» {c:«before.identity[k]»} → {c:«after.identity[k]»}"
 
         if has_conceded(before, k) != has_conceded(after, k) {
@@ -1521,8 +1564,14 @@ draw_log :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, log: Log #refer
             if rule1_w > 3 then draw_log_rule(canvas, ⟨rule1_from, row_middle⟩, rule1_w, line)
 
             *game_title := `scratch "Game «r.game»"
-            if e.kind == .EVENT and e.starts_game and `scratch entry_text(log, r.entry, game) == "Table reset" {
-                game_title = `scratch "Game «r.game» (table reset)"
+            if e.kind == .EVENT and e.starts_game {
+                start_text := `scratch entry_text(log, r.entry, game)
+                if start_text == "Table reset" {
+                    game_title = `scratch "Game «r.game» (table reset)"
+                }
+                else if start_text.count > 10 and start_text[:10] == "New game (" and start_text.ends_with(")") {
+                    game_title = `scratch "Game «r.game» «start_text[9:]»"
+                }
             }
 
             title_x := body.x + time_width

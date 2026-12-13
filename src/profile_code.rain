@@ -15,7 +15,7 @@
 // played. The QR code's own error correction checks it, so it has no
 // checksum of its own.
 
-CODE_VERSION :: 2
+CODE_VERSION :: 3
 COMMANDER_NUMBER_BITS :: 14 // room for 16384 commanders
 
 // Each commander's number: its name's place in numbers.json (made by
@@ -136,7 +136,7 @@ Code_Bits :: struct {
 
 // The most a code's bytes are: its mark, its version, the longest name and
 // initials, and every deck.
-CODE_BYTES :: 3 + (6 + 8 * NAME_BYTES + 4 + 8 * INITIALS_BYTES + 1 + 16 + 1 + 6 + MAX_DECKS * (COMMANDER_NUMBER_BITS + 3 + 6 + 8 * NAME_BYTES) + 7) / 8
+CODE_BYTES :: 3 + (6 + 8 * NAME_BYTES + 4 + 8 * INITIALS_BYTES + 1 + 16 + 1 + 6 + MAX_DECKS * (COMMANDER_NUMBER_BITS + 3 + 6 + 8 * NAME_BYTES + 1 + COMMANDER_NUMBER_BITS) + 7) / 8
 
 put_bits :: (b: *Code_Bits, value: i64, n: i64) #pure {
     for k: n > 0 {
@@ -151,7 +151,11 @@ code_of_profile :: (p: ^Profile -> [] u8) {
     put_bits(b, 0x52, 8) // "R"
     put_bits(b, 0x5A, 8) // "Z"
     *version := 1
-    for deck: p.decks[:p.deck_count] { if deck.title.count > 0 then version = CODE_VERSION }
+    for deck: p.decks[:p.deck_count] {
+        if deck.partner >= 0 and commander_number(deck.partner) >= 0 { version = 3 }
+        else if deck.title.count > 0 and version < 2 { version = 2 }
+    }
+
     put_bits(b, version, 8)
     name := name_of(p)
     put_bits(b, name.count, 6)
@@ -177,6 +181,17 @@ code_of_profile :: (p: ^Profile -> [] u8) {
         if version >= 2 {
             put_bits(b, deck.title.count, 6)
             for c: deck.title.bytes[:deck.title.count] { put_bits(b, i64'c, 8) }
+        }
+
+        if version >= 3 {
+            partner_number := if deck.partner >= 0 then commander_number(deck.partner) else -1
+            if partner_number >= 0 {
+                put_bits(b, 1, 1)
+                put_bits(b, partner_number, COMMANDER_NUMBER_BITS)
+            }
+            else {
+                put_bits(b, 0, 1)
+            }
         }
     }
 
@@ -266,13 +281,21 @@ profile_of_code :: (bytes: [] u8 -> code: Profile_Code) [fault: Code_Fault] {
                 fail: fault = .DAMAGED
         }
 
+        *partner: i32 = -1
+        if bytes[2] >= 3 {
+            if r.take_bits(1) != 0 {
+                pnum := r.take_bits(COMMANDER_NUMBER_BITS)
+                if found_partner := commander_numbered(pnum) is not absent then partner = found_partner
+            }
+        }
+
         if commander := commander_numbered(number) {
             // (a commander given twice is one deck)
             *again := false
             for deck: code.decks[:code.deck_count] { if deck.commander == commander then again = true }
             if again then continue
 
-            code.decks[code.deck_count] = ⟨commander: commander, attacks: own⟩
+            code.decks[code.deck_count] = ⟨commander: commander, partner: partner, attacks: own⟩
             code.decks[code.deck_count].title.set(string'title[:length])
             code.deck_count += 1
         }
@@ -356,6 +379,7 @@ fill_decks :: (p: *Profile, code: ^Profile_Code, replacing: bool) {
         if at >= 0 {
             p.decks[at].attacks = deck.attacks & ~PROFILE_ATTACKS
             if replacing or deck.title.count > 0 then p.decks[at].title = deck.title
+            if replacing or deck.partner >= 0 then p.decks[at].partner = deck.partner
         }
         else { place_deck(p, deck) }
     }
@@ -366,14 +390,14 @@ code_has_deck :: (code: ^Profile_Code, commander: i32 -> bool) {
     return false
 }
 
-// Whether a code's decks are a profile's, each with the same options:
-// bringing them in would change nothing.
+// Whether a code's decks are a profile's, each with the same options and
+// partner: bringing them in would change nothing.
 same_decks :: (code: ^Profile_Code, p: ^Profile -> bool) {
     if code.deck_count != p.deck_count then return false
 
     for deck: code.decks[:code.deck_count] {
         at := deck_index(p, deck.commander)
-        if at < 0 or p.decks[at].attacks != deck.attacks & ~PROFILE_ATTACKS or p.decks[at].title != deck.title
+        if at < 0 or p.decks[at].attacks != deck.attacks & ~PROFILE_ATTACKS or p.decks[at].title != deck.title or p.decks[at].partner != deck.partner
             return false
     }
 
@@ -501,6 +525,51 @@ taking_decks_keeps_the_rest :: () #test {
         }
         else if fault {
             assert(false, fault_message(fault))
+        }
+    }
+}
+
+// Add and Replace bring a deck's partner in too, over a deck the profile has
+// already: Add leaving one the code's hasn't, Replace taking it out.
+taking_decks_takes_partners :: () #test {
+    with scratch.rewind()
+    ensure_catalog()
+    `scratch {
+        saved := profiles
+        defer profiles = saved
+        profiles = ⟨⟩
+        *tymna: i32 = -1
+        *thrasios: i32 = -1
+        if found := commander_named("Tymna the Weaver") { tymna = i32'found } else if absent { assert(false, "no Tymna") }
+        if found_thrasios := commander_named("Thrasios, Triton Hero") { thrasios = i32'found_thrasios } else if absent { assert(false, "no Thrasios") }
+        *joe: Profile
+        set_name(joe, "Joe Smith")
+        toggle_deck(joe, tymna)
+        alone := code_of_profile(^joe)
+        joe.decks[0].partner = thrasios
+        paired := code_of_profile(^joe)
+        for replacing: [2] bool⟦false, true⟧ {
+            profiles = ⟨⟩
+            ann := new_profile()
+            toggle_deck(profiles.list[ann], tymna)
+            if code := profile_of_code(paired) {
+                assert(!same_decks(^code, ^profiles.list[ann]) and add_changes(^profiles.list[ann], ^code), "a partner's a change to bring in")
+                take_decks(ann, ^code, replacing: replacing)
+                assert(profiles.list[ann].decks[0].partner == thrasios, "the partner brought in (replacing «replacing»)")
+                assert(same_decks(^code, ^profiles.list[ann]), "nothing more to bring")
+            }
+            else if fault {
+                assert(false, fault_message(fault))
+            }
+
+            if lone := profile_of_code(alone) {
+                take_decks(ann, ^lone, replacing: replacing)
+                wanted := if replacing then -1 else thrasios
+                assert(profiles.list[ann].decks[0].partner == wanted, "a code with no partner (replacing «replacing»)")
+            }
+            else if fault {
+                assert(false, fault_message(fault))
+            }
         }
     }
 }

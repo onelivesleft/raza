@@ -716,6 +716,7 @@ Portrait_Params :: struct {
     box: V4 // its middle, and its half size (pixels)
     turn: V4 // its angle's cosine and sine; its corners' radius (pixels; below 0, a circle), how much it shows
     source: V4 // what of the page it shows: its middle and half size, as shares of the page
+    split: V4 // x: 0 whole, -1 left half (local.x <= 0), +1 right half (local.x >= 0)
 }
 
 // A portrait: its art's rectangle (or its avatar circle) from its page,
@@ -735,10 +736,27 @@ portrait_shade :: (from: Draw.Quad_Between, portrait: Shader.Uniforms(Portrait_P
         distance = round_box_distance(local, half, portrait.turn.z)
     }
 
+    if portrait.split.x < -0.5 {
+        distance = Math.max(distance, local.x)
+    }
+    else if portrait.split.x > 0.5 {
+        distance = Math.max(distance, 0 - local.x)
+    }
+
     coverage := Math.clamp(0.5 - distance, 0, 1) * portrait.turn.w
     if coverage <= 0 then return ⟨0, 0, 0, 0⟩
 
-    uv := portrait.source.xy + local / half * portrait.source.zw
+    // For split partner portraits, shift each commander's face slightly toward
+    // its half so both faces stay centred in their halves.
+    *sample_local := local
+    if portrait.split.x < -0.5 {
+        sample_local.x = local.x + half.x * 0.42
+    }
+    else if portrait.split.x > 0.5 {
+        sample_local.x = local.x - half.x * 0.42
+    }
+
+    uv := portrait.source.xy + sample_local / half * portrait.source.zw
     rgb := Shader.sample_level(page, filtering, uv, 0).xyz
     colour = V4⟨rgb.x * coverage, rgb.y * coverage, rgb.z * coverage, coverage⟩
 }
@@ -757,7 +775,7 @@ PORTRAIT_SHADER :: Portrait_Shader(Draw.SHADER_TARGET)
 // (`full_page` false: its full art's page never asked for, its avatar or
 // thumbnail drawn: the intro's many decks, whose pages would stall it.)
 // Whether it was drawn.
-draw_portrait :: (canvas: *Draw.Canvas, commander: i64, middle: V2, size: V2, angle: f32, circle: bool, corner: f32 = 0, shows: f32 = 1, face: i64 = 0, thumb_only := false, full_page := true -> drawn: bool) {
+draw_portrait :: (canvas: *Draw.Canvas, commander: i64, middle: V2, size: V2, angle: f32, circle: bool, corner: f32 = 0, shows: f32 = 1, face: i64 = 0, thumb_only := false, full_page := true, split: f32 = 0 -> drawn: bool) {
     drawn = false
     if commander < 0 or commander >= catalog.commanders.count
         return
@@ -812,7 +830,7 @@ draw_portrait :: (canvas: *Draw.Canvas, commander: i64, middle: V2, size: V2, an
 
     reach := Math.length(half) + 2
     radius: f32 = if circle then -1 else corner
-    params := Portrait_Params⟨⟨middle.x, middle.y, half.x, half.y⟩, ⟨Math.cos(angle), Math.sin(angle), radius, shows⟩, source⟩
+    params := Portrait_Params⟨⟨middle.x, middle.y, half.x, half.y⟩, ⟨Math.cos(angle), Math.sin(angle), radius, shows⟩, source, ⟨split, 0, 0, 0⟩⟩
     canvas.draw_shader_image(middle - V2⟨reach, reach⟩, V2⟨reach, reach⟩ * 2, PORTRAIT_SHADER.code, PORTRAIT_SHADER.bindings.portrait, params, image, PORTRAIT_SHADER.bindings.page, PORTRAIT_SHADER.bindings.filtering)
     drawn = true
 }
