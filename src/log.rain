@@ -726,20 +726,79 @@ store_log :: (log: *Log, game: Game) {
 }
 
 // The seconds at least between the log's stores (it's some hundreds of
-// kilobytes, full), but as Raza's left.
+// kilobytes, full), but as Raza's left, or another program's gone to (the
+// system may end Raza there, saying nothing).
 LOG_STORE_GAP :: 10.0
 
 ////////////////////////////////
 // Stored: a line each, oldest first, its kind, serial, time, flags (1 it
 // began a game, 2 a session, 4 a detail), seat and text, apart by tabs (a
 // text's own tabs and line ends made spaces). The game going's roster is
-// read back as the game's again: the last game's begun in the log.
+// read back as the game's again: the last game's begun in the log. A deck's
+// picture is stored by its commander's number ({n:N}, numbers.json's, for
+// good), not its place in this catalog ({d:N}, as the lines have it here),
+// which a catalog with commanders added moves; one this catalog hasn't is
+// left out as it's read. (Lines stored before this have {d:N}: read as they
+// are.)
+
+// A line's decks' places in the catalog made their numbers, as it's stored.
+numbered_decks :: (text: string -> string) {
+    return decks_retold(text, "{d:", storing: true)
+}
+
+// ...and their numbers made places again, as it's read.
+placed_decks :: (text: string -> string) {
+    return decks_retold(text, "{n:", storing: false)
+}
+
+decks_retold :: (text: string, token: string, storing: bool -> string) {
+    if !text.contains(token) then return text
+
+    *b: String.Builder
+    *rest := text
+    while rest.count > 0 {
+        if before, tail := String.split_into_two(rest, token) is absent
+            break
+
+        b.add(before)
+        rest = tail
+        if digits, after := String.split_into_two(tail, "}") is absent {
+            b.add(token)
+            break
+        }
+
+        // (braces that hold no number are someone's name: left as they are)
+        if value := String.to_i64(digits) is invalid or too_big then value = -1
+        if value < 0 or value > 0x7FFF_FFFF {
+            b.add(token)
+            continue
+        }
+
+        rest = after
+        if storing {
+            number := commander_number(i32'value)
+            b.add("{n:«number»}")
+            continue
+        }
+
+        if commander := commander_numbered(value) {
+            b.add("{d:«commander»}")
+        }
+        else if absent {
+            if rest.starts_with(" ") then rest = rest[1:]
+        }
+    }
+
+    b.add(rest)
+
+    return b.build_and_reset()
+}
 
 log_stored_text :: (log: Log #reference, game: Game -> string) {
     *b: String.Builder
     for i: 0 < log.entries.count {
         e := log.entries[ring_at(log, i)]
-        text := `scratch String.replace(String.replace(entry_text(log, i, game), "\t", " "), "\n", " ")
+        text := `scratch numbered_decks(String.replace(String.replace(entry_text(log, i, game), "\t", " "), "\n", " "))
         *flags: i64 = 0
         if e.starts_game then flags += 1
         if e.starts_session then flags += 2
@@ -790,7 +849,7 @@ read_log :: (log: *Log, text: string) {
             continue
 
         *entry := Log_Entry⟨Log_Kind'u8'kind, serial, when, flags & 1 != 0, flags & 2 != 0, flags & 4 != 0, i8'seat, ⟨⟩⟩
-        entry.text.set(fields[5])
+        entry.text.set(`scratch placed_decks(fields[5]))
         add_entry(log, entry)
         highest = Math.max(highest, serial)
         if entry.starts_game then log.roster_at = -1
@@ -819,6 +878,36 @@ logs_are_kept :: () #test {
         undid := back.entries[2 + MAX_PLAYERS]
         assert(undid.kind == .UNDO and undid.serial == 1, "an undo's kind and serial")
         assert(back.next_serial == 2, "serials go on past the last")
+    }
+}
+
+// A deck's picture in a stored line is its commander's number, whatever its
+// place in the catalog; read back, its place again, and one this catalog
+// hasn't is left out; braces in a name are left alone.
+stored_decks_are_numbered :: () #test {
+    with scratch.rewind()
+    `scratch {
+        ensure_catalog()
+        if found := commander_named("Krenko, Mob Boss") is absent {
+            assert(false, "no Krenko")
+            return
+        }
+
+        number := commander_number(i32'found)
+        line := "AS {d:«found»}{d:«found»} {cmd} 7 → {c:24}"
+        stored := numbered_decks(line)
+        assert(number >= 0 and stored == "AS {n:«number»}{n:«number»} {cmd} 7 → {c:24}", stored)
+        again := placed_decks(stored)
+        assert(again == line, "read back: «again»")
+        assert(placed_decks("AS {n:999999} {cmd} 7") == "AS {cmd} 7", "one this catalog hasn't: left out")
+        assert(numbered_decks("{d:Ann} {d:") == "{d:Ann} {d:", "no number: as it was")
+        assert(placed_decks("AS {d:12} Krenko") == "AS {d:12} Krenko", "a line stored before: as it was")
+        *log: Log
+        game := new_game(4)
+        log_note(log, game, line)
+        *back: Log
+        read_log(back, log_stored_text(log, game))
+        assert(entry_text(back, 0, game) == line, "through the log's own store")
     }
 }
 

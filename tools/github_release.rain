@@ -5,15 +5,16 @@
 // record or debug information), a Mac's app zipped,
 // Raza-<version>-macos.zip (ditto's, which keeps its program executable and
 // its signature whole), or Android's app, Raza-<version>.apk. The
-// release's tag is on a commit of exactly the code published: the working
-// tree's tracked files as they are (git stash create's, which makes the
-// commit without touching the branch, the index or the files; HEAD where
-// nothing's changed), its tag alone pushed, main left as it is. The other
+// release's tag is on a commit of the code published: the working tree's
+// tracked files as they were when the build began, which the before_publish
+// hook kept (published_code.rain), not as they are by now; its tag alone
+// pushed, main left as it is. The other
 // system's published after, or the same published again, puts its file on
 // the release, replacing one of its name, if it's of the code the tag's on
 // (else it's refused). Needs git and gh (signed in) on
-// the PATH. rain -publish runs it with the build's facts; by hand, from the
-// repository's folder:
+// the PATH. rain -publish runs it with the build's facts; by hand, once
+// that version's been published here (it's of the code that publish kept),
+// from the repository's folder:
 //
 //     rain -run tools/github_release.rain -preset:release -os:windows -mode:release
 //         -output_folder:release/ -build_folder:build/ -executable:release/Raza.exe -version:0.1.8
@@ -31,6 +32,8 @@ GitHub_Release :: program {
 #import String
 #import System
 
+#include "published_code.rain"
+
 // What -publish gives a hook, all of it, as Arguments takes nothing it
 // isn't given a field for.
 Facts :: struct {
@@ -44,17 +47,6 @@ Facts :: struct {
 }
 
 REPOSITORY :: "onelivesleft/raza"
-
-// A program run in a folder: what it wrote, or failing with what it said
-// where it exits with anything but 0.
-run_in :: (folder: string, program: string, arguments: [] string -> output: string) [failed: string] {
-    if code, out, errors, _, _ := System.run_with(⟨folder: folder⟩, program, arguments..) is absent { fail: failed = "there's no «program» to run" }
-    else if os_error { fail: failed = "can't run «program»: «os_error»" }
-
-    if code != 0 then fail: failed = "«program» «arguments[0]» failed («code»): «errors.trim()» «out.trim()»"
-
-    output = out
-}
 
 main :: (args: [] string) [failed: string] {
     if facts := args.parse(Facts) is help { fail: failed = help }
@@ -120,27 +112,12 @@ main :: (args: [] string) [failed: string] {
             return
     }
 
-    // The code published, a commit, its tag pushed, and the release.
-    // (git stash create takes tracked files alone: a file the build reads
-    // not yet added (its source, textures, fonts, the catalog) would be in
-    // the build but not the tag, so it's refused)
-    if untracked := run_in(repository, "git", [] string⟦"ls-files", "--others", "--exclude-standard", "--", "src", "tools", "commanders", "textures", "fonts", "art"⟧) is failed
+    // The code published, a commit (kept as the build began), its tag
+    // pushed, and the release.
+    if published := published_code(facts.build_folder, facts.version, facts.os) is failed
         fail: failed
 
-    if untracked.trim() != ""
-        fail: failed = "files the release's tag wouldn't have (git add them, or ignore them): «untracked.trim()»"
-
-    // The code published, as a commit (HEAD where nothing's changed).
-    if stashed := run_in(repository, "git", [] string⟦"stash", "create", "Raza «facts.version» as published"⟧) is failed
-        fail: failed
-
-    *commit := stashed.trim()
-    if commit == "" {
-        if head := run_in(repository, "git", [] string⟦"rev-parse", "HEAD"⟧) is failed
-            fail: failed
-
-        commit = head.trim()
-    }
+    *commit := published
 
     // (the tag on origin already, the other system's release's or an
     // earlier run's whose release then failed: kept, as a new commit's would

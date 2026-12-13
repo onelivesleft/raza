@@ -1182,6 +1182,7 @@ Profile_Seats :: struct {
     seat: [MAX_PLAYERS] i64 // each part's profile by its id (not its place in the list, which removing one changes), or -1
     deck: [MAX_PLAYERS] i32
     partner: [MAX_PLAYERS] i32 = ⟦-1, -1, -1, -1, -1, -1⟧
+    fresh: [MAX_PLAYERS] bool // profiles.fresh_seat's
 }
 
 seating_now :: (-> Profile_Seats) {
@@ -1189,6 +1190,7 @@ seating_now :: (-> Profile_Seats) {
     for *s, k: seating.seat {
         if s >= 0 and s < profiles.count {
             seating.partner[k] = seat_partner(k)
+            seating.fresh[k] = profiles.fresh_seat[k]
             s = profiles.list[s].id
         }
         else {
@@ -1210,12 +1212,14 @@ seat_as :: (seating: Profile_Seats) {
     for id, k: seating.seat {
         profiles.seat[k] = -1
         profiles.deck[k] = -1
+        profiles.fresh_seat[k] = false
         if id < 0 then continue
 
         for p, i: profiles.list[:profiles.count] {
             if p.id == id {
                 profiles.seat[k] = i
                 profiles.deck[k] = seating.deck[k]
+                profiles.fresh_seat[k] = seating.fresh[k]
                 break p
             }
         }
@@ -1225,22 +1229,50 @@ seat_as :: (seating: Profile_Seats) {
     profiles.changed = true
 }
 
-// The profiles, decks, what each part took and any shuffle moved with the
-// players as the count changes (`order`: seating_for's, each seat's player's
-// seat before), so a player's profile stays theirs.
+// The profiles, decks (and whether each was just dealt, unplayed), what each
+// part took and any shuffle moved with the players as the count changes
+// (`order`: seating_for's, each seat's player's seat before), so a player's
+// profile stays theirs.
 reseat_profiles :: (order: Seating) {
     seat := profiles.seat
     deck := profiles.deck
+    fresh := profiles.fresh_seat
     taken := parts_taken
     shuffled := shuffles
     for k: 0 < MAX_PLAYERS {
         profiles.seat[k] = seat[order[k]]
         profiles.deck[k] = deck[order[k]]
+        profiles.fresh_seat[k] = fresh[order[k]]
         parts_taken[k] = taken[order[k]]
         shuffles[k] = shuffled[order[k]]
     }
 
     profiles.changed = true
+}
+
+// A deck dealt as its player sat, not played yet, stays so as the count
+// moves the player to another part, and as a reset's undone: the game's end
+// marks the others' played, not it.
+fresh_decks_move_with_their_players :: () #test {
+    saved := profiles
+    defer profiles = saved
+    profiles = ⟨⟩
+    ann := new_profile()
+    toggle_deck(profiles.list[ann], 3)
+    bo := new_profile()
+    toggle_deck(profiles.list[bo], 7)
+    profiles.seat[0] = ann
+    profiles.seat[1] = bo
+    profiles.fresh_seat[1] = true
+    reseat_profiles(⟦1, 0, 2, 3, 4, 5⟧)
+    assert(profiles.seat[0] == bo and profiles.fresh_seat[0] and !profiles.fresh_seat[1], "moved with its player")
+    seated := seating_now()
+    unseat_everyone(2, end_game: false)
+    assert(!profiles.fresh_seat[0], "unseated: none's")
+    seat_as(seated)
+    assert(profiles.fresh_seat[0] and !profiles.fresh_seat[1], "seated again: as it was")
+    end_profile_game(2)
+    assert(!profiles.list[bo].decks[0].played and profiles.list[ann].decks[0].played, "the unplayed deck isn't marked, the played one is")
 }
 
 // Every player taken off the table (Reset's): the game ended first (unless
@@ -1390,6 +1422,28 @@ unix_seconds :: (-> i64) {
 // compares is this clock's, not the system's.
 table_clock: f64
 unix_at_zero: f64
+
+// How far the table's date may be from the system's before it's set right,
+// in seconds: past what the frames' own rounding makes of it.
+DATE_OFF_MOST :: 2.0
+
+// The Unix seconds at a clock's 0, put right where the clock's behind the
+// system's date (`now`, Unix seconds): it stands still while Raza's out of
+// sight or the tablet's asleep, and takes a long frame as a short one. Left
+// as it was while it's near enough.
+date_at_zero :: (at_zero: f64, clock: f64, now: f64 -> f64) #pure {
+    return if Math.abs(now - (at_zero + clock)) > DATE_OFF_MOST then now - clock else at_zero
+}
+
+// Asleep for hours, the date's right again (so a session's gap is seen, and
+// the log's times are so); a frame's rounding leaves it.
+the_date_catches_up :: () #test {
+    assert(date_at_zero(1_800_000_000, 100, 1_800_000_101) == 1_800_000_000, "near enough: left")
+    woken := date_at_zero(1_800_000_000, 100, 1_800_036_100)
+    assert(woken + 100 == 1_800_036_100, "ten hours asleep: the date now")
+    assert(date_at_zero(woken, 101, 1_800_036_101) == woken, "and left from there")
+    assert(date_at_zero(1_800_000_000, 100, 1_799_996_500) + 100 == 1_799_996_500, "the system's date set back: followed")
+}
 
 now_seconds :: (-> f64) { return table_clock }
 
@@ -1782,14 +1836,15 @@ shuffles_spin :: () #test {
 }
 
 // The game as it's shown: each part whose deck is shuffling in the colours
-// of the deck it's on now (the game's own are the one it lands on's).
+// of the deck it's on now, its partner's with them (the game's own are the
+// one it lands on's).
 show_shuffling_colours :: (shown: *Game) {
     for s, k: shuffles {
         if !s.active or k >= shown.players
             continue
 
         showing := shuffle_showing(k)
-        if showing >= 0 and i64'showing < catalog.commanders.count then shown.identity[k] = catalog.commanders[showing].identity
+        if showing >= 0 and i64'showing < catalog.commanders.count then shown.identity[k] = deck_colour_identity(profile_at(k), showing)
     }
 }
 
@@ -2602,8 +2657,7 @@ draw_profile_slot_panels :: (canvas: *Draw.Canvas, layout: Layout, game: Game, f
         for d, i: decks[:count] {
             at := Math.mix(middle, places[i], s)
             draw_card_circle(canvas, i64'd, at, radius_now - 0.04 * widget, seat.angle, 0.04 * widget, widget, shows: alpha, partner: i64'deck_partner(p, d))
-            deck_id: Identity = if i64'd >= 0 and i64'd < catalog.commanders.count then catalog.commanders[d].identity else 0
-            p_col, s_col := identity_glass_colours(deck_id)
+            p_col, s_col := identity_glass_colours(deck_colour_identity(p, d))
             dome_col := if d == chosen then GLASS_GOLD else p_col
             dome_glow: f32 = if d == chosen then 0.96 else 0.55
             draw_glass_dome_overlay(canvas, at, radius_now, seat.angle, dome_col, dome_glow, alpha, widget, s_col)

@@ -488,7 +488,9 @@ throws**, each colour as its own element, as damage or commander damage.
   foot of its art, drawn as the options panel's are: one touched turns on
   or off at once (not selecting the deck), and a part playing that deck
   takes it. A deck held still shakes, harder and harder, then pops, taken
-  out. Either way it pops, and Undo along the foot brings it back. After the decks, "Add Deck", a tile shaped
+  out. Either way it pops, and Undo along the foot (above the page's
+  keyboard; at the grid's top, where it'd cover a deck's name being typed)
+  brings it back. After the decks, "Add Deck", a tile shaped
   as they are, coloured as "Create Profile" is: adding, under the name the profile's decks as small circles
   (each framed as a card is; wrapping onto as many rows
   as they take), a filter field (emptied and taking the keys as adding
@@ -612,7 +614,12 @@ throws**, each colour as its own element, as damage or commander damage.
   the word "code" in a note is drawn as the icon where it fits), what's wrong
   with a code seen, "Hold it steadier, or closer" for one seen but
   unreadable, or what's wrong with the camera (none, another program's,
-  turned off in Windows' privacy settings, gone).
+  turned off for Raza in Windows' privacy settings, or Android's for the
+  app, gone). On Android the first touch on the camera's square asks for
+  its permission, the table going on behind the question; refused, a touch
+  asks again, till Android stops asking. What it sees
+  is the way up the screen is. A picture copied in another app is seen as
+  Raza comes back to the front.
 - **Tooltips** (tips.rain). Buttons act as they're touched, so a long press
   on one would already have acted: a finger held still (0.45 s, moving less
   than 0.2 cells) where no button takes it shows which buttons near it have
@@ -1197,7 +1204,11 @@ lines scroll; the close button, a touch outside it, or Escape closes it (and
 the settings tray if open). It's never cleared: it's a ring of the last 5000
 lines (LOG_MOST, some dozens of games), each new line in the oldest's place
 once it's full, stored (Defaults' `"log"`, as text with inline tokens, a
-line each) at most every 10 seconds it's changed, and as Raza's left.
+line each) at most every 10 seconds it's changed, and as Raza's left or
+another app's gone to (the system may end it there). A deck's picture is
+stored by its commander's number, for good (numbers.json's, as a profile's
+code has it), not its place in the catalog, which a new one's commanders
+move; one the catalog hasn't is left out.
 
 The players' button: touched, the count runner grows out of the pill's
 middle, up and down (0.11 s), the rest of the pill and its buttons staying as
@@ -1334,7 +1345,8 @@ tracked; the rest goes to a GitHub release for each version, zipped
 (`v0.1.7` on: atlas.pack's near GitHub's 100 MB limit for a file in the
 repository, and a release's files may be 2 GiB each), made by publishing
 itself (tools/github_release.rain, the `after_publish` hook: the user's
-"make publishing create the github release automatically"). `rain
+"make publishing create the github release automatically"), its tag on the
+code as it was when the build began (tools/published_code.rain). `rain
 -release` builds the same code into rain's build folder, leaving `release/`
 be, for measuring it (`-profile -release`). The version, `0.1.0`, is the
 declaration's, shown on the credits; publishing other code under it is an
@@ -1347,7 +1359,8 @@ on, the colours folded and the first player immortal; `raza_6_portrait_white.png
 the README's, six upright, a white player beside an artifact, no
 shortcuts; `raza_5_partners.png`, `raza_6_partners.png`, the portraits' and
 the phone's, every seat a partner deck's with both taxes and every pair of
-chips, and `_partners_large`, those at the largest widgets),
+chips, `_partners_confirm`, a partner's damage let go, and
+`_partners_large`, the first at the largest widgets),
 `raza_2_phone.png`,
 `raza_4_phone.png` and `raza_6_phone.png` (a phone's 1080×2376 at 480 dpi,
 zoomed, its lines the grid; its four players' other shots `_phone` too), `raza_confirm.png` and
@@ -1362,7 +1375,9 @@ black and green player, its dots in their three colours, in flight and
 landing), the grid, the counts, and the settings
 (`raza_4_profiles.png` a seat's deck panel and another's profile panel
 open, `raza_4_editor.png`, `_editor_circles` and `_editor_add` the editor,
-`_editor_name` its name taking the keys;
+`_editor_name` its name taking the keys, `_editor_undo` and
+`_editor_undo_name` a deck just taken out, its Undo clear of the page's
+keyboard and of a name being typed;
 `raza_settings_0.png` part of the way open, `_1` open, `raza_settings_phone.png`
 the phone's narrow rows, `_scaling` with
 the scale slider held at 1.5 and the widgets shown over it;
@@ -1399,7 +1414,9 @@ colours, its being out, its channels lit as a drag aims at it, or its
 life total moved are drawn over in the same shape (2026-12-03: all of them
 again after each aim was the whole screen's surface shader in one frame,
 30 to 50 ms waiting for the GPU), two a frame at most (REDRAWS_A_FRAME),
-the part aimed at first, the rest in the frames after: a drag's new aim
+the part aimed at first, the rest in turn in the frames after (from the one
+after the last drawn, so of three changing every frame, as the winner's
+channels rise, none's left till they stop): a drag's new aim
 lights the channels of up to six parts, each a pass of the shader. A new
 shape is an outline moved; what a part's key holds of its seat is what the
 surface uses, its damage icon's place and room left out, as they move with
@@ -1550,7 +1567,9 @@ the profile page. A frame is `step_table`, which puts the globals the table
 keeps (the profiles, the editor, the shuffles, the decks named) from the
 world, steps it with its input (the window's, or Record's replaying) and
 its seconds, and takes them back; its time is a clock of its own in the
-world (`now_seconds`, `unix_seconds`), never the system's; and what it
+world (`now_seconds`, `unix_seconds`), never the system's, though main
+sets the world's date right before a live frame (`keep_date`), as that clock
+stands still while Raza's out of sight or the tablet's asleep; and what it
 stores (the registry, the clipboard) is main's, after it, live, or left
 undone while it's replayed (`Record.replaying()`). Not in it: the intro
 (timed by its shaders' and art's making), the tips and the part raised

@@ -1,0 +1,72 @@
+// The code a publish is made from, as a commit: taken by the before_publish
+// hook (pack.rain), as the build starts, and tagged by the after_publish one
+// (github_release.rain), once it's built, so what's edited meanwhile (an
+// optimized build takes a while, and others work here) isn't in the tag. The
+// commit's hash is kept between the two in a file in the build folder, one
+// for each version and system.
+//
+// (rain reads the program's files just before it runs before_publish: an
+// edit in that moment, the time it takes to check them, isn't told apart.)
+
+// A program run in a folder: what it wrote, or failing with what it said
+// where it exits with anything but 0.
+run_in :: (folder: string, program: string, arguments: [] string -> output: string) [failed: string] {
+    if code, out, errors, _, _ := System.run_with(⟨folder: folder⟩, program, arguments..) is absent { fail: failed = "there's no «program» to run" }
+    else if os_error { fail: failed = "can't run «program»: «os_error»" }
+
+    if code != 0 then fail: failed = "«program» «arguments[0]» failed («code»): «errors.trim()» «out.trim()»"
+
+    output = out
+}
+
+// Whether a system's build goes on a GitHub release.
+is_released :: (os: string -> bool) #pure {
+    return os == "windows" or os == "android" or os == "macos"
+}
+
+commit_path :: (build_folder: string, version: string, os: string -> string) {
+    return File.join_path(build_folder, "Raza-«version»-«os».commit")
+}
+
+// The working tree's tracked files as they are, a commit, its hash kept (git
+// stash create makes it without touching the branch, the index or the files;
+// HEAD where nothing's changed). It takes tracked files alone: a file the
+// build reads not yet added (its source, textures, fonts, the catalog) would
+// be in the build but not the tag, so it's refused.
+keep_published_code :: (repository: string, build_folder: string, version: string, os: string) [failed: string] {
+    if untracked := run_in(repository, "git", [] string⟦"ls-files", "--others", "--exclude-standard", "--", "src", "tools", "commanders", "textures", "fonts", "art"⟧) is failed
+        fail: failed
+
+    if untracked.trim() != ""
+        fail: failed = "files the release's tag wouldn't have (git add them, or ignore them): «untracked.trim()»"
+
+    if stashed := run_in(repository, "git", [] string⟦"stash", "create", "Raza «version» as published"⟧) is failed
+        fail: failed
+
+    *commit := stashed.trim()
+    if commit == "" {
+        if head := run_in(repository, "git", [] string⟦"rev-parse", "HEAD"⟧) is failed
+            fail: failed
+
+        commit = head.trim()
+    }
+
+    if File.create_folder(build_folder) is os_error
+        fail: failed = "can't make «build_folder»"
+
+    with scratch.rewind() {
+        path := `scratch commit_path(build_folder, version, os)
+        if File.write_file(path, commit) is absent or os_error
+            fail: failed = `global "can't write «path»"
+    }
+}
+
+// The commit kept as this version's build for a system began.
+published_code :: (build_folder: string, version: string, os: string -> commit: string) [failed: string] {
+    path := `scratch commit_path(build_folder, version, os)
+    if kept := File.read_file(path) is absent or os_error
+        fail: failed = "there's no «path», which says what code was published: publish it again"
+
+    commit = kept.trim()
+    if commit == "" then fail: failed = "«path» is empty: publish it again"
+}

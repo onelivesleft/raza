@@ -200,11 +200,20 @@ leave_profile :: (w: ^Window) {
 // (it might bring back one the profile has again), Delete not armed.
 back_to_decks :: () {
     editor.mode = .DECKS
-    editor.scroll = 0
+    grid_to_top()
     editor.held = false
     editor.held_deck = -1
     editor.deck_undo = ⟨⟩
     editor.delete_armed = -100
+}
+
+// The grid at its top, still: what it shows is something else now, so a
+// glide or a spring going was the last list's, its end the last list's end.
+grid_to_top :: () {
+    editor.scroll = 0
+    editor.velocity = 0
+    editor.settling = false
+    editor.settle_at = 0
 }
 
 // Escape on the page (or done): adding, back to the decks; from an editor,
@@ -250,6 +259,7 @@ CREATE_HALF :: 0
 IMPORT_HALF :: 1
 
 making_halves :: (box: V4, cell: f32 -> halves: [2] V4) {
+    halves = ⟨⟩
     radius := 0.42 * cell
     gap := 0.2 * cell
     left := box.x + 0.2 * cell
@@ -360,7 +370,7 @@ draw_profile_list :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
 
         halves := making_halves(box, cell)
         page_tip(.CREATE_PROFILE, layout, halves[CREATE_HALF])
-        page_tip(.IMPORT_PROFILE, layout, halves[IMPORT_HALF])
+        if halves[IMPORT_HALF].z > 0 then page_tip(.IMPORT_PROFILE, layout, halves[IMPORT_HALF])
     }
 
     for box, i: rows[:count] {
@@ -391,6 +401,8 @@ draw_profile_list :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
             }
 
             for half, h: halves {
+                if half.z <= 0 then continue half
+
                 draw_add_face(canvas, layout, half, radius, cell)
                 drawn := if h == CREATE_HALF then ADD_ICON else QR_ICON
                 draw_icon_at(canvas, drawn, editor_place(layout, V2⟨half.x + radius, middle_y⟩), 0.6 * cell, ADD_GOLD, angle: angle)
@@ -1215,7 +1227,7 @@ draw_editor :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
         for deck, i: p.decks[:p.deck_count] {
             spot := V2⟨dot + f32'(i % across) * pitch, dot + f32'(i / across) * pitch⟩
             at := editor_place(layout, parts.decks.xy + spot)
-            draw_card_circle(canvas, i64'deck.commander, at, dot, angle, 0.05 * cell, cell, full_page: false)
+            draw_card_circle(canvas, i64'deck.commander, at, dot, angle, 0.05 * cell, cell, full_page: false, partner: i64'deck.partner)
         }
     }
 
@@ -1403,15 +1415,15 @@ draw_editor :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
         draw_keyboard(canvas, layout, fonts, parts.keyboard, cell)
     }
 
+    if editor.mode == .DECKS {
+        canvas.unclip()
+        draw_deck_undo_toast(canvas, layout, fonts, cell, now)
+    }
+
     // (a field's menu over all of it, the grid's cut let go)
     if editor.menu_open and editor.field != .NONE {
         canvas.unclip()
         draw_field_menu(canvas, layout, fonts, parts, cell)
-    }
-
-    if editor.mode == .DECKS {
-        canvas.unclip()
-        draw_deck_undo_toast(canvas, layout, fonts, cell, now)
     }
 }
 
@@ -1470,8 +1482,9 @@ draw_delete_profile_button :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.
     page_tip(.DELETE_PROFILE, layout, box)
 }
 
-// Undo toast pill shown briefly at the foot of the profile editor after a deck
-// is popped by long press.
+// Undo toast pill shown briefly at the foot of the profile editor (above the
+// page's keyboard, where it's showing) after a deck is popped by long press,
+// or taken out by its bin.
 deck_undo_label :: (layout: Layout, fonts: Fonts, cell: f32 -> string) {
     size := editor_size(layout)
     title := String.trim(editor.deck_undo.deck.title.as_string())
@@ -1496,8 +1509,16 @@ deck_undo_box :: (layout: Layout, fonts: Fonts, cell: f32, now: f64 -> active: b
     undo_w := 1.2 * f32'fonts.label.cap_height + 0.1 * cell + f32'fonts.label.text_width("Undo")
     total_w := 0.45 * cell + f32'fonts.label.text_width(label) + 0.55 * cell + undo_w + 0.45 * cell
     tall := 0.9 * cell
-    box = ⟨(size.x - total_w) / 2, size.y - 1.5 * cell, total_w, tall⟩
+    parts := editor_parts(layout)
+    foot := if parts.keyboard.z > 0 then parts.keyboard.y else size.y
+    box = ⟨(size.x - total_w) / 2, foot - 1.5 * cell, total_w, tall⟩
     active = true
+
+    // (a deck's name being typed there: at the grid's top, clear of it)
+    if editor.field == .DECK_NAME {
+        typed := field_box(parts, .DECK_NAME)
+        if typed.x < box.x + box.z and box.x < typed.x + typed.z and typed.y < box.y + box.w and box.y < typed.y + typed.w then box.y = parts.grid.y + 0.3 * cell
+    }
 }
 
 draw_deck_undo_toast :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, cell: f32, now: f64) {
@@ -2368,7 +2389,7 @@ store_field :: (text: [] u8) {
             }
         case .FILTER:
             editor.filter.set(string'text)
-            editor.scroll = 0
+            grid_to_top()
             editor.chosen = 0
         case .NONE: _
     }
@@ -2440,7 +2461,7 @@ leave_adding :: (w: ^Window) {
     focus_field(w, .NONE)
     editor.mode = .DECKS
     editor.partner_for = -1
-    editor.scroll = 0
+    grid_to_top()
 }
 
 // The result Enter adds scrolled into sight (above the page's keyboard,
@@ -2753,7 +2774,7 @@ field_text :: (field: Editor_Field -> string) {
 // adds).
 clear_filter :: () {
     editor.filter.set("")
-    editor.scroll = 0
+    grid_to_top()
     editor.chosen = 0
 }
 
@@ -2800,6 +2821,34 @@ initials_are_retyped :: () #test {
     store_field([] u8'"")
     focus_field(null, .NONE)
     assert(initials_of(^profiles.list[index]) == "AS", "left empty: «initials_of(^profiles.list[index])»")
+}
+
+// The grid gliding, or springing back to its end, as what it shows changes
+// (a search emptied or typed, adding left, the decks gone back to): the new
+// list's at its top, and stays there.
+new_lists_start_still :: () #test {
+    saved := profiles
+    defer profiles = saved
+    saved_editor := editor
+    defer editor = saved_editor
+    profiles = ⟨⟩
+    index := new_profile()
+    set_name(profiles.list[index], "Ann")
+    for way: 0 < 4 {
+        editor = ⟨open: true, profile: index, mode: .ADD, field: .FILTER⟩
+        editor.scroll = 900
+        editor.velocity = 700
+        editor.settling = true
+        editor.settle_at = 880
+        if way is {
+            case 0: clear_filter()
+            case 1: store_field([] u8'"at")
+            case 2: leave_adding(null)
+            case: back_to_decks()
+        }
+
+        assert(editor.scroll == 0 and editor.velocity == 0 and !editor.settling and editor.settle_at == 0, "way «way»: at its top, still")
+    }
 }
 
 // The profile the editor's on deleted if its name's blank (spaces alone

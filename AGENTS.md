@@ -53,10 +53,11 @@ build/raza_debug.exe -scene:table -quit_after:6 -live_shot:folder    the live wi
   limit for a file in the repository): `rain -publish` makes a GitHub
   release of each version by itself, its `after_publish` hook
   (tools/github_release.rain): the folder zipped (build/Raza-<version>.zip)
-  onto release `v<version>`, its tag on a commit of exactly the code
-  published (`git stash create`'s: the bump needn't be committed first; the
-  tag alone is pushed, never main), and the same version published again
-  replaces its zip. Android's, published with `preset=android_release`, puts
+  onto release `v<version>`, its tag on a commit of the code published,
+  kept by `before_publish` as the build began (tools/published_code.rain,
+  `git stash create`'s: the bump needn't be committed first; the tag alone
+  is pushed, never main), and the same version published again replaces
+  its zip. Android's, published with `preset=android_release`, puts
   `Raza-<version>.apk` on the same release (the art its assets: no pack),
   signed with this machine's Android debug key, so a phone's Raza updates
   only from APKs made here. A Mac's, published there with
@@ -87,6 +88,7 @@ build/raza_debug.exe -scene:table -quit_after:6 -live_shot:folder    the live wi
 | `src/target-arrow.rain` | The drag's arrow (a shader) |
 | `src/commanders.rain` | The commanders' catalog (`art/atlas/index.bin`, carried in the program) and their art's pages (from `atlas.pack` beside a published exe, mapped, or a dev build's `art/atlas/`), read on a thread as they're wanted; portraits (art or avatar circle) drawn |
 | `src/atlas_pack.rain`, `tools/pack.rain` | The pack of the art's pages, `release/atlas.pack`: its layout, and the `before_publish` hook that writes it as `rain -publish` runs |
+| `tools/published_code.rain` | The code a publish is made from, kept as a commit as the build begins (pack.rain), for the release's tag (github_release.rain) |
 | `tools/github_release.rain` | The `after_publish` hook: the version just published made a GitHub release, the release folder zipped onto it (Windows), or its APK (Android) |
 | `tools/screenshots.rain` | The README's screenshots: four snapshots made half-size JPEGs in `docs/screenshots/` |
 | `src/profiles.rain` | Player profiles: their data, sessions and the shuffle, storing them, each seat's profile and commander buttons and panels |
@@ -107,7 +109,8 @@ build/raza_debug.exe -scene:table -quit_after:6 -live_shot:folder    the live wi
   `"motion"`, `"sound"` (the sound's set), `"brightness"`, `"widget_scale"`, `"orientation"`,
   `"profiles"` (JSON: the profiles, decks by their commanders' names, each
   seat's profile and deck, the session), and `"log"` (text: the log's
-  lines, a line each, its fields apart by tabs). A change to `Game`'s fields
+  lines, a line each, its fields apart by tabs, a deck's picture by its
+  commander's number in numbers.json). A change to `Game`'s fields
   changes what's read back: add a migration from the old layout, as
   `from_bytes` reads a game whose attacks were a byte.
 - **Action values.** A player's attacks are a bit for each `Action` value

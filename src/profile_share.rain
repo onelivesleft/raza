@@ -400,7 +400,7 @@ note_text :: (note: Share_Note -> string) {
         case .DAMAGED: fault_message(.DAMAGED)
         case .NO_CAMERA: Translation.say(.TEXT_NO_CAMERA, ⟨⟩)
         case .IN_USE: Translation.say(.TEXT_IN_USE, ⟨⟩)
-        case .DENIED: Translation.say(.TEXT_DENIED, ⟨⟩)
+        case .DENIED: if #program.os == .ANDROID then Translation.say(.TEXT_DENIED_ANDROID, ⟨⟩) else Translation.say(.TEXT_DENIED, ⟨⟩)
         case .GONE: Translation.say(.TEXT_GONE, ⟨⟩)
         case .CAMERA_FAILED: Translation.say(.TEXT_CAMERA_FAILED, ⟨⟩)
         case .SAME_DECKS: Translation.say(.TEXT_SAME_DECKS, ⟨⟩)
@@ -447,10 +447,11 @@ step_camera :: (now: f64) {
     with scratch.rewind()
     if !sharing.capturing then return
 
-    *gone := false
+    *over := Share_Note.NONE // why the camera gives no more
     if frame := sharing.capture.frame() is {
         case absent: _
-        case lost, os_error: gone = true
+        case lost, os_error: over = .GONE
+        case denied: over = .DENIED // (Android's user, asked as it opened)
     }
     else {
         if sharing.previewing and sharing.preview.size != frame.size {
@@ -523,9 +524,9 @@ step_camera :: (now: f64) {
         }
     }
 
-    if gone {
+    if over != .NONE {
         stop_capture()
-        say_note(.GONE, now)
+        say_note(over, now)
     }
 
     // (a note let go a moment after it was last said)
@@ -838,6 +839,8 @@ draw_share :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
     // it's read a profile's code, that profile over its decks, the import
     // buttons below them, and Rescan at its top right.
     camera_box := parts.squares[CAMERA_SQUARE]
+    if camera_box.z <= 0 then return
+
     if sharing.live and sharing.offering {
         draw_importing(canvas, layout, fonts, camera_box, parts.replace, ^sharing.offer, `scratch Translation.say(.TEXT_FROM_CAMERA, ⟨⟩), p, cell, parts.rescan)
     }
@@ -865,8 +868,8 @@ draw_share :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
 }
 
 // The code's middle, a clear square `hole` pixels across: the profile's
-// initials over the copy icon, reading the page's way up (the largest of
-// the fonts they fit in).
+// initials over the copy icon (alone, where a code can't be copied), reading
+// the page's way up (the largest of the fonts they fit in).
 draw_code_middle :: (canvas: *Draw.Canvas, fonts: Fonts, middle: V2, hole: f32, initials: string, angle: f32) {
     // (largest first: the card's font is the smallest)
     *font := fonts.card
@@ -1012,7 +1015,7 @@ draw_square_offer :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, box
         if spot.y + dot > bottom
             break
 
-        draw_card_circle(canvas, i64'deck.commander, editor_place(layout, spot), dot, editor.angle, 0.05 * cell, cell, full_page: false)
+        draw_card_circle(canvas, i64'deck.commander, editor_place(layout, spot), dot, editor.angle, 0.05 * cell, cell, full_page: false, partner: i64'deck.partner)
     }
 }
 
@@ -1326,7 +1329,7 @@ step_share :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer ->
             take_offer(^sharing.offer, now, replacing: true)
             return true
         }
-        else if inside_box(parts.squares[CAMERA_SQUARE], local) {
+        else if parts.squares[CAMERA_SQUARE].z > 0 and inside_box(parts.squares[CAMERA_SQUARE], local) {
             // (touched: the camera started; showing it, the next camera, where
             // there are several)
             if !sharing.live {
