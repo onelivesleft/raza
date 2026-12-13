@@ -780,20 +780,28 @@ glows blue. Each glow is whole out to its outline, fading only past it
 reaches the outline").
 Alternative amounts glow copper and amber (a poison confirm's all its
 toxic green, no amber in it: the user's "The poison confirm shouldnt use
-orange, it should just use the poison color"), and cancel, on the confirm and
-the number grid alike, glows grey (the user's "make the cancel button
-color on both panels grey instead of red").
+orange, it should just use the poison color"), and the number grid's cancel
+glows grey (the user's "make the cancel button color on both panels grey
+instead of red", when the confirm had one too).
 A pale, moving strand traces each cloud with a coloured halo like the targeting arrow’s.
 Four noise layers drift over a luminous midtone that brightens toward the top,
 with a soft edge that lets the table show through. Red marks the
-release amount, amber the alternatives, and grey the cross. Touching an amount
+release amount and amber the alternatives. Touching an amount
 lets its cloud swell and disperse as the volley launches. The damage keypad
 sits in one blue cloud, with separate cancel and apply clouds below, grey and red.
 Three bands use the perimeter strand around each selected number, red where
 the grid deals damage and green where it heals (the user's "make the
 selected number highlight red or green based on whether its damage or
-healing"). Each has a stable seed, so its outline swells and drifts independently as the selection moves through the picker. The center target is a square, each
-alternative half its height. The + choice opens the grid for a larger amount.
+healing"). Each has a stable seed, so its outline swells and drifts independently as the selection moves through the picker. The center target is a
+circle, the alternatives on either side curved to fit round it (the user's
+"make the damage confirm center button circular. make the buttons on either
+side be curved to fit"): parts of two rings about its middle, one more and
+one less, then two more with a + ("8+") and two less with a - ("4-", in the
+cross's old place: the user's "Make the cancel button be the next digit down
+with a - after it"), their symbols and numbers turned along the curve. The +
+and the - open the number grid at their amount, for a larger or a smaller one.
+No amount below 1 is offered, so from 2 there's no -, and from 1 nothing
+below.
 The arrow stays aimed at the victim. A button touched strikes with its
 damage (a step to undo); a touch anywhere else calls it off and does
 nothing more. Left untouched for 5 s, it automatically picks the main release
