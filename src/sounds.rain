@@ -66,6 +66,13 @@ Sound_Queue :: struct {
 sound_cues: Sound_Queue
 own_voice_cues: Sound_Queue
 
+// The part of an open confirmation used by the live sound mixer.
+Confirm_Fuse :: struct {
+    running: bool
+    elapsed: f32
+    at: V2
+}
+
 // A sound cued: `at` where on the table it happened (none: its middle).
 cue_sound :: (kind: Sound_Kind, at: V2 = ⟨-1, -1⟩, volume: f32 = 1, toward: V2 = ⟨-1, -1⟩, voice: Cue_Voice = .STANDARD, own_voice := false, detail: Sound_Sample = .TICK, seat: i64 = -1, magnitude: i32 = 0, bolts: i64 = 1, attack: Action = .DAMAGE, identity: Identity = 0, reason: Elimination = .NONE, pitch: f32 = 1, replaces_tick := false) {
     queue := if own_voice then ^own_voice_cues else ^sound_cues
@@ -146,7 +153,7 @@ make_sounds_step :: (count: i64) {
 // less its y, the inverse of landscape_point's, as the turn shader draws
 // it) or not; every cue, those with voices of their own too, so a tick and
 // the gesture's sound that stands for it still meet.
-play_sound_cues :: (on: bool, playing: bool, width: f32, now: f64 = -1, turned := false) {
+play_sound_cues :: (on: bool, playing: bool, width: f32, now: f64 = -1, turned := false, fuses: [MAX_PLAYERS] Confirm_Fuse = ⟨⟩) {
     defer clear_sound_cues()
     if on and playing {
         if turned {
@@ -163,7 +170,7 @@ play_sound_cues :: (on: bool, playing: bool, width: f32, now: f64 = -1, turned :
         }
 
         clock := if now >= 0 then now else Time.since_launch().in_seconds()
-        play_sound_frame(width, clock)
+        play_sound_frame(width, clock, fuses, turned)
     }
     else if sound_was_playing {
         stop_sounds()
@@ -211,6 +218,51 @@ sounds_play_live :: () #test {
             assert(peak > 0.0002 and peak < 1, "«kind» plays with headroom")
             for 1 <= 16 { Audio.render(block[:]) }
         }
+    }
+}
+
+// The confirm's countdown feeds the mixer only while it advances. A grain
+// that's already playing must also fade out when the countdown stops.
+confirm_fuse_follows_the_countdown :: () #test {
+    saved_tips := tooltips
+    defer tooltips = saved_tips
+    tooltips = ⟨⟩
+    layout := laid_out(4, LANDSCAPE)
+    *confirms: [MAX_PLAYERS] Confirm
+    confirms[1] = ⟨open: true, from: 1, to: 0, elapsed: 1⟩
+
+    with Audio.start_offline(BAKED_RATE) {
+        make_sounds()
+        stop_sounds()
+        *samples: [4096] f32
+        start := confirm_fuses(confirms, 0, layout)
+        assert(start[1].running and start[1].at == layout.seats[0].middle, "the fuse sounds from the defender")
+        play_sound_cues(true, true, layout.size.x, now: 1, fuses: start)
+        Audio.render(samples[:])
+        *peak: f32 = 0
+        for sample: samples { peak = Math.max(peak, Math.abs(sample)) }
+        assert(peak > 0.0002 and peak < 0.06, "the early fuse is audible and quiet")
+
+        held := confirm_fuses(confirms, 1, layout)
+        assert(!held[1].running, "a finger pauses the fuse")
+        play_sound_cues(true, true, layout.size.x, now: 1.05, fuses: held)
+        Audio.render(samples[:])
+        Audio.render(samples[:])
+        for sample: samples { assert(sample == 0, "a paused fuse falls silent") }
+
+        confirms[1].elapsed = CONFIRM_AUTO_SECONDS - 0.04
+        late := confirm_fuses(confirms, 0, layout)
+        play_sound_cues(true, true, layout.size.x, now: 2, fuses: late)
+        *late_gain: f32 = 0
+        for v: sound_mix.voices {
+            if v.fuse_seat == 1 and !v.fading then late_gain = v.gain
+        }
+
+        assert(late_gain > 0.65, "the final part is brighter")
+
+        play_sound_cues(true, false, layout.size.x, now: 2.05, fuses: late)
+        Audio.render(samples[:])
+        for sample: samples { assert(sample == 0, "review and replay stop a live fuse") }
     }
 }
 

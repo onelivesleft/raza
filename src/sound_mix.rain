@@ -14,6 +14,8 @@ Mix_Channel :: struct {
     toward: f32
     travel: bool
     launch: bool
+    fuse_seat: i64 = -1
+    fading: bool
 }
 
 sound_was_playing: bool
@@ -106,6 +108,7 @@ start_sample :: (sample: Sound_Sample, gain: f32, pan: f32, pitch: f32 = 1, seat
     // sooner left out)
     cooldown: f64 = if kind is {
         case .DRUM_NOTCH: 0.038
+        case .CONFIRM_FUSE: 0.17
         case .SLIDER_TICK, .DRAG_AIM: 0.042
         case .TIP_FOCUS, .EDGE_BOUNCE, .UNDO_PREVIEW, .INTRO_THROW: 0.050
         case: 0
@@ -161,7 +164,36 @@ start_sample :: (sample: Sound_Sample, gain: f32, pan: f32, pitch: f32 = 1, seat
 
     // Start quietly until the frame's other layers have also reserved headroom.
     voice := Audio.play(clip, volume: 0, pan: pan, pitch: speed)
-    sound_mix.voices[slot] = ⟨voice: voice, priority: priority, gain: gain, peak: gain * Math.pow(10.0, recipe.peak_db / 20), since: sound_mix.now, seconds: recipe.seconds / speed, pan: pan, toward: toward, travel: travel, launch: kind == .LAUNCH⟩
+    fuse_seat := if kind == .CONFIRM_FUSE then seat else -1
+    sound_mix.voices[slot] = ⟨voice: voice, priority: priority, gain: gain, peak: gain * Math.pow(10.0, recipe.peak_db / 20), since: sound_mix.now, seconds: recipe.seconds / speed, pan: pan, toward: toward, travel: travel, launch: kind == .LAUNCH, fuse_seat: fuse_seat⟩
+}
+
+// Overlapping short embers give a continuous sizzle while frames advance.
+// Each dies on its own if the table stops updating (e.g. while hidden).
+mix_confirm_fuses :: (fuses: [MAX_PLAYERS] Confirm_Fuse, width: f32, turned: bool) {
+    for *v: sound_mix.voices {
+        if v.voice.id != 0 and v.fuse_seat >= 0 and !v.fading and !fuses[v.fuse_seat].running {
+            Audio.fade_to(v.voice, 0, 0.018, then_stop: true)
+            v.fading = true
+        }
+    }
+
+    *running := 0
+    for fuse, k: fuses {
+        if fuse.running then running += 1
+        else sound_mix.next_allowed[.CONFIRM_FUSE][k + 1] = 0
+    }
+
+    if running == 0 then return
+
+    gain := 1 / Math.sqrt(f32'running)
+    for fuse, k: fuses {
+        if !fuse.running then continue
+
+        at := if turned then V2⟨width - fuse.at.y, fuse.at.x⟩ else fuse.at
+        heat := Math.smoothstep(CONFIRM_AUTO_SECONDS - 0.5, CONFIRM_AUTO_SECONDS, fuse.elapsed)
+        start_sample(.CONFIRM_FUSE, gain * Math.mix(0.50, 0.72, heat), sound_pan(at, width), pitch: Math.mix(0.91, 1.11, heat), seat: k)
+    }
 }
 
 update_sound_mix :: () {
@@ -184,7 +216,9 @@ update_sound_mix :: () {
     }
 
     sound_mix.scale = Math.min(1, 0.88 / Math.max(sum, 0.001))
-    for v: sound_mix.voices { if v.voice.id != 0 then Audio.set_volume(v.voice, v.gain * sound_mix.scale) }
+    for v: sound_mix.voices {
+        if v.voice.id != 0 and !v.fading then Audio.set_volume(v.voice, v.gain * sound_mix.scale)
+    }
 }
 
 element_sample :: (element: Element, launch: bool -> Sound_Sample) #pure {
@@ -269,7 +303,7 @@ play_cue :: (cue: Sound_Cue, width: f32, impact_gain: f32) {
     start_sample(kind, gain, pan, pitch: pitch)
 }
 
-play_sound_frame :: (width: f32, now: f64) {
+play_sound_frame :: (width: f32, now: f64, fuses: [MAX_PLAYERS] Confirm_Fuse, turned: bool) {
     sound_mix.now = now
     sound_was_playing = true
     for *v: sound_mix.voices { if v.voice.id != 0 and !Audio.playing(v.voice) then v = ⟨⟩ }
@@ -294,5 +328,6 @@ play_sound_frame :: (width: f32, now: f64) {
     }
 
     for cue: own_voice_cues.list[:own_voice_cues.count] { play_cue(cue, width, impact_gain) }
+    mix_confirm_fuses(fuses, width, turned)
     update_sound_mix()
 }

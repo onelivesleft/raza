@@ -3440,7 +3440,11 @@ confirms_settling :: (screen: Screen_State -> bool) #pure {
 // A confirm closed, folding away: called off (a looping one for good), or its
 // button `struck`.
 close_confirm :: (confirm: *Confirm, struck := -1) {
-    if struck < 0 then confirm.loops = false
+    if struck < 0 {
+        if confirm.open and !confirm.loops then cue_sample(.CONFIRM_FIZZLE, at: confirm.at, volume: 0.55)
+        confirm.loops = false
+    }
+
     if !confirm.open then return
 
     confirm.open = false
@@ -3478,7 +3482,7 @@ strike_confirm :: (screen: *Screen_State, timeline: *Timeline, game: *Game, spli
 step_confirms :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines, volleys: *Volleys, layout: Layout, fonts: Fonts, seconds: f32) {
     for *shot: screen.confirm_shots { shot.left = Math.max(0, shot.left - seconds) }
 
-    waits := tooltips.down or tooltips.showing or screen.fingers.count > 0
+    waits := confirm_countdown_waits(screen.fingers.count)
     for k: 0 < MAX_PLAYERS {
         *confirm := screen.confirms[k]
         held := waits or confirm.held_button >= 0
@@ -3501,6 +3505,23 @@ step_confirms :: (screen: *Screen_State, timeline: *Timeline, game: *Game, split
 
         screen.confirms[k] = confirm
         if confirm.open and !held and confirm.elapsed >= CONFIRM_AUTO_SECONDS then strike_confirm(screen, timeline, game, splits, volleys, layout, fonts, k, 0)
+    }
+}
+
+confirm_countdown_waits :: (fingers: i64 -> bool) {
+    return tooltips.down or tooltips.showing or fingers > 0
+}
+
+// Read the same stopped clock as step_confirms, after this frame's inputs
+// have been applied. A strike or keypad has already closed its fuse.
+confirm_fuses :: (confirms: [MAX_PLAYERS] Confirm, fingers: i64, layout: Layout -> fuses: [MAX_PLAYERS] Confirm_Fuse) {
+    fuses = ⟨⟩
+    if confirm_countdown_waits(fingers) then return
+
+    for confirm, k: confirms {
+        if confirm.open and !confirm.loops and confirm.held_button < 0 {
+            fuses[k] = ⟨running: true, elapsed: confirm.elapsed, at: layout.seats[confirm.to].middle⟩
+        }
     }
 }
 
@@ -10352,7 +10373,8 @@ main :: (args: [] string) [failed: string] {
             // (panned across the window: the table's height where it's drawn
             // turned onto it)
             heard_width := if sideways then world.layout.size.y else world.layout.size.x
-            play_sound_cues(world.screen.sound_on, !reviewing and !Record.replaying(), heard_width, turned: sideways)
+            fuses := confirm_fuses(world.screen.confirms, world.screen.fingers.count, world.layout)
+            play_sound_cues(world.screen.sound_on, !reviewing and !Record.replaying(), heard_width, turned: sideways, fuses: fuses)
 
             // (Quit, or an update's new copy started: left once this frame's
             // changes are stored, below)
