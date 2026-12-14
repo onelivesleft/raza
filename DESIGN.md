@@ -114,7 +114,17 @@ stays behind what's on it.
   capitals stand an even number of pixels tall, so the digits' middle and
   baseline land on whole pixels (the user's "if there is a magic number
   size nearby that will make it render better, use that"); dragging a
-  line or turning the lines never changes it. Each attack spot is far
+  line or turning the lines never changes it. Each is where its part has most
+  room round it, not at the part's centroid (the user's "do not center the
+  life count in the center of mass of their section. instead, position it to
+  maximize space around it"): its wheels and odometer as far as can be from
+  the nearest of the part's sides and the pill, and then from the next
+  (roomiest_middle), so a lopsided part's is off the line halfway between its
+  lines, and a symmetrical one's still on it. Where that would leave its attack
+  icons worse off than at the centroid (the three a game starts with no longer
+  in a row, less room for chips, or the custom ones not fitting) it goes only as
+  far that way as doesn't (give_room). The standard lines and the totals' size
+  are still measured from the centroids. Each attack spot is far
   enough above its wheels for a commander chip between them (in the
   standard lines); where the controls in the middle hold it back, the life
   total moves down toward its player instead, as far as still keeps it in
@@ -637,6 +647,16 @@ throws**, each colour as its own element, as damage or commander damage.
   delete, the QR code (which starts picking a group:
   each row touched picked, the chosen one to start with, then the code made of
   them) and close.
+  These stand in the middle of the right of the page, over the slots, sharing
+  their panel's left edge (the user's "center the assignment panel in the right
+  panel. move the edit section down half way, aligned horizontally with the
+  assignemtt panel. move the icon and description down and over a bit"): the
+  symbol and its sentence below the buttons at the top, the clauses from half
+  way down to the slots, "then" hanging left of them. More rows than fit there
+  begin higher, to the five-colour button at most, then come closer together; a
+  row too wide from there begins further left. There's no help text on it
+  ("remopve the bottom right help text from the action edit screen"), but, with
+  no action yet, how to make one.
   Below it the slots of the part that opened the page ("have two rows: the
   player disk followed by 4 (+) and the deck disk followed by 4 (+)"): its
   player's, kept with their profile, and the deck's they're playing, greyed while
@@ -661,14 +681,16 @@ throws**, each colour as its own element, as damage or commander damage.
   alone, and the list's import panel: the code's actions by symbol and name,
   those the library hasn't added to it. A code carries each one's colours (from
   its version 2; an older one's have none). A profile's code carries the actions
-  it and its decks use too (15 at most, left out if the code would be too big with
-  them): brought in, they're put in the library where it hasn't the same ones
+  it and all its decks use too, every one (the user's "can the player profile
+  encode all their custom actions and all their decks custom actions?"; it was 15
+  at most): each once, up to the 48 there can be. Only where a QR code hasn't room
+  (MOST_CODE_BYTES) are their names left out, then they themselves. Brought in, they're put in the library where it hasn't the same ones
   already, and the player and each deck have their own again; a code's deck with no action leaves
   a deck already there its own.
 - **Sharing profiles** (profile_code.rain, profile_share.rain). A profile
   goes from one Raza to another as a QR code of its bytes (byte mode, no
   text form): "RZ", the format's version (1; 2 with custom deck names, 3 with partners, 4 with
-  a custom action each, 5 with four and their colours), then the profile packed a bit
+  a custom action each, 5 with four, their colours, and as many as there are), then the profile packed a bit
   at a time: its name and initials (their lengths, then their bytes),
   whether the initials were typed, its own options (16 bits: the decks'
   own three and conceding left out), auto-shuffle, how many decks, and
@@ -888,7 +910,8 @@ throws**, each colour as its own element, as damage or commander damage.
   touched opens the number grid on its count. Lifelink's life counts up for the attacker as its dots land.
 - **Each colour's element** gives the colour of the damage it throws (the
   volley, below): white's sun a pale gold, blue's water blue, black's oil
-  violet, red's fire orange-red, green's wind green, and colourless metal
+  black with a cool grey sheen (nothing black's is purple, its glass's light
+  ash: the user's "dont use purple for black"), red's fire orange-red, green's wind green, and colourless metal
   a dull gold.
 - **Light glows.** Each dot's light goes into a light layer added with
   bloom (Draw's `add_light`).
@@ -1076,7 +1099,7 @@ coin all take twice as long, along the same paths).
   its whole flight, bouncing off the display's edges where it meets them
   (the user's "make the damage coin bounce off the screen edge"): "-27",
   white on black with a brushed silver edge, as wide as its number needs,
-  a dark miasma about its black face (wisps of smoke over a dim violet
+  a dark miasma about its black face (wisps of smoke over a dim ashen
   light, drifting round it). A lifelink coin turns back to its attacker,
   flipping to its white "+27" (showing its edge as it turns), its miasma
   fading to a light glow as it does (the user's "a dark miasma when its
@@ -1302,8 +1325,8 @@ and two; five, two over three (as angled has two at the top); six, three
 and three. In portrait three's and four's rows are columns; five's and
 six's stay rows, so the pill lies in the spine. A grid's lines are numbered
 from where angled's are, so each player's part stays where it was; each
-part faces the long side it's along, its life total in line with its
-middle (slid along a column the pill reaches into, clear of it), its
+part faces the long side it's along, its life total where it has most
+room, as angled's (slid along a column the pill reaches into, clear of it), its
 attack row kept inside it. A grid's line is dragged along its own side,
 straight in still, never round a corner; dragged across the spine, it goes
 to the other row (two over three becomes three over two, then four over

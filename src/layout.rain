@@ -393,7 +393,7 @@ equal_splits :: (players: i64, size: V2 -> splits: Splits) #pure {
     n := splits.count
     perimeter := perimeter_of(size)
     for 1 <= 400 {
-        layout := lay_out(size, splits)
+        layout := lay_out(size, splits, centred: true)
         *widths: [MAX_PLAYERS] f32
         for k: 0 < n { widths[k] = width_across(layout, k) }
         *moved: [MAX_PLAYERS] f32
@@ -621,8 +621,10 @@ text_angle :: (toward: V2 -> f32) #pure {
 // widgets at a scale (widget_cell's), their life totals of a size (`life`,
 // pixels: the size locked, six players' at every count, table_layout's), or
 // of the size these lines fit (`life` 0: six players' standard lines give the
-// size locked so).
-lay_out :: (size: V2, splits: Splits, widget_scale: f32 = 1, life: f32 = 0, zoom: f32 = 1 -> layout: Layout) #pure {
+// size locked so). Each total's where its part has most room round it
+// (roomiest_middle); or `centred`, in line with its part's centroid, as the
+// standard lines, the totals' size and the zoom are measured.
+lay_out :: (size: V2, splits: Splits, widget_scale: f32 = 1, life: f32 = 0, zoom: f32 = 1, centred := false -> layout: Layout) #pure {
     n := splits.count
     centre := size / 2
     layout = ⟨size: size, centre: centre, count: n, splits: splits, widget_scale: widget_scale, zoom: zoom⟩
@@ -696,10 +698,10 @@ lay_out :: (size: V2, splits: Splits, widget_scale: f32 = 1, life: f32 = 0, zoom
         points := seat.outline[:seat.count]
         area_middle := centroid(points)
 
-        // Its player faces it halfway between its lines, and its life total
-        // is on that line, slightly nearer them than the part's centroid;
-        // laid square, its player's at the long side it's along (the side of
-        // the spine it's on), its life total in line with its centroid.
+        // Its player faces it halfway between its lines; laid square, its
+        // player's at the long side it's along (the side of the spine it's
+        // on). Its life total, to start with, is on that line, slightly nearer
+        // them than the part's centroid, or in line with its centroid.
         if layout.square {
             spine := layout.spine[1] - layout.spine[0]
             off := area_middle - layout.spine[0]
@@ -737,10 +739,10 @@ lay_out :: (size: V2, splits: Splits, widget_scale: f32 = 1, life: f32 = 0, zoom
     // (placed for a size of the totals, from where the parts put them: and
     // whether every attack spot clears its slot with a chip's room; where
     // one can't, the totals are made smaller till it does, a cell at least)
-    unplaced := layout.seats
+    *unplaced := layout.seats
 
-    place_totals :: (life_size: f32 -> bool) {
-        layout.seats = unplaced
+    place_seat :: (seat: *Seat, life_size: f32 -> clear: bool) {
+        clear = true
 
         // (the wheels' row's top, and how far down the change's odometer
         // below them reaches)
@@ -749,94 +751,159 @@ lay_out :: (size: V2, splits: Splits, widget_scale: f32 = 1, life: f32 = 0, zoom
 
         // (the room for a chip and an attack icon grown with the widgets)
         grown := (ATTACK_LIFE_GAP - 0.1) * (widget_cell(layout) - cell_of(layout))
-        *clear := true
-        for *seat: layout.seats[:n] {
-            // (a size locked isn't fitted to these parts: one whose area
-            // reaches past the screen's edge is drawn back to it)
-            over := 0 - room_before_edge(size, seat, area_half, area_foot)
-            if life > 0 and over > 0 {
-                seat.middle = seat.middle - seat.toward * (over + 0.5)
-                seat.room = room_round(seat.middle, seat.outline[:seat.count])
-            }
 
-            above := Math.max(ATTACK_ABOVE_CELLS * cell_of(layout), life_half + ATTACK_LIFE_GAP * cell_of(layout)) + grown
+        // (a size locked isn't fitted to these parts: one whose area
+        // reaches past the screen's edge is drawn back to it)
+        over := 0 - room_before_edge(size, seat, area_half, area_foot)
+        if life > 0 and over > 0 {
+            seat.middle = seat.middle - seat.toward * (over + 0.5)
+            seat.room = room_round(seat.middle, seat.outline[:seat.count])
+        }
 
-            // (laid square, a part the pill reaches into, its attack spot's row
-            // meeting it: its life total and row slid along the part, away from
-            // the pill, as far as clears it, and the part's room allows)
-            if layout.square {
-                cell := cell_of(layout)
-                spot := seat.middle - seat.toward * above
-                along := V2⟨0 - seat.toward.y, seat.toward.x⟩
-                sideways := Math.abs(along.x) > 0.5
-                pill_along: f32 = if sideways then CAPSULE_REACH else CAPSULE_HALF
-                pill_toward: f32 = if sideways then CAPSULE_HALF else CAPSULE_REACH
-                offset := Math.dot(spot - centre, along)
-                needed := (pill_along + CONTROLS_CLEAR) * cell + SQUARE_ROW_HALF * widget_cell(layout)
+        above := Math.max(ATTACK_ABOVE_CELLS * cell_of(layout), life_half + ATTACK_LIFE_GAP * cell_of(layout)) + grown
 
-                // (only where the pill's length reaches into the part toward
-                // its player, a column's; lying along a row's edge, its row is
-                // held back and its life total moved toward its player, as
-                // angled's)
-                if !sideways and Math.abs(Math.dot(spot - centre, seat.toward)) < (pill_toward + CONTROLS_CLEAR) * cell and Math.abs(offset) < needed {
-                    way: f32 = if offset >= 0 then 1 else -1
+        // (laid square, a part the pill reaches into, its attack spot's row
+        // meeting it: its life total and row slid along the part, away from
+        // the pill, as far as clears it, and the part's room allows)
+        if layout.square {
+            cell := cell_of(layout)
+            spot := seat.middle - seat.toward * above
+            along := V2⟨0 - seat.toward.y, seat.toward.x⟩
+            sideways := Math.abs(along.x) > 0.5
+            pill_along: f32 = if sideways then CAPSULE_REACH else CAPSULE_HALF
+            pill_toward: f32 = if sideways then CAPSULE_HALF else CAPSULE_REACH
+            offset := Math.dot(spot - centre, along)
+            needed := (pill_along + CONTROLS_CLEAR) * cell + SQUARE_ROW_HALF * widget_cell(layout)
 
-                    // (how far the part goes that way from its life total, less
-                    // room for the total itself)
-                    *extent: f32 = 0
-                    for p: seat.outline[:seat.count] { extent = Math.max(extent, Math.dot(p - seat.middle, along) * way) }
-                    amount := Math.min(needed - Math.abs(offset), extent - 2 * cell)
-                    if amount > 0 {
-                        seat.middle = seat.middle + along * (way * amount)
-                        seat.room = room_round(seat.middle, seat.outline[:seat.count])
-                    }
-                }
-            }
+            // (only where the pill's length reaches into the part toward
+            // its player, a column's; lying along a row's edge, its row is
+            // held back and its life total moved toward its player, as
+            // angled's)
+            if !sideways and Math.abs(Math.dot(spot - centre, seat.toward)) < (pill_toward + CONTROLS_CLEAR) * cell and Math.abs(offset) < needed {
+                way: f32 = if offset >= 0 then 1 else -1
 
-            // (laid square, its row kept inside the part, clear of the channel
-            // toward the spine, as attack_buttons_clear wants it: where that
-            // holds it back, the life total moves toward its player below)
-            *reach_in := above
-            if layout.square {
-                *inner: f32 = 0
-                for p: seat.outline[:seat.count] { inner = Math.max(inner, Math.dot(seat.middle - p, seat.toward)) }
-                gap := DAMAGE_ICON_RADIUS * widget_cell(layout) + (BEVEL_CELLS + ATTACK_CHANNEL_GAP + 0.05) * cell_of(layout)
-                reach_in = Math.min(above, inner - gap)
-            }
-
-            unheld := seat.middle - seat.toward * reach_in
-            seat.icon = clear_of_controls(cell_of(layout), centre, seat.middle, unheld)
-            held_back := above - Math.dot(seat.middle - seat.icon, seat.toward)
-            down := Math.min(held_back, room_before_edge(size, seat, area_half, area_foot) - 0.3 * cell_of(layout))
-            unmoved := seat.middle
-            if down > 0 {
-                seat.middle = seat.middle + seat.toward * down
-                seat.room = room_round(seat.middle, seat.outline[:seat.count])
-            }
-
-            spot_above := 0 - local_of(seat.middle, seat.angle, seat.icon).y
-            if spot_above < life_half + (2 * CHIP_RADIUS + DAMAGE_ICON_RADIUS) * cell_of(layout) - 1 {
-                // (a size locked is never made smaller for it: the total and
-                // the spot where they'd be with no pill, and its icons round
-                // the pill: four and five players' side parts upright)
-                if life > 0 and !layout.square {
-                    seat.middle = unmoved
+                // (how far the part goes that way from its life total, less
+                // room for the total itself)
+                *extent: f32 = 0
+                for p: seat.outline[:seat.count] { extent = Math.max(extent, Math.dot(p - seat.middle, along) * way) }
+                amount := Math.min(needed - Math.abs(offset), extent - 2 * cell)
+                if amount > 0 {
+                    seat.middle = seat.middle + along * (way * amount)
                     seat.room = room_round(seat.middle, seat.outline[:seat.count])
-                    seat.icon = unheld
-                    seat.pinched = true
-                }
-                else {
-                    clear = false
                 }
             }
         }
 
-        return clear
+        // (laid square, its row kept inside the part, clear of the channel
+        // toward the spine, as attack_buttons_clear wants it: where that
+        // holds it back, the life total moves toward its player below)
+        *reach_in := above
+        if layout.square {
+            *inner: f32 = 0
+            for p: seat.outline[:seat.count] { inner = Math.max(inner, Math.dot(seat.middle - p, seat.toward)) }
+            gap := DAMAGE_ICON_RADIUS * widget_cell(layout) + (BEVEL_CELLS + ATTACK_CHANNEL_GAP + 0.05) * cell_of(layout)
+            reach_in = Math.min(above, inner - gap)
+        }
+
+        unheld := seat.middle - seat.toward * reach_in
+        seat.icon = clear_of_controls(cell_of(layout), centre, seat.middle, unheld)
+        held_back := above - Math.dot(seat.middle - seat.icon, seat.toward)
+        down := Math.min(held_back, room_before_edge(size, seat, area_half, area_foot) - 0.3 * cell_of(layout))
+        unmoved := seat.middle
+        if down > 0 {
+            seat.middle = seat.middle + seat.toward * down
+            seat.room = room_round(seat.middle, seat.outline[:seat.count])
+        }
+
+        spot_above := 0 - local_of(seat.middle, seat.angle, seat.icon).y
+        if spot_above < life_half + (2 * CHIP_RADIUS + DAMAGE_ICON_RADIUS) * cell_of(layout) - 1 {
+            // (a size locked is never made smaller for it: the total and
+            // the spot where they'd be with no pill, and its icons round
+            // the pill: four and five players' side parts upright)
+            if life > 0 and !layout.square {
+                seat.middle = unmoved
+                seat.room = room_round(seat.middle, seat.outline[:seat.count])
+                seat.icon = unheld
+                seat.pinched = true
+            }
+            else {
+                clear = false
+            }
+        }
+    }
+
+    // (each at its part's centroid)
+    place_totals :: (life_size: f32 -> clear: bool) {
+        clear = true
+        layout.seats = unplaced
+        for *seat: layout.seats[:n] { if !place_seat(seat, life_size) then clear = false }
+    }
+
+    // (each where its part has most room round a total of a size; or as far
+    // from its centroid's toward there as leaves its attack icons as clear of
+    // the pill, the channels and its wheels as they were there)
+    give_room :: (life_size: f32 -> clear: bool) {
+        clear = true
+        half, foot := slot_extent_for(life_size)
+
+        // (the pill, and an attack icon's room past it; laid square, a total
+        // slides along its part to clear it)
+        pill := if layout.square then V4⟨0, 0, 0, 0⟩ else V4⟨centre.x, centre.y, (CAPSULE_REACH + CONTROLS_CLEAR) * cell_of(layout), (CAPSULE_HALF + CONTROLS_CLEAR) * cell_of(layout)⟩
+        for *seat, k: layout.seats[:n] {
+            from := unplaced[k]
+            *kept := from
+            kept_clear := place_seat(kept, life_size)
+            least := Math.min(0, seat_attack_clearance(layout, kept))
+            least_above := Math.dot(kept.middle - kept.icon, kept.toward) - 0.5
+            row_fits := attack_row_fits(layout, kept)
+            way := roomiest_middle(from, half, foot, from.middle, pill) - from.middle
+
+            try_share :: (share: f32 -> bool) {
+                *tried := from
+                tried.middle = from.middle + way * share
+                tried.room = room_round(tried.middle, tried.outline[:tried.count])
+                if !place_seat(tried, life_size) and kept_clear
+                    return false
+
+                if tried.pinched and !kept.pinched
+                    return false
+
+                if seat_attack_clearance(layout, tried) < least or (row_fits and !attack_row_fits(layout, tried))
+                    return false
+
+                // (no less room for chips between its wheels and its attacks)
+                if Math.dot(tried.middle - tried.icon, tried.toward) < least_above
+                    return false
+
+                // (and every custom action there can be still fits, if it did)
+                seat = tried
+                if !tried.pinched and !most_attacks_fit(layout, k) {
+                    seat = kept
+                    if most_attacks_fit(layout, k) then return false
+
+                    seat = tried
+                }
+
+                return true
+            }
+
+            seat = kept
+            if !try_share(1) {
+                *low: f32 = 0
+                *high: f32 = 1
+                for 1 <= 10 {
+                    middle := (low + high) / 2
+                    if try_share(middle) then low = middle else high = middle
+                }
+            }
+
+            if !kept_clear then clear = false
+        }
     }
 
     // (a size given, locked: placed for it as it is)
     if life > 0 {
-        layout.crowded = !place_totals(life)
+        layout.crowded = !(if centred then place_totals(life) else give_room(life))
         layout.life_size = i32'life
 
         return
@@ -871,8 +938,153 @@ lay_out :: (size: V2, splits: Splits, widget_scale: f32 = 1, life: f32 = 0, zoom
         fitted = Math.floor(low)
     }
 
-    layout.crowded = !place_totals(fitted)
+    layout.crowded = !(if centred then place_totals(fitted) else give_room(fitted))
     layout.life_size = i32'fitted
+}
+
+ROOM_POWER :: 4 // (roomiest_middle's)
+
+// Twice the area from one way round to another: above 0, a turn to the right
+// (y down).
+turn_of :: (a: V2, b: V2 -> f32) #pure {
+    return a.x * b.y - a.y * b.x
+}
+
+// Where a part has most room round its life total (the user's "do not center
+// the life count in the center of mass of their section. instead, position it
+// to maximize space around it"): its area (its wheels' half size, and how far
+// down its odometer reaches) as far as can be from the nearest of the part's
+// sides, or the pill in the middle (its middle and half size; none, 0), and
+// then from the next. Each side pushes it away by its length over
+// the distance to a high power (so the nearest counts for nearly all, yet a
+// total in a long part has its middle, and it moves smoothly as a line's
+// dragged), and it's where the pushes balance, found by Newton's steps from a
+// point inside.
+roomiest_middle :: (seat: Seat, half: V2, foot: f32, from: V2, pill: V4 -> V2) #pure {
+    points := seat.outline[:seat.count]
+    if points.count < 3 then return from
+
+    *doubled_area: f32 = 0
+    for a, i: points { doubled_area += turn_of(a, points[(i + 1) % points.count]) }
+    way: f32 = if doubled_area > 0 then 1 else -1
+
+    // Each side: the way out of it, how far from `from`, in lengths of the
+    // total, how far the total's area reaches that way, and its length.
+    Side :: struct {
+        out: V2
+        room: f32
+        reach: f32
+        weight: f32
+    }
+
+    *sides: [MAX_OUTLINE + 1] Side
+    unit := Math.max(half.x, 1)
+
+    reach_toward :: (out: V2 -> reach: f32) #pure {
+        reach = 0
+        for p: box_corners(V2⟨0 - half.x, 0 - half.y⟩, V2⟨half.x, foot⟩) { reach = Math.max(reach, Math.dot(placed(⟨0, 0⟩, seat.angle, p), out) / unit) }
+    }
+
+    for a, i: points {
+        b := points[(i + 1) % points.count]
+        length := Math.length(b - a)
+        if length < 0.5 then continue
+
+        // (a part more than half the way round: its two lines lean away
+        // behind it, so what's near is the point they meet at, as a side
+        // square to the way its player faces)
+        turns_out :: (at: i64 -> bool) #pure {
+            before := points[(at + points.count - 1) % points.count]
+            after := points[(at + 1) % points.count]
+
+            return turn_of(points[at] - before, after - points[at]) * way < -0.001
+        }
+
+        *side := Side⟨out: V2⟨b.y - a.y, a.x - b.x⟩ * (way / length), weight: length / unit⟩
+        *corner := a
+        if turns_out(i) {
+            side.out = seat.toward * -1
+        }
+        else if turns_out((i + 1) % points.count) {
+            side.out = seat.toward * -1
+            corner = b
+        }
+
+        side.room = Math.dot(corner - from, side.out) / unit
+        side.reach = reach_toward(side.out)
+        if side.room <= 0 then return from
+
+        sides[i] = side
+    }
+
+    // (the pill: as a side square to the way its player faces, where it ends)
+    if pill.z > 0 {
+        toward := seat.toward
+        ends := Math.abs(toward.x) * pill.z + Math.abs(toward.y) * pill.w
+        room := Math.dot(from - pill.xy, toward) - ends
+        wide := 2 * (Math.abs(toward.y) * pill.z + Math.abs(toward.x) * pill.w)
+        if room > 0 then sides[MAX_OUTLINE] = ⟨out: toward * -1, room: room / unit, reach: reach_toward(toward * -1), weight: wide / unit⟩
+    }
+
+    // (how hard they push in all, its area made a share of its size: past a
+    // side, without end)
+    pushed :: (at: V2, share: f32 -> f32) #pure {
+        *sum: f32 = 0
+        for s: sides {
+            if s.weight == 0 then continue
+
+            room := s.room - Math.dot(at, s.out) - s.reach * share
+            if room <= 0.001 then return 1e30
+
+            sum += s.weight / Math.pow(room, ROOM_POWER)
+        }
+
+        return sum
+    }
+
+    *at := V2⟨0, 0⟩
+    for 1 <= 4 {
+        // (where it would cross a side, first as much of it as doesn't)
+        *share: f32 = 1
+        for s: sides {
+            if s.weight > 0 and s.reach > 0 then share = Math.min(share, 0.8 * (s.room - Math.dot(at, s.out)) / s.reach)
+        }
+
+        for newton: 1 <= 12 {
+            *slope := V2⟨0, 0⟩
+            *xx: f32 = 0
+            *xy: f32 = 0
+            *yy: f32 = 0
+            for s: sides {
+                if s.weight == 0 then continue s
+
+                room := s.room - Math.dot(at, s.out) - s.reach * share
+                push := ROOM_POWER * s.weight / Math.pow(room, ROOM_POWER + 1)
+                stiff := (ROOM_POWER + 1) * push / room
+                slope = slope + s.out * push
+                xx += stiff * s.out.x * s.out.x
+                xy += stiff * s.out.x * s.out.y
+                yy += stiff * s.out.y * s.out.y
+            }
+
+            across := xx * yy - xy * xy
+            if across <= 0 then break newton
+
+            step := V2⟨xy * slope.y - yy * slope.x, xy * slope.x - xx * slope.y⟩ / across
+            now := pushed(at, share)
+            *taken: f32 = 1
+            while taken > 0.01 and pushed(at + step * taken, share) > now { taken *= 0.5 }
+            if taken <= 0.01 then break newton
+
+            at = at + step * taken
+            if Math.length(step) < 0.000_1
+                break newton
+        }
+
+        if share >= 1 then break
+    }
+
+    return from + at * unit
 }
 
 // The smallest the life totals are fitted, in cells, where a part's too
@@ -909,7 +1121,7 @@ locked_life_size :: (screen: V2, square: bool, widget_scale: f32 -> f32) {
     }
 
     style := if square then Lines_Style.SQUARE else Lines_Style.ANGLED
-    standard := lay_out(size, standard_splits(style, MAX_PLAYERS, size), widget_scale: widget_scale)
+    standard := lay_out(size, standard_splits(style, MAX_PLAYERS, size), widget_scale: widget_scale, centred: true)
     life := f32'standard.life_size
     life_locks[life_locks_next % life_locks.count] = ⟨size, square, widget_scale, life⟩
     life_locks_next += 1
@@ -974,12 +1186,12 @@ fitting_zoom :: (size: V2, count: i64, square: bool, widget_scale: f32 -> f32) {
     style := if square then Lines_Style.SQUARE else Lines_Style.ANGLED
     standard := standard_splits(style, count, size)
     *zoom := most
-    if lay_out(size, standard, widget_scale: widget_scale, zoom: most).crowded {
+    if lay_out(size, standard, widget_scale: widget_scale, zoom: most, centred: true).crowded {
         *low: f32 = 1
         *high := most
         for 1 <= 8 {
             middle := (low + high) / 2
-            if lay_out(size, standard, widget_scale: widget_scale, zoom: middle).crowded then high = middle else low = middle
+            if lay_out(size, standard, widget_scale: widget_scale, zoom: middle, centred: true).crowded then high = middle else low = middle
         }
 
         zoom = low
@@ -1002,11 +1214,37 @@ table_layout :: (size: V2, splits: Splits, widget_scale: f32 = 1, style := Lines
     zoom := fitting_zoom(size, splits.count, style == .SQUARE, widget_scale)
     small := display_zoom(size, screen_dips) > 1
     life: f32 = if small then 0 else locked_life_size(size, style == .SQUARE, widget_scale)
+
+    // (kept as they're found: the table's asked for each frame)
+    for kept: table_layouts {
+        if kept.count == splits.count and kept.size == size and kept.splits == splits and kept.widget_scale == widget_scale and kept.life == life and kept.zoom == zoom {
+            *again := kept.layout
+            again.covered = screen_covered
+
+            return again
+        }
+    }
+
     *layout := lay_out(size, splits, widget_scale: widget_scale, life: life, zoom: zoom)
+    table_layouts[table_layouts_next % table_layouts.count] = ⟨splits.count, size, splits, widget_scale, life, zoom, layout⟩
+    table_layouts_next += 1
     layout.covered = screen_covered
 
     return layout
 }
+
+Table_Layout :: struct {
+    count: i64
+    size: V2
+    splits: Splits
+    widget_scale: f32
+    life: f32
+    zoom: f32
+    layout: Layout
+}
+
+table_layouts: [4] Table_Layout
+table_layouts_next: i64
 
 // Whether each life total's area (its two wheels, and the change's odometer
 // below them), at a `size`, lies inside its part where it's drawn.

@@ -11,17 +11,19 @@
 // its own three options (3: commander lifelink, lifelink, poison), then from
 // version 2, where a deck has a title of its own, its title (its length, 6
 // bits, and its bytes; 0: its commander's name), from version 3 its partner,
-// and from version 4, after the decks, the custom actions they use (how many, 4
-// bits, and each as action_code.rain packs it, its colours from version 5),
-// then each deck's and then the profile's own, a column at a time (4 bits: 0
-// none, else its place among them from 1; and, the profile's, whether it's on,
-// 1): all ACTION_COLUMNS of them in version 5, in version 4 the first's alone
-// (a deck's with whether it was on too, which it always is now). Not what's
+// and from version 4, after the decks, every custom action they use, once each
+// (how many, 6 bits, and each as action_code.rain packs it), then each deck's
+// and then the profile's own: whether it has any (1), and if so a column at a
+// time (6 bits: 0 none, else its place among them from 1; and, the profile's,
+// whether it's on, 1). Version 4 had fewer: 15 at most (4 bits, not 6), with no
+// colours, and the first column's alone (a deck's with whether it was on too,
+// which it always is now, and none said to have none). Not what's
 // this session's: which decks are enabled or played, the last deck played. The
 // QR code's own error correction checks it, so it has no checksum of its own.
 
 CODE_VERSION :: 5
-CODE_ACTIONS :: 15 // the most custom actions one carries
+CODE_ACTIONS :: MAX_ACTIONS // the most custom actions one carries: all there can be
+CODE_ACTION_BITS :: 6 // how many, and each's place among them
 MOST_CODE_BYTES :: 2300 // a QR code's most, as a profile's is made
 COMMANDER_NUMBER_BITS :: 14 // room for 16384 commanders
 
@@ -165,14 +167,24 @@ bytes_of_code :: (b: ^Code_Bits -> [] u8) {
     return out
 }
 
-// The profile's code's bytes, in the current arena: with the custom actions its
-// decks use, where a QR code has room for them.
+// What a profile's code has of the custom actions it and its decks use.
+Coded_Actions :: enum u8 { ALL; UNNAMED; NONE }
+
+// The profile's code's bytes, in the current arena: with every custom action it
+// and its decks use (the user's "can the player profile encode all their custom
+// actions and all their decks custom actions?"); their names left out, then
+// they themselves, only where a QR code hasn't room for them.
 code_of_profile :: (p: ^Profile -> [] u8) {
-    whole := `scratch packed_profile(p, true)
-    return packed_profile(p, whole.count <= MOST_CODE_BYTES)
+    for coded: [2] Coded_Actions⟦.ALL, .UNNAMED⟧ {
+        bytes := `scratch packed_profile(p, coded)
+        if bytes.count <= MOST_CODE_BYTES
+            return packed_profile(p, coded)
+    }
+
+    return packed_profile(p, .NONE)
 }
 
-packed_profile :: (p: ^Profile, with_actions: bool -> [] u8) {
+packed_profile :: (p: ^Profile, coded: Coded_Actions -> [] u8) {
     *b: Code_Bits
 
     // (the actions its decks, and it for none, use: each once)
@@ -180,7 +192,7 @@ packed_profile :: (p: ^Profile, with_actions: bool -> [] u8) {
     *used_count: i64 = 0
 
     coded_place :: (id: i64 -> i64) {
-        if !with_actions or action_by_id(id) == null
+        if coded == .NONE or action_by_id(id) == null
             return 0
 
         for u, i: used[:used_count] {
@@ -255,22 +267,32 @@ packed_profile :: (p: ^Profile, with_actions: bool -> [] u8) {
     }
 
     if version >= 5 {
-        put_bits(b, used_count, 4)
+        put_bits(b, used_count, CODE_ACTION_BITS)
         for id: used[:used_count] {
             a := action_by_id(id)
-            if a != null then put_action(b, a^)
+            if a == null then continue id
+
+            *put := a^
+            if coded == .UNNAMED then put.name.set("")
+            put_action(b, put)
         }
 
         for deck, i: p.decks[:p.deck_count] {
             if commander_number(deck.commander) < 0
                 continue deck
 
-            for which: places[i] { put_bits(b, which, 4) }
+            any := places[i] != [ACTION_COLUMNS] i64⟦⟧
+            put_bits(b, i64'any, 1)
+            if any { for which: places[i] { put_bits(b, which, CODE_ACTION_BITS) } }
         }
 
-        for which, column: own {
-            put_bits(b, which, 4)
-            put_bits(b, i64'(p.attacks & column_bit(column) != 0), 1)
+        any_own := own != [ACTION_COLUMNS] i64⟦⟧
+        put_bits(b, i64'any_own, 1)
+        if any_own {
+            for which, column: own {
+                put_bits(b, which, CODE_ACTION_BITS)
+                put_bits(b, i64'(p.attacks & column_bit(column) != 0), 1)
+            }
         }
     }
 
@@ -389,9 +411,13 @@ profile_of_code :: (bytes: [] u8 -> code: Profile_Code) [fault: Code_Fault] {
     }
 
     if bytes[2] >= 4 {
-        count := r.take_bits(4)
+        whole := bytes[2] >= 5
+        place_bits := if whole then CODE_ACTION_BITS else 4
+        count := r.take_bits(place_bits)
+        if count > CODE_ACTIONS then fail: fault = .DAMAGED
+
         for 1 <= count {
-            if a := take_coded_action(r, bytes[2] >= 5) is damaged
+            if a := take_coded_action(r, whole) is damaged
                 fail: fault = .DAMAGED
 
             code.actions[code.action_count] = a
@@ -399,12 +425,14 @@ profile_of_code :: (bytes: [] u8 -> code: Profile_Code) [fault: Code_Fault] {
         }
 
         // (each deck's, then the profile's own)
-        whole := bytes[2] >= 5
         for k: 0 <= decks {
+            if whole and r.take_bits(1) == 0
+                continue k
+
             *columns: [ACTION_COLUMNS] i64
             *on: Actions = 0
             for column: 0 < (if whole then ACTION_COLUMNS else 1) {
-                columns[column] = r.take_bits(4)
+                columns[column] = r.take_bits(place_bits)
                 if columns[column] > count then fail: fault = .DAMAGED
 
                 has_bit := k == decks or !whole
@@ -678,6 +706,62 @@ codes_carry_custom_actions :: () #test {
                 }
                 else if full { assert(false, "room for a profile") }
             }
+        }
+        else if fault {
+            assert(false, fault_message(fault))
+        }
+    }
+}
+
+// As many as there can be, the profile's four and eleven decks' four each,
+// named as actions are, all come through a code that's a QR code.
+codes_carry_every_action :: () #test {
+    with scratch.rewind()
+    ensure_catalog()
+    read_numbers()
+    `scratch {
+        saved := profiles
+        defer profiles = saved
+        profiles = ⟨⟩
+        saved_library := library
+        defer library = saved_library
+        library = ⟨⟩
+        *p: Profile
+        set_name(p, "Ann")
+        *commander: i32 = 0
+        while p.deck_count < MAX_ACTIONS / ACTION_COLUMNS - 1 {
+            if commander_number(commander) >= 0 then toggle_deck(p, commander)
+            commander += 1
+        }
+
+        for i: 0 < MAX_ACTIONS {
+            *a: Custom_Action = ⟨count: 2⟩
+            a.name.set("Blood Artist «i»")
+            a.clauses[0] = ⟨who: .TARGET_OPPONENT, verb: .LOSES, number: i32'i + 1, noun: .LIFE⟩
+            a.clauses[1] = ⟨who: .YOU, verb: .GAINS, number: i32'i + 1, noun: .LIFE⟩
+            *id: i64 = 0
+            if given := take_action(a) { id = given } else if full { assert(false, "room for «i»") }
+
+            row := i / ACTION_COLUMNS
+            if row == 0 then p.columns[i] = id else p.decks[row - 1].columns[i % ACTION_COLUMNS] = id
+        }
+
+        bytes := code_of_profile(^p)
+        if _ := QR.encode_bytes(bytes, profile_code_level(bytes.count)) is too_long then assert(false, "too long: «bytes.count»")
+
+        library = ⟨⟩
+        if code := profile_of_code(bytes) {
+            assert(code.action_count == MAX_ACTIONS, "all of them: «code.action_count»")
+            if at := add_code(^code) {
+                q := profiles.list[at]
+                assert(library.count == MAX_ACTIONS and q.deck_count == p.deck_count, "brought in")
+                for i: 0 < MAX_ACTIONS {
+                    row := i / ACTION_COLUMNS
+                    given := action_by_id(if row == 0 then q.columns[i] else q.decks[row - 1].columns[i % ACTION_COLUMNS])
+                    assert(given != null and given.clauses[0].number == i32'i + 1 and given.name.as_string() == "Blood Artist «i»", "«i» where it was")
+                }
+            }
+            else if full { assert(false, "room for a profile") }
         }
         else if fault {
             assert(false, fault_message(fault))
