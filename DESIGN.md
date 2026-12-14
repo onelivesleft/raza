@@ -336,7 +336,9 @@ throws**, each colour as its own element, as damage or commander damage.
   other custom actions, three at most, are top to bottom in a strip left of
   those, there only while they've more than one ("put the vertical strip to the
   left of the 3x3"). Their deck's aren't in it: they're on the table while it's
-  played. Down its middle: lifelink, poison and
+  played. Where nobody's sitting the plus and the action page's button are
+  greyed and do nothing ("The custom actions are only available if a player is
+  sitting in the slot"). Down its middle: lifelink, poison and
   Immortal. Down its right: commander damage, commander damage alone (counted
   toward the 21, no life taken: the commander with first strike's symbol,
   Duels', as its badge) and commander damage with lifelink, in the order their
@@ -576,7 +578,11 @@ throws**, each colour as its own element, as damage or commander damage.
   another, and from its icon to the tick by touch (the user's "test alll the
   actions").
   On the table it's one of Mana's symbols ("The user gets to pick from teh Mana
-  icons": 418, mana_glyphs.rain), coloured by what it does to its target or
+  icons": 418, mana_glyphs.rain), in the colours chosen for it (the user's "put
+  a 5color below the icon to let the player choose how the icon should be
+  colored": one of Magic's five, two running one into the other from its upper
+  left to its lower right, or gold for three or more), or with none chosen
+  coloured by what it does to its target or
   first (coral for life lost, jade gained, venom poison, orange energy, violet
   experience, yellow-green rad, amber commander damage and tax), with a small
   white one at its lower left and its lower right where they're chosen ("Allow
@@ -624,13 +630,20 @@ throws**, each colour as its own element, as damage or commander damage.
   padding from the icon select panel"), no entry first, in outline ("dont use x,
   use the no entry sign fro mdi", "use the outline version of the top left icon
   in the icon grid"), which is none: an apt one, gold in the grid while none's
-  chosen. At its top right delete, the QR code (which starts picking a group:
+  chosen. Under the symbol is the five-colour button, on glass, those chosen
+  lit: touched it opens the pentagon of toggles the table has, half as big
+  again, the page dark but for it and the symbol above, which changes as they're
+  touched; one touched in its middle, or off it, closes it. At its top right
+  delete, the QR code (which starts picking a group:
   each row touched picked, the chosen one to start with, then the code made of
   them) and close.
   Below it the slots of the part that opened the page ("have two rows: the
   player disk followed by 4 (+) and the deck disk followed by 4 (+)"): its
-  player's, kept with their profile (with none, with the part), and the deck's
-  they're playing, greyed while they play none. An empty slot
+  player's, kept with their profile, and the deck's they're playing, greyed while
+  they play none. The disks are theirs, as on the table ("show the active player,
+  not a generic player icon for the player row. Show the active deck not a
+  generic deck"): their initials; and their deck's card, or while they play none
+  their five-colour button. An empty slot
   touched takes the action chosen; one with another action in it chooses that;
   and one with the action chosen gives it up. (There were toggles for both on
   the list's rows and on an action's own page: "remove the this player and the
@@ -638,15 +651,16 @@ throws**, each colour as its own element, as damage or commander damage.
   columns: the list's over the rest, as tall as the rest leaves it.
   Delete takes two touches, leaves the slots it was in empty, and chooses the
   next action. Giving a player an action turns it on. The plus in the options
-  panel opens the page. The library's kept as JSON, with the actions of the parts
-  that have no profile; a profile's and its decks', by their numbers, with the
-  profile. (Once each deck had one, a profile one for no deck, and the table
+  panel opens the page. The library's kept as JSON; a profile's and its decks', by
+  their numbers, with the profile. (A part with no profile had its own once:
+  those are in the list alone.) (Once each deck had one, a profile one for no deck, and the table
   three: read back, a deck's is its first, a profile's the player's first, and
   the table's are in the list alone.)
 - **Sharing actions** ("Individual actions and selected groups of actions can
   generate a QR code for sharing"). The same panel as a profile's, with the code
   alone, and the list's import panel: the code's actions by symbol and name,
-  those the library hasn't added to it. A profile's code carries the actions
+  those the library hasn't added to it. A code carries each one's colours (from
+  its version 2; an older one's have none). A profile's code carries the actions
   it and its decks use too (15 at most, left out if the code would be too big with
   them): brought in, they're put in the library where it hasn't the same ones
   already, and the player and each deck have their own again; a code's deck with no action leaves
@@ -654,7 +668,7 @@ throws**, each colour as its own element, as damage or commander damage.
 - **Sharing profiles** (profile_code.rain, profile_share.rain). A profile
   goes from one Raza to another as a QR code of its bytes (byte mode, no
   text form): "RZ", the format's version (1; 2 with custom deck names, 3 with partners, 4 with
-  a custom action each, 5 with four), then the profile packed a bit
+  a custom action each, 5 with four and their colours), then the profile packed a bit
   at a time: its name and initials (their lengths, then their bytes),
   whether the initials were typed, its own options (16 bits: the decks'
   own three and conceding left out), auto-shuffle, how many decks, and
@@ -1410,7 +1424,10 @@ with their deck portraits and deck names or five-colour symbols (colour
 changes during the game folding into both till the next game begins). The
 collapse button folds it to the sessions' splits alone; one touched opens it all again, scrolled to
 that session ("put a collapse button in the title bar..."). Dragged, its
-lines scroll; the close button, a touch outside it, or Escape closes it (and
+lines scroll, or by the mouse's wheel ("let the mouse scroll wheel scroll things
+if there is a mouse": the actions' list and symbols, the profile page's decks
+and this, WHEEL_STEP a notch, smoothly; a touchpad's fingers too; the life
+wheels aren't turned by it); the close button, a touch outside it, or Escape closes it (and
 the settings tray if open). It's never cleared: it's a ring of the last 5000
 lines (LOG_MOST, some dozens of games), each new line in the oldest's place
 once it's full, stored (Defaults' `"log"`, as text with inline tokens, a

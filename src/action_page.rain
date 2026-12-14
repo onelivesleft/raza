@@ -29,11 +29,13 @@ Action_Menu :: enum u8 {
     X_LOW
     X_HIGH
     SYMBOL
+    COLOURS
 }
 
 Action_Page :: struct {
     open: bool
     seat: i64 // the part that opened it
+    identity: Identity // ...and its colours
     at: i64 = -1 // the action chosen, by its place in the library (-1: it's empty)
     menu: Action_Menu
     clause: i64 // ...of which clause (or which symbol: MAIN_GLYPH...)
@@ -64,6 +66,8 @@ Spot_Kind :: enum u8 {
     DELETE
     NAME // the chosen row's pencil, and the field it becomes
     EMBLEM // its symbol, and its corners' buttons (MAIN_GLYPH...)
+    COLOURS // the five-colour button under it...
+    COLOUR // ...and the colours it opens
     ROW
     SLOT // where an action's put: the player's ACTION_COLUMNS, then their deck's
     CREATE
@@ -111,11 +115,11 @@ slot_place :: (slot: i64 -> of_deck: bool, column: i64) #pure {
     column = slot % ACTION_COLUMNS
 }
 
-// The page opened from a part: its first action chosen, else the first there
-// is.
-open_actions :: (layout: Layout, k: i64) {
+// The page opened from a part, whose colours it's given: its first action
+// chosen, else the first there is.
+open_actions :: (layout: Layout, k: i64, identity: Identity) {
     open_profiles(layout, k)
-    action_page = ⟨open: true, seat: k⟩
+    action_page = ⟨open: true, seat: k, identity: identity⟩
     *own: i64 = -1
     for place: 0 < ACTION_PLACES {
         if at := action_index(place_action_id(k, place)) is absent
@@ -215,6 +219,15 @@ EMBLEM_CORNER :: V2⟨0.74, 0.58⟩
 EMBLEM_CORNER_RADIUS :: 0.36
 EMBLEM_LEFT :: EMBLEM_CORNER.x + EMBLEM_CORNER_RADIUS
 EMBLEM_WIDE :: 2 * EMBLEM_LEFT + 0.3
+
+// The five-colour button under the big symbol: its radius, and its middle from
+// the symbol's; and the colours it opens, as a part's are on the table but
+// COLOURS_BIG times their size, the pentagon's middle from the symbol's
+// (cells).
+COLOURS_RADIUS :: 0.42
+COLOURS_DOWN :: EMBLEM_CORNER.y + EMBLEM_CORNER_RADIUS + COLOURS_RADIUS + 0.1
+COLOURS_BIG :: ATTACK_EM / MANA_EM
+PENTAGON_DOWN :: EMBLEM_CORNER.y + EMBLEM_CORNER_RADIUS + 0.1 + TOGGLE_PANE * COLOURS_BIG / 0.809016994
 
 DISK_GAP :: 0.14 // between a row's disk and its slots, of their pitch
 
@@ -464,6 +477,8 @@ add_action_spots :: (spots: *[..] Action_Spot, layout: Layout, fonts: Fonts, f: 
         spots.add(⟨.EMBLEM, which, round_box(f.icon + V2⟨side * EMBLEM_CORNER.x, EMBLEM_CORNER.y⟩ * cell, EMBLEM_CORNER_RADIUS * cell), "", false, false, fonts.small⟩)
     }
 
+    if action_page.menu != .COLOURS then spots.add(⟨.COLOURS, 0, round_box(f.icon + V2⟨0, COLOURS_DOWN⟩ * cell, COLOURS_RADIUS * cell), "", false, false, fonts.label⟩)
+
     // (the clauses' rows, "then" hanging left of those after the first; one too
     // long for the page gone on with below)
     room := f.clauses.z
@@ -555,7 +570,7 @@ asked_number :: (a: Custom_Action -> number: i32, least: i32) {
     number = if action_page.menu is {
         case .X_LOW: c.low
         case .X_HIGH: c.high
-        case .NONE, .WHO, .VERB, .AMOUNT, .NOUN, .SYMBOL: c.number
+        case .NONE, .WHO, .VERB, .AMOUNT, .NOUN, .SYMBOL, .COLOURS: c.number
     }
 
     if action_page.menu == .AMOUNT and c.verb == .BECOMES then least = 0
@@ -585,7 +600,7 @@ menu_choices :: (a: Custom_Action, clause: i64 -> choices: [..] Chip) {
             #unroll for amount: #values_of(Amount) {
                 if amount != .NUMBER and amount_fits(c.verb, amount, clause) then choices.add(⟨.CHOICE, i64'amount, amount_words(amount, 0, clause), amount == c.amount⟩)
             }
-        case .X_LOW, .X_HIGH, .NONE, .SYMBOL: _
+        case .X_LOW, .X_HIGH, .NONE, .SYMBOL, .COLOURS: _
     }
 }
 
@@ -614,6 +629,16 @@ menu_spots :: (layout: Layout, fonts: Fonts -> panel: V4, spots: [..] Action_Spo
     cell := cell_of(layout)
     size := editor_size(layout)
     pad := (INFO_PIPING + 0.4) * cell
+    if action_page.menu == .COLOURS {
+        middle := pentagon_middle(layout)
+        panel = round_box(middle, TOGGLE_PANE * COLOURS_BIG / 0.809016994 * cell)
+        for way, i: PENTAGON_WAYS {
+            spots.add(⟨.COLOUR, i, round_box(middle + way * (TOGGLE_RING * COLOURS_BIG * cell), TOGGLE_RADIUS * COLOURS_BIG * cell), "", has_colour(a.colours, Mana'i), false, fonts.attack⟩)
+        }
+
+        return
+    }
+
     if action_page.menu == .SYMBOL {
         shape := glyphs_shape(layout)
         panel = shape.panel
@@ -704,6 +729,11 @@ menu_spots :: (layout: Layout, fonts: Fonts -> panel: V4, spots: [..] Action_Spo
     for *s: spots { s.box = ⟨s.box.x + size.x / 2, s.box.y + panel.y + pad, s.box.z, s.box.w⟩ }
 }
 
+// The middle of the pentagon of colours, under the symbol.
+pentagon_middle :: (layout: Layout -> V2) {
+    return action_frame(layout).icon + V2⟨0, PENTAGON_DOWN⟩ * cell_of(layout)
+}
+
 Glyphs_Shape :: struct {
     count: i64 // how many choices: none, first (the user's "always have a close x in the top left of the icon grid"), and the symbols
     panel: V4
@@ -749,9 +779,11 @@ draw_plain_glyph :: (canvas: *Draw.Canvas, fonts: Fonts, point: i32, at: V2, siz
 }
 
 // An action's symbols as text: its main one, no bigger than `size` either way,
-// and its corners'.
+// edged in its second colour where it has two, and its corners'.
 draw_plain_symbol :: (canvas: *Draw.Canvas, fonts: Fonts, a: Custom_Action, at: V2, size: f32, angle: f32, ink: Draw.RGBA) {
-    draw_plain_glyph(canvas, fonts, shown_glyph(a, MAIN_GLYPH), at, size, angle, ink)
+    first, second := action_colours(a)
+    edged := if first == second then Draw.Text_Style⟨⟩ else Draw.Text_Style⟨outline: faded(second, ink.a), outline_width: 0.07 * size⟩
+    draw_plain_glyph(canvas, fonts, shown_glyph(a, MAIN_GLYPH), at, size, angle, ink, edged)
     white := Draw.rgba(0xFFFFFF, ink.a)
     style := glass_glyph_style(size * 2, ink.a)
     for which: [2] i64⟦LEFT_GLYPH, RIGHT_GLYPH⟧ {
@@ -809,8 +841,10 @@ draw_lines :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, lines: [] 
     }
 }
 
-// The slots' panel, each row begun by whose its slots are (the player's
-// initials, their deck's card, as the table has them); and how they're used.
+// The slots' panel, each row begun by whose its slots are, as the table has
+// them (the player's initials; their deck's card, or with none their colours:
+// the user's "show the active player, not a generic player icon for the player
+// row. Show the active deck not a generic deck"); and how they're used.
 draw_slots :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, f: Action_Frame, cell: f32) {
     angle := editor.angle
     big := f.scale * cell
@@ -820,12 +854,16 @@ draw_slots :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, f: Action_Fra
     deck_at := editor_place(layout, disk_spot(f, true, cell))
     p := profile_at(action_page.seat)
     if p != null then draw_initials(canvas, fonts.small, player_at, r, angle, initials_of(p), false, 1, cell)
-    else draw_round_button(canvas, PERSON_ICON_SMALL, player_at, r, angle, 1, cell)
-
     deck := if p != null then deck_index(p, seat_deck(action_page.seat)) else -1
     edge := 0.06 * cell
-    if deck >= 0 then draw_card_circle(canvas, i64'p.decks[deck].commander, deck_at, r - edge, angle, edge, cell, partner: i64'p.decks[deck].partner)
-    else draw_round_button(canvas, CARDS_ICON, deck_at, r, angle, 0.35, cell)
+    if deck >= 0 {
+        draw_card_circle(canvas, i64'p.decks[deck].commander, deck_at, r - edge, angle, edge, cell, partner: i64'p.decks[deck].partner)
+        near, far := identity_glass_colours(deck_colour_identity(p, p.decks[deck].commander))
+        draw_glass_dome_overlay(canvas, deck_at, r, angle, near, 0.78, 1, cell, far)
+    }
+    else {
+        draw_five_button(canvas, deck_at, r, angle, action_page.identity)
+    }
 
     if library.count == 0 then return
 
@@ -834,6 +872,12 @@ draw_slots :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, f: Action_Fra
     help := "Touch a + to give this action to the player, or to their deck, and again to take it away. Touch another's to choose it."
     font := if f.wide then fonts.small else fonts.card
     draw_lines(canvas, layout, font, `scratch wrapped(font, help, box.z), box, faded(EDITOR_INK, 0.6), cell)
+}
+
+// The five-colour button, those colours lit, as the table has it.
+draw_five_button :: (canvas: *Draw.Canvas, at: V2, r: f32, angle: f32, identity: Identity) {
+    canvas.fill_glow(at, r * 1.6, Draw.rgba(0x000000, 0.3))
+    draw_five_colours(canvas, at, 2 * r, angle, 1, identity)
 }
 
 // A slot: its action's symbol in its glass, ringed if that's the one chosen;
@@ -872,7 +916,7 @@ draw_emblem :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, s: Action_Sp
     page_tip(.ACTION_SYMBOL, layout, s.box)
     if s.index == MAIN_GLYPH {
         draw_glass_circle(canvas, at, r, angle, action_colour(a), 0.45, 1, cell)
-        draw_action_glyph(canvas, shown_glyph(a, MAIN_GLYPH), at, angle, cell * ATTACK_EM * 1.9, action_colour(a), 0.85, 1, cell)
+        draw_action_glyph(canvas, a, at, angle, cell * ATTACK_EM * 1.9, 0.85, 1, cell)
 
         return
     }
@@ -903,6 +947,17 @@ draw_spot :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, s: Action_Spot
         case .EMBLEM:
             emblem_of := shown_action()
             if emblem_of != null then draw_emblem(canvas, layout, fonts, s, emblem_of^, cell)
+        case .COLOURS:
+            coloured := shown_action()
+            if coloured != null {
+                draw_glass_circle(canvas, at, r, angle, GLASS_ICE, 0.44, 1, cell)
+                draw_five_colours(canvas, at, 1.5 * r, angle, 1, coloured.colours)
+            }
+
+            button_tip(.ACTION_COLOURS, at, r, angle)
+        case .COLOUR:
+            draw_colour_toggle(canvas, s.font, at, r, angle, Mana's.index, COLOURS_BIG * cell, glass_sky_time, s.lit, 1)
+            button_tip(.COLOUR, at, r, angle, detail: u8's.index)
         case .NAME: page_tip(.NAME, layout, s.box)
         case .ROW: draw_action_row(canvas, layout, fonts, s, cell)
         case .SLOT: draw_slot(canvas, fonts, s, at, cell)
@@ -1044,6 +1099,15 @@ draw_action_menu :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, cell: f
     tooltips.count = 0
     fill_box(canvas, layout.centre, 0, layout.size / 2, 0, Draw.rgba(0x000000, 0.5))
     middle := editor_place(layout, panel.xy + panel.zw / 2)
+    if action_page.menu == .COLOURS {
+        // (the symbol over the dark, to see it coloured)
+        for s: `scratch page_spots(layout, fonts) { if s.kind == .EMBLEM then draw_spot(canvas, layout, fonts, s, cell, now) }
+        draw_pentagon_pane(canvas, middle, editor.angle, TOGGLE_PANE * COLOURS_BIG * cell, TOGGLE_PANE_ROUND * COLOURS_BIG * cell, COLOURS_BIG * cell, 1)
+        for s: spots { draw_spot(canvas, layout, fonts, s, cell, now) }
+
+        return
+    }
+
     radius := INFO_RADIUS * cell
     fill_box(canvas, middle + V2⟨0.05, 0.08⟩ * cell, editor.angle, panel.zw / 2, radius, Draw.rgba(0x000000, 0.5))
     draw_control_panel(canvas, middle, panel.zw / 2, editor.angle, radius, cell)
@@ -1149,6 +1213,11 @@ drag_actions :: (layout: Layout, along: f32, now: f64, cell: f32) {
 // A flick's glide, slowing; and the list kept within its ends as it's made
 // shorter.
 glide_actions :: (layout: Layout, now: f64) {
+    if mouse_wheel.turned != 0 and !action_page.held and scrolling_area(layout).w > 0 {
+        action_page.velocity = 0
+        set_scrolled(scrolled() + mouse_wheel.turned, layout)
+    }
+
     dt := f32'Math.clamp(now - action_page.last_step, 0, 0.05)
     if !action_page.held and Math.abs(action_page.velocity) > 1 {
         set_scrolled(scrolled() + action_page.velocity * dt, layout)
@@ -1165,16 +1234,15 @@ press_actions :: (w: ^Window, layout: Layout, fonts: Fonts, parts: Editor_Parts,
     *found: Action_Spot
     if action_page.menu != .NONE {
         panel, spots := `scratch menu_spots(layout, fonts)
+        found = spot_at(spots, local, area)
 
-        // (off it: nothing chosen)
-        if !inside_box(panel, local) {
+        // (off it: nothing chosen; off the colours, as on the table, closed)
+        if !inside_box(panel, local) or (action_page.menu == .COLOURS and found.kind == .NONE) {
             action_page.menu = .NONE
             cue_sample(.PANEL_CLOSE, at: pointer.at)
 
             return
         }
-
-        found = spot_at(spots, local, area)
     }
     else {
         found = spot_at(`scratch page_spots(layout, fonts), local, area)
@@ -1251,6 +1319,11 @@ touch_spot :: (w: ^Window, kind: Spot_Kind, index: i64, at: V2, now: f64) {
                 cue_sample(.DECK_POP, at: at)
             }
         case .EMBLEM: open_menu(.SYMBOL, index, at)
+        case .COLOURS: open_menu(.COLOURS, 0, at)
+        case .COLOUR:
+            toggle_action_colour(place, Mana'index)
+            lit := place >= 0 and has_colour(library.list[place].colours, Mana'index)
+            cue_sample(if lit then .TOGGLE_ON else .TOGGLE_OFF, at: at)
         case .ROW:
             if action_page.picking {
                 action_page.picked[index] = !action_page.picked[index]
@@ -1333,6 +1406,16 @@ remove_clause :: (i: i64, clause: i64) {
     action_changed(i)
 }
 
+// One of an action's symbol's colours put on, or taken off.
+toggle_action_colour :: (i: i64, colour: Mana) {
+    if i < 0 or i >= library.count
+        return
+
+    was := library.list[i].colours
+    library.list[i].colours = if has_colour(was, colour) then was & ~mono(colour) else was | mono(colour)
+    library.changed = true
+}
+
 action_changed :: (i: i64) {
     mend_action(library.list[i])
     library.changed = true
@@ -1368,7 +1451,7 @@ take_choice :: (i: i64, kind: Spot_Kind, index: i64) {
             case .AMOUNT:
                 library.list[i].clauses[clause].amount = .NUMBER
                 library.list[i].clauses[clause].number = number
-            case .NONE, .WHO, .VERB, .NOUN, .SYMBOL: _
+            case .NONE, .WHO, .VERB, .NOUN, .SYMBOL, .COLOURS: _
         }
     }
     else {
@@ -1377,7 +1460,7 @@ take_choice :: (i: i64, kind: Spot_Kind, index: i64) {
             case .VERB: library.list[i].clauses[clause].verb = Verb'index
             case .NOUN: library.list[i].clauses[clause].noun = Noun'index
             case .AMOUNT: library.list[i].clauses[clause].amount = Amount'index
-            case .NONE, .X_LOW, .X_HIGH, .SYMBOL: _
+            case .NONE, .X_LOW, .X_HIGH, .SYMBOL, .COLOURS: _
         }
     }
 
@@ -1445,6 +1528,18 @@ an_action_is_made_of_choices :: () #test {
     take_choice(made, .GLYPH, NO_GLYPH)
     assert(library.list[made].glyph == 0 and shown_glyph(library.list[made], MAIN_GLYPH) == DRAIN_POINT, "none, so a drain's")
 
+    // (its colours: none, so by what it does; one, two, and gold for three)
+    plain, _ := action_colours(library.list[made])
+    assert(plain == GLASS_CORAL, "life lost")
+    for colour: [2] Mana⟦.BLUE, .GREEN⟧ { toggle_action_colour(made, colour) }
+    first, second := action_colours(library.list[made])
+    assert(first == MANA_GLASS[.BLUE] and second == MANA_GLASS[.GREEN], "one into the other")
+    toggle_action_colour(made, .RED)
+    gold, gold_too := action_colours(library.list[made])
+    assert(gold == GLASS_GOLD and gold_too == GLASS_GOLD, "three: gold")
+    for colour: [2] Mana⟦.RED, .GREEN⟧ { toggle_action_colour(made, colour) }
+    assert(library.list[made].colours == mono(.BLUE) and action_colour(library.list[made]) == MANA_GLASS[.BLUE], "one alone")
+
     // (a target named, a later clause's is that player)
     action_page.menu = .WHO
     action_page.clause = 0
@@ -1508,6 +1603,37 @@ action_rows_fit :: () #test {
     }
 }
 
+// The mouse's wheel scrolls the list, or the symbols over it, as far as they
+// go; and nothing under another menu.
+the_wheel_scrolls_the_actions :: () #test {
+    saved := library
+    defer library = saved
+    saved_page := action_page
+    defer action_page = saved_page
+    saved_wheel := mouse_wheel
+    defer mouse_wheel = saved_wheel
+    library = ⟨⟩
+    for 1 <= 30 { if _ := new_action() is full then assert(false, "room") }
+    size := V2⟨2160, 1440⟩
+    layout := lay_out(size, equal_splits(4, size))
+    action_page = ⟨open: true⟩
+    mouse_wheel.turned = 60
+    glide_actions(layout, 0)
+    assert(action_page.scroll == 60, "down the list")
+    action_page.menu = .VERB
+    glide_actions(layout, 0)
+    action_page.menu = .COLOURS
+    glide_actions(layout, 0)
+    assert(action_page.scroll == 60, "not under a menu")
+    action_page.menu = .SYMBOL
+    glide_actions(layout, 0)
+    assert(action_page.scroll == 60 and action_page.menu_scroll == 60, "the symbols, not the list under them")
+    action_page.menu = .NONE
+    mouse_wheel.turned = -1000
+    glide_actions(layout, 0)
+    assert(action_page.scroll == 0, "no further than its top")
+}
+
 // A slot's action put in it, chosen by it, and taken out: the player's, and
 // their deck's, which is on the table and not in their options.
 slots_take_actions :: () #test {
@@ -1523,12 +1649,18 @@ slots_take_actions :: () #test {
     profiles = ⟨⟩
     for *s: profiles.seat { s = -1 }
     action_page = ⟨open: true, seat: 2⟩
-    touch_slot(0, ⟨0, 0⟩)
-    assert(slot_action(0) == -1, "nothing to put there")
     for 1 <= 4 { if _ := new_action() is full then assert(false, "room") }
     enter_action(1)
     touch_slot(0, ⟨0, 0⟩)
-    assert(slot_action(0) == 1 and library.seat[2][0] == library.list[1].id and action_page.turns_on == 0, "put in the part's slot")
+    assert(!can_have_actions(2) and slot_action(0) == -1, "nobody's sitting there")
+    index := new_profile()
+    profiles.seat[2] = index
+    enter_action(-1)
+    touch_slot(0, ⟨0, 0⟩)
+    assert(slot_action(0) == -1, "nothing to put there")
+    enter_action(1)
+    touch_slot(0, ⟨0, 0⟩)
+    assert(slot_action(0) == 1 and profiles.list[index].columns[0] == library.list[1].id and action_page.turns_on == 0, "put in the player's slot")
     enter_action(0)
     touch_slot(0, ⟨0, 0⟩)
     assert(action_page.at == 1 and slot_action(0) == 1, "another's chosen by it")
@@ -1537,10 +1669,8 @@ slots_take_actions :: () #test {
     touch_slot(ACTION_COLUMNS, ⟨0, 0⟩)
     assert(slot_greyed(ACTION_COLUMNS) and slot_action(ACTION_COLUMNS) == -1, "no deck to give it to")
 
-    // (a profile's, playing a deck: neither row in the other's way)
-    index := new_profile()
+    // (playing a deck: neither row in the other's way)
     toggle_deck(profiles.list[index], 5)
-    profiles.seat[2] = index
     profiles.deck[2] = 5
     touch_slot(ACTION_COLUMNS + 1, ⟨0, 0⟩)
     assert(profiles.list[index].decks[0].columns[1] == library.list[1].id and action_page.turns_on == -1, "the deck's, always on")

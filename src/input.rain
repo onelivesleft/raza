@@ -38,6 +38,48 @@ pointers_of :: (w: ^Window, turned: bool, made_up: [] Pointer = ⟨⟩ -> list: 
     list = found
 }
 
+// The mouse's wheel, for what scrolls (the user's "let the mouse scroll wheel
+// scroll things if there is a mouse"): the lists of the pages and the log each
+// take what it turned this frame. A notch is WHEEL_STEP, gone smoothly, soon; a
+// touchpad's fingers move what's shown with them.
+Wheel :: struct {
+    owed: f32 // turned, and not yet scrolled (pixels, down positive)
+    turned: f32 // how far it scrolls this frame
+}
+
+mouse_wheel: Wheel
+
+WHEEL_STEP :: 1.6 // a notch, in cells
+WHEEL_PACE :: 18.0 // how fast it's gone (what's left a share e^-this a second)
+PAN_GAIN :: 3.0 // how much further than the fingers on a touchpad
+
+turn_wheel :: (w: ^Window, cell: f32, seconds: f32) {
+    mouse_wheel.owed -= w.mouse.wheel * WHEEL_STEP * cell
+    mouse_wheel.turned = if Math.abs(mouse_wheel.owed) < 0.5 then mouse_wheel.owed else mouse_wheel.owed * (1 - Math.exp(0 - WHEEL_PACE * seconds))
+    mouse_wheel.owed -= mouse_wheel.turned
+    mouse_wheel.turned -= w.mouse.pan[1] * (96 / 25.4) * w.scale * PAN_GAIN
+}
+
+the_wheel_scrolls_smoothly :: () #test {
+    saved := mouse_wheel
+    defer mouse_wheel = saved
+    mouse_wheel = ⟨⟩
+    *window: Window
+    window.scale = 1
+    window.mouse.wheel = -2
+    *gone: f32 = 0
+    *most: f32 = 0
+    for 1 <= 60 {
+        turn_wheel(^window, 50, 1.0 / 60)
+        window.mouse.wheel = 0
+        gone += mouse_wheel.turned
+        most = Math.max(most, mouse_wheel.turned)
+    }
+
+    assert(Math.abs(gone - 2 * WHEEL_STEP * 50) < 0.01 and mouse_wheel.owed == 0, "two notches toward you, down the list: «gone»")
+    assert(most < gone / 2, "not all at once: «most»")
+}
+
 // -busy's two made-up fingers, each dragging from a player toward another,
 // swaying, never lifted.
 busy_pointers :: (layout: Layout, screen: *Screen_State, busy: bool, elapsed: f32 -> made_up: [2] Pointer, count: i64) {
@@ -471,8 +513,11 @@ touch_options :: (screen: *Screen_State, timeline: *Timeline, game: *Game, split
     }
 
     if actor := actions_option_at(layout, screen, at) is not absent {
+        // (greyed: nobody's sitting there)
+        if !can_have_actions(actor) then return true
+
         cue_sample(.PANEL_OPEN, at: at, replaces_tick: true)
-        open_actions(layout, actor)
+        open_actions(layout, actor, game.identity[actor])
 
         return true
     }
@@ -483,8 +528,10 @@ touch_options :: (screen: *Screen_State, timeline: *Timeline, game: *Game, split
 
         // (no action of their own yet: one to choose)
         if is_custom(option) and custom_of(option) == null {
+            if !can_have_actions(chooser) then return true
+
             cue_sample(.PANEL_OPEN, at: at, replaces_tick: true)
-            open_actions(layout, chooser)
+            open_actions(layout, chooser, game.identity[chooser])
 
             return true
         }
@@ -1622,11 +1669,17 @@ step_input :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
     follow_log(input, screen, timeline, game, layout, fonts, pointers)
 }
 
-// The log's lines following the finger that touched them, up or down, as
-// far as they go.
+// The log's lines following the finger that touched them, or the mouse's wheel,
+// up or down, as far as they go.
 follow_log :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: Game, layout: Layout, fonts: Fonts, pointers: [] Pointer) {
-    if !screen.log_open or !input.log_scroll.held
+    if !screen.log_open then return
+
+    if !input.log_scroll.held {
+        // (its scroll's up from the newest)
+        if mouse_wheel.turned != 0 then screen.log_scroll = Math.clamp(screen.log_scroll - mouse_wheel.turned, 0, log_scroll_most(layout, fonts, timeline.log, game, screen.log_details, screen.log_collapsed))
+
         return
+    }
 
     if held := pointer_with(pointers, input.log_scroll.pointer) is absent {
         input.log_scroll.held = false

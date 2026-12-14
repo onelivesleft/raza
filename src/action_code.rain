@@ -5,18 +5,20 @@
 // bits) and each, packed as a profile's code is (profile_code.rain), which
 // carries its own decks' the same way: its name's length (6) and bytes, its
 // symbol (12, from GLYPH_FIRST, or BLANK_CODE), its lower left's and lower
-// right's (whether it has it, 1, then as its symbol), how many clauses less one
-// (2), and each clause's who, verb and amount (3 each), number (7) and noun
-// (3), and where its number's asked for the lowest and highest it can be (7
-// each).
+// right's (whether it has it, 1, then as its symbol), from version 2 its
+// colours (5), how many clauses less one (2), and each clause's who, verb and
+// amount (3 each), number (7) and noun (3), and where its number's asked for
+// the lowest and highest it can be (7 each).
 
 ACTIONS_MARK :: 0x41 // "A"
-ACTIONS_VERSION :: 1
+ACTIONS_VERSION :: 2
 GLYPH_FIRST :: 0xE600
 BLANK_CODE :: 0xFFF // no symbol chosen (past any there is: a Raza from before reads its sword)
-ACTION_BITS :: 6 + 8 * NAME_BYTES + 12 + 2 * 13 + 2 + MAX_CLAUSES * (19 + 14) // the most one takes
+ACTION_BITS :: 6 + 8 * NAME_BYTES + 12 + 2 * 13 + 5 + 2 + MAX_CLAUSES * (19 + 14) // the most one takes
 
-put_action :: (b: *Code_Bits, a: Custom_Action) #pure {
+// (`coloured`: with its colours, as every code has since version 2, and a
+// profile's since its version 5)
+put_action :: (b: *Code_Bits, a: Custom_Action, coloured := true) #pure {
     put_bits(b, a.name.count, 6)
     for c: a.name.bytes[:a.name.count] { put_bits(b, i64'c, 8) }
     put_bits(b, if a.glyph == 0 then BLANK_CODE else i64'a.glyph - GLYPH_FIRST, 12)
@@ -25,6 +27,7 @@ put_action :: (b: *Code_Bits, a: Custom_Action) #pure {
         if glyph != 0 then put_bits(b, i64'glyph - GLYPH_FIRST, 12)
     }
 
+    if coloured then put_bits(b, i64'a.colours, 5)
     put_bits(b, a.count - 1, 2)
     for c: a.clauses[:a.count] {
         put_bits(b, i64'c.who, 3)
@@ -39,7 +42,7 @@ put_action :: (b: *Code_Bits, a: Custom_Action) #pure {
     }
 }
 
-take_coded_action :: (r: *Code_Reader -> a: Custom_Action) [damaged] {
+take_coded_action :: (r: *Code_Reader, coloured: bool -> a: Custom_Action) [damaged] {
     a = ⟨⟩
     length := r.take_bits(6)
     if length > NAME_BYTES then fail: damaged
@@ -62,6 +65,7 @@ take_coded_action :: (r: *Code_Reader -> a: Custom_Action) [damaged] {
 
     a.left_glyph = small[0]
     a.right_glyph = small[1]
+    if coloured then a.colours = Identity'r.take_bits(5)
     a.count = r.take_bits(2) + 1
     if a.count > MAX_CLAUSES then fail: damaged
 
@@ -125,7 +129,7 @@ actions_of_code :: (bytes: [] u8 -> code: Action_Code) [fault: Code_Fault] {
         fail: fault = .DAMAGED
 
     for 1 <= count {
-        if a := take_coded_action(r) is damaged
+        if a := take_coded_action(r, bytes[3] >= 2) is damaged
             fail: fault = .DAMAGED
 
         code.list[code.count] = a
@@ -175,6 +179,7 @@ action_codes_round_trip :: () #test {
         library.list[0].left_glyph = GLYPH_FIRST
         library.list[0].right_glyph = 0xEA50
         library.list[2].glyph = 0xE604
+        library.list[2].colours = mono(.BLACK) | mono(.GREEN)
         library.list[2].clauses[0] = ⟨who: .TARGET_PLAYER, verb: .GAINS, number: 99, noun: .RAD⟩
         *picked: [MAX_ACTIONS] bool
         picked[0] = true
@@ -190,6 +195,20 @@ action_codes_round_trip :: () #test {
             add_actions(^code)
             add_actions(^code)
             assert(library.count == 2 and library.list[0].id != library.list[1].id, "each added once")
+        }
+        else if fault {
+            assert(false, fault_message(fault))
+        }
+
+        // (one from before they had colours)
+        *b: Code_Bits
+        for byte: [4] i64⟦0x52, 0x5A, ACTIONS_MARK, 1⟧ { put_bits(b, byte, 8) }
+        put_bits(b, 1, 6)
+        put_action(b, kept.list[2], coloured: false)
+        if older := actions_of_code(b.bytes[: (b.count + 7) / 8]) {
+            *plain := kept.list[2]
+            plain.colours = 0
+            assert(same_action(older.list[0], plain), "an older one's, with none")
         }
         else if fault {
             assert(false, fault_message(fault))

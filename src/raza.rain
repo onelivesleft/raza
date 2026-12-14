@@ -2004,6 +2004,24 @@ toggle_attack :: (game: *Game, k: i64, kind: Action) {
     game.attacks[k] = if has_attack(game.attacks[k], kind) then game.attacks[k] & ~bits else game.attacks[k] | bits
 }
 
+// One colour's toggle: its surface under glass with its symbol (as big as the
+// font), a dim one while it's not set.
+draw_colour_toggle :: (canvas: *Draw.Canvas, font: Draw.Font, at: V2, r: f32, angle: f32, colour: Mana, cell: f32, time: f32, selected: bool, alpha: f32) {
+    draw_mana_surface_circle(canvas, at, r, angle, colour, cell, time, selected, alpha)
+    rim_col := if selected then MANA_GLASS[colour] else GLASS_ICE
+    rim_glow: f32 = if selected then 0.96 else 0.22
+    draw_glass_dome_overlay(canvas, at, r, angle, rim_col, rim_glow, alpha, cell)
+    symbol := MANA_GLYPHS[colour]
+    if selected and colour == .WHITE {
+        draw_symbol(canvas, font, at, angle, symbol, faded(Draw.rgb(0x1B1710), alpha))
+        return
+    }
+
+    shade: f32 = if selected then 0.65 else 0.55
+    draw_symbol(canvas, font, at + V2⟨0.02, 0.03⟩ * cell, angle, symbol, Draw.rgba(0x05080D, shade * alpha))
+    draw_symbol(canvas, font, at, angle, symbol, if selected then Draw.rgba(0xFFFDF8, alpha) else Draw.rgba(0xE8F1FC, 0.65 * alpha))
+}
+
 // A player's colour toggles, over everything else on the screen (draw's
 // last): a colour's symbol in its circle when it's set, a dim one when not;
 // each over a soft shadow that quiets the surface around it, so the
@@ -2037,24 +2055,7 @@ draw_colours :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts,
             colour := Mana'i
             at := Math.mix(hub, place, s)
             selected := has_colour(game.identity[k], colour)
-            draw_mana_surface_circle(canvas, at, r, seat.angle, colour, cell, screen.surface_time, selected, alpha)
-            rim_col := if selected then MANA_GLASS[colour] else GLASS_ICE
-            rim_glow: f32 = if selected then 0.96 else 0.22
-            draw_glass_dome_overlay(canvas, at, r, seat.angle, rim_col, rim_glow, alpha, cell)
-            if selected {
-                if colour == .WHITE {
-                    draw_symbol(canvas, fonts.widget.mana, at, seat.angle, MANA_GLYPHS[colour], faded(Draw.rgb(0x1B1710), alpha))
-                }
-                else {
-                    draw_symbol(canvas, fonts.widget.mana, at + V2⟨0.02, 0.03⟩ * cell, seat.angle, MANA_GLYPHS[colour], Draw.rgba(0x05080D, 0.65 * alpha))
-                    draw_symbol(canvas, fonts.widget.mana, at, seat.angle, MANA_GLYPHS[colour], Draw.rgba(0xFFFDF8, alpha))
-                }
-            }
-            else {
-                draw_symbol(canvas, fonts.widget.mana, at + V2⟨0.02, 0.03⟩ * cell, seat.angle, MANA_GLYPHS[colour], Draw.rgba(0x05080D, 0.55 * alpha))
-                draw_symbol(canvas, fonts.widget.mana, at, seat.angle, MANA_GLYPHS[colour], Draw.rgba(0xE8F1FC, 0.65 * alpha))
-            }
-
+            draw_colour_toggle(canvas, fonts.widget.mana, at, r, seat.angle, colour, cell, screen.surface_time, selected, alpha)
             if alpha >= 0.5 then button_tip(.COLOUR, at, r, seat.angle, detail: u8'colour)
         }
     }
@@ -2112,14 +2113,20 @@ draw_options :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts,
             if allowed and alpha >= 0.5 then button_tip(.OPTION, at, r, seat.angle, detail: u8'kind)
         }
 
-        // (the player's custom actions; a + where they have none)
+        // (the player's custom actions; a + where they have none; it and the
+        // actions' page's button greyed where nobody's sitting)
+        seated := can_have_actions(k)
+        actions_alpha := if seated then alpha else 0.45 * alpha
         columns, given := player_columns(k)
         for i: 0 < Math.max(given, 1) {
             at := Math.mix(centre, spots[CUSTOM_OPTION_INDEX + i], s)
-            draw_action_option(canvas, as_widget(fonts), at, r, seat.angle, cell, action_kind(k, columns[i]), has_action(game, k, columns[i]), fingered(screen.fingers, at, r), alpha)
+            draw_action_option(canvas, as_widget(fonts), at, r, seat.angle, cell, action_kind(k, columns[i]), has_action(game, k, columns[i]), seated and fingered(screen.fingers, at, r), actions_alpha)
+            if !seated and alpha >= 0.5 then button_tip(.OPTION_ACTIONS, at, r, seat.angle, detail: 1)
         }
 
-        draw_actions_button(canvas, as_widget(fonts), Math.mix(centre, spots[ACTIONS_OPTION_INDEX], s), r, seat.angle, cell, screen.fingers, alpha)
+        actions_at := Math.mix(centre, spots[ACTIONS_OPTION_INDEX], s)
+        draw_actions_button(canvas, as_widget(fonts), actions_at, r, seat.angle, cell, seated and fingered(screen.fingers, actions_at, r), actions_alpha)
+        if !seated and alpha >= 0.5 then button_tip(.OPTION_ACTIONS, actions_at, r, seat.angle, detail: 1)
 
         // The Immortal toggle: per-game flag keeping the player in the game at
         // lethal life, commander or poison.
@@ -9842,6 +9849,7 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
     // (the buttons the last frame drew, what a finger held between them
     // is told of)
     begin_tips()
+    turn_wheel(w, cell_of(layout), seconds)
     if editor.open {
         if !shut then step_editor(w, layout, run.fonts, pointers)
         take_given_action(game)
