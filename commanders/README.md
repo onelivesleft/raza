@@ -41,6 +41,21 @@ The 26 November 2026 download contains 3,754 distinct cards and 3,869 JPEG art c
 
 The raw inputs belong beside this README as `commanders.json` and `art/`. Both paths are ignored by Git. The input catalog retains the original illustration credits and source URLs.
 
+### Refreshed 14 December 2026
+
+The same search on 14 December 2026, the day Griselbrand was unbanned, found 3,763 cards: the 3,754 and nine new ones, Griselbrand and the eight Dune cards of Secret Lair's 30 November release (`sld` 2912 to 2919). Only those nine were downloaded, each card's printings found by its Oracle ID (`q=oracleid:<id>`, `unique=prints`, `include_multilingual=true`) rather than from a bulk snapshot, and picked by the rule in step 3. Their circles were placed by eye. They were added to the atlas with `-add` (below).
+
+## Add new commanders
+
+A refresh that only adds cards needn't download the rest again. Put just the new cards in `commanders.json` (by name, each with its `name`, `color_identity`, `released_at` and `artwork`) and their art in `art/`, add their circles to `avatars.json`, then run:
+
+```text
+C:/rain/bin/rain.exe -run commanders/number_commanders.rain
+C:/rain/bin/rain.exe -release -run commanders/build_atlas.rain -add
+```
+
+The new cards go on an art page and a thumbnails' page of their own, after those there already, which stay as they are: the repository grows by those two files alone. Without `-add`, the builder refuses a `commanders.json` with fewer than half the atlas's cards, as it would replace the rest. Nothing's taken out by it: a commander newly banned stays in the atlas.
+
 ## Rebuild
 
 The builder is a 'rain program, [build_atlas.rain](build_atlas.rain), with no other tools needed. Run this from the repository root (or from this folder, with `build_atlas.rain`).

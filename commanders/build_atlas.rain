@@ -7,7 +7,10 @@
 // index.json saying where each card's portraits are. Pages no longer used
 // are deleted. Run from Raza's folder or the catalog's:
 //
-//     rain -run -release commanders/build_atlas.rain [-output:folder] [-max_edge:320] [-palette_order]
+//     rain -run -release commanders/build_atlas.rain [-add] [-output:folder] [-max_edge:320] [-palette_order]
+//
+// With -add, the catalog is only the cards new to the atlas: theirs go on
+// pages of their own after those it has, which stay as they are.
 
 
 Build_Atlas :: program { rain: "0.0.0" }
@@ -35,6 +38,7 @@ Options :: struct {
     output: string ⌈help: "where the pages and index.json go (the repository's art/atlas/ unless given)"⌋
     max_edge: i64 = 320 ⌈help: "the most a portrait's width or height is, in pixels"⌋
     palette_order: bool ⌈help: "tiles of one size in the order of their average colour"⌋
+    add: bool ⌈help: "add the catalog's cards, all new, to the atlas there, its pages left as they are"⌋
 }
 
 // What's read of the catalog: each card's name, mana cost (or its faces'),
@@ -89,6 +93,18 @@ Ref :: struct {
     y: i64
     w: i64
     h: i64
+}
+
+// A card as the atlas has it: its name, its colour identity (identity_bits),
+// and each face's portrait, avatar circle and thumbnail.
+Face :: struct { at: Ref; avatar: Avatar; thumb: Ref }
+Entry :: struct { name: string; identity: u8; faces: [] Face }
+
+// An atlas: its cards, by name, and its pages' files.
+Atlas :: struct {
+    entries: [] Entry
+    pages: [] string
+    thumb_pages: [] string
 }
 
 // A side of a portrait, with a pixel of padding each side, rounded up to
@@ -308,23 +324,23 @@ put_u32 :: (out: *[..] u8, value: i64) {
 //                 and height (that the circle's in), and its thumbnail's
 //                 page (of the thumbnails'), x, y, width and height (30 bytes)
 //     the names, UTF-8, one after another
-compact_index :: (cards: [] Card, unique: [] string, refs: [] Ref, pages: [] string, thumb_refs: [] Ref, thumb_pages: [] string, avatars: Table(string, Avatar) -> bytes: [] u8) {
+compact_index :: (atlas: Atlas -> bytes: [] u8) {
     *out: [..] u8
     *names: [..] u8
     *images: i64 = 0
-    for card: cards { images += card.artwork.count }
+    for e: atlas.entries { images += e.faces.count }
     `scratch {
-        for card: cards { names.append([] u8'card.name) }
+        for e: atlas.entries { names.append([] u8'e.name) }
     }
 
     out.append([] u8'"RZCI")
     out.put_u32(2)
-    out.put_u32(cards.count)
+    out.put_u32(atlas.entries.count)
     out.put_u32(images)
-    out.put_u32(pages.count)
-    out.put_u32(thumb_pages.count)
+    out.put_u32(atlas.pages.count)
+    out.put_u32(atlas.thumb_pages.count)
     out.put_u32(names.count)
-    every_page := `scratch Array.concat(pages, thumb_pages)
+    every_page := `scratch Array.concat(atlas.pages, atlas.thumb_pages)
     for page: every_page {
         for k: 0 < 32 {
             byte: u8 = if k < page.count then page[k] else 0
@@ -334,28 +350,25 @@ compact_index :: (cards: [] Card, unique: [] string, refs: [] Ref, pages: [] str
 
     *name_at: i64 = 0
     *image_at: i64 = 0
-    for card: cards {
+    for e: atlas.entries {
         out.put_u32(name_at)
         out.put_u32(image_at)
-        out.put_u16(card.name.count)
-        out.add(identity_bits(card.color_identity))
-        out.add(u8'card.artwork.count)
-        name_at += card.name.count
-        image_at += card.artwork.count
+        out.put_u16(e.name.count)
+        out.add(e.identity)
+        out.add(u8'e.faces.count)
+        name_at += e.name.count
+        image_at += e.faces.count
     }
 
-    for card: cards {
-        for a: card.artwork {
-            *index: i64 = 0
-            if found := unique.find_in_sorted(a.file) { index = found } else if absent { unreachable "every artwork's file is in unique" }
-            r := refs[index]
+    for e: atlas.entries {
+        for face: e.faces {
+            r := face.at
+            av := face.avatar
+            s := face.thumb
             *page: i64 = 0
-            for name, p: pages { if name == r.page then page = p }
-            *av: Avatar
-            if found_avatar := avatars.get(a.file) { av = found_avatar } else if absent { unreachable "checked each portrait" }
-            s := thumb_refs[index]
+            for name, p: atlas.pages { if name == r.page then page = p }
             *thumb_page: i64 = 0
-            for name, p: thumb_pages { if name == s.page then thumb_page = p }
+            for name, p: atlas.thumb_pages { if name == s.page then thumb_page = p }
             for value: [15] i64⟦page, r.x, r.y, r.w, r.h, av.x, av.y, av.radius, av.width, av.height, thumb_page, s.x, s.y, s.w, s.h⟧ {
                 out.put_u16(value)
             }
@@ -364,6 +377,124 @@ compact_index :: (cards: [] Card, unique: [] string, refs: [] Ref, pages: [] str
 
     out.append(names[:])
     bytes = out
+}
+
+u16_at :: (bytes: [] u8, at: i64 -> i64) #pure {
+    return i64'bytes[at] | (i64'bytes[at + 1] << 8)
+}
+
+u32_at :: (bytes: [] u8, at: i64 -> i64) #pure {
+    return u16_at(bytes, at) | (u16_at(bytes, at + 2) << 16)
+}
+
+// An atlas read back from compact_index's bytes (its names views of them), or
+// bad_index if they aren't one's.
+read_index :: (bytes: [] u8 -> atlas: Atlas) [bad_index] {
+    atlas = ⟨⟩
+    if bytes.count < 28 or string'bytes[:4] != "RZCI" or u32_at(bytes, 4) != 2
+        fail: bad_index
+
+    cards := u32_at(bytes, 8)
+    images := u32_at(bytes, 12)
+    art_pages := u32_at(bytes, 16)
+    thumb_pages := u32_at(bytes, 20)
+    cards_at := 28 + (art_pages + thumb_pages) * 32
+    images_at := cards_at + cards * 12
+    names_at := images_at + images * 30
+    if names_at + u32_at(bytes, 24) != bytes.count
+        fail: bad_index
+
+    *pages: [art_pages + thumb_pages] string in #arena
+    for *name, p: pages {
+        at := 28 + p * 32
+        *length: i64 = 0
+        while length < 32 and bytes[at + length] != 0 { length += 1 }
+        name = string'bytes[at:at + length]
+    }
+
+    *faces: [images] Face in #arena
+    for *face, i: faces {
+        *v: [15] i64
+        for *value, k: v { value = u16_at(bytes, images_at + i * 30 + 2 * k) }
+        if v[0] >= art_pages or v[10] >= thumb_pages
+            fail: bad_index
+
+        face.at = ⟨pages[v[0]], v[1], v[2], v[3], v[4]⟩
+        face.avatar = ⟨v[5], v[6], v[7], v[8], v[9]⟩
+        face.thumb = ⟨pages[art_pages + v[10]], v[11], v[12], v[13], v[14]⟩
+    }
+
+    *entries: [cards] Entry in #arena
+    for *e, i: entries {
+        at := cards_at + i * 12
+        name_at := names_at + u32_at(bytes, at)
+        first := u32_at(bytes, at + 4)
+        name_end := name_at + u16_at(bytes, at + 8)
+        last := first + i64'bytes[at + 11]
+        if name_end > bytes.count or last > images
+            fail: bad_index
+
+        e = ⟨string'bytes[name_at:name_end], bytes[at + 10], faces[first:last]⟩
+    }
+
+    atlas = ⟨entries, pages[:art_pages], pages[art_pages:]⟩
+}
+
+// Cards new to an atlas put among its own, each after the last whose name is
+// before its (in lower case, by its bytes: an accented letter's are after
+// every plain one's, so a name with one is never the last before another, and
+// one that would come straight after such a name goes before it).
+with_new :: (old: [] Entry, new: [] Entry -> all: [] Entry) {
+    *places: [new.count] i64 in scratch
+    for n, k: new { places[k] = place_among(old, n.name) }
+    *out: [..] Entry
+    for i: 0 <= old.count {
+        for n, k: new { if places[k] == i then out.add(n) }
+        if i < old.count then out.add(old[i])
+    }
+
+    all = out
+}
+
+place_among :: (entries: [] Entry, name: string -> place: i64) {
+    with scratch.rewind()
+    place = 0
+    low := `scratch String.to_lower(name)
+    for e, i: entries { if `scratch String.to_lower(e.name) < low then place = i + 1 }
+}
+
+// A card added to an atlas goes in its place by name, the rest as they were.
+new_cards_go_in_by_name :: () #test {
+    with scratch.rewind()
+    old := [] Entry⟦⟨name: "Aang"⟩, ⟨name: "Éowyn"⟩, ⟨name: "Ephara"⟩, ⟨name: "Grist"⟩, ⟨name: "Zur"⟩⟧
+    new := [] Entry⟦⟨name: "Griselbrand"⟩, ⟨name: "Paul"⟩⟧
+    all := `scratch with_new(old, new)
+    names := [7] string⟦"Aang", "Éowyn", "Ephara", "Griselbrand", "Grist", "Paul", "Zur"⟧
+    assert(all.count == names.count, "«all.count» cards")
+    for e, i: all { assert(e.name == names[i], "«e.name» at «i»") }
+}
+
+// An atlas's bytes are read back as it was.
+an_index_reads_back :: () #test {
+    with scratch.rewind()
+    *faces: [1] Face in scratch
+    faces[0] = ⟨⟨"atlas-b.jpg", 1, 2, 320, 234⟩, ⟨300, 120, 100, 626, 457⟩, ⟨"thumb-a.jpg", 3, 4, 128, 93⟩⟩
+    *entries: [2] Entry in scratch
+    entries[0] = ⟨name: "Aang", identity: 3⟩
+    entries[1] = ⟨"Griselbrand", 4, faces⟩
+    *pages: [3] string in scratch
+    pages = ⟦"atlas-a.jpg", "atlas-b.jpg", "thumb-a.jpg"⟧
+    atlas: Atlas = ⟨entries, pages[:2], pages[2:]⟩
+    bytes := `scratch compact_index(atlas)
+    if back := `scratch read_index(bytes) {
+        assert(back.entries.count == 2 and back.entries[1].name == "Griselbrand" and back.entries[1].identity == 4, "its cards")
+        face := back.entries[1].faces[0]
+        assert(face.at.page == "atlas-b.jpg" and face.at.w == 320 and face.avatar.radius == 100 and face.thumb.h == 93, "its faces")
+        assert(`scratch compact_index(back) == bytes, "the same bytes")
+    }
+    else if bad_index {
+        assert(false, "not read")
+    }
 }
 
 HEX :: "0123456789abcdef"
@@ -460,6 +591,30 @@ main :: (args: [] string) [failed: string] {
     if cards.count == 0 then fail: failed = "Expected artwork for every commander"
 
     for card: cards { if card.artwork.count == 0 then fail: failed = "Expected artwork for every commander" }
+
+    // The atlas there already: what's added to; or, made again, only looked at
+    // (a catalog of a few new cards isn't to replace it).
+    *old: Atlas
+    if old_bytes := File.read_file(File.join_path(output, "index.bin")) is absent or os_error {
+        if options.add then fail: failed = "there's no atlas to add to: can't read index.bin in «output»"
+    }
+    else {
+        if read := read_index([] u8'old_bytes) is bad_index {
+            if options.add then fail: failed = "can't add to the atlas in «output»: its index.bin isn't one this reads"
+        }
+        else {
+            old = read
+        }
+    }
+
+    if options.add {
+        for card: cards {
+            for e: old.entries { if e.name == card.name then fail: failed = "«card.name» is in the atlas already: -add takes only new cards" }
+        }
+    }
+    else if cards.count < old.entries.count / 2 {
+        fail: failed = "commanders.json has «cards.count» cards and the atlas «old.entries.count»: to add them to it, give -add"
+    }
 
     // Each artwork file once, by name, and each checked to be in art/.
     *files: [..] string
@@ -623,13 +778,33 @@ main :: (args: [] string) [failed: string] {
         }
     }
 
+    // Each card as the atlas has it, with those it had, if it's added to.
+    *faces: [files.count] Face in #arena
+    *made: [..] Entry
+    *face_at: i64 = 0
+    for card: cards {
+        first_face := face_at
+        for a: card.artwork {
+            if index := unique.find_in_sorted(a.file) is absent then unreachable "every artwork's file is in unique"
+            if av := avatars.get(a.file) is absent then unreachable "checked each portrait above"
+
+            faces[face_at] = ⟨refs[index], av, thumb_refs[index]⟩
+            face_at += 1
+        }
+
+        made.add(⟨card.name, identity_bits(card.color_identity), faces[first_face:face_at]⟩)
+    }
+
+    *atlas: Atlas = ⟨made, used, thumbs_used⟩
+    if options.add then atlas = ⟨with_new(old.entries, made), Array.concat(old.pages, used[:]), Array.concat(old.thumb_pages, thumbs_used[:])⟩
+
     // index.json: each card's name, colour identity and portraits, a line each.
     *b: String.Builder
     b.add("[\n")
-    for card, c: cards {
-        bits := identity_bits(card.color_identity)
+    for e, c: atlas.entries {
+        bits := e.identity
         b.add("{\"name\":")
-        Json.write_json_text(b, card.name)
+        Json.write_json_text(b, e.name)
         b.add(",\"identity\":[")
         *first := true
         for letter, colour: IDENTITY_LETTERS {
@@ -642,12 +817,8 @@ main :: (args: [] string) [failed: string] {
         }
 
         b.add("],\"image\":[")
-        for a, i: card.artwork {
-            *index: i64 = 0
-            if found := unique.find_in_sorted(a.file) is absent then unreachable "every artwork's file is in unique"
-
-            index = found
-            r := refs[index]
+        for face, i: e.faces {
+            r := face.at
             if i > 0 then b.add(",")
             b.add("[")
             Json.write_json_text(b, r.page)
@@ -655,14 +826,12 @@ main :: (args: [] string) [failed: string] {
         }
 
         b.add("],\"avatar\":[")
-        for a, i: card.artwork {
+        for face, i: e.faces {
             if i > 0 then b.add(",")
-            if av := avatars.get(a.file) is absent then unreachable "checked each portrait above"
-
-            Json.write_json(b, av)
+            Json.write_json(b, face.avatar)
         }
 
-        ending := if c + 1 < cards.count then "]},\n" else "]}\n"
+        ending := if c + 1 < atlas.entries.count then "]},\n" else "]}\n"
         b.add(ending)
     }
 
@@ -676,7 +845,7 @@ main :: (args: [] string) [failed: string] {
         fail: failed = "can't write index.json in «output»"
 
     // index.bin: the same, as Raza carries it (compact_index's).
-    binary := compact_index(cards, unique[:], refs, used[:], thumb_refs, thumbs_used[:], avatars)
+    binary := compact_index(atlas)
     binary_temporary := File.join_path(output, "index.bin.tmp")
     binary_path := File.join_path(output, "index.bin")
     if File.write_file(binary_temporary, string'binary) is absent or os_error
@@ -690,7 +859,7 @@ main :: (args: [] string) [failed: string] {
         fail: failed = "can't list «output»"
 
     for e: entries {
-        if e.is_folder or !is_page_name(e.name) or used.contains(e.name) or thumbs_used.contains(e.name)
+        if e.is_folder or !is_page_name(e.name) or atlas.pages.contains(e.name) or atlas.thumb_pages.contains(e.name)
             continue
 
         if File.delete_file(e.path) is absent or os_error
@@ -701,4 +870,5 @@ main :: (args: [] string) [failed: string] {
     for art: arts { art_pixels += i64'art.size[0] * i64'art.size[1] }
     occupancy := 100 * f64'art_pixels / f64'Math.max(pixel_count, 1)
     echo("«cards.count» cards, «arts.count» images, «page_count» pages, «occupancy, ⟨precision: 1⟩»% art coverage, «byte_count, ⟨group: ","⟩» JPEG bytes")
+    if options.add then echo("added to the atlas: «atlas.entries.count» cards, «atlas.pages.count» pages and «atlas.thumb_pages.count» of thumbnails")
 }
