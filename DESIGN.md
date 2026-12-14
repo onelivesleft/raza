@@ -816,8 +816,9 @@ nothing more. Left untouched for 2 s (5 s, then 3, until the user's "bring the
 autoconfirm duration down to 2 seconds"), it automatically picks the main release
 amount, the circle's rim lighting up from its top, as the dragger sees it,
 clockwise, all the way round by then (the user's "light up the rim of the main
-circle button"): a comet, its trail a point at the top and thickening to a few
-pixels at the head, its core white and its glow the attack's colour round it;
+circle button"): a comet, its trail a point at the top, whole a little way round
+and lit there until the end, however far on the head is (the user's "the back
+should stay lit"), its core white and its glow the attack's colour round it;
 its head a drop, round in front and drawn out behind, with a thin flickering
 glint, shedding sparks that drift off the rim and twinkle out (the user's "the
 trail should taper to a point at its start. the core line you've drawn should
@@ -837,7 +838,7 @@ have a badge to fill them out (the user's "make the sword bigger"), and the
 circle grows to fit it beside two digits. They open one ring
 after another from under the circle, each number showing only as its glass
 comes to rest (sliding, the outer ones crossed the inner's). A finger held
-anywhere, or a tip showing, holds the countdown, its light dimmed meanwhile,
+anywhere, or a tip showing, holds the countdown, its light a little dimmer and its sparks fewer meanwhile,
 but never the opening: a drag let go while another finger rested on the table
 had opened a confirm that was never drawn, though it could be touched. A
 pressed button swells and brightens over 80 ms, and goes back as gently. Called
