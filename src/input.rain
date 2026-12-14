@@ -114,6 +114,7 @@ Input :: struct {
     tax_dropped: [MAX_PLAYERS] bool // the hold has lowered the tax: its release doesn't raise it
     crest: [MAX_PLAYERS] Hold // the finger on an immortal's crest (follow_crests')
     crest_shook: [MAX_PLAYERS] bool // ...that's begun to shake (its sound once)
+    confirm_hold: [MAX_PLAYERS] Hold // the finger pressing a confirm button (follow_confirms')
     reset_pending: bool // Reset touched: done once the table's closed
     log_pending: bool // Log touched: opened once the settings tray's closed
     lines_pending: bool // the lines' button touched: the lines laid again (step_parts')
@@ -132,7 +133,12 @@ Input :: struct {
 // open.
 escape_overlay :: (input: *Input, screen: *Screen_State, splits: *Lines -> bool) {
     if any_confirming(screen) {
-        for *confirm: screen.confirms { confirm.open = false }
+        for *confirm, k: screen.confirms {
+            confirm.open = false
+            confirm.held_button = -1
+            input.confirm_hold[k].held = false
+        }
+
         return true
     }
 
@@ -294,21 +300,71 @@ touch_settings :: (input: *Input, screen: *Screen_State, layout: Layout, pointer
     }
 }
 
+// Apply a chosen confirm button (deal damage or open the number grid).
+fire_confirm_button :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines, volleys: *Volleys, layout: Layout, fonts: Fonts, confirm: *Confirm, button: Confirm_Button, at: V2) {
+    cell := cell_of(layout)
+    if button.kind is {
+        case .DEAL:
+            _, _, origin, angle := confirm_buttons(layout, confirm, confirm_width(fonts, confirm, cell))
+            screen.confirm_puff = ⟨origin, button.half, button.arc, angle, CONFIRM_PUFF_TIME, confirm.kind⟩
+            cue_sample(.CONFIRM, at: at, volume: 0.72, replaces_tick: true)
+            timeline.remember(game, splits, action: ⟨from: confirm.from, to: confirm.to, amount: button.damage, attack: confirm.kind, partner: confirm.partner⟩)
+            strike_attack(game, volleys, layout, confirm.from, confirm.to, button.damage, confirm.kind, confirm.partner)
+        case .MORE, .LESS:
+            cue_sample(.PANEL_OPEN, at: at, replaces_tick: true)
+            *grid := value_picker(confirm.from, .DEAL, confirm.kind, button.damage, confirm.at, partner: confirm.partner)
+            grid.to = confirm.to
+            screen.pickers[confirm.from] = grid
+    }
+}
+
+// A touch on the side confirm experiment checkboxes: toggles a feature without
+// closing an open confirm (and replays Bloom / restarts Fuse when toggled).
+touch_confirm_toggles :: (screen: *Screen_State, layout: Layout, at: V2 -> bool) {
+    if !in_confirm_toggles(layout, at) then return false
+
+    if feat := confirm_toggle_at(layout, at) is not absent {
+        confirm_features[feat] = !confirm_features[feat]
+        for *confirm: screen.confirms {
+            if !confirm.open then continue
+
+            if feat == .BLOOM and confirm_features[.BLOOM] {
+                confirm.age = 0
+                confirm.elapsed = 0
+            }
+            else if feat == .FUSE {
+                confirm.elapsed = 0
+            }
+            else {
+                confirm.elapsed = Math.min(confirm.elapsed, 1.1)
+            }
+        }
+    }
+
+    return true
+}
+
 // A touch while damage is being confirmed: a confirm button strikes with its
 // damage, its two more's "+" and two less's "-" open the number grid in its
 // place (at that number), and a touch anywhere else calls every open confirm
-// off.
-touch_confirm :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines, volleys: *Volleys, layout: Layout, fonts: Fonts, at: V2 -> bool) {
+// off. When PRESS is enabled, pressing a button highlights it and pauses the
+// countdown until release.
+touch_confirm :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines, volleys: *Volleys, layout: Layout, fonts: Fonts, pointer: Pointer -> bool) {
+    at := pointer.at
     cell := cell_of(layout)
     *confirmed := false
 
     // (one tap acts on one confirm: where two overlap, the one drawn on top,
     // the last; the rest are called off, as a touch elsewhere does)
     *top: i64 = -1
+    *top_btn: i64 = -1
     for confirm, k: screen.confirms {
         if !confirm.open then continue
 
-        if _ := confirm_button_at(layout, confirm, confirm_width(fonts, confirm, cell), at) is not absent then top = k
+        if idx := confirm_button_index_at(layout, confirm, confirm_width(fonts, confirm, cell), at) is not absent {
+            top = k
+            top_btn = idx
+        }
     }
 
     for *confirm, k: screen.confirms {
@@ -316,31 +372,73 @@ touch_confirm :: (screen: *Screen_State, timeline: *Timeline, game: *Game, split
 
         if k != top {
             cue_sample(.CANCEL, at: at, replaces_tick: true)
+            confirm.open = false
+            confirm.held_button = -1
+            input.confirm_hold[k].held = false
+        }
+        else if confirm_features[.PRESS] and top_btn >= 0 {
+            input.confirm_hold[k].take(pointer)
+            confirm.held_button = top_btn
         }
         else if button := confirm_button_at(layout, confirm, confirm_width(fonts, confirm, cell), at) {
-            if button.kind is {
-                case .DEAL:
-                    _, _, origin, angle := confirm_buttons(layout, confirm, confirm_width(fonts, confirm, cell))
-                    screen.confirm_puff = ⟨origin, button.half, button.arc, angle, CONFIRM_PUFF_TIME⟩
-                    cue_sample(.CONFIRM, at: at, volume: 0.72, replaces_tick: true)
-                    timeline.remember(game, splits, action: ⟨from: confirm.from, to: confirm.to, amount: button.damage, attack: confirm.kind, partner: confirm.partner⟩)
-                    strike_attack(game, volleys, layout, confirm.from, confirm.to, button.damage, confirm.kind, confirm.partner)
-                case .MORE, .LESS:
-                    cue_sample(.PANEL_OPEN, at: at, replaces_tick: true)
-                    *grid := value_picker(confirm.from, .DEAL, confirm.kind, button.damage, confirm.at, partner: confirm.partner)
-                    grid.to = confirm.to
-                    screen.pickers[confirm.from] = grid
-            }
+            fire_confirm_button(screen, timeline, game, splits, volleys, layout, fonts, confirm, button, at)
+            confirm.open = false
+            confirm.held_button = -1
         }
         else if absent {
             cue_sample(.CANCEL, at: at, replaces_tick: true)
+            confirm.open = false
+            confirm.held_button = -1
         }
 
-        confirm.open = false
         confirmed = true
     }
 
     return confirmed
+}
+
+// Follow held fingers on confirm buttons when PRESS is enabled: tracks which
+// button the finger is over while held, and fires it on release.
+follow_confirms :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines, volleys: *Volleys, layout: Layout, fonts: Fonts, pointers: [] Pointer) {
+    cell := cell_of(layout)
+    for *confirm, k: screen.confirms {
+        if !input.confirm_hold[k].held then continue
+
+        if !confirm.open {
+            input.confirm_hold[k].held = false
+            confirm.held_button = -1
+            continue
+        }
+
+        id := input.confirm_hold[k].pointer
+        if let_go(pointers, id) {
+            input.confirm_hold[k].held = false
+            confirm.held_button = -1
+            if p := pointer_with(pointers, id) is not absent {
+                if button := confirm_button_at(layout, confirm, confirm_width(fonts, confirm, cell), p.at) is not absent {
+                    fire_confirm_button(screen, timeline, game, splits, volleys, layout, fonts, confirm, button, p.at)
+                }
+                else {
+                    cue_sample(.CANCEL, at: p.at, replaces_tick: true)
+                }
+            }
+            else {
+                cue_sample(.CANCEL, at: confirm.at, replaces_tick: true)
+            }
+
+            confirm.open = false
+            continue
+        }
+
+        if p := pointer_with(pointers, id) is not absent {
+            if idx := confirm_button_index_at(layout, confirm, confirm_width(fonts, confirm, cell), p.at) is not absent {
+                confirm.held_button = idx
+            }
+            else {
+                confirm.held_button = -1
+            }
+        }
+    }
 }
 
 // A touch on a player's options button, an open option toggle (ending a
@@ -873,8 +971,13 @@ press_pointer :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
         return false
     }
 
+    if touch_confirm_toggles(screen, layout, at) {
+        cue_sound(.TICK, at: at)
+        return false
+    }
+
     // (a button taken, each of these: a tick)
-    if touch_confirm(screen, timeline, game, splits, volleys, layout, fonts, at) {
+    if touch_confirm(input, screen, timeline, game, splits, volleys, layout, fonts, pointer) {
         cue_sound(.TICK, at: at)
         return false
     }
@@ -1503,6 +1606,7 @@ step_input :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
     if input.quitting then return
 
     follow_lines(input, screen, splits, game.players, layout, size, pointers)
+    follow_confirms(input, screen, timeline, game, splits, volleys, layout, fonts, pointers)
     follow_drums(screen, timeline, game, splits, volleys, layout, fonts, pointers)
     follow_drags(input, screen, game, layout, pointers)
     release_lines(input, screen, timeline, game, splits, pointers, locked)
