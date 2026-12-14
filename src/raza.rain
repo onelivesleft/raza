@@ -357,7 +357,7 @@ toggles_fit :: (points: [] V2, places: [] V2, r: f32, count: i64 = 5 -> bool) #p
 // same in its player's bottom right corner (`options`), a panel of
 // OPTION_ROWS rows (option_grid's), looked for over the whole screen where
 // the part can't hold it.
-toggle_places :: (layout: Layout, seat: Seat, options := false -> places: [OPTION_COUNT] V2, middle: V2, folded: V2) #pure {
+toggle_places :: (layout: Layout, seat: Seat, options := false, strip := false -> places: [OPTION_COUNT] V2, middle: V2, folded: V2) #pure {
     places = ⟨⟩
     middle = seat.middle
     folded = seat.middle
@@ -495,7 +495,7 @@ toggle_places :: (layout: Layout, seat: Seat, options := false -> places: [OPTIO
         // of it, its right edge the options button's right; moved together,
         // the options button left where it is, only where they'd be off the
         // screen)
-        panel_half := option_panel_half(cell)
+        panel_half := option_panel_half(cell, strip)
         button_r := FIVE_COLOURS_SIDE / 2 * base
         row_half := Math.max(button_r, CONCEDE_TALL / 2 * cell)
         *panel := V2⟨corner.x + button_r - panel_half.x, corner.y - row_half - CONCEDE_GAP * cell - panel_half.y⟩
@@ -524,7 +524,7 @@ toggle_places :: (layout: Layout, seat: Seat, options := false -> places: [OPTIO
         }
 
         middle = placed(seat.middle, seat.angle, panel)
-        places = option_grid(seat, panel.x, panel.y, cell)
+        places = option_grid(seat, panel.x, panel.y, cell, strip)
 
         return
     }
@@ -621,8 +621,11 @@ OPTION_PITCH :: 0.70
 OPTION_COLUMNS :: 3
 OPTION_ROWS :: 3
 
-option_panel_half :: (cell: f32 -> V2) #pure {
-    return V2⟨f32'OPTION_COLUMNS / 2 * OPTION_PITCH + 0.08, f32'OPTION_ROWS / 2 * OPTION_PITCH + 0.08⟩ * cell
+// Half the options' panel's size: the grid's, and (`strip`) the column of a
+// part's custom actions past its first, left of it.
+option_panel_half :: (cell: f32, strip := false -> V2) #pure {
+    columns := OPTION_COLUMNS + (if strip then 1 else 0)
+    return V2⟨f32'columns / 2 * OPTION_PITCH + 0.08, f32'OPTION_ROWS / 2 * OPTION_PITCH + 0.08⟩ * cell
 }
 
 // The concede button, left of the options button, below the panel (cells,
@@ -678,9 +681,9 @@ CONCEDE_TEXT_MOST :: 1.6 // ...at most, for keeping the button on the screen
 // panel's, or as far left of it as keeps it, `wide` across, clear of the
 // options button; its middle level with that button's, below the panel whose
 // middle is `centre`).
-concede_left :: (layout: Layout, centre: V2, angle: f32, wide: f32 -> V2) {
+concede_left :: (layout: Layout, centre: V2, angle: f32, wide: f32, strip := false -> V2) {
     cell := widget_cell(layout)
-    half := option_panel_half(cell)
+    half := option_panel_half(cell, strip)
     row_half := Math.max(FIVE_COLOURS_SIDE / 2 * cell_of(layout), CONCEDE_TALL / 2 * cell)
 
     return placed(centre, angle, V2⟨concede_start(half.x, cell_of(layout), wide), half.y + CONCEDE_GAP * cell + row_half⟩)
@@ -718,16 +721,27 @@ pentagon_ways :: (-> ways: [5] V2) #pure {
 }
 
 // The options' places about a middle at `x`, `y` in a part's player's frame:
-// in OPTION_KINDS' order, then the actions' page's button and Immortal, each
-// at its place (OPTION_SLOTS') in a grid of OPTION_ROWS of OPTION_COLUMNS,
-// OPTION_PITCH apart.
-option_grid :: (seat: Seat, x: f32, y: f32, cell: f32 -> places: [OPTION_COUNT] V2) #pure {
+// in OPTION_KINDS' order, then the actions' page's button and Immortal, then
+// the part's custom actions, each at its place (option_cell's) in a grid of
+// OPTION_ROWS of OPTION_COLUMNS, OPTION_PITCH apart, the column left of them
+// there (`strip`) or not.
+option_grid :: (seat: Seat, x: f32, y: f32, cell: f32, strip: bool -> places: [OPTION_COUNT] V2) #pure {
     places = ⟨⟩
-    for slot, i: OPTION_SLOTS {
-        column := f32'(slot % OPTION_COLUMNS) - f32'(OPTION_COLUMNS - 1) / 2
-        row := f32'(slot / OPTION_COLUMNS) - f32'(OPTION_ROWS - 1) / 2
-        places[i] = placed(seat.middle, seat.angle, ⟨x + column * OPTION_PITCH * cell, y + row * OPTION_PITCH * cell⟩)
+    first: f32 = f32'(OPTION_COLUMNS - 1) / 2 - (if strip then 0.5 else 0)
+    for *place, i: places {
+        across, down := option_cell(i)
+        column := f32'across - first
+        row := f32'down - f32'(OPTION_ROWS - 1) / 2
+        place = placed(seat.middle, seat.angle, ⟨x + column * OPTION_PITCH * cell, y + row * OPTION_PITCH * cell⟩)
     }
+}
+
+// An option's column in its panel (-1: the strip left of the grid) and its row.
+option_cell :: (i: i64 -> across: i64, down: i64) #pure {
+    slot := OPTION_SLOTS[i]
+    in_strip := slot >= OPTION_COLUMNS * OPTION_ROWS
+    across = if in_strip then -1 else slot % OPTION_COLUMNS
+    down = if in_strip then slot - OPTION_COLUMNS * OPTION_ROWS else slot / OPTION_COLUMNS
 }
 
 // The gap from a colour toggle to the screen's edge and to its part's
@@ -925,9 +939,9 @@ row_place :: (i: i64, count: i64, together: i64, across: i64, squeeze: f32, down
 // `across`, a line of `across` each till the rest fit), each of the rest after
 // it, a new line where one's full.
 attack_line :: (i: i64, count: i64, together: i64, across: i64 -> row: i64, column: i64, in_row: i64) #pure {
-    *rows: [12] i64
-    *columns: [12] i64
-    *widths: [12] i64
+    *rows: [MAX_ATTACK_SLOTS] i64
+    *columns: [MAX_ATTACK_SLOTS] i64
+    *widths: [MAX_ATTACK_SLOTS] i64
     *line: i64 = 0
     *used: i64 = 0
     *at: i64 = 0
@@ -1128,7 +1142,7 @@ attack_rows_of :: (layout: Layout, k: i64, count: i64, together: i64 -> across: 
 }
 
 // The most attack icons a seat shows.
-MAX_ATTACK_SLOTS :: 12
+MAX_ATTACK_SLOTS :: 9 + ACTION_PLACES // damage, three of each of two commanders', lifelink and poison, and the custom ones
 
 // Where the attack icons of a part with no room for a row between its life
 // total and the pill go (one pinched, as lay_out marks it), in its player's
@@ -1267,17 +1281,12 @@ attack_slots_of :: (game: Game, k: i64 -> slots: [MAX_ATTACK_SLOTS] Attack_Slot,
         }
     }
 
-    // (then the custom ones: their deck's own, and the table's)
-    if has_seat_action(game, k) and count < MAX_ATTACK_SLOTS {
-        slots[count] = ⟨seat_kind(k), false⟩
-        count += 1
-    }
+    // (then the custom ones: the player's that are on, and their deck's)
+    for place: 0 < ACTION_PLACES {
+        if !has_action(game, k, place) or count >= MAX_ATTACK_SLOTS
+            continue
 
-    _, on_table := table_actions()
-    for i: 0 < on_table {
-        if count >= MAX_ATTACK_SLOTS then break i
-
-        slots[count] = ⟨table_kind(i), false⟩
+        slots[count] = ⟨action_kind(k, place), false⟩
         count += 1
     }
 }
@@ -1448,18 +1457,17 @@ draw_glass_damage_symbol :: (canvas: *Draw.Canvas, fonts: Fonts, place: V2, angl
     }
 
     em := cell * ATTACK_EM
-    shape: Glass_Icon = if kind is {
+    built_in := Built_In'kind
+    shape: Glass_Icon = if built_in is {
         case .DAMAGE, .LIFELINK: .DAMAGE
         case .POISON: .POISON
-        case .COMMANDER, .COMMANDER_LIFELINK, .GAIN_ONE, .LOSE_ONE, .GAIN_TWO, .LOSE_TWO, .COMMANDER_ONLY, .LIFE_UP, .LIFE_DOWN: .COMMANDER
-        case .CUSTOM, .SEAT_ONE, .SEAT_TWO, .SEAT_THREE, .SEAT_FOUR, .SEAT_FIVE, .SEAT_SIX, .TABLE_ONE, .TABLE_TWO, .TABLE_THREE: .COMMANDER
+        case .COMMANDER, .COMMANDER_LIFELINK, .GAIN_ONE, .LOSE_ONE, .GAIN_TWO, .LOSE_TWO, .COMMANDER_ONLY: .COMMANDER
     }
 
-    shape_col := if kind is {
+    shape_col := if built_in is {
         case .DAMAGE, .LIFELINK: GLASS_STEEL
         case .POISON: GLASS_VENOM
-        case .COMMANDER, .COMMANDER_LIFELINK, .GAIN_ONE, .LOSE_ONE, .GAIN_TWO, .LOSE_TWO, .COMMANDER_ONLY, .LIFE_UP, .LIFE_DOWN: GLASS_AMBER
-        case .CUSTOM, .SEAT_ONE, .SEAT_TWO, .SEAT_THREE, .SEAT_FOUR, .SEAT_FIVE, .SEAT_SIX, .TABLE_ONE, .TABLE_TWO, .TABLE_THREE: GLASS_AMBER
+        case .COMMANDER, .COMMANDER_LIFELINK, .GAIN_ONE, .LOSE_ONE, .GAIN_TWO, .LOSE_TWO, .COMMANDER_ONLY: GLASS_AMBER
     }
 
     draw_glass_icon(canvas, shape, at, angle, em, shape_col, 0.85 * glow_scale, shows, cell, lamp: lamp)
@@ -1589,7 +1597,7 @@ LIFE_GAIN_JADE :: Draw.rgb(0x5AD694)
 LIFE_LOSS_CORAL :: Draw.rgb(0xEE5D52)
 
 // Each action's colour.
-ATTACK_ACCENT :: [Action] Draw.RGBA⟦
+ATTACK_ACCENT :: [Built_In] Draw.RGBA⟦
     DAMAGE: DAMAGE_STEEL,
     COMMANDER: COMMANDER_PARCHMENT,
     COMMANDER_LIFELINK: COMMANDER_PARCHMENT,
@@ -1600,18 +1608,6 @@ ATTACK_ACCENT :: [Action] Draw.RGBA⟦
     GAIN_TWO: LIFE_GAIN_JADE,
     LOSE_TWO: LIFE_LOSS_CORAL,
     COMMANDER_ONLY: COMMANDER_PARCHMENT,
-    LIFE_UP: LIFE_GAIN_JADE,
-    LIFE_DOWN: LIFE_LOSS_CORAL,
-    CUSTOM: COMMANDER_PARCHMENT,
-    SEAT_ONE: COMMANDER_PARCHMENT,
-    SEAT_TWO: COMMANDER_PARCHMENT,
-    SEAT_THREE: COMMANDER_PARCHMENT,
-    SEAT_FOUR: COMMANDER_PARCHMENT,
-    SEAT_FIVE: COMMANDER_PARCHMENT,
-    SEAT_SIX: COMMANDER_PARCHMENT,
-    TABLE_ONE: COMMANDER_PARCHMENT,
-    TABLE_TWO: COMMANDER_PARCHMENT,
-    TABLE_THREE: COMMANDER_PARCHMENT,
 ⟧
 
 // Each player's damage symbols: carved directly out of sky-backlit frosted
@@ -1759,6 +1755,7 @@ Toggle_Cache :: struct {
     folded: [MAX_PLAYERS] V2
     // (the options', the same in the bottom right corner: option_grid's panel)
     option_places: [MAX_PLAYERS] [OPTION_COUNT] V2
+    strips: [MAX_PLAYERS] bool // whether each was placed with its strip (option_strip's)
     option_middles: [MAX_PLAYERS] V2
     option_folded: [MAX_PLAYERS] V2
 }
@@ -1784,7 +1781,10 @@ toggle_folded :: (layout: Layout, k: i64 -> V2) {
 }
 
 fill_toggle_cache :: (layout: Layout) {
-    if toggle_cache.size == layout.size and toggle_cache.splits == layout.splits and toggle_cache.scale == layout.widget_scale and toggle_cache.zoom == layout.zoom
+    // (a part whose strip of custom actions has come or gone: its own again)
+    *strips: [MAX_PLAYERS] bool
+    for k: 0 < layout.count { strips[k] = option_strip(k) }
+    if toggle_cache.strips == strips and toggle_cache.size == layout.size and toggle_cache.splits == layout.splits and toggle_cache.scale == layout.widget_scale and toggle_cache.zoom == layout.zoom
         return
 
     // (a new screen size, zoom or widget scale: every part's again)
@@ -1794,7 +1794,7 @@ fill_toggle_cache :: (layout: Layout) {
     toggle_cache.zoom = layout.zoom
     toggle_cache.splits = layout.splits
     for seat, s: layout.seats[:layout.count] {
-        if toggle_cache.made[s] and toggle_cache.seats[s] == seat
+        if toggle_cache.made[s] and toggle_cache.seats[s] == seat and toggle_cache.strips[s] == strips[s]
             continue
 
         toggle_cache.made[s] = true
@@ -1803,11 +1803,13 @@ fill_toggle_cache :: (layout: Layout) {
         for i: 0 < 5 { toggle_cache.places[s][i] = places[i] }
         toggle_cache.middles[s] = middle
         toggle_cache.folded[s] = folded
-        option_places, option_middle, option_folded := toggle_places(layout, seat, options: true)
+        option_places, option_middle, option_folded := toggle_places(layout, seat, options: true, strip: strips[s])
         toggle_cache.option_places[s] = option_places
         toggle_cache.option_middles[s] = option_middle
         toggle_cache.option_folded[s] = option_folded
     }
+
+    toggle_cache.strips = strips
 }
 
 ////////////////////////////////
@@ -1817,21 +1819,35 @@ fill_toggle_cache :: (layout: Layout) {
 // (OPTIONS_GLYPH) as the colours fold into theirs, and opened by it; turned
 // on and off as the colours are, a run of taps one step to undo.
 
-OPTION_KINDS :: [7] Action⟦.GAIN_ONE, .CUSTOM, .COMMANDER, .COMMANDER_ONLY, .LIFELINK, .POISON, .COMMANDER_LIFELINK⟧
-OPTION_COUNT :: OPTION_KINDS.count + 2 // the actions' page's button and Immortal too
+OPTION_KINDS :: [6] Action⟦.GAIN_ONE, .COMMANDER, .COMMANDER_ONLY, .LIFELINK, .POISON, .COMMANDER_LIFELINK⟧
+OPTION_COUNT :: OPTION_KINDS.count + 2 + ACTION_COLUMNS // the actions' page's button and Immortal, and the player's custom actions too
 CONCEDE_CORAL :: Draw.rgb(0xE86A5E)
 IMMORTAL_GOLD :: Draw.rgb(0xF6D365)
 IMMORTAL_GLYPH :: "\u{E95A}" // Mana ms-ability-indestructible
-ACTIONS_OPTION_INDEX :: 7 // the actions' page's button (the user's "use the tap 3rd ed icon with a + instead of the cog+"), in the bottom left corner
-IMMORTAL_OPTION_INDEX :: 8
+ACTIONS_OPTION_INDEX :: 6 // the actions' page's button (the user's "use the tap 3rd ed icon with a + instead of the cog+"), in the bottom left corner
+IMMORTAL_OPTION_INDEX :: 7
+CUSTOM_OPTION_INDEX :: 8 // the first of the player's custom actions (player_columns')
 
-// Each option's place in the panel's grid (OPTION_COLUMNS across, row by row),
-// the actions' page's button's and Immortal's last: the life buttons' (the two
-// one option), the deck's own action and the actions' page's button down the
-// left, lifelink, poison and immortal down the middle, the commander's three
-// down the right (damage, damage alone, lifelink: as attacks_of orders them
-// when they're on). (Conceding is the surrender button below the panel.)
-OPTION_SLOTS :: [OPTION_COUNT] i64⟦0, 3, 2, 5, 1, 4, 8, 6, 7⟧
+// Each option's place in the panel's grid (OPTION_COLUMNS across, row by row):
+// the player's first custom action, the actions' page's button and the life
+// buttons' (the two one option) down the left (the user's "put the +- in the
+// bottom left and the T+ above it"), lifelink, poison and immortal down the
+// middle, the commander's three down the right (damage, damage alone,
+// lifelink: as attacks_of orders them when they're on); then the part's other
+// custom actions, down a strip left of them (9, 10 and 11), only as wide as it
+// is while there's more than one (the user's "fill the remaining cell in the
+// 3x3 options grid with the first player custom action"). Their deck's aren't
+// here (the user's "dont show deck actions in the options panel, simply put
+// them on the table"). (Conceding is the surrender button below the panel.)
+OPTION_SLOTS :: [OPTION_COUNT] i64⟦6, 2, 5, 1, 4, 8, 3, 7, 0, 9, 10, 11⟧
+
+// Whether a part's options have the strip: its player has more than one custom
+// action.
+option_strip :: (k: i64 -> bool) {
+    _, count := player_columns(k)
+    return count > 1
+}
+
 OPTIONS_GLYPH :: "\u{E9DE}" // Mana ms-ability-improvise
 ACTIONS_GLYPH :: "\u{E61C}" // Mana ms-tap-3ed, Third Edition's tap symbol: the actions' page's button
 
@@ -1854,8 +1870,9 @@ options_folded :: (layout: Layout, k: i64 -> V2) {
     return toggle_cache.option_folded[k]
 }
 
-// The option at a point, of a part whose options are open: its part, and
-// which attack; or absent.
+// The option at a point, of a part whose options are open: its part, and which
+// attack, or which of its player's custom actions (their first column's, with
+// none: custom_of's null); or absent.
 option_at :: (layout: Layout, screen: Screen_State, p: V2 -> seat: i64, kind: Action) [absent] {
     seat = 0
     kind = .COMMANDER
@@ -1870,6 +1887,16 @@ option_at :: (layout: Layout, screen: Screen_State, p: V2 -> seat: i64, kind: Ac
             if Math.length(p - places[index]) <= r * 1.15 {
                 seat = k
                 kind = each
+
+                return
+            }
+        }
+
+        columns, given := player_columns(k)
+        for a: 0 < Math.max(given, 1) {
+            if Math.length(p - places[CUSTOM_OPTION_INDEX + a]) <= r * 1.15 {
+                seat = k
+                kind = action_kind(k, columns[a])
 
                 return
             }
@@ -1928,7 +1955,7 @@ concede_option_at :: (layout: Layout, screen: Screen_State, game: Game, p: V2, n
 
         size := concede_size_at(widget_cell(layout), concede_opened(screen, game, k, now), has_conceded(game, k))
         angle := layout.seats[k].angle
-        local := local_of(concede_left(layout, options_middle(layout, k), angle, size.x), angle, p)
+        local := local_of(concede_left(layout, options_middle(layout, k), angle, size.x, option_strip(k)), angle, p)
         if local.x >= 0 and local.x <= size.x and Math.abs(local.y) <= size.y / 2 {
             seat = k
             return
@@ -1954,12 +1981,12 @@ options_button_at :: (layout: Layout, screen: Screen_State, p: V2 -> i64) [absen
 }
 
 options_middle_at :: (layout: Layout, screen: Screen_State, p: V2 -> i64) [absent] {
-    half := option_panel_half(widget_cell(layout))
     for i: 0 < layout.count {
         k := layout.count - 1 - i
         if controls_hidden(layout, screen, k) then continue
         if !screen.options.open[k] then continue
 
+        half := option_panel_half(widget_cell(layout), option_strip(k))
         local := local_of(options_middle(layout, k), layout.seats[k].angle, p)
         if Math.abs(local.x) <= half.x and Math.abs(local.y) <= half.y
             return k
@@ -1973,7 +2000,7 @@ options_middle_at :: (layout: Layout, screen: Screen_State, p: V2 -> i64) [absen
 toggle_attack :: (game: *Game, k: i64, kind: Action) {
     if kind == .DAMAGE then return
 
-    bits := if kind == .GAIN_ONE or kind == .LOSE_ONE then LIFE_BUTTON_BITS else attack_bit(kind)
+    bits := attack_bits(kind)
     game.attacks[k] = if has_attack(game.attacks[k], kind) then game.attacks[k] & ~bits else game.attacks[k] | bits
 }
 
@@ -2064,17 +2091,11 @@ draw_options :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts,
     alpha := s * shows
     if alpha > 0 {
         centre := options_middle(layout, k)
-        draw_pane(canvas, centre, seat.angle, ⟨0, 0⟩, option_panel_half(cell) * s, 0.17 * cell * s, ⟨0, 0, 0, 0⟩, cell, alpha)
+        strip := option_strip(k)
+        draw_pane(canvas, centre, seat.angle, ⟨0, 0⟩, option_panel_half(cell, strip) * s, 0.17 * cell * s, ⟨0, 0, 0, 0⟩, cell, alpha)
         for kind, i: OPTION_KINDS {
             at := Math.mix(centre, spots[i], s)
             allowed := uses_commander_damage(game.format) or !is_commander(kind)
-
-            // (the deck's own action's: its symbol, or a + where it has none)
-            if kind == .CUSTOM {
-                draw_action_option(canvas, as_widget(fonts), at, r, seat.angle, cell, k, has_seat_action(game, k), fingered(screen.fingers, at, r), alpha)
-                continue kind
-            }
-
             selected := allowed and has_attack(game.attacks[k], kind)
             touched := allowed and fingered(screen.fingers, at, r)
             if selected {
@@ -2089,6 +2110,13 @@ draw_options :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts,
             symbol_glow: f32 = if !allowed then 0.16 else if selected then 1.0 else 0.34
             draw_option_symbol(canvas, as_widget(fonts), at, seat.angle, cell, kind, symbol_alpha, touch_lit(symbol_glow, touched))
             if allowed and alpha >= 0.5 then button_tip(.OPTION, at, r, seat.angle, detail: u8'kind)
+        }
+
+        // (the player's custom actions; a + where they have none)
+        columns, given := player_columns(k)
+        for i: 0 < Math.max(given, 1) {
+            at := Math.mix(centre, spots[CUSTOM_OPTION_INDEX + i], s)
+            draw_action_option(canvas, as_widget(fonts), at, r, seat.angle, cell, action_kind(k, columns[i]), has_action(game, k, columns[i]), fingered(screen.fingers, at, r), alpha)
         }
 
         draw_actions_button(canvas, as_widget(fonts), Math.mix(centre, spots[ACTIONS_OPTION_INDEX], s), r, seat.angle, cell, screen.fingers, alpha)
@@ -2121,7 +2149,7 @@ draw_options :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts,
         word := if conceded then "Rejoin" else "Concede"
         open := concede_opened(screen, game, k, now_seconds())
         size := concede_size_at(cell, open, conceded)
-        left_at := concede_left(layout, centre, seat.angle, size.x)
+        left_at := concede_left(layout, centre, seat.angle, size.x, strip)
         concede_at := Math.mix(options_folded(layout, k), placed(left_at, seat.angle, V2⟨size.x / 2, 0⟩), s)
         half := size / 2 * s
         concede_col := if conceded or open > 0.05 then GLASS_CORAL else GLASS_ICE
@@ -3940,7 +3968,7 @@ PERSON_ICON :: icon(Mdi.ACCOUNT)
 LOCK_ICON :: icon(Mdi.LOCK)
 TICK_ICON :: icon(Mdi.CHECK)
 CROSS_ICON :: icon(Mdi.CLOSE)
-NO_ENTRY_ICON :: icon(Mdi.NO_ENTRY) // nothing chosen (the user's "dont use x, use the no entry sign")
+NO_ENTRY_ICON :: icon(Mdi.MINUS_CIRCLE_OUTLINE) // nothing chosen (the user's "use the no entry sign", then "use the outline version")
 PREVIOUS_ICON :: icon(Mdi.CHEVRON_LEFT) // the number grid's tens: their page before
 NEXT_ICON :: icon(Mdi.CHEVRON_RIGHT) // ...and after
 CONCEDE_ICON :: icon(Mdi.FLAG_VARIANT)

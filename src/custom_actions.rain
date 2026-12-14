@@ -11,14 +11,17 @@
 // a number of its own. An action with a target is dragged onto them, one
 // without is a button.
 //
-// They're kept in one library, everyone's on this device: an action can be
-// put on the table (an icon in every player's row), and one given to each deck
-// (its slot in the options panel), or to a profile playing none, or a part
-// with no profile. Stored as JSON (Setting.ACTIONS).
+// They're kept in one library, everyone's on this device, and given to players
+// and to their decks (the user's "The player can assign actions to themselves
+// or to their current deck"): four the player's, turned on and off in their
+// options, and four the deck's, always on while it's played (the user's "dont
+// show deck actions in the options panel, simply put them on the table").
+// Stored as JSON (Setting.ACTIONS).
 
 MAX_ACTIONS :: 48
 MAX_CLAUSES :: 3 // (the user's "Only allow three")
-TABLE_ACTIONS :: 3 // the most on the table at once
+ACTION_COLUMNS :: 4 // the most a player has, and each of their decks
+ACTION_PLACES :: 2 * ACTION_COLUMNS // a part's: its player's, then its deck's
 MOST_OF_ANYTHING :: 99 // the most an amount, or X, can be
 
 Who :: enum u8 {
@@ -79,14 +82,13 @@ Custom_Action :: struct {
     right_glyph: i32
     clauses: [MAX_CLAUSES] Clause
     count: i64 = 1
-    on_table: bool
 }
 
 Action_Library :: struct {
     list: [MAX_ACTIONS] Custom_Action
     count: i64
     next_id: i64 = 1
-    seat: [MAX_PLAYERS] i64 // the action of each part with no profile, by its id (0: none)
+    seat: [MAX_PLAYERS] [ACTION_COLUMNS] i64 // the actions of each part with no profile, by their ids (0: none)
     changed: bool // to be stored
 }
 
@@ -109,68 +111,98 @@ action_by_id :: (id: i64 -> ^Custom_Action) {
     return ^library.list[at]
 }
 
-// The actions on the table, in the library's order: the places of the first
-// TABLE_ACTIONS.
-table_actions :: (-> places: [TABLE_ACTIONS] i64, count: i64) {
-    places = ⟨⟩
-    count = 0
-    for a, i: library.list[:library.count] {
-        if a.on_table and count < TABLE_ACTIONS {
-            places[count] = i
-            count += 1
-        }
-    }
+// An id that's still an action's (0: none, or it's gone).
+kept_id :: (id: i64 -> i64) {
+    return if action_by_id(id) != null then id else 0
 }
 
-// The id of the action a part has in its options panel's slot: its deck's,
-// else its profile's for no deck, else the part's own (0: none).
-seat_action_id :: (k: i64 -> i64) {
+// The id of the action a part's player has in a column, its profile's or (with
+// none) the part's own; 0, none.
+player_action_id :: (k: i64, column: i64 -> i64) {
     if k < 0 or k >= MAX_PLAYERS
         return 0
 
     p := profile_at(k)
-    if p == null
-        return library.seat[k]
 
-    at := deck_index(p, seat_deck(k))
-
-    return if at >= 0 then p.decks[at].action else p.action
+    return kept_id(if p != null then p.columns[column] else library.seat[k][column])
 }
 
-// ...set (0: none).
-give_seat_action :: (k: i64, id: i64) {
+// ...and its deck has, if it plays one.
+deck_action_id :: (k: i64, column: i64 -> i64) {
+    p := profile_at(k)
+    at := if p != null then deck_index(p, seat_deck(k)) else -1
+
+    return if at >= 0 then kept_id(p.decks[at].columns[column]) else 0
+}
+
+// ...and the one in any of the part's places: its player's columns, then its
+// deck's.
+place_action_id :: (k: i64, place: i64 -> i64) {
+    return if place < ACTION_COLUMNS then player_action_id(k, place) else deck_action_id(k, place - ACTION_COLUMNS)
+}
+
+// The columns a part's player has an action in: what its options panel shows.
+player_columns :: (k: i64 -> columns: [ACTION_COLUMNS] i64, count: i64) {
+    columns = ⟨⟩
+    count = 0
+    for column: 0 < ACTION_COLUMNS {
+        if player_action_id(k, column) == 0
+            continue
+
+        columns[count] = column
+        count += 1
+    }
+}
+
+// An action put in a column of a part's player's, or of its deck's (0: what's
+// there taken out).
+give_action :: (k: i64, column: i64, to_deck: bool, id: i64) {
     if k < 0 or k >= MAX_PLAYERS
         return
 
     index := profiles.seat[k]
     if index < 0 or index >= profiles.count {
-        library.seat[k] = id
+        if to_deck then return
+
+        library.seat[k][column] = id
         library.changed = true
 
         return
     }
 
-    at := deck_index(^profiles.list[index], seat_deck(k))
-    if at >= 0 then profiles.list[index].decks[at].action = id else profiles.list[index].action = id
+    if to_deck {
+        at := deck_index(^profiles.list[index], seat_deck(k))
+        if at < 0 then return
+
+        profiles.list[index].decks[at].columns[column] = id
+    }
+    else {
+        profiles.list[index].columns[column] = id
+    }
+
     profiles.changed = true
 }
 
 ////////////////////////////////
-// As Actions: each part's own, and the table's, an Action of its own
-// (SEAT_ONE..., TABLE_ONE...), so a drag, its confirm and the number grid
-// take one as they do an attack.
+// As Actions: each part's places, each an Action of its own (ONE_A...), so a
+// drag, its confirm and the number grid take one as they do an attack.
 
 is_custom :: (kind: Action -> bool) #pure {
-    return u8'kind >= u8'Action.SEAT_ONE
+    return u8'kind >= u8'Action.ONE_A
 }
 
-// A part's own action, as an Action.
-seat_kind :: (k: i64 -> Action) #pure {
-    return Action'(u8'Action.SEAT_ONE + u8'Math.clamp(k, 0, MAX_PLAYERS - 1))
+// What's in one of a part's places, as an Action.
+action_kind :: (k: i64, place: i64 -> Action) #pure {
+    return Action'(u8'Action.ONE_A + u8'(Math.clamp(k, 0, MAX_PLAYERS - 1) * ACTION_PLACES + place))
 }
 
-table_kind :: (i: i64 -> Action) #pure {
-    return Action'(u8'Action.TABLE_ONE + u8'Math.clamp(i, 0, TABLE_ACTIONS - 1))
+place_of :: (kind: Action -> i64) #pure {
+    return (i64'kind - i64'Action.ONE_A) % ACTION_PLACES
+}
+
+// Whether it's a deck's custom action.
+is_decks :: (kind: Action -> bool) #pure {
+    return is_custom(kind) and place_of(kind) >= ACTION_COLUMNS
 }
 
 // The custom action an Action stands for; null if it's an attack, or if
@@ -178,19 +210,20 @@ table_kind :: (i: i64 -> Action) #pure {
 custom_of :: (kind: Action -> ^Custom_Action) {
     if !is_custom(kind) then return null
 
-    if u8'kind >= u8'Action.TABLE_ONE {
-        places, count := table_actions()
-        at := i64'kind - i64'Action.TABLE_ONE
-
-        return if at < count then ^library.list[places[at]] else null
-    }
-
-    return action_by_id(seat_action_id(i64'kind - i64'Action.SEAT_ONE))
+    return action_by_id(place_action_id((i64'kind - i64'Action.ONE_A) / ACTION_PLACES, place_of(kind)))
 }
 
-// Whether a player has their own action's icon: it's given, and on.
-has_seat_action :: (game: Game, k: i64 -> bool) {
-    return has_attack(game.attacks[k], .CUSTOM) and action_by_id(seat_action_id(k)) != null
+// A player's column's bit in Actions, whether its action's on: 12 (the one
+// action's, when a part had one), 13, 10 and 11.
+column_bit :: (column: i64 -> Actions) #pure {
+    return Actions'1 << Actions'(if column < 2 then 12 + column else 8 + column)
+}
+
+COLUMN_BITS :: Actions'0x3C00 // all four
+
+// Whether a part has an action's icon: there's one in the place, and it's on.
+has_action :: (game: Game, k: i64, place: i64 -> bool) {
+    return has_attack(game.attacks[k], action_kind(k, place)) and place_action_id(k, place) != 0
 }
 
 ////////////////////////////////
@@ -559,25 +592,7 @@ remove_action :: (at: i64) {
     library.changed = true
 }
 
-// An action put on the table or taken off; false if the table has
-// TABLE_ACTIONS already.
-toggle_on_table :: (at: i64 -> bool) {
-    if at < 0 or at >= library.count
-        return false
-
-    if !library.list[at].on_table {
-        _, count := table_actions()
-        if count >= TABLE_ACTIONS then return false
-    }
-
-    library.list[at].on_table = !library.list[at].on_table
-    library.changed = true
-
-    return true
-}
-
-// Whether two actions are the same but for their ids and whether they're on
-// the table.
+// Whether two actions are the same but for their ids.
 same_action :: (a: Custom_Action, b: Custom_Action -> bool) #pure {
     if a.count != b.count or a.name != b.name or a.glyph != b.glyph or a.left_glyph != b.left_glyph or a.right_glyph != b.right_glyph
         return false
@@ -603,7 +618,6 @@ take_action :: (given: Custom_Action -> id: i64) [full] {
     id = library.list[at].id
     library.list[at] = given
     library.list[at].id = id
-    library.list[at].on_table = false
 }
 
 Stored_Action :: struct {
@@ -615,13 +629,13 @@ Stored_Action :: struct {
     clauses: [..] Clause
     x_low: i32 // (from when an action had one X, every clause's: 0 since)
     x_high: i32
-    on_table: bool
 }
 
 Stored_Library :: struct {
     actions: [..] Stored_Action
     next_id: i64
-    seats: [..] i64
+    seats: [..] i64 // (from when a part had one action: none since)
+    seat_columns: [..] i64 // each part's, ACTION_COLUMNS each
     blanks: bool // whether a symbol not chosen is 0 (before, it was BLANK_ONCE)
 }
 
@@ -633,12 +647,12 @@ library_json :: (-> text: string) {
     *stored := Stored_Library⟨next_id: library.next_id, blanks: true⟩
     `scratch {
         for a: library.list[:library.count] {
-            *s := Stored_Action⟨id: a.id, name: String.copy(a.name.as_string()), glyph: i64'a.glyph, left_glyph: i64'a.left_glyph, right_glyph: i64'a.right_glyph, on_table: a.on_table⟩
+            *s := Stored_Action⟨id: a.id, name: String.copy(a.name.as_string()), glyph: i64'a.glyph, left_glyph: i64'a.left_glyph, right_glyph: i64'a.right_glyph⟩
             for c: a.clauses[:a.count] { s.clauses.add(c) }
             stored.actions.add(s)
         }
 
-        for id: library.seat { stored.seats.add(id) }
+        for columns: library.seat { for id: columns { stored.seat_columns.add(id) } }
     }
 
     text = Json.to_json(stored)
@@ -655,7 +669,7 @@ read_library :: (text: string -> read: Action_Library) [bad_library] {
         if s.clauses.count == 0 or s.id <= 0
             continue
 
-        *a := Custom_Action⟨id: s.id, count: Math.min(s.clauses.count, MAX_CLAUSES), on_table: s.on_table⟩
+        *a := Custom_Action⟨id: s.id, count: Math.min(s.clauses.count, MAX_CLAUSES)⟩
         if glyph_known(s.glyph) and (stored.blanks or s.glyph != BLANK_ONCE) then a.glyph = i32's.glyph
         if glyph_known(s.left_glyph) then a.left_glyph = i32's.left_glyph
         if glyph_known(s.right_glyph) then a.right_glyph = i32's.right_glyph
@@ -674,7 +688,8 @@ read_library :: (text: string -> read: Action_Library) [bad_library] {
         read.next_id = Math.max(read.next_id, s.id + 1)
     }
 
-    for id, k: stored.seats[:Math.min(stored.seats.count, MAX_PLAYERS)] { read.seat[k] = id }
+    for id, k: stored.seats[:Math.min(stored.seats.count, MAX_PLAYERS)] { read.seat[k][0] = id }
+    for id, i: stored.seat_columns[:Math.min(stored.seat_columns.count, MAX_PLAYERS * ACTION_COLUMNS)] { read.seat[i / ACTION_COLUMNS][i % ACTION_COLUMNS] = id }
 }
 
 // Whether a number's a code point Mana's symbols have (its private use
@@ -810,8 +825,7 @@ the_library_is_stored_and_read_back :: () #test {
         library.list[at].count = 2
         library.list[at].clauses[1] = ⟨who: .YOU, verb: .GAINS, amount: .X, noun: .LIFE, low: 2, high: 7⟩
         library.list[at].right_glyph = 0xEA50
-        library.list[at].on_table = true
-        library.seat[3] = library.list[at].id
+        library.seat[3][2] = library.list[at].id
     }
     else if full {
         assert(false, "no room")
@@ -819,8 +833,8 @@ the_library_is_stored_and_read_back :: () #test {
 
     text := `scratch library_json()
     if back := read_library(text) {
-        assert(back.count == 1 and same_action(back.list[0], library.list[0]) and back.list[0].on_table, "the action: «text»")
-        assert(back.seat[3] == library.list[0].id and back.next_id == library.next_id, "the parts")
+        assert(back.count == 1 and same_action(back.list[0], library.list[0]), "the action: «text»")
+        assert(back.seat == library.seat and back.next_id == library.next_id, "the parts")
     }
     else if bad_library {
         assert(false, "not read back: «text»")
@@ -838,6 +852,7 @@ the_library_is_stored_and_read_back :: () #test {
     if older := read_library(old) {
         one := older.list[0]
         assert(one.glyph == 0, "the symbol it was made with: none chosen")
+        assert(older.seat[1] == [ACTION_COLUMNS] i64⟦4, 0, 0, 0⟧, "the one action a part had: its first")
         assert(one.count == 3 and one.clauses[0].high == 30 and one.clauses[1].low == 2 and one.clauses[2].high == MOST_OF_ANYTHING, "an older one's range")
         assert(`scratch action_text(one) == "All players go to X life, then you gain Y life, then all opponents lose 1 life", "an older one's words")
     }

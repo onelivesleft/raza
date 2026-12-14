@@ -326,14 +326,17 @@ throws**, each colour as its own element, as damage or commander damage.
   toggles in their bottom left: the options button (Mana's
   ms-ability-improvise alone, at the attack icons' size, outlined, at 80%
   opacity) opens a panel of toggles, three across and three down
-  (OPTION_SLOTS). Down its left: the life buttons, one option for the two (the
-  user's "remove the +x -x options", "combine the +-1 options into one option,
-  that places two buttons to the left of the life total, an up arrow and a down
-  arrow"); the deck's own custom action (a plus in a ring while it has none);
-  and in the bottom left corner the action page's button, always lit (see
+  (OPTION_SLOTS). Down its left: the player's first custom action (a plus in a
+  ring while they have none); the action page's button, always lit (see
   Custom actions): Third Edition's tap symbol, a T on its side, with a plus
-  ("movie the +cog option to the botom left corner", "use the tap 3rd ed icon
-  with a + instead of the cog+"). Down its middle: lifelink, poison and
+  ("use the tap 3rd ed icon with a + instead of the cog+"); and in the corner the
+  life buttons, one option for the two ("combine the +-1 options into one option,
+  that places two buttons to the left of the life total, an up arrow and a down
+  arrow", "put the +- in the bottom left and the T+ above it"). The player's
+  other custom actions, three at most, are top to bottom in a strip left of
+  those, there only while they've more than one ("put the vertical strip to the
+  left of the 3x3"). Their deck's aren't in it: they're on the table while it's
+  played. Down its middle: lifelink, poison and
   Immortal. Down its right: commander damage, commander damage alone (counted
   toward the 21, no life taken: the commander with first strike's symbol,
   Duels', as its badge) and commander damage with lifelink, in the order their
@@ -586,10 +589,12 @@ throws**, each colour as its own element, as damage or commander damage.
   a symbol for that (all opponents losing life and you gaining it a drain, ...),
   else by its target's clause, or its first, with what else it does at its lower
   left. An action with a symbol chosen has no others suggested. They follow the attacks in each player's
-  row: their deck's own (the options panel's slot: "lets the user assign one to
-  the remaining empty slot in the options panel (bound to that deck), and to
-  the table itself"), then the table's, three at most, the same in every
-  player's row, "you" whoever uses it. One with a target is dragged onto them
+  row: their own, four at most, each turned on and off in their options; then
+  their deck's, four at most, always on while it's played ("The player can assign
+  actions to themselves or to their current deck", "dont show deck actions in the
+  options panel, simply put them on the table"). Neither is in the other's way
+  ("dont make them mutually exclusive"): the three attacks a game starts with and
+  all eight fit in every part. One with a target is dragged onto them
   with the arrow, as an attack is ("If it's targetted it will use the arrow and
   be a drag"), and confirmed in the circle: with X, by how far it's dragged,
   nine numbers from its lowest, then the number grid ("an x with a target uses
@@ -604,50 +609,52 @@ throws**, each colour as its own element, as damage or commander damage.
   The page is the profile page's slate, turned to who opened it, and all of it
   one page (the user's "combine the editor and select menu: put the actions down
   the left side, with create and import at the top. on the right side have the
-  constructor, with the icon drawn at scale and then the name in a lozenge with
-  no icon on its left. Below have the players options panel, whith the default
-  options greyed out, and let them use the available slots to select, delete,
-  assign actions"). Down its left Create and Import, then every action on this
+  constructor"). Down its left Create and Import, then every action on this
   device (48 at most, one library for all its players), each a plaque with its
-  symbol and its name (or, unnamed, what it does), the one chosen lit. On its
-  right that one: its symbol as the table has it, its name on a plain lozenge,
-  behind a pencil as a profile's is; what it does, in a sentence, its two
-  corners' buttons beside that (a faint + where there's none); its clauses as
-  chips, a row each, a chip touched opening what it can be; "+ then" while it
+  symbol and its name (or, unnamed, what it does), the one chosen lit amber, with
+  a pencil at its end to name it there ("light up the selected option on the
+  left. put the edit name icon in the end of the selected lozenge, get rid of the
+  name at the top"). On its right that one: its symbol, big, its two corners'
+  buttons on it (a faint + where there's none), and beside it ("draw icon bigger
+  like you had it before, with the dropdowns beside it") what it does, in a
+  sentence, and its clauses as chips, a row each, a chip touched opening what it can be; "+ then" while it
   has fewer than three; and the range of each of its numbers asked for. The
   symbol and each corner are touched to choose from every symbol, in a grid
   that goes to the top and bottom of its panel ("remove the top and bottom
-  padding from the icon select panel"), no entry first ("dont use x, use the no
-  entry sign fro mdi"), which is none: an apt one, gold in the grid while none's
+  padding from the icon select panel"), no entry first, in outline ("dont use x,
+  use the no entry sign fro mdi", "use the outline version of the top left icon
+  in the icon grid"), which is none: an apt one, gold in the grid while none's
   chosen. At its top right delete, the QR code (which starts picking a group:
   each row touched picked, the chosen one to start with, then the code made of
   them) and close.
-  Below it the slots: the options panel of the part that opened the page, its
-  own options greyed and doing nothing there, the slot for its own action
-  among them (its deck's, its profile's with no deck, or the part's with no
-  profile, as it says above); and the table's three beside it. An empty slot
+  Below it the slots of the part that opened the page ("have two rows: the
+  player disk followed by 4 (+) and the deck disk followed by 4 (+)"): its
+  player's, kept with their profile (with none, with the part), and the deck's
+  they're playing, greyed while they play none. An empty slot
   touched takes the action chosen; one with another action in it chooses that;
   and one with the action chosen gives it up. (There were toggles for both on
   the list's rows and on an action's own page: "remove the this player and the
   table buttons from the action editor".) An upright page has no room for two
   columns: the list's over the rest, as tall as the rest leaves it.
   Delete takes two touches, leaves the slots it was in empty, and chooses the
-  next action. Giving a deck
-  an action turns it on at that part. An empty slot in the options panel opens
-  the page. The library's kept as JSON, each deck's action by its number with
-  its profile.
+  next action. Giving a player an action turns it on. The plus in the options
+  panel opens the page. The library's kept as JSON, with the actions of the parts
+  that have no profile; a profile's and its decks', by their numbers, with the
+  profile. (Once each deck had one, a profile one for no deck, and the table
+  three: read back, a deck's is its first, a profile's the player's first, and
+  the table's are in the list alone.)
 - **Sharing actions** ("Individual actions and selected groups of actions can
   generate a QR code for sharing"). The same panel as a profile's, with the code
   alone, and the list's import panel: the code's actions by symbol and name,
   those the library hasn't added to it. A profile's code carries the actions
-  its decks use too (15 at most, left out if the code would be too big with
+  it and its decks use too (15 at most, left out if the code would be too big with
   them): brought in, they're put in the library where it hasn't the same ones
-  already, and each deck has its own again; a code's deck with no action leaves
+  already, and the player and each deck have their own again; a code's deck with no action leaves
   a deck already there its own.
 - **Sharing profiles** (profile_code.rain, profile_share.rain). A profile
   goes from one Raza to another as a QR code of its bytes (byte mode, no
   text form): "RZ", the format's version (1; 2 with custom deck names, 3 with partners, 4 with
-  custom actions), then the profile packed a bit
+  a custom action each, 5 with four), then the profile packed a bit
   at a time: its name and initials (their lengths, then their bytes),
   whether the initials were typed, its own options (16 bits: the decks'
   own three and conceding left out), auto-shuffle, how many decks, and
