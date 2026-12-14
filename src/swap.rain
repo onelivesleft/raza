@@ -1,0 +1,241 @@
+////////////////////////////////
+// Two players swapped by hand (the user's "Long press on the player icon
+// should attach it to the finger, and allow it to be dragged into an adjacent
+// section to swap the two players"): a part's profile button held LONG_PRESS
+// comes away on the finger, grown, its place dimmed; let go over another
+// part, the two players change places, each with all that's theirs (life,
+// damage, tax, poison, colours, options, profile and deck), one step to undo;
+// let go anywhere else, it flies back. Let go sooner, the button's tapped: its
+// panel opens or closes.
+
+Player_Drag :: struct {
+    held: bool
+    lifted: bool // held long enough: the icon's on the finger
+    pointer: u32
+    since: f64 // when the finger went down...
+    lifted_at: f64 // ...and the icon came away
+    pressed: V2 // where it went down
+    finger: V2
+    aimed: i64 = -1 // the profile slot it would swap with, or -1
+}
+
+// An icon let go of, on its way to its place from where it was.
+Icon_Flight :: struct {
+    from: V2
+    since: f64 = -100
+}
+
+ICON_FLIGHT :: 0.32 // seconds an icon let go of takes to its place
+ICON_GROWN :: 1.45 // how big it is on the finger
+ICON_GROWING :: 0.16 // ...and the seconds it takes growing
+ICON_REACH :: 1.5 // how far a finger can stray off the button, held, in its radii
+
+any_player_lifted :: (screen: Screen_State -> bool) #pure {
+    for d: screen.player_drags { if d.lifted then return true }
+    return false
+}
+
+// Every player's icon put back, none swapped.
+drop_players :: (screen: *Screen_State) {
+    for *d, slot: screen.player_drags {
+        if d.lifted then screen.icon_flights[slot] = ⟨d.finger, now_seconds()⟩
+        d = ⟨⟩
+    }
+}
+
+// A touch on a profile button: held from now, its tap done as it's let go.
+hold_player_icon :: (screen: *Screen_State, layout: Layout, game: Game, pointer: Pointer, now: f64 -> bool) {
+    touched := profile_touch_at(layout, game, screen, pointer.at)
+    if touched is profile_button {
+        if !screen.player_drags[profile_button].held {
+            screen.player_drags[profile_button] = ⟨held: true, pointer: pointer.id, since: now, pressed: pointer.at, finger: pointer.at⟩
+        }
+
+        return true
+    }
+
+    return false
+}
+
+// The profile slot a lifted icon would swap with, the finger where it is: the
+// part's it's over (a team's: its teammate whose button's nearest), or -1.
+slot_aimed_at :: (layout: Layout, game: Game, slot: i64, finger: V2 -> i64) {
+    if _ := capsule_part_at(layout, finger) is not absent
+        return -1
+
+    if seat := seat_at(layout, finger) is absent
+        return -1
+
+    if !has_teammate_seats(game)
+        return if seat == slot then -1 else seat
+
+    mate := teammate_slot_of(game, seat)
+    to_seat := Math.length(finger - slot_profile_button_place(layout, game, seat))
+    to_mate := Math.length(finger - slot_profile_button_place(layout, game, mate))
+    nearest := if to_mate < to_seat then mate else seat
+
+    // (two with no profiles: nothing of theirs to swap, a team's life and
+    // damage being its part's)
+    if nearest == slot or (profiles.seat[slot] < 0 and profiles.seat[nearest] < 0)
+        return -1
+
+    return nearest
+}
+
+// Each held profile button followed: lifted once it's held long enough, then
+// its icon with its finger till that's let go.
+follow_players :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines, volleys: *Volleys, layout: Layout, pointers: [] Pointer, now: f64, random: *Random.Generator) {
+    covered := screen.settings_open or screen.counts.open or screen.format_menu_open or editor.open
+    for slot: 0 < MAX_PLAYERS {
+        *d := screen.player_drags[slot]
+        if !d.held then continue
+
+        if covered or slot >= active_profile_slots(game) {
+            if d.lifted then screen.icon_flights[slot] = ⟨d.finger, now⟩
+            screen.player_drags[slot] = ⟨⟩
+            continue
+        }
+
+        if p := pointer_with(pointers, d.pointer) is not absent then d.finger = p.at
+        released := let_go(pointers, d.pointer)
+        home := slot_profile_button_place(layout, game, slot)
+        if !d.lifted {
+            strayed := Math.length(d.finger - home) > ICON_REACH * FIVE_COLOURS_SIDE / 2 * cell_of(layout)
+            if released or strayed {
+                screen.player_drags[slot] = ⟨⟩
+                if !strayed then _ := touch_profiles(screen, timeline, game, splits, layout, d.pressed, random)
+                continue
+            }
+
+            if now - d.since >= LONG_PRESS {
+                d.lifted = true
+                d.lifted_at = now
+                fold_now(screen.profile_panels, slot)
+                cue_sample(.DRAG_GRAB, at: d.finger)
+            }
+
+            screen.player_drags[slot] = d
+            continue
+        }
+
+        aimed := slot_aimed_at(layout, game, slot, d.finger)
+        if aimed != d.aimed and aimed >= 0 and !released then cue_sample(.AIM_LOCK, at: d.finger)
+        d.aimed = aimed
+        screen.player_drags[slot] = d
+        if !released then continue
+
+        if aimed >= 0 {
+            swap_players(input, screen, timeline, game, splits, volleys, layout, slot, aimed, now)
+        }
+        else {
+            screen.player_drags[slot] = ⟨⟩
+            screen.icon_flights[slot] = ⟨d.finger, now⟩
+            cue_sample(.DRAG_CANCEL, at: d.finger)
+        }
+    }
+}
+
+// Two profile slots' players changing places: each with everything of theirs
+// (a team's game stays its part's: only the profiles and their decks' colours
+// move), what they had open closed, their icons flying to their new places,
+// their wheels at rest at their own lives.
+swap_players :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines, volleys: *Volleys, layout: Layout, a: i64, b: i64, now: f64) {
+    from := screen.player_drags[a].finger
+    other := slot_profile_button_place(layout, game, b)
+    timeline.remember(game, splits, action: ⟨from: a, to: b, title: .PLAYERS_SWAPPED⟩, seating: seating_now())
+    *order := SEATED_AS_THEY_ARE
+    order[a] = b
+    order[b] = a
+    reseat_profiles(order)
+    if has_teammate_seats(game) {
+        for slot: [2] i64⟦a, b⟧ { take_commander_colours(game, timeline, splits, slot, -1, remembered: true) }
+    }
+    else {
+        game = reseated(game, order, game.players)
+    }
+
+    call_off_volleys(volleys)
+    call_off_spin(screen)
+    for slot: [2] i64⟦a, b⟧ {
+        close_out_player(screen, slot)
+        close_panels(screen, slot)
+        screen.player_drags[slot] = ⟨⟩
+        input.tax[slot].held = false
+        input.crest[slot].held = false
+    }
+
+    settle_swapped(screen, game, a, b)
+    screen.icon_flights[b] = ⟨from, now⟩
+    screen.icon_flights[a] = ⟨other, now⟩
+    cue_sample(.PROFILE_PICK, at: from)
+}
+
+// What the screen keeps of two players as they change places (swapped, undone
+// or redone): their wheels at rest at their new lives, no roll from one's to
+// the other's.
+settle_swapped :: (screen: *Screen_State, game: Game, a: i64, b: i64) {
+    for k: [2] i64⟦a, b⟧ {
+        if k < game.players then screen.drums[k] = resting_drum(k, game.life[k])
+    }
+}
+
+// How much of a slot's profile button is drawn in its place: dimmed while its
+// icon's on a finger, none while it's flying there.
+icon_in_place :: (screen: Screen_State, slot: i64, now: f64 -> f32) #pure {
+    if screen.player_drags[slot].lifted then return 0.22
+
+    flown := now - screen.icon_flights[slot].since
+
+    return if flown >= 0 and flown < ICON_FLIGHT then 0.0 else 1.0
+}
+
+// The icons on fingers, and those flying to their places, over every part;
+// and round the button each would swap with, a ring.
+draw_lifted_players :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, screen: Screen_State) {
+    now := now_seconds()
+    cell := cell_of(layout)
+    radius := FIVE_COLOURS_SIDE / 2 * cell
+    for slot: 0 < Math.min(active_profile_slots(game), MAX_PLAYERS) {
+        team := team_seat_of(game, slot)
+        if team >= layout.count then continue
+
+        d := screen.player_drags[slot]
+        home := slot_profile_button_place(layout, game, slot)
+        angle := layout.seats[team].angle
+        if d.lifted {
+            grown := Math.mix(1.0, ICON_GROWN, Math.smoothstep(0.0, 1.0, f32'((now - d.lifted_at) / ICON_GROWING)))
+            if d.aimed >= 0 {
+                target := slot_profile_button_place(layout, game, d.aimed)
+                pulse := 0.5 + 0.5 * f32'Math.sin(now * 7)
+                canvas.fill_glow(target, radius * 2.6, faded(GLASS_AMBER, 0.35 + 0.2 * pulse), add: 1)
+                draw_ring(canvas, target, radius * (1.22 + 0.08 * pulse), Math.max(1.5, 0.05 * cell), faded(GLASS_AMBER, 0.95))
+            }
+
+            draw_player_icon(canvas, fonts, d.finger, radius, angle, slot, grown, cell, lit: d.aimed >= 0)
+            continue
+        }
+
+        flown := f32'((now - screen.icon_flights[slot].since) / ICON_FLIGHT)
+        if flown < 0 or flown >= 1
+            continue
+
+        way := 1 - Math.pow(1 - flown, 3)
+        draw_player_icon(canvas, fonts, Math.mix(screen.icon_flights[slot].from, home, way), radius, angle, slot, Math.mix(ICON_GROWN, 1.0, way), cell, lit: false)
+    }
+}
+
+draw_player_icon :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, radius: f32, angle: f32, slot: i64, grown: f32, cell: f32, lit: bool) {
+    r := radius * grown
+    canvas.fill_glow(at + V2⟨0.05, 0.12⟩ * cell, r * 1.9, Draw.rgba(0x000000, 0.55))
+    p := profile_at(slot)
+    if p == null {
+        draw_round_button(canvas, PERSON_ICON_SMALL, at, r, angle, 1, cell)
+        return
+    }
+
+    glow: f32 = if lit then 0.88 else 0.5
+    draw_glass_circle(canvas, at, r, angle, if lit then GLASS_AMBER else GLASS_ICE, glow, 1, cell)
+    initials := initials_of(p)
+    width := f32'fonts.small.text_width(initials) * grown
+    canvas.draw_text(fonts.small, placed(at, angle, ⟨-width / 2, f32'fonts.small.cap_height * grown / 2⟩), initials, Draw.rgb(0xF8FAFF), glass_glyph_style(cell, 1), angle: angle, scale: grown)
+}

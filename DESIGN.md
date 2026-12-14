@@ -660,6 +660,20 @@ throws**, each colour as its own element, as damage or commander damage.
   upright, a finger and "Hold anywhere for help" on a dark pill rimmed in
   bronze say the tips are there, until the next touch anywhere (which does
   what it would anyway), then fade (0.4 s).
+- **Swapping players** (the user's "Long press on the player icon should
+  attach it to the finger, and allow it to be dragged into an adjacent section
+  to swap the two players"). A part's profile button, held 0.35 s, comes away
+  on the finger half as big again, over everything, its place dimmed. Over
+  another part (any, not only those beside it) that part's piping lights and
+  its profile button is ringed; let go there, the two players change places,
+  each with all that's theirs: life, commander damage dealt and taken, tax,
+  poison, colours, options, profile and deck. The parts keep their lines.
+  Their icons fly to their new places (0.32 s), their wheels are at once at
+  their own lives, and whatever either had open or aimed at them closes. Let
+  go anywhere else, or Escape, and the icon flies back. One step of undo, a
+  detail in the log. The button's tap is done as it's let go. In a two-headed
+  giant's teams the life is the part's, so only the two players' profiles and
+  decks change places.
 - **Decks.** A seat whose profile has decks has a commander button in the
   five-colour button's place, standing in for it: the deck it plays (the
   one picked, else its first; a profile has no favourite) as its

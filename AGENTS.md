@@ -97,6 +97,7 @@ build/raza_debug.exe -scene:table -quit_after:6 -live_shot:folder    the live wi
 | `tools/github_release.rain` | The `after_publish` hook: the version just published made a GitHub release, the release folder zipped onto it (Windows), or its APK (Android) |
 | `tools/screenshots.rain` | The README's screenshots: four snapshots made half-size JPEGs in `docs/screenshots/` |
 | `src/profiles.rain` | Player profiles: their data, sessions and the shuffle, storing them, each seat's profile and commander buttons and panels |
+| `src/swap.rain` | Two players swapped: a profile button held, its icon dragged to another part |
 | `src/log.rain` | The log: each step of undo's, undo and redo a line, said as what was done; sessions and games split; a ring of LOG_MOST lines, stored as text; its panel |
 | `src/profile_editor.rain` | The profile editor: name, initials, decks (add, remove, star, enable), drawn turned to its player |
 | `commanders/` | The catalog and art: `build_atlas.rain` packs Scryfall's download into `art/atlas/` (see its README) |

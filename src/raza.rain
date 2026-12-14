@@ -177,6 +177,7 @@ Raza :: program {
 #include "sounds.rain"
 #include "sounds/baked.rain"
 #include "splash.rain"
+#include "swap.rain"
 #include "target-arrow.rain"
 #include "tips.rain"
 
@@ -2471,13 +2472,14 @@ end_gestures :: (screen: *Screen_State) {
     for *p: screen.pickers { p.open = false }
     for *c: screen.confirms { c = ⟨⟩ }
     for *s: screen.confirm_shots { s.left = 0 }
+    drop_players(screen)
 }
 
 // Whether anything's under way: a drag, a number grid, a confirm or a drum
 // open (or a drum held or spinning), a line being moved, the count column
 // or the settings open. Undo and redo wait till it's done.
 under_way :: (screen: Screen_State -> bool) #pure {
-    if dragging(screen) or any_grid_open(screen) or any_confirming(screen) or screen.moving_end >= 0 or screen.counts.open or screen.settings_open
+    if dragging(screen) or any_player_lifted(screen) or any_grid_open(screen) or any_confirming(screen) or screen.moving_end >= 0 or screen.counts.open or screen.settings_open
         return true
 
     for drum: screen.drums {
@@ -2493,6 +2495,14 @@ step_history :: (screen: *Screen_State, timeline: *Timeline, game: *Game, lines:
     if under_way(screen) then return false
 
     players_were := game.players
+    *action: History_Action
+    if again {
+        if timeline.future.count > 0 then action = timeline.future[# - 1].action
+    }
+    else if timeline.past.count > 0 {
+        action = timeline.past[# - 1].action
+    }
+
     moved := if again then timeline.redo(game, lines) else timeline.undo(game, lines)
     if !moved then return false
 
@@ -2501,6 +2511,8 @@ step_history :: (screen: *Screen_State, timeline: *Timeline, game: *Game, lines:
     if game.players != players_were {
         for *drum, k: screen.drums { drum = resting_drum(k, game.life[k]) }
     }
+
+    if action.title == .PLAYERS_SWAPPED then settle_swapped(screen, game, action.from, action.to)
 
     // (the lines' style as the lines it brought back are laid, square or
     // angled, where it brought back a moment of the lines' button or Reset,
@@ -2773,6 +2785,11 @@ call_off_spin :: (screen: *Screen_State) {
 // The player first dragging and whom they're aimed at (or whose damage is
 // being confirmed), for the part lit as aimed at; -1 for none.
 first_aimed :: (layout: Layout, game: Game, screen: Screen_State -> i64) {
+    for d: screen.player_drags {
+        if d.lifted and d.aimed >= 0
+            return team_seat_of(game, d.aimed)
+    }
+
     for c: screen.confirms {
         if c.open
             return c.to
@@ -7556,6 +7573,8 @@ Screen_State :: struct {
     hint_faded_at: f64 = -100 // ...when that touch came (it fades HINT_FADE seconds)
     profile_panels: Toggles = FOLDED_TOGGLES // each part's profile panel: open or folded into its profile button
     deck_panels: Toggles = FOLDED_TOGGLES // each part's deck panel: open or folded into its commander button
+    player_drags: [MAX_PLAYERS] Player_Drag // each profile slot's button held, its icon dragged to swap players (swap.rain's)
+    icon_flights: [MAX_PLAYERS] Icon_Flight // ...and flying to its place, let go
     confirm_puff: Confirm_Puff
     confirm_shots: [MAX_PLAYERS] Confirm_Shot // each player's last confirm struck: its light down its arrow
     confirms: [MAX_PLAYERS] Confirm // each player's damage being confirmed (confirms[k].from is k)
@@ -8874,6 +8893,7 @@ draw_player_ui :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, ga
     // The damage icons (the volleys and their coins are drawn over
     // everything: draw's).
     draw_damage_icons(canvas, layout, game, screen, fonts)
+    draw_lifted_players(canvas, layout, game, fonts, screen)
 }
 
 // The currently lit seat of Restart's random-selection spin, its strength and
@@ -9001,9 +9021,10 @@ Moment_Title :: enum u8 {
     DECK_PICKED
     SHUFFLED
     PROFILE_SEATED
+    PLAYERS_SWAPPED // its action's from and to's
 }
 
-MOMENT_TITLE :: [Moment_Title] string⟦NONE: "", NEW_GAME: "New game", TABLE_RESET: "Table reset", DECK_PICKED: "Deck picked", SHUFFLED: "Deck shuffled", PROFILE_SEATED: "Profile seated"⟧
+MOMENT_TITLE :: [Moment_Title] string⟦NONE: "", NEW_GAME: "New game", TABLE_RESET: "Table reset", DECK_PICKED: "Deck picked", SHUFFLED: "Deck shuffled", PROFILE_SEATED: "Profile seated", PLAYERS_SWAPPED: "Players swapped"⟧
 
 Moment :: struct {
     action: History_Action
