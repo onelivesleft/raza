@@ -102,8 +102,11 @@ stays behind what's on it.
   past 99 (life_area_width); the chips, poison and tax go round the
   wheels and the odometer together. Every life total is one size, six
   players' at every count (the user's "use the lifetotal size from 6
-  player for all player counts"), locked for its way up and the settings'
-  lines style (table_layout's: not the lines' own, so square lines turned,
+  player for all player counts"), and the same either way up, landscape's
+  (2026-12-14, the user's "The life counter digits get smaller when the game
+  is swapped into protrait mode: they shouldn't (landscape or portrait doesnt
+  really mean anything for raza)"), locked for the settings' lines style
+  (table_layout's: not the lines' own, so square lines turned,
   angled now, keep the size): what six players' standard lines fit, as big as
   their smallest part's room allows (so each fits its part, the odometer
   too), from 0.7 of a cell (where a part's too shallow for a cell's) up to
@@ -118,8 +121,11 @@ stays behind what's on it.
   its part (every corner of it, the odometer's too, 0.3 of a cell from the
   screen's edge, however its part faces that), and where that isn't far
   enough, the count's totals are made smaller till it is, unless their size
-  is the locked one: then the chips between have less room (four and five
-  players' side parts in portrait, angled). A locked total that would reach
+  is the locked one: then the part is pinched (four and five players' side
+  parts in portrait, angled), its total where it would be with no pill, and
+  its attack icons laid round the pill (pinched_places): above and below its
+  end, or on the side the part lies, the rest beside the wheels. A locked
+  total that would reach
   past the screen's edge where its part puts it (five players' upper two in
   landscape) is drawn back to it.
 - **A small screen zoomed.** On a screen small to the eye (a phone's: the

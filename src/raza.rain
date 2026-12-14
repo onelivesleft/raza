@@ -1104,6 +1104,86 @@ attack_rows_of :: (layout: Layout, k: i64, count: i64, together: i64 -> across: 
     down = attack_rows_cache.down[k]
 }
 
+// The most attack icons a seat shows.
+MAX_ATTACK_SLOTS :: 10
+
+// Where the attack icons of a part with no room for a row between its life
+// total and the pill go (one pinched, as lay_out marks it), in its player's
+// frame from its
+// spot: in lines from the spot toward the centre as any part's, but each
+// line's icons as near its middle as clear the pill, either side of it, or
+// all on the side its part lies (five players' side parts, upright); closer
+// together where they'd not fit, and left to right in their order.
+pinched_places :: (layout: Layout, k: i64, count: i64 -> places: [MAX_ATTACK_SLOTS] V2) #pure {
+    seat := layout.seats[k]
+    cell := widget_cell(layout)
+    half := slot_half_for(f32'layout.life_size)
+    spot_above := 0 - local_of(seat.middle, seat.angle, seat.icon).y
+    places = ⟨⟩
+    for squeeze: PINCHED_SQUEEZES {
+        places = ⟨⟩
+        apart := 2 * DAMAGE_ICON_APART * squeeze * cell
+        *placed_count: i64 = 0
+        for row: PINCHED_ROWS {
+            first := placed_count
+            y := row * ATTACK_ROW_PITCH * squeeze * cell
+            for step: 0 <= PINCHED_STEPS {
+                for side: [2] f32⟦-1, 1⟧ {
+                    if placed_count >= count or (step == 0 and side > 0)
+                        continue side
+
+                    x := side * f32'step * PINCHED_STEP * cell
+                    *free := attack_fits(layout, seat, placed(seat.icon, seat.angle, ⟨x, y⟩))
+
+                    // (clear of the wheels and the chips round them)
+                    beyond := V2⟨Math.max(Math.abs(x) - half.x, 0), Math.max(Math.abs(y - spot_above) - half.y, 0)⟩
+                    if Math.length(beyond) < (DAMAGE_ICON_RADIUS + 2 * CHIP_RADIUS) * cell_of(layout) - 1 then free = false
+                    for other: places[first:placed_count] { if Math.abs(other.x - x) < apart - 0.5 then free = false }
+                    if !free then continue side
+
+                    // (in its place from the left)
+                    *at := placed_count
+                    while at > first and places[at - 1].x > x {
+                        places[at] = places[at - 1]
+                        at -= 1
+                    }
+
+                    places[at] = ⟨x, y⟩
+                    placed_count += 1
+                }
+            }
+        }
+
+        if placed_count >= count then return
+    }
+}
+
+PINCHED_SQUEEZES :: [4] f32⟦1, 0.9, 0.8, 0.7⟧
+PINCHED_ROWS :: [6] f32⟦0, -1, 1, 2, 3, -2⟧ // (from the spot, toward the player: those below it beside the wheels)
+PINCHED_STEPS :: 100
+PINCHED_STEP :: 0.05 // (widget cells)
+
+// Each pinched part's places (pinched_places'), kept as attack_rows_of's are.
+Pinched_Cache :: struct {
+    made: [MAX_PLAYERS] bool
+    keys: [MAX_PLAYERS] Attack_Rows_Key
+    places: [MAX_PLAYERS] [MAX_ATTACK_SLOTS] V2
+}
+
+pinched_cache: Pinched_Cache
+
+pinched_place :: (layout: Layout, k: i64, i: i64, count: i64 -> V2) {
+    key := Attack_Rows_Key⟨layout.seats[k], layout.size, layout.centre, cell_of(layout), widget_cell(layout), count, 0⟩
+    if !pinched_cache.made[k] or !(pinched_cache.keys[k] == key) {
+        found := pinched_places(layout, k, count)
+        pinched_cache.made[k] = true
+        pinched_cache.keys[k] = key
+        pinched_cache.places[k] = found
+    }
+
+    return pinched_cache.places[k][i]
+}
+
 Attack_Slot :: struct {
     kind: Action
     partner: bool
@@ -1112,7 +1192,7 @@ Attack_Slot :: struct {
 // The attack icons a seat displays (in order): plain damage and commander
 // actions first (`together`), duplicating commander actions for the seat's
 // partner commander when playing a partner deck.
-attack_slots_of :: (game: Game, k: i64 -> slots: [10] Attack_Slot, count: i64, together: i64) {
+attack_slots_of :: (game: Game, k: i64 -> slots: [MAX_ATTACK_SLOTS] Attack_Slot, count: i64, together: i64) {
     slots = ⟨⟩
     count = 0
     together = 0
@@ -1122,13 +1202,13 @@ attack_slots_of :: (game: Game, k: i64 -> slots: [10] Attack_Slot, count: i64, t
         if self_life_delta(each) != 0
             continue
 
-        if count < 10 {
+        if count < MAX_ATTACK_SLOTS {
             slots[count] = ⟨each, false⟩
             count += 1
             if each == .DAMAGE or is_commander(each) then together += 1
         }
 
-        if has_partner and is_commander(each) and count < 10 {
+        if has_partner and is_commander(each) and count < MAX_ATTACK_SLOTS {
             slots[count] = ⟨each, true⟩
             count += 1
             together += 1
@@ -1157,6 +1237,9 @@ attack_icon :: (layout: Layout, game: Game, k: i64, kind: Action, partner := fal
             break
         }
     }
+
+    if seat.pinched
+        return placed(seat.icon, seat.angle, pinched_place(layout, k, i, n))
 
     across, squeeze, down := attack_rows_of(layout, k, n, together)
 
