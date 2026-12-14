@@ -3054,7 +3054,7 @@ picker_part_at :: (layout: Layout, picker: Picker, at: V2 -> Picker_Part) #pure 
 // anywhere else calls it off. Left untouched for CONFIRM_AUTO_SECONDS, the
 // confirm panel automatically picks its main release value, the circle's rim
 // lit from its top, clockwise, all the way round by then.
-CONFIRM_AUTO_SECONDS :: 3.0
+CONFIRM_AUTO_SECONDS :: 2.0
 
 Confirm :: struct {
     open: bool
@@ -3071,6 +3071,8 @@ Confirm :: struct {
     calm: f32 // how far its countdown's light is dimmed, a finger holding it (0 to 1)
     fold: f32 // closed, the seconds left of its folding away
     struck: i64 = -1 // ...and the button it was struck by (-1: called off)
+    loops: bool // only to be looked at (Input's loops_confirms): struck, it deals nothing, and opens again...
+    again: f32 // ...in so many seconds
 }
 
 // The gap between the buttons, in cells; how thick the curved ones are, in the
@@ -3413,9 +3415,14 @@ draw_confirm_number :: (canvas: *Draw.Canvas, font: Draw.Font, at: V2, angle: f3
     canvas.draw_text(font, placed(at, angle, mark_at), after, after_colour, style, angle: angle, scale: mark_scale)
 }
 
-// Whether any player's damage is being confirmed.
+// Whether any player's damage is being confirmed (or one that loops is between
+// its turns).
 any_confirming :: (screen: Screen_State -> bool) #pure {
-    for c: screen.confirms { if c.open then return true }
+    for c: screen.confirms {
+        if c.open or c.loops
+            return true
+    }
+
     return false
 }
 
@@ -3430,8 +3437,10 @@ confirms_settling :: (screen: Screen_State -> bool) #pure {
     return false
 }
 
-// A confirm closed, folding away: called off, or its button `struck`.
+// A confirm closed, folding away: called off (a looping one for good), or its
+// button `struck`.
 close_confirm :: (confirm: *Confirm, struck := -1) {
+    if struck < 0 then confirm.loops = false
     if !confirm.open then return
 
     confirm.open = false
@@ -3441,7 +3450,8 @@ close_confirm :: (confirm: *Confirm, struck := -1) {
 }
 
 // A confirm's damage dealt, its button's (confirm_buttons' at `index`): a step
-// to undo, the button's puff, and its light off down the arrow.
+// to undo, the button's puff, and its light off down the arrow. (One that loops
+// only looks so, in silence: the game's as it was.)
 strike_confirm :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines, volleys: *Volleys, layout: Layout, fonts: Fonts, player: i64, index: i64) {
     confirm := screen.confirms[player]
     buttons, _, origin, angle := confirm_buttons(layout, confirm, confirm_width(fonts, confirm, cell_of(layout)))
@@ -3450,10 +3460,15 @@ strike_confirm :: (screen: *Screen_State, timeline: *Timeline, game: *Game, spli
 
     // (its arrow as it was aimed, before they're struck: out, they'd not be)
     screen.confirm_shots[player] = confirm_shot(layout, game, fonts, confirm, button, origin, angle)
+    close_confirm(screen.confirms[player], struck: index)
+    if confirm.loops {
+        screen.confirms[player].again = CONFIRM_LOOP_WAIT
+        return
+    }
+
     cue_sample(.CONFIRM, at: origin, volume: 0.72, replaces_tick: true)
     timeline.remember(game, splits, action: ⟨from: confirm.from, to: confirm.to, amount: button.damage, attack: confirm.kind, partner: confirm.partner⟩)
     strike_attack(game, volleys, layout, confirm.from, confirm.to, button.damage, confirm.kind, confirm.partner)
-    close_confirm(screen.confirms[player], struck: index)
 }
 
 // Advance open damage confirms; any left untouched for CONFIRM_AUTO_SECONDS
@@ -3469,6 +3484,10 @@ step_confirms :: (screen: *Screen_State, timeline: *Timeline, game: *Game, split
         held := waits or confirm.held_button >= 0
         if !confirm.open {
             confirm.fold = Math.max(0, confirm.fold - seconds)
+            confirm.again -= seconds
+            if confirm.loops and confirm.again <= 0 {
+                confirm = ⟨open: true, from: confirm.from, to: confirm.to, kind: confirm.kind, partner: confirm.partner, amount: confirm.amount, at: confirm.at, loops: true⟩
+            }
         }
         else {
             confirm.age += seconds
@@ -3504,6 +3523,10 @@ CONFIRM_SHOT_GATHER :: 0.08
 CONFIRM_SHOT_RUN :: 0.32
 CONFIRM_SHOT_FLASH :: 0.16
 CONFIRM_SHOT_TIME :: CONFIRM_SHOT_GATHER + CONFIRM_SHOT_RUN + CONFIRM_SHOT_FLASH
+
+// How long a looping confirm, struck, waits to open again: its light run, and
+// a moment.
+CONFIRM_LOOP_WAIT :: CONFIRM_SHOT_TIME + 0.6
 
 Confirm_Shot :: struct {
     arrow: Target_Arrow_Params
@@ -9450,6 +9473,10 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
         // or their new, unless a field has the keys)
         if !shut and w.keys[.S].PRESSED and editor.field == .NONE then old_deck_controls = !old_deck_controls
     }
+
+    // (a debug build's Shift, held as a drag's let go: its confirm only to be
+    // looked at, over and over)
+    #if #program.mode == .DEBUG { input.loops_confirms = w.modifiers.SHIFT }
 
     if !no_keyboard_pretended and !shut then step_keys(input, w, screen, timeline, game, splits, volleys)
 

@@ -812,14 +812,19 @@ No amount below 1 is offered, so from 2 there's no -, and from 1 nothing
 below.
 The arrow stays aimed at the victim. A button touched strikes with its
 damage (a step to undo); a touch anywhere else calls it off and does
-nothing more. Left untouched for 3 s (5 s until the user's "drop the auto
-confirm time down to 3 seconds"), it automatically picks the main release
+nothing more. Left untouched for 2 s (5 s, then 3, until the user's "bring the
+autoconfirm duration down to 2 seconds"), it automatically picks the main release
 amount, the circle's rim lighting up from its top, as the dragger sees it,
 clockwise, all the way round by then (the user's "light up the rim of the main
-circle button"): a small hot head, and behind it a line a pixel across, pure
-white the whole way and blooming close round it (the user's "the trail away
-from the head should be akin to a single pixel width of extreme brightness"),
-and no star or sparks, as it's the glass that shows it: the head is a lamp to
+circle button"): a comet, its trail a point at the top and thickening to a few
+pixels at the head, its core white and its glow the attack's colour round it;
+its head a drop, round in front and drawn out behind, with a thin flickering
+glint, shedding sparks that drift off the rim and twinkle out (the user's "the
+trail should taper to a point at its start. the core line you've drawn should
+be brighter, and emit glow around it. the head should be larger and taper, and
+be sparklier"; it was a line a pixel across with a small head). The head's
+measured the short way round, so it's whole as it crosses the top. It lights
+the glass too: the head is a lamp to
 the confirm's buttons (backlit_glass.rain's `lamp`), lighting the glass behind
 it and the edges that face it, so the curved buttons' rims brighten as it
 passes them. In the last second the circle swells gently.
@@ -847,6 +852,15 @@ the volley's bolts fly (VOLLEY_GATHER) and carry the damage to the target. It
 runs to the attacker, not the target, as the circle is at the target already.
 While it's open something's under way, so undo waits. A
 drag past the life total still opens the number grid instead.
+
+To look at all this, a debug build's Shift, held as a drag's let go, makes its
+confirm loop (the user's "if i hold shift while i release the attack, let the
+damage confirm show and play the animation on a loop, but dont commit the
+damage"): it opens, counts down, is struck, burns along its arrow, and 0.6 s
+after opens again. It deals nothing, flies no bolts, makes no sound as it's
+struck and leaves no step to undo; its buttons touched, + and - too, only show
+how they're struck. A touch off them, a touch between its turns, or Escape ends
+it.
 
 ## The attack: the volley on release
 

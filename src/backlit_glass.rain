@@ -625,7 +625,7 @@ Rim_Light_Params :: struct {
     ring: V4 // centre.xy, radius, half the light's width (pixels)
     turn: V4 // cos(angle), sin(angle), how far round it's come (radians), 1 if it's living (a countdown's)
     light: V4 // the light's RGB, w = how much it shows (0..1)
-    fuse: V4 // how much of its countdown's gone (0..1), how far it's held (0..1), unused, unused
+    fuse: V4 // how much of its countdown's gone (0..1), how far it's held (0..1), glass_sky_time, unused
 }
 
 // How far a point about a circle's middle is from the part of it lit: from its
@@ -649,9 +649,10 @@ rim_light_goes_clockwise :: () #test {
     assert(rim_light_distance(V2⟨-7.071, -7.071⟩, 10, 4 * quarter) < 0.01, "all round at the end")
 }
 
-// A line a pixel across, as bright as can be, its light blooming close round
-// it. Living (turn.w), the countdown's: a small hot head leading it; held
-// (fuse.y), dimmed.
+// A line of white light, its glow round it. Living (turn.w), the countdown's, a
+// comet: its trail nothing where it starts, thickening to a head that narrows
+// back into it, with a glint on it, shedding sparks that drift off the rim and
+// twinkle out; held (fuse.y), dimmed.
 rim_light_shade :: (from: Draw.Quad_Between, g: Shader.Uniforms(Rim_Light_Params) -> colour: V4) {
     offset := from.pixel - g.ring.xy
     p := V2⟨offset.x * g.turn.x + offset.y * g.turn.y, offset.y * g.turn.x - offset.x * g.turn.y⟩
@@ -660,36 +661,78 @@ rim_light_shade :: (from: Draw.Quad_Between, g: Shader.Uniforms(Rim_Light_Params
     sweep := g.turn.z
     living := g.turn.w
     calm := g.fuse.y
+    time := g.fuse.z
     charge := Math.smoothstep(0.62, 1.0, g.fuse.x) * living * (1 - calm)
-    d := rim_light_distance(p, radius, sweep)
-    to_head := Math.length(p - V2⟨Math.sin(sweep), 0 - Math.cos(sweep)⟩ * radius)
-    to_top := Math.length(p - V2⟨0, 0 - radius⟩)
+    off_rim := Math.abs(Math.length(p) - radius)
+    from_head := p - V2⟨Math.sin(sweep), 0 - Math.cos(sweep)⟩ * radius
+    to_head := Math.length(from_head)
 
-    // (how far behind the head, in radians: none where the head's nearest)
+    // (the trail: a point where it starts, thickening as it nears the head)
     *round := Math.atan2(p.x, 0 - p.y)
     if round < 0 then round += 2 * f32'Math.PI
-    *behind: f32 = 10
-    if round <= sweep {
-        behind = sweep - round
-    }
-    else if to_head < to_top {
-        behind = 0
+    nearer_head: f32 = if to_head < Math.length(p - V2⟨0, 0 - radius⟩) then 1.0 else 0.0
+    along := if round <= sweep then round / Math.max(sweep, 0.001) else nearer_head
+    taper := Math.mix(1, Math.pow(along, 0.75), living)
+    trail := wide * 0.26 * taper
+    trail_off := Math.max(rim_light_distance(p, radius, sweep) - trail, 0)
+
+    // (the head: a drop, round in front and drawn out to a point behind, by
+    // how far behind its front a place is, the short way round, so it's whole
+    // as it crosses the top; growing as the light first sets off)
+    *behind := sweep - round
+    if behind < 0 - f32'Math.PI then behind += 2 * f32'Math.PI
+    if behind > f32'Math.PI then behind -= 2 * f32'Math.PI
+    sets_off := Math.smoothstep(0, 0.35, sweep) * living
+    long := Math.min(wide * 17, sweep * radius) + 0.01
+    drop := Math.clamp(1 - Math.max(behind, 0) * radius / long, 0, 1) * sets_off
+    head := wide * 1.30 * drop * Math.sqrt(drop) * (1 + 0.15 * charge)
+    to_drop := if behind < 0 then to_head else off_rim
+    head_off := Math.max(to_drop - head, 0)
+
+    // (their white, whole, and their glow: white-hot close in, their own
+    // colour further out)
+    core := Math.max(Math.clamp(trail - trail_off + 0.5, 0, 1) * Math.clamp(trail * 2, 0, 1) * (1 - Math.clamp(trail_off, 0, 1)), Math.clamp(1 - head_off, 0, 1) * Math.clamp(head * 2, 0, 1))
+    near := V2⟨trail_off / (wide * 0.62), head_off / (wide * 0.80)⟩
+    far := V2⟨trail_off / (wide * 2.4), head_off / (wide * 3.4)⟩
+    close := Math.max(Math.exp(0 - near.x * near.x) * 0.62 * taper, Math.exp(0 - near.y * near.y) * 0.62 * drop)
+    wash := Math.max(Math.exp(0 - far.x * far.x) * 0.32 * taper, Math.exp(0 - far.y * far.y) * (0.42 + 0.10 * charge) * drop)
+
+    // (the glint on the head: a thin cross, flickering)
+    flicker := 0.72 + 0.28 * Math.sin(time * 23) * Math.sin(time * 14.3 + 1.7)
+    reach := wide * 3.6 * flicker
+    thin := wide * 0.24
+    glint := (Math.exp(0 - Math.abs(from_head.x) / reach - Math.abs(from_head.y) / thin) + Math.exp(0 - Math.abs(from_head.y) / reach - Math.abs(from_head.x) / thin)) * sets_off * flicker * 1.1
+
+    // (the sparks: each at its own place round the rim, there once the head's
+    // gone by, off it and out as it goes)
+    places := Math.floor(2 * f32'Math.PI * radius / (wide * 2.6))
+    place := Math.floor(round / (2 * f32'Math.PI) * places)
+    *sparks: f32 = 0
+    for i: 0 < 6 {
+        layer := Math.floor(f32'i / 3)
+        n := place + f32'i - 3 * layer - 1
+        a := Math.fract(Math.sin(n * 12.9898 + layer * 41.7) * 43758.547)
+        b := Math.fract(Math.sin(n * 78.233 + layer * 17.3) * 24634.634)
+        turn := (n + 0.2 + 0.6 * b) / places * 2 * f32'Math.PI
+        age := (sweep - turn) * radius / (wide * (17 + 17 * b))
+        if n >= 0 and age > 0 and age < 1 {
+            out := (a * 2 - 1) * wide * (1.2 + 5.4 * age)
+            q := p - V2⟨Math.sin(turn), 0 - Math.cos(turn)⟩ * (radius + out)
+            size := wide * (0.34 + 0.34 * b * b)
+            spot := Math.dot(q, q) / (size * size)
+            cross := Math.exp(0 - Math.abs(q.x) / (size * 2.4) - Math.abs(q.y) / (size * 0.4)) + Math.exp(0 - Math.abs(q.y) / (size * 2.4) - Math.abs(q.x) / (size * 0.4))
+            twinkle := 0.5 + 0.5 * Math.sin(time * (16 + 18 * a) + b * 40)
+            sparks += (Math.exp(0 - spot) + 0.7 * cross) * (1 - age) * (0.25 + 1.1 * twinkle * twinkle)
+        }
     }
 
-    // (the line itself: a pixel across, white, whole all the way; its bloom
-    // light added to what's under it, close round it and tighter than the head)
-    held := 1 - 0.55 * calm
-    heat := Math.exp(0 - behind * 2.2) * living
-    core := Math.clamp(1 - d, 0, 1)
-    near := d / (wide * 0.55)
-    far := d / (wide * 2.2)
-    bloom := Math.exp(0 - near * near) * (0.40 + 0.25 * heat + 0.10 * charge) + Math.exp(0 - far * far) * (0.10 + 0.16 * heat + 0.08 * charge)
-    off := to_head / (wide * 1.3)
-    head := Math.exp(0 - off * off) * living
-    bright := Math.max(core, head)
-    glow := Math.mix(g.light.xyz, V3⟨1, 0.98, 0.92⟩, 0.60) * (bloom * (1 - bright))
+    sparkle := (sparks * sets_off + glint) * (1 - 0.7 * calm)
+    white := V3⟨1, 0.99, 0.94⟩
+    glow := white * (close * 0.80) + Math.mix(g.light.xyz, white, 0.35) * wash
+    rgb := white * Math.min(core + sparkle, 1) + glow * (1 - core)
+    a := Math.clamp(core + sparkle * 0.8 + close * 0.35, 0, 1)
 
-    return V4⟨bright + glow.x, bright + glow.y, bright + glow.z, bright⟩ * (g.light.w * held)
+    return V4⟨rgb.x, rgb.y, rgb.z, a⟩ * (g.light.w * (1 - 0.55 * calm))
 }
 
 Rim_Light :: shader { vertex: Draw.quad_place; fragment: rim_light_shade }
@@ -704,13 +747,13 @@ draw_rim_light :: (canvas: *Draw.Canvas, centre: V2, radius: f32, angle: f32, sh
 
     clamped := Math.clamp(share, 0, 1)
     wide := Math.max(1.5, 0.045 * cell)
-    extent := V2⟨1, 1⟩ * (radius + wide * 8)
+    extent := V2⟨1, 1⟩ * (radius + wide * 18)
     lives: f32 = if living then 1 else 0
     params := Rim_Light_Params⟨
         V4⟨centre.x, centre.y, radius, wide⟩,
         V4⟨Math.cos(angle), Math.sin(angle), clamped * 2 * f32'Math.PI, lives⟩,
         V4⟨colour.r, colour.g, colour.b, opacity⟩,
-        V4⟨clamped, calm, 0, 0⟩,
+        V4⟨clamped, calm, glass_sky_time, 0⟩,
     ⟩
     canvas.draw_shader(centre - extent, extent * 2, RIM_LIGHT.code, RIM_LIGHT.bindings.g, params)
 }
