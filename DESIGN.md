@@ -816,9 +816,14 @@ nothing more. Left untouched for 2 s (5 s, then 3, until the user's "bring the
 autoconfirm duration down to 2 seconds"), it automatically picks the main release
 amount, the circle's rim lighting up from its top, as the dragger sees it,
 clockwise, all the way round by then (the user's "light up the rim of the main
-circle button"): a comet, its trail a point at the top, whole a little way round
-and lit there until the end, however far on the head is (the user's "the back
-should stay lit"), its core white and its glow the attack's colour round it;
+circle button"): a comet, its tail thick for 45 degrees behind its head,
+sharpening very gradually into a line about a pixel wide, pure white, that goes
+back to a point at the top and gives off a soft glow (the user's "the thick tail
+after the head should only be 45 degrees of the circle; the back of the tail
+should only be around a single pixel of super bright, with glow being emitted
+from it"). The line stays lit until the end, however far on the head is ("the
+back should stay lit"). Only the line's own pixels are white: a white glow close
+in made it look five wide;
 its head a drop, round in front and drawn out behind, with a thin flickering
 glint, shedding sparks that drift off the rim and twinkle out (the user's "the
 trail should taper to a point at its start. the core line you've drawn should
