@@ -1039,6 +1039,7 @@ Glass_Icon_Params :: struct {
     turn: V4 // cos(angle), sin(angle), opacity (shows: 0..1), sky time (seconds)
     cell: V4 // atlas cell uv_min.xy, atlas cell uv_size.zw
     glow: V4 // semantic frosted glass tint RGB, w = backlight intensity (0..1)
+    lamp: V4 // a light near it (a confirm's countdown's): where.xy, how far it reaches (pixels), how much it gives (0: none)
 }
 
 glass_icon_shade :: (from: Draw.Quad_Between, g: Shader.Uniforms(Glass_Icon_Params), atlas: Shader.Texture_2D, filtering: Shader.Sampler -> colour: V4) {
@@ -1057,8 +1058,11 @@ glass_icon_shade :: (from: Draw.Quad_Between, g: Shader.Uniforms(Glass_Icon_Para
     bevel_h := s.y
     out_fall := s.z
 
-    // Shadow sample shifted down-right in screen space (rotated into icon UV)
-    sh_screen := V2⟨0.045, 0.068⟩ * g.box.w
+    // Shadow sample shifted down-right in screen space (rotated into icon UV),
+    // or away from a lamp
+    from_lamp := g.box.xy - g.lamp.xy
+    sh_away := from_lamp / Math.max(Math.length(from_lamp), 1) * 0.078
+    sh_screen := Math.mix(V2⟨0.045, 0.068⟩, sh_away, Math.clamp(g.lamp.w, 0, 1)) * g.box.w
     sh_local := V2⟨sh_screen.x * c + sh_screen.y * sn, sh_screen.y * c - sh_screen.x * sn⟩
     sh_uv_local := Math.clamp(uv_local - sh_local / (half * 2), V2⟨0.01, 0.01⟩, V2⟨0.99, 0.99⟩)
     sh_s := Shader.sample_level(atlas, filtering, g.cell.xy + sh_uv_local * g.cell.zw, 0)
@@ -1140,7 +1144,19 @@ glass_icon_shade :: (from: Draw.Quad_Between, g: Shader.Uniforms(Glass_Icon_Para
         edge_dark := Math.smoothstep(0.0, 0.14, bevel_h)
         body_framed := body * (0.76 + 0.24 * edge_dark)
 
-        lit := body_framed + bevel_light + V3⟨0.96, 0.99, 1.0⟩ * (spec * 0.42)
+        *lit := body_framed + bevel_light + V3⟨0.96, 0.99, 1.0⟩ * (spec * 0.42)
+
+        // A lamp's light: white on the bevels that face it and washing over
+        // the side nearer it, those turned from it in shade
+        if g.lamp.w > 0.001 {
+            to_lamp := g.lamp.xy - from.pixel
+            lamp_off := Math.length(to_lamp)
+            falls := g.lamp.z * g.lamp.z / (lamp_off * lamp_off + g.lamp.z * g.lamp.z) * g.lamp.w
+            facing := Math.dot(n_screen, to_lamp) / Math.max(lamp_off, 1) * slope_mag
+            slopes := 1 - Math.smoothstep(0.1, 0.9, bevel_h)
+            lit = lit * (1 - (0.03 + 0.46 * Math.clamp(0 - facing, 0, 1) * slopes) * Math.min(g.lamp.w, 1))
+            lit += V3⟨1.0, 0.97, 0.88⟩ * (falls * (Math.max(facing, 0) * (1.2 * rim_sharp + 0.9 * slopes) + 0.07))
+        }
 
         // Soft filmic shoulder keeps bright clouds rich and coloured, never
         // flat white
@@ -1160,8 +1176,8 @@ Glass_Icon_Shader :: shader { vertex: Draw.quad_place; fragment: glass_icon_shad
 GLASS_ICON :: Glass_Icon_Shader(Draw.SHADER_TARGET)
 
 // Draw a player icon directly carved out of sky-backlit frosted glass (no
-// backing circle).
-draw_glass_icon :: (canvas: *Draw.Canvas, which: Glass_Icon, at: V2, angle: f32, em: f32, glow_colour: Draw.RGBA, glow_strength: f32, shows: f32, cell: f32) {
+// backing circle), a `lamp` (Glass_Icon_Params') near it or none.
+draw_glass_icon :: (canvas: *Draw.Canvas, which: Glass_Icon, at: V2, angle: f32, em: f32, glow_colour: Draw.RGBA, glow_strength: f32, shows: f32, cell: f32, lamp: V4 = ⟨0, 0, 1, 0⟩) {
     if shows <= 0.002 or em <= 0 or glass_icon_atlas.size[0] <= 0
         return
 
@@ -1181,6 +1197,7 @@ draw_glass_icon :: (canvas: *Draw.Canvas, which: Glass_Icon, at: V2, angle: f32,
         V4⟨c, sn, shows, glass_sky_time⟩,
         V4⟨uv_x, uv_y, uv_w, uv_h⟩,
         V4⟨glow_colour.r, glow_colour.g, glow_colour.b, glow_strength⟩,
+        lamp,
     ⟩
     canvas.draw_shader_image(at - V2⟨reach, reach⟩, V2⟨reach * 2, reach * 2⟩, GLASS_ICON.code, GLASS_ICON.bindings.g, params, glass_icon_atlas, GLASS_ICON.bindings.atlas, GLASS_ICON.bindings.filtering)
 }
