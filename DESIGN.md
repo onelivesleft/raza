@@ -803,7 +803,10 @@ their curves nearly as round as the circle's however far out (the user's
 "give the yellow buttons a little more of a curve": circles about its middle
 were too flat), their sides straight, one more and one less, then two more with a + ("8+") and two less with a - ("4-", in the
 cross's old place: the user's "Make the cancel button be the next digit down
-with a - after it"), their numbers turned along the curve. The +
+with a - after it"), their numbers upright, the digits alone in the middle of
+the button by their ink, and the + or - small to the right of them (the user's
+"center the outer digits and align them correctly, make the + and - small to
+the right"; turned along the curve, they looked askew). The +
 and the - open the number grid at their amount, for a larger or a smaller one.
 No amount below 1 is offered, so from 2 there's no -, and from 1 nothing
 below.
@@ -813,15 +816,20 @@ nothing more. Left untouched for 3 s (5 s until the user's "drop the auto
 confirm time down to 3 seconds"), it automatically picks the main release
 amount, the circle's rim lighting up from its top, as the dragger sees it,
 clockwise, all the way round by then (the user's "light up the rim of the main
-circle button"): a white-hot line in its colour's glow with a small hot head,
+circle button"): a small hot head, and behind it a line a pixel across, pure
+white the whole way and blooming close round it (the user's "the trail away
+from the head should be akin to a single pixel width of extreme brightness"),
 and no star or sparks, as it's the glass that shows it: the head is a lamp to
 the confirm's buttons (backlit_glass.rain's `lamp`), lighting the glass behind
 it and the edges that face it, so the curved buttons' rims brighten as it
 passes them. In the last second the circle swells gently.
 
 The buttons step in glow and aurora from the circle (with a soft contact
-shadow) out through the curved ones, whose glyphs are set along the arc from
-fonts twice their size with a crisp `−` and tinted `+`/`−`. They open one ring
+shadow) out through the curved ones, whose numbers are drawn from fonts twice
+their size, so they're smooth at any seat's angle, their `+` and `−` tinted. A
+plain damage's sword is drawn half as big again as the other symbols, which
+have a badge to fill them out (the user's "make the sword bigger"), and the
+circle grows to fit it beside two digits. They open one ring
 after another from under the circle, each number showing only as its glass
 comes to rest (sliding, the outer ones crossed the inner's). A finger held
 anywhere, or a tip showing, holds the countdown, its light dimmed meanwhile,
