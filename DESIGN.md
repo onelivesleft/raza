@@ -836,9 +836,9 @@ it and the edges that face it, so the curved buttons' rims brighten as it
 passes them. The circle's attack icon is lit too (the user's "light it like the
 table ones are, but also light it from the direction of the head"): backlit as
 the attacker's own is while its arrow's drawn (TOUCH_LIGHT), and by the head,
-white on the bevels that face it, those turned from it in shade, its shadow
-falling away from it and so swinging round as the head goes. In the last second
-the circle swells gently.
+white on the bevels that face it, those turned from it in shade. It casts no
+shadow there (the user's "get rid of the shadow", "in the damage circle only"):
+the table's icons keep theirs. In the last second the circle swells gently.
 
 The buttons step in glow and aurora from the circle (with a soft contact
 shadow) out through the curved ones, whose numbers are drawn from fonts twice
