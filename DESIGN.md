@@ -1377,11 +1377,11 @@ conversation audible. [Arena developer diary](https://magic.wizards.com/en/news/
 The pitch and weight tell the table how much damage landed, and a
 separate colour accent identifies the source.
 
-The damage confirm opens with a soft bronze click. A low ember sizzle
-follows the running fuse, panned toward the defender. The last half-second
-brightens slightly. Several running fuses share the level. A held fuse
-fades to silence until the countdown moves again. Cancelling gives a
-short hiss, and a confirmed attack passes straight to the volley sounds.
+The damage confirm opens with a soft synth chime. A sustained synth note
+follows the running fuse, panned toward the defender, gently rising in
+pitch and level. Several running fuses share the level. A held fuse fades
+to silence until the countdown moves again. Cancelling gives a short
+downward tone, and a confirmed attack passes straight to the volley sounds.
 
 What the table does cues a sound, panned toward where on the table it
 happened: a volley's flight and landing, louder the more it does; a
