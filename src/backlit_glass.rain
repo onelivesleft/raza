@@ -600,6 +600,72 @@ draw_glass_box :: (canvas: *Draw.Canvas, centre: V2, angle: f32, half: V2, radiu
     }
 }
 
+Rim_Light_Params :: struct {
+    ring: V4 // centre.xy, radius, half the light's width (pixels)
+    turn: V4 // cos(angle), sin(angle), how far round it's come (radians), unused
+    light: V4 // the light's RGB, w = how much it shows (0..1)
+}
+
+// How far a point about a circle's middle is from the part of it lit: from its
+// top, clockwise, `sweep` radians.
+rim_light_distance :: (p: V2, radius: f32, sweep: f32 -> f32) #pure {
+    *round := Math.atan2(p.x, 0 - p.y)
+    if round < 0 then round += 2 * f32'Math.PI
+    if round <= sweep
+        return Math.abs(Math.length(p) - radius)
+
+    top := V2⟨0, 0 - radius⟩
+    head := V2⟨Math.sin(sweep), 0 - Math.cos(sweep)⟩ * radius
+
+    return Math.min(Math.length(p - top), Math.length(p - head))
+}
+
+rim_light_goes_clockwise :: () #test {
+    quarter := f32'Math.PI / 2
+    assert(rim_light_distance(V2⟨0, -10⟩, 10, quarter) < 0.01 and rim_light_distance(V2⟨7.071, -7.071⟩, 10, quarter) < 0.01, "lit from its top to the right")
+    assert(rim_light_distance(V2⟨-7.071, -7.071⟩, 10, quarter) > 5 and rim_light_distance(V2⟨0, 10⟩, 10, quarter) > 10, "not yet its left or its foot")
+    assert(rim_light_distance(V2⟨-7.071, -7.071⟩, 10, 4 * quarter) < 0.01, "all round at the end")
+}
+
+// A white-hot line with its colour's glow round it, its head brightest.
+rim_light_shade :: (from: Draw.Quad_Between, g: Shader.Uniforms(Rim_Light_Params) -> colour: V4) {
+    offset := from.pixel - g.ring.xy
+    p := V2⟨offset.x * g.turn.x + offset.y * g.turn.y, offset.y * g.turn.x - offset.x * g.turn.y⟩
+    wide := g.ring.w
+    d := rim_light_distance(p, g.ring.z, g.turn.z)
+    head := V2⟨Math.sin(g.turn.z), 0 - Math.cos(g.turn.z)⟩ * g.ring.z
+    to_head := Math.length(p - head) / (wide * 2.6)
+    spark := Math.exp(0 - to_head * to_head)
+    core := Math.clamp(wide + 0.5 - d, 0, 1)
+    far := d / (wide * 3.2)
+    halo := Math.exp(0 - far * far) * 0.62
+    glow := Math.max(halo, spark * 0.9)
+    hot := Math.mix(g.light.xyz, V3⟨1, 1, 0.94⟩, 0.88)
+    a := core + glow * (1 - core)
+    rgb := hot * core + Math.mix(g.light.xyz, hot, 0.25 + 0.6 * spark) * (glow * (1 - core))
+
+    return V4⟨rgb.x, rgb.y, rgb.z, a⟩ * g.light.w
+}
+
+Rim_Light :: shader { vertex: Draw.quad_place; fragment: rim_light_shade }
+RIM_LIGHT :: Rim_Light(Draw.SHADER_TARGET)
+
+// A circle's rim lit from its top, clockwise, as far round as `share` (0 to 1)
+// of it.
+draw_rim_light :: (canvas: *Draw.Canvas, centre: V2, radius: f32, angle: f32, share: f32, colour: Draw.RGBA, cell: f32) {
+    if share <= 0 or radius <= 0
+        return
+
+    wide := Math.max(1.5, 0.045 * cell)
+    extent := V2⟨1, 1⟩ * (radius + wide * 8)
+    params := Rim_Light_Params⟨
+        V4⟨centre.x, centre.y, radius, wide⟩,
+        V4⟨Math.cos(angle), Math.sin(angle), Math.min(share, 1) * 2 * f32'Math.PI, 0⟩,
+        V4⟨colour.r, colour.g, colour.b, 1⟩,
+    ⟩
+    canvas.draw_shader(centre - extent, extent * 2, RIM_LIGHT.code, RIM_LIGHT.bindings.g, params)
+}
+
 // Orbiting luminous magic strands hugging a selected frosted-glass keycap.
 draw_glass_key_aura :: (canvas: *Draw.Canvas, centre: V2, angle: f32, half: V2, radius: f32, glow_colour: Draw.RGBA, shows: f32, cell: f32, key_seed: f32, phase: f32 = 0) {
     if shows <= 0.002 or half.x <= 0 or half.y <= 0

@@ -807,8 +807,12 @@ No amount below 1 is offered, so from 2 there's no -, and from 1 nothing
 below.
 The arrow stays aimed at the victim. A button touched strikes with its
 damage (a step to undo); a touch anywhere else calls it off and does
-nothing more. Left untouched for 5 s, it automatically picks the main release
-amount. While it's open something's under way, so undo waits. A
+nothing more. Left untouched for 3 s (5 s until the user's "drop the auto
+confirm time down to 3 seconds"), it automatically picks the main release
+amount, the circle's rim lighting up from its top, as the dragger sees it,
+clockwise, all the way round by then (the user's "light up the rim of the main
+circle button"): a white-hot line in its colour's glow, its head brightest. A
+finger held down for a tip stops both. While it's open something's under way, so undo waits. A
 drag past the life total still opens the number grid instead.
 
 ## The attack: the volley on release
