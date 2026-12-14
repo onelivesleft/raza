@@ -551,23 +551,30 @@ throws**, each colour as its own element, as damage or commander damage.
   +cog icon to the options panel; this takes us to the action editor (styled
   similar to the profile page). In it we will choose actions composed of verbs
   and targets", "We dont have to cover every niche and nook; just common
-  effects". An action is one to four clauses, joined by "then" ("Actions can be
-  conjoined, so: <all opponents><lose><X life> <then> <you><gain><X life>"),
-  each of: who (you, each opponent, each player, target opponent, target
-  player; after a clause with a target, that player and each other opponent
-  too), what (gains, loses, takes, goes to, doubles, swaps life with you, or
+  effects". An action is one to three clauses ("Only allow three"), joined by
+  "then" ("Actions can be conjoined, so: <all opponents><lose><X life> <then>
+  <you><gain><X life>"), each of: who (you, all opponents, all players, target opponent, target
+  player; after a clause with a target, that player and all other opponents
+  too; chosen from a panel with you at its top, then all opponents beside
+  target opponent and all players beside target player, as the user drew it), what (gains, loses, takes, goes to, doubles, swaps life with you, or
   another of each counter they have: proliferate), how much (1 to 99, X, half
   rounded up or down, all, as much as the clause before did, or your
   experience) and of what: life, damage, commander damage, poison, energy,
   experience, rad and commander tax, all counted by Raza (none are reminders
-  alone). It has one target at most, and one X, the same number all through it,
-  between a lowest and a highest the page sets ("The set can set ranges"). A
-  player who's out isn't touched by it.
+  alone). It has one target at most. A number asked for as it's used is X in
+  the first clause, Y in the second and Z in the third ("with conjoined
+  actions, use Y for the second instead of X (and Z for the third)"), each a
+  number of its own, between a lowest and a highest the page sets ("The set can
+  set ranges"); the same amount again is "that much". One kept from when an
+  action had one X and up to four clauses keeps its first three, X's range each
+  one's. A player who's out isn't touched by it.
   On the table it's one of Mana's symbols ("The user gets to pick from teh Mana
   icons": 418, mana_glyphs.rain), coloured by what it does to its target or
   first (coral for life lost, jade gained, venom poison, orange energy, violet
-  experience, yellow-green rad, amber commander damage and tax), its amount in
-  small figures at its lower right. They follow the attacks in each player's
+  experience, yellow-green rad, amber commander damage and tax), with a small
+  white one at its lower left and its lower right where they're chosen ("Allow
+  the user to pick a main icon, a bottom left icon and a bottom right icon");
+  with none at its lower right, its amount's there in small figures. They follow the attacks in each player's
   row: their deck's own (the options panel's slot: "lets the user assign one to
   the remaining empty slot in the options panel (bound to that deck), and to
   the table itself"), then the table's, three at most, the same in every
@@ -577,7 +584,11 @@ throws**, each colour as its own element, as damage or commander damage.
   nine numbers from its lowest, then the number grid ("an x with a target uses
   the arrow drag damage confirm"); with none, the circle alone, with no other
   numbers round it. One with no target is tapped, done at once, or with X
-  asks the number grid ("an X without a target uses the damage picker"). Each
+  asks the number grid ("an X without a target uses the damage picker"). With
+  more than one number, the first is chosen so, then the grid opens again for
+  each of the others, its clause in words over its keys ("You gain Y life");
+  nothing's done till the last is chosen, and a cross at any of them does
+  nothing at all. Each
   use is one step of undo, and a line of the log saying what it did.
   The page is the profile page's slate, turned to who opened it: the list
   (every action on this device, 48 at most, one library for all its players),
@@ -587,9 +598,13 @@ throws**, each colour as its own element, as damage or commander damage.
   below them Create Action and Import Actions; above, the QR code (which starts
   picking a group: each row touched picked, then the code made of them) and
   close. An action touched opens its own page: its plaque, its name behind a
-  pencil as a profile's is; its symbol (touched, every symbol to choose from)
+  pencil as a profile's is; its symbol, big, with its two corners' on its rim
+  (a faint + where there's none), each touched to choose from every symbol, as
+  the plaque's is ("clicking the main icon should popup the icon picker the same
+  as clicking the top left icon"), a corner's choice having none first,
   beside its sentence; its clauses as chips, a row each, a chip touched opening
-  what it can be; "+ then"; X's range where it has one; and the two toggles.
+  what it can be; "+ then" while it has fewer than three; the range of each of
+  its numbers asked for; and the two toggles.
   Delete takes two touches, and leaves the slots it was in empty. Giving a deck
   an action turns it on at that part. An empty slot in the options panel opens
   the page. The library's kept as JSON, each deck's action by its number with
@@ -1302,7 +1317,7 @@ game start entry", "the log should use icons and symbols whenever possible",
 colors lit. if they are using a deck, use the small circle deck image and
 the deck naem"): every gameplay action is a line in it (life, damage,
 commander damage, poison, the other counters, custom actions (said in full:
-"Ann · Drain: each opponent loses 3 life, then you gain that much life"), tax,
+"Ann · Drain: all opponents lose 3 life, then you gain that much life"), tax,
 immortal, concede/rejoin, options, shuffles,
 player count, seating/unseating, picking a deck or switching to Manual
 Colours, starting a new game or resetting, the starting-player spin's

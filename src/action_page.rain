@@ -31,7 +31,7 @@ Action_Page :: struct {
     seat: i64 // the part that opened it
     at: i64 = -1 // the action whose page it is, by its place in the library (-1: the list)
     menu: Action_Menu
-    clause: i64 // ...of which clause
+    clause: i64 // ...of which clause (or which symbol: MAIN_GLYPH...)
     picking: bool // the list: actions being picked to share
     picked: [MAX_ACTIONS] bool
     scroll: f32 // the list's (pixels), and the symbols'
@@ -60,7 +60,8 @@ Spot_Kind :: enum u8 {
     SHARE
     DELETE
     NAME
-    SYMBOL
+    SYMBOL // the plaque's
+    EMBLEM // the big one's, and its corners' (MAIN_GLYPH...)
     ROW
     ROW_DECK
     ROW_TABLE
@@ -93,6 +94,12 @@ Action_Spot :: struct {
     scrolls: bool // in what scrolls: touched as it's let go, not as it's pressed
     font: Draw.Font // its words'
 }
+
+// An action's symbols, as the page counts them.
+MAIN_GLYPH :: 0
+LEFT_GLYPH :: 1
+RIGHT_GLYPH :: 2
+NO_GLYPH :: -1 // the symbols' first choice, for a corner: none
 
 WORD_TALL :: 0.86 // a chip's height, in cells
 WORD_GAP :: 0.14
@@ -200,11 +207,11 @@ chips_width :: (font: Draw.Font, chips: [] Chip, cell: f32 -> width: f32) {
     }
 }
 
-// A clause's amount in a chip's words.
-amount_words :: (amount: Amount, number: i32 -> string) {
+// The amount of the clause at a place, in a chip's words.
+amount_words :: (amount: Amount, number: i32, at: i64 -> string) {
     return if amount is {
         case .NUMBER: "«number»"
-        case .X: "X"
+        case .X: letter_of(at)
         case .HALF_UP: "half, rounded up"
         case .HALF_DOWN: "half, rounded down"
         case .ALL: "all"
@@ -221,17 +228,19 @@ clause_chips :: (a: Custom_Action, i: i64 -> chips: [..] Chip) {
     if i > 0 then chips.add(⟨.LABEL, i, "then", false⟩)
     chips.add(⟨.WHO, i, who_text(c.who, first >= 0 and first < i), false⟩)
     chips.add(⟨.VERB, i, verb_text(c.verb, c.who), false⟩)
-    if has_amount(c.verb) then chips.add(⟨.AMOUNT, i, amount_words(c.amount, c.number), false⟩)
+    if has_amount(c.verb) then chips.add(⟨.AMOUNT, i, amount_words(c.amount, c.number, i), false⟩)
     if has_noun(c.verb) then chips.add(⟨.NOUN, i, noun_text(c.noun), false⟩)
     if a.count > 1 then chips.add(⟨.REMOVE, i, "", false⟩)
 }
 
-range_chips :: (a: Custom_Action -> chips: [..] Chip) {
+// What the number of the clause at a place can be.
+range_chips :: (a: Custom_Action, i: i64 -> chips: [..] Chip) {
+    c := a.clauses[i]
     chips = ⟨max_count: 4⟩
-    chips.add(⟨.LABEL, 0, "X is from", false⟩)
-    chips.add(⟨.X_LOW, 0, "«a.x_low»", false⟩)
-    chips.add(⟨.LABEL, 0, "to", false⟩)
-    chips.add(⟨.X_HIGH, 0, "«a.x_high»", false⟩)
+    chips.add(⟨.LABEL, i, "«letter_of(i)» is from", false⟩)
+    chips.add(⟨.X_LOW, i, "«c.low»", false⟩)
+    chips.add(⟨.LABEL, i, "to", false⟩)
+    chips.add(⟨.X_HIGH, i, "«c.high»", false⟩)
 }
 
 // The largest font all of an action's rows fit a width in, and the widest's
@@ -354,8 +363,16 @@ add_action_spots :: (spots: *[..] Action_Spot, layout: Layout, fonts: Fonts, par
     spots.add(⟨.BACK, 0, round_box(parts.buttons[BACK_BUTTON], parts.button_radius), "", false, false, fonts.label⟩)
     spots.add(⟨.SHARE, 0, round_box(parts.buttons[QR_BUTTON], parts.button_radius), "", false, false, fonts.label⟩)
     spots.add(⟨.DELETE, 0, delete_button_box(parts, cell, now_seconds()), "", false, false, fonts.small⟩)
-    spots.add(⟨.SYMBOL, 0, parts.initials, "", false, false, fonts.label⟩)
+    spots.add(⟨.SYMBOL, MAIN_GLYPH, parts.initials, "", false, false, fonts.label⟩)
     spots.add(⟨.NAME, 0, parts.name, "", false, false, fonts.label⟩)
+
+    // (the big symbol, its corners' over its rim)
+    emblem := words_shape(layout, fonts, parts, a).emblem
+    spots.add(⟨.EMBLEM, MAIN_GLYPH, round_box(emblem, EMBLEM_RADIUS * cell), "", false, false, fonts.label⟩)
+    for which: [2] i64⟦LEFT_GLYPH, RIGHT_GLYPH⟧ {
+        side: f32 = if which == RIGHT_GLYPH then 1 else -1
+        spots.add(⟨.EMBLEM, which, round_box(emblem + V2⟨side * EMBLEM_CORNER.x, EMBLEM_CORNER.y⟩ * cell, EMBLEM_CORNER_RADIUS * cell), "", false, false, fonts.small⟩)
+    }
 
     // (the clauses' rows, "then" hanging left of those after the first)
     words := words_area(layout, parts)
@@ -378,9 +395,21 @@ add_action_spots :: (spots: *[..] Action_Spot, layout: Layout, fonts: Fonts, par
 
     for i: 0 < a.count { lay(clause_chips(a, i), if i == 0 then left + hang else left) }
     if a.count < MAX_CLAUSES then lay([1] Chip⟦⟨.THEN, 0, "+ then", false⟩⟧, left + hang)
+
+    // (what each number asked for can be: in one row where there's the width)
     if uses_x(a) {
-        y += 0.25 * cell
-        lay(range_chips(a), left + hang)
+        y += 0.15 * cell
+        *ranges: [..] Chip = ⟨max_count: 4 * MAX_CLAUSES⟩
+        for i: 0 < a.count { if asks_number(a.clauses[i]) then ranges.append(`scratch range_chips(a, i)[:]) }
+        whole := chips_width(font, ranges, cell)
+        if whole <= room {
+            // (under its clauses, or, too long for that, in the middle)
+            under := left + hang
+            lay(ranges, if under + whole <= size.x - 1.5 * cell then under else (size.x - whole) / 2)
+        }
+        else {
+            for i: 0 < a.count { if asks_number(a.clauses[i]) then lay(range_chips(a, i), left + hang) }
+        }
     }
 
     // (and where it is: this deck's, the table's)
@@ -412,6 +441,48 @@ words_area :: (layout: Layout, parts: Editor_Parts -> V4) {
     return ⟨(size.x - wide) / 2, parts.plaque.y + parts.plaque.w + 0.35 * cell, wide, WORDS_TALL * cell⟩
 }
 
+// The big symbol beside those words: its radius, its corners' places from its
+// middle and their radius, and where the words start from its left (cells).
+EMBLEM_RADIUS :: 0.78
+EMBLEM_CORNER :: V2⟨0.74, 0.58⟩
+EMBLEM_CORNER_RADIUS :: 0.36
+EMBLEM_LEFT :: EMBLEM_CORNER.x + EMBLEM_CORNER_RADIUS
+EMBLEM_WIDE :: 2 * EMBLEM_LEFT + 0.3
+
+// What an action does, laid: the big symbol's middle, and its words' lines
+// right of it, in the largest font they fit in.
+Words_Shape :: struct {
+    emblem: V2
+    font: Draw.Font
+    lines: [4] string
+    count: i64
+    left: f32 // the lines'
+    room: f32
+}
+
+words_shape :: (layout: Layout, fonts: Fonts, parts: Editor_Parts, a: Custom_Action -> shape: Words_Shape) {
+    shape = ⟨⟩
+    cell := cell_of(layout)
+    area := words_area(layout, parts)
+    text := action_text(a)
+    shape.room = area.z - EMBLEM_WIDE * cell
+    for f: [3] Draw.Font⟦fonts.label, fonts.small, fonts.card⟧ {
+        shape.font = f
+        lines, count := wrap_words(f, text, shape.room)
+        shape.lines = lines
+        shape.count = count
+        if f32'count * offer_line_pitch(f, cell) <= area.w and count < 4
+            break
+    }
+
+    *widest: f32 = 0
+    for line: shape.lines[:shape.count] { widest = Math.max(widest, f32'shape.font.text_width(line)) }
+    whole := Math.min(widest, shape.room) + EMBLEM_WIDE * cell
+    from := area.x + (area.z - whole) / 2
+    shape.left = from + EMBLEM_WIDE * cell
+    shape.emblem = ⟨from + EMBLEM_LEFT * cell, area.y + area.w / 2⟩
+}
+
 ////////////////////////////////
 // What's chosen from
 
@@ -424,8 +495,8 @@ asked_number :: (a: Custom_Action -> number: i32, least: i32) {
     c := a.clauses[Math.clamp(action_page.clause, 0, MAX_CLAUSES - 1)]
     least = 1
     number = if action_page.menu is {
-        case .X_LOW: a.x_low
-        case .X_HIGH: a.x_high
+        case .X_LOW: c.low
+        case .X_HIGH: c.high
         case .NONE, .WHO, .VERB, .AMOUNT, .NOUN, .SYMBOL: c.number
     }
 
@@ -454,9 +525,23 @@ menu_choices :: (a: Custom_Action, clause: i64 -> choices: [..] Chip) {
             }
         case .AMOUNT:
             #unroll for amount: #values_of(Amount) {
-                if amount != .NUMBER and amount_fits(c.verb, amount, clause) then choices.add(⟨.CHOICE, i64'amount, amount_words(amount, 0), amount == c.amount⟩)
+                if amount != .NUMBER and amount_fits(c.verb, amount, clause) then choices.add(⟨.CHOICE, i64'amount, amount_words(amount, 0, clause), amount == c.amount⟩)
             }
         case .X_LOW, .X_HIGH, .NONE, .SYMBOL: _
+    }
+}
+
+// Where each choice of who is in its menu: which column, and how far down. (A
+// later clause's "that player" is a target player, beside all the players.)
+WHO_ROWS :: 4
+
+who_place :: (who: Who -> column: i64, row: i64) #pure {
+    column = i64'is_target(who)
+    row = if who is {
+        case .YOU: 0
+        case .EACH_OPPONENT, .TARGET_OPPONENT: 1
+        case .EACH_PLAYER, .TARGET_PLAYER: 2
+        case .EACH_OTHER: 3
     }
 }
 
@@ -474,12 +559,16 @@ menu_spots :: (layout: Layout, fonts: Fonts -> panel: V4, spots: [..] Action_Spo
     if action_page.menu == .SYMBOL {
         shape := glyphs_shape(layout)
         panel = shape.panel
-        for point, i: ACTION_GLYPHS {
+        chosen := glyph_of(a^, action_page.clause)
+        for i: 0 < shape.count {
             at := V2⟨shape.inside.x + f32'(i % shape.across) * shape.pitch, shape.inside.y + f32'(i / shape.across) * shape.pitch - action_page.menu_scroll⟩
             if at.y + shape.pitch < shape.inside.y or at.y > shape.inside.y + shape.inside.w
-                continue point
+                continue i
 
-            spots.add(⟨.GLYPH, i, ⟨at.x, at.y, shape.pitch, shape.pitch⟩, "", point == a.glyph, true, fonts.label⟩)
+            // (a corner's first: none)
+            which := i - (shape.count - ACTION_GLYPHS.count)
+            lit := if which == NO_GLYPH then chosen == 0 else ACTION_GLYPHS[which] == chosen
+            spots.add(⟨.GLYPH, which, ⟨at.x, at.y, shape.pitch, shape.pitch⟩, "", lit, true, fonts.label⟩)
         }
 
         return
@@ -512,7 +601,35 @@ menu_spots :: (layout: Layout, fonts: Fonts -> panel: V4, spots: [..] Action_Spo
 
     clause := Math.clamp(action_page.clause, 0, a.count - 1)
     choices := menu_choices(a^, clause)
-    lay_rows(choices)
+    if action_page.menu == .WHO {
+        // (the user's layout: you, then those opponents and those players, all
+        // of them on the left and the one targeted on the right, the columns
+        // each level down their left edges)
+        *wides: [2] f32
+        for chip: choices {
+            column, _ := who_place(Who'chip.index)
+            wides[column] = Math.max(wides[column], chip_width(font, chip, cell))
+        }
+
+        gap: f32 = if wides[0] > 0 and wides[1] > 0 then WORD_GAP * cell else 0
+        widest = wides[0] + gap + wides[1]
+        *last: i64 = -1
+        for row: 0 < WHO_ROWS {
+            for chip: choices {
+                column, its_row := who_place(Who'chip.index)
+                if its_row != row then continue chip
+
+                if last >= 0 and last != row then y += (WORD_TALL + WORD_GAP) * cell
+                last = row
+                left := 0 - widest / 2 + (if column == 1 then wides[0] + gap else 0)
+                spots.add(⟨chip.kind, chip.index, ⟨left, y, chip_width(font, chip, cell), WORD_TALL * cell⟩, chip.text, chip.lit, false, font⟩)
+            }
+        }
+
+        y += (WORD_TALL + WORD_GAP) * cell
+    }
+    else { lay_rows(choices) }
+
     if action_page.menu == .AMOUNT or action_page.menu == .X_LOW or action_page.menu == .X_HIGH {
         if choices.count > 0 then y += 0.2 * cell
         number, least := asked_number(a^)
@@ -530,7 +647,13 @@ menu_spots :: (layout: Layout, fonts: Fonts -> panel: V4, spots: [..] Action_Spo
     for *s: spots { s.box = ⟨s.box.x + size.x / 2, s.box.y + panel.y + pad, s.box.z, s.box.w⟩ }
 }
 
+// One of an action's symbols (0: none, a corner's).
+glyph_of :: (a: Custom_Action, which: i64 -> i32) #pure {
+    return if which is { case LEFT_GLYPH: a.left_glyph; case RIGHT_GLYPH: a.right_glyph; case: a.glyph }
+}
+
 Glyphs_Shape :: struct {
+    count: i64 // how many choices: the symbols, and for a corner none, first
     panel: V4
     inside: V4
     across: i64
@@ -545,7 +668,8 @@ glyphs_shape :: (layout: Layout -> shape: Glyphs_Shape) {
     pad := (INFO_PIPING + 0.3) * cell
     shape.pitch = GLYPH_PITCH * cell
     shape.across = Math.max(1, i64'((Math.min(size.x - 0.8 * cell, 19 * cell) - 2 * pad) / shape.pitch))
-    down := (ACTION_GLYPHS.count + shape.across - 1) / shape.across
+    shape.count = ACTION_GLYPHS.count + i64'(action_page.clause != MAIN_GLYPH)
+    down := (shape.count + shape.across - 1) / shape.across
     tall := f32'down * shape.pitch
     shown := Math.min(tall, size.y - 0.8 * cell - 2 * pad)
     wide := f32'shape.across * shape.pitch
@@ -559,14 +683,27 @@ glyphs_shape :: (layout: Layout -> shape: Glyphs_Shape) {
 
 // One of Mana's symbols as text, centred by its ink, no bigger than `size`
 // either way.
-draw_plain_glyph :: (canvas: *Draw.Canvas, fonts: Fonts, point: i32, at: V2, size: f32, angle: f32, ink: Draw.RGBA) {
+draw_plain_glyph :: (canvas: *Draw.Canvas, fonts: Fonts, point: i32, at: V2, size: f32, angle: f32, ink: Draw.RGBA, style: Draw.Text_Style = ⟨⟩) {
     text := `scratch glyph_text(point)
     x, y, width, height := Draw.ink_box(fonts.attack, text)
     if width <= 0 or height <= 0
         return
 
     scale := size / Math.max(width, height)
-    canvas.draw_text(fonts.attack, placed(at, angle, V2⟨x + width / 2, y + height / 2⟩ * (0 - scale)), text, ink, angle: angle, scale: scale)
+    canvas.draw_text(fonts.attack, placed(at, angle, V2⟨x + width / 2, y + height / 2⟩ * (0 - scale)), text, ink, style, angle: angle, scale: scale)
+}
+
+// An action's symbols as text: its main one, no bigger than `size` either way,
+// and its corners'.
+draw_plain_symbol :: (canvas: *Draw.Canvas, fonts: Fonts, a: Custom_Action, at: V2, size: f32, angle: f32, ink: Draw.RGBA) {
+    draw_plain_glyph(canvas, fonts, a.glyph, at, size, angle, ink)
+    white := Draw.rgba(0xFFFFFF, ink.a)
+    style := glass_glyph_style(size * 2, ink.a)
+    for which: [2] i64⟦LEFT_GLYPH, RIGHT_GLYPH⟧ {
+        point := glyph_of(a, which)
+        side: f32 = if which == RIGHT_GLYPH then 1 else -1
+        if point != 0 then draw_plain_glyph(canvas, fonts, point, placed(at, angle, V2⟨side * 0.46, 0.4⟩ * size), 0.46 * size, angle, white, style)
+    }
 }
 
 draw_actions :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
@@ -604,37 +741,39 @@ draw_actions :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
     if action_page.menu != .NONE then draw_action_menu(canvas, layout, fonts, cell, now)
 }
 
-// What an action does: its symbol as the table has it, and its words beside
-// it.
+// What an action does, in words (beside the big symbol, its spots').
 draw_words :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, parts: Editor_Parts, a: Custom_Action, cell: f32) {
     with scratch.rewind()
-    area := words_area(layout, parts)
-    text := `scratch action_text(a)
-    room := area.z - 1.9 * cell
-    *font := fonts.card
-    *lines: [4] string
-    *count: i64 = 0
-    for f: [3] Draw.Font⟦fonts.label, fonts.small, fonts.card⟧ {
-        font = f
-        lines, count = wrap_words(f, text, room)
-        if f32'count * offer_line_pitch(f, cell) <= area.w and count < 4
-            break
+    shape := `scratch words_shape(layout, fonts, parts, a)
+    font := shape.font
+    pitch := offer_line_pitch(font, cell)
+    top := shape.emblem.y - f32'shape.count * pitch / 2
+    for line, i: shape.lines[:shape.count] {
+        baseline := V2⟨shape.left, top + (f32'i + 0.5) * pitch + f32'font.cap_height / 2⟩
+        canvas.draw_text(font, editor_place(layout, baseline), `scratch fitted_text(font, line, shape.room), EDITOR_INK, angle: editor.angle)
+    }
+}
+
+// The big symbol, or one of its corners: its small symbol, or, with none, a +
+// (at its lower right its amount, as the table shows it there).
+draw_emblem :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, s: Action_Spot, a: Custom_Action, cell: f32) {
+    at := editor_place(layout, s.box.xy + s.box.zw / 2)
+    r := s.box.w / 2
+    angle := editor.angle
+    page_tip(.ACTION_SYMBOL, layout, s.box)
+    if s.index == MAIN_GLYPH {
+        draw_glass_circle(canvas, at, r, angle, action_colour(a), 0.45, 1, cell)
+        draw_action_glyph(canvas, a.glyph, at, angle, cell * ATTACK_EM * 1.3, action_colour(a), 0.85, 1, cell)
+
+        return
     }
 
-    *widest: f32 = 0
-    for line: lines[:count] { widest = Math.max(widest, f32'font.text_width(line)) }
-    whole := Math.min(widest, room) + 1.9 * cell
-    left := area.x + (area.z - whole) / 2
-    middle := area.y + area.w / 2
-    at := editor_place(layout, V2⟨left + 0.75 * cell, middle⟩)
-    draw_glass_circle(canvas, at, 0.62 * cell, editor.angle, action_colour(a), 0.45, 1, cell)
-    draw_action_symbol(canvas, fonts, at, editor.angle, cell, a, 1, 1, ⟨⟩, true)
-    pitch := offer_line_pitch(font, cell)
-    top := middle - f32'count * pitch / 2
-    for line, i: lines[:count] {
-        baseline := V2⟨left + 1.9 * cell, top + (f32'i + 0.5) * pitch + f32'font.cap_height / 2⟩
-        canvas.draw_text(font, editor_place(layout, baseline), `scratch fitted_text(font, line, room), EDITOR_INK, angle: editor.angle)
-    }
+    draw_dome(canvas, at, r, angle)
+    point := glyph_of(a, s.index)
+    amount := if s.index == RIGHT_GLYPH then `scratch action_badge(a) else ""
+    if point != 0 then draw_plain_glyph(canvas, fonts, point, at, 1.15 * r, angle, PAGE_BUTTON_INK)
+    else if amount != "" then draw_centred(canvas, s.font, at, angle, amount, PAGE_BUTTON_INK)
+    else draw_icon_at(canvas, ADD_ICON, at, 1.1 * r, faded(PAGE_BUTTON_INK, 0.5), angle: angle)
 }
 
 draw_spot :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, s: Action_Spot, cell: f32, now: f64) {
@@ -658,8 +797,11 @@ draw_spot :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, s: Action_Spot
         case .DELETE: draw_delete_profile_button(canvas, layout, fonts.small, action_parts(layout), cell, now, tip: .DELETE_ACTION)
         case .SYMBOL:
             a := shown_action()
-            if a != null then draw_plain_glyph(canvas, fonts, a.glyph, at, 0.56 * cell, angle, action_colour(a^))
+            if a != null then draw_plain_symbol(canvas, fonts, a^, at, 0.56 * cell, angle, action_colour(a^))
             page_tip(.ACTION_SYMBOL, layout, s.box)
+        case .EMBLEM:
+            emblem_of := shown_action()
+            if emblem_of != null then draw_emblem(canvas, layout, fonts, s, emblem_of^, cell)
         case .NAME: page_tip(.NAME, layout, s.box)
         case .ROW: draw_action_row(canvas, layout, fonts, s, cell)
         case .ROW_DECK, .ROW_TABLE:
@@ -707,7 +849,9 @@ draw_spot :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, s: Action_Spot
                 fill_editor_box(canvas, layout, ⟨s.box.x + inset, s.box.y + inset, s.box.z - 2 * inset, s.box.w - 2 * inset⟩, 0.16 * cell, faded(PICK_CHOSEN, 0.3))
             }
 
-            draw_plain_glyph(canvas, fonts, ACTION_GLYPHS[s.index], at, 0.62 * cell, angle, if s.lit then PICK_CHOSEN else PAGE_BUTTON_INK)
+            glyph_ink := if s.lit then PICK_CHOSEN else PAGE_BUTTON_INK
+            if s.index == NO_GLYPH then draw_icon_at(canvas, CROSS_ICON, at, 0.5 * cell, glyph_ink, angle: angle)
+            else draw_plain_glyph(canvas, fonts, ACTION_GLYPHS[s.index], at, 0.62 * cell, angle, glyph_ink)
         case .NONE: _
     }
 }
@@ -751,7 +895,7 @@ draw_action_row :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, s: Actio
     groove := draw_name_plaque(canvas, layout, s.box, cell, lit: s.lit)
     at := editor_place(layout, V2⟨s.box.x + radius, middle_y⟩)
     if s.lit then draw_icon_at(canvas, TICK_ICON, at, 0.62 * cell, PICK_CHOSEN, angle: editor.angle)
-    else draw_plain_glyph(canvas, fonts, a.glyph, at, 0.6 * cell, editor.angle, action_colour(a))
+    else draw_plain_symbol(canvas, fonts, a, at, 0.56 * cell, editor.angle, action_colour(a))
 
     left := groove + 0.3 * cell
     toggles: f32 = if action_page.picking then 0.5 else 1.85
@@ -1008,7 +1152,7 @@ touch_spot :: (w: ^Window, kind: Spot_Kind, index: i64, at: V2, now: f64) {
                 remove_action(place)
                 cue_sample(.DECK_POP, at: at)
             }
-        case .SYMBOL: open_menu(.SYMBOL, 0, at)
+        case .SYMBOL, .EMBLEM: open_menu(.SYMBOL, index, at)
         case .ROW:
             if action_page.picking {
                 action_page.picked[index] = !action_page.picked[index]
@@ -1033,8 +1177,8 @@ touch_spot :: (w: ^Window, kind: Spot_Kind, index: i64, at: V2, now: f64) {
         case .VERB: open_menu(.VERB, index, at)
         case .AMOUNT: open_menu(.AMOUNT, index, at)
         case .NOUN: open_menu(.NOUN, index, at)
-        case .X_LOW: open_menu(.X_LOW, 0, at)
-        case .X_HIGH: open_menu(.X_HIGH, 0, at)
+        case .X_LOW: open_menu(.X_LOW, index, at)
+        case .X_HIGH: open_menu(.X_HIGH, index, at)
         case .THEN:
             add_clause(place)
             cue_sample(.DECK_ADD, at: at)
@@ -1110,7 +1254,12 @@ take_choice :: (i: i64, kind: Spot_Kind, index: i64) {
     menu := action_page.menu
     clause := Math.clamp(action_page.clause, 0, library.list[i].count - 1)
     if kind == .GLYPH {
-        library.list[i].glyph = ACTION_GLYPHS[Math.clamp(index, 0, ACTION_GLYPHS.count - 1)]
+        point: i32 = if index == NO_GLYPH then 0 else ACTION_GLYPHS[Math.clamp(index, 0, ACTION_GLYPHS.count - 1)]
+        if action_page.clause is {
+            case LEFT_GLYPH: library.list[i].left_glyph = point
+            case RIGHT_GLYPH: library.list[i].right_glyph = point
+            case: if point != 0 then library.list[i].glyph = point
+        }
     }
     else if kind != .CHOICE or index >= NUMBER_CHOICE {
         was, least := asked_number(library.list[i])
@@ -1119,11 +1268,11 @@ take_choice :: (i: i64, kind: Spot_Kind, index: i64) {
         if menu is {
             // (each end of the range pushes the other along)
             case .X_LOW:
-                library.list[i].x_low = number
-                library.list[i].x_high = Math.max(library.list[i].x_high, number)
+                library.list[i].clauses[clause].low = number
+                library.list[i].clauses[clause].high = Math.max(library.list[i].clauses[clause].high, number)
             case .X_HIGH:
-                library.list[i].x_high = number
-                library.list[i].x_low = Math.min(library.list[i].x_low, number)
+                library.list[i].clauses[clause].high = number
+                library.list[i].clauses[clause].low = Math.min(library.list[i].clauses[clause].low, number)
             case .AMOUNT:
                 library.list[i].clauses[clause].amount = .NUMBER
                 library.list[i].clauses[clause].number = number
@@ -1171,15 +1320,35 @@ an_action_is_made_of_choices :: () #test {
     action_page.clause = 1
     take_choice(made, .CHOICE, i64'Amount.X)
     assert(action_page.menu == .NONE, "chosen: the menu closed")
-    assert(`scratch action_text(library.list[made]) == "Each opponent loses X life, then you gain X life", `scratch action_text(library.list[made]))
+    assert(`scratch action_text(library.list[made]) == "All opponents lose X life, then you gain Y life", `scratch action_text(library.list[made]))
 
-    // (X's range, each end pushing the other)
+    // (Y's range, each end pushing the other, X's as it was)
     action_page.menu = .X_HIGH
     take_choice(made, .CHOICE, NUMBER_CHOICE + 5)
     action_page.menu = .X_LOW
     take_choice(made, .CHOICE, NUMBER_CHOICE + 8)
     take_choice(made, .MORE, 0)
-    assert(library.list[made].x_low == 9 and library.list[made].x_high == 9 or action_page.menu == .NONE, "pushed along")
+    ranged := library.list[made].clauses
+    assert(ranged[1].low == 8 and ranged[1].high == 8 and ranged[0].high == MOST_OF_ANYTHING, "pushed along")
+
+    // (three clauses and no more)
+    add_clause(made)
+    add_clause(made)
+    assert(library.list[made].count == 3, "three at most")
+    remove_clause(made, 2)
+
+    // (its symbols: a corner's chosen, then none again; the main one never
+    // none)
+    open_menu(.SYMBOL, LEFT_GLYPH, ⟨0, 0⟩)
+    take_choice(made, .GLYPH, 3)
+    open_menu(.SYMBOL, RIGHT_GLYPH, ⟨0, 0⟩)
+    take_choice(made, .GLYPH, 5)
+    assert(library.list[made].left_glyph == ACTION_GLYPHS[3] and library.list[made].right_glyph == ACTION_GLYPHS[5], "a symbol in each corner")
+    open_menu(.SYMBOL, LEFT_GLYPH, ⟨0, 0⟩)
+    take_choice(made, .GLYPH, NO_GLYPH)
+    open_menu(.SYMBOL, MAIN_GLYPH, ⟨0, 0⟩)
+    take_choice(made, .GLYPH, 7)
+    assert(library.list[made].left_glyph == 0 and library.list[made].glyph == ACTION_GLYPHS[7], "none in the left, the main one another")
 
     // (a target named, a later clause's is that player)
     action_page.menu = .WHO

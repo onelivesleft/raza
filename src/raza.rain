@@ -1508,7 +1508,14 @@ glass_symbol_box :: (fonts: Fonts, cell: f32, kind: Action, widest := false, bad
     }
     else if is_custom(kind) {
         a := custom_of(kind)
-        amount := if a != null and badged then `scratch action_badge(a^) else ""
+        if a != null {
+            corner := V2⟨CORNER_GLYPH_SIZE, CORNER_GLYPH_SIZE⟩ * (cell / 2)
+            if a.left_glyph != 0 then low = Math.min(low, corner_glyph_middle(false, cell) - corner)
+            if a.right_glyph != 0 then high = Math.max(high, corner_glyph_middle(true, cell) + corner)
+            if a.left_glyph != 0 then high.y = Math.max(high.y, corner_glyph_middle(false, cell).y + corner.y)
+        }
+
+        amount := if a != null and badged and a.right_glyph == 0 then `scratch action_badge(a^) else ""
         if amount != "" {
             badge_middle, badge_half := action_badge_box(fonts, cell, amount)
             low = Math.min(low, badge_middle - badge_half)
@@ -3023,6 +3030,8 @@ Picker :: struct {
     subject: i64 = -1 // for SET_COMMANDER: which seat's commander damage is being set
     partner: bool // true when dealing or setting a seat's partner commander damage
     counter: Noun = .POISON // for SET_COUNTER: which
+    clause: i64 // a custom action's: which of its clauses' numbers it asks for
+    numbers: [MAX_CLAUSES] i32 // ...and those chosen before it
     at: V2 // where it was asked for: where the finger let go, or touched
 }
 
@@ -3124,12 +3133,13 @@ picker_frame :: (layout: Layout, picker: Picker -> origin: V2, angle: f32, pitch
     margin := 0.15 * cell
     half := f32'PICK_COLUMNS / 2 * pitch + GLASS_PAD * cell
     up := PICK_KEYS_TALL * pitch
+    heading: f32 = if picker.mode == .DEAL and is_custom(picker.kind) then (PICK_HEADING_TALL + PICK_BUTTON_GAP) * cell else 0
     below := (GLASS_PAD + PICK_BUTTON_GAP + PICK_BUTTON_TALL) * cell
 
     // (moved, if it must be, to keep the keys and the buttons below them a
     // little in from the screen's edges)
     placed_at := placed(picker.at, angle, V2⟨0, (up - below) / 2⟩)
-    low, high := turned_bounds(placed_at, angle, box_corners(V2⟨0 - half, 0 - up⟩, V2⟨half, below⟩)[:])
+    low, high := turned_bounds(placed_at, angle, box_corners(V2⟨0 - half, 0 - up - heading⟩, V2⟨half, below⟩)[:])
     origin = placed_at + onto_screen(low, high, layout.size, margin)
 }
 
@@ -3138,6 +3148,7 @@ picker_frame :: (layout: Layout, picker: Picker -> origin: V2, angle: f32, pitch
 // deck's count is written in (profile_share's).
 PICK_BUTTON_GAP :: 0.12
 PICK_BUTTON_TALL :: 0.8
+PICK_HEADING_TALL :: 0.66 // what a custom action's number is for, over the keys
 PICK_CHOSEN :: Draw.rgb(0x7CE08C)
 
 // The number grid's cross or tick, in its frame (x across as its player
@@ -3698,7 +3709,7 @@ strike_confirm :: (screen: *Screen_State, timeline: *Timeline, game: *Game, spli
 
     cue_sample(.CONFIRM, at: origin, volume: 0.72, replaces_tick: true)
     if is_custom(confirm.kind) {
-        use_action(timeline, game, splits, confirm.kind, confirm.from, confirm.to, button.damage)
+        take_number(screen, timeline, game, splits, confirm.kind, confirm.from, confirm.to, first_asking_of(confirm.kind), ⟨⟩, button.damage, confirm.at)
         return
     }
 
@@ -7321,6 +7332,19 @@ draw_picker :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, picker: Pick
     middle_grid := V2⟨0, 0 - tall / 2⟩
     half_grid := V2⟨f32'PICK_COLUMNS / 2 * pitch + pad, tall / 2 + pad⟩
     draw_glass_box(canvas, placed(origin, angle, middle_grid), angle, half_grid, 0.24 * cell, GLASS_CYAN, 0.56, 1, cell, panel: true, aura: 0.68)
+
+    // What a custom action asks it for: its clause in words, its letter in it
+    // ("You gain Y life").
+    custom := if picker.mode == .DEAL then custom_of(picker.kind) else null
+    if custom != null {
+        half_heading := V2⟨half_grid.x, PICK_HEADING_TALL / 2 * cell⟩
+        heading_at := placed(origin, angle, ⟨0, 0 - tall - pad - PICK_BUTTON_GAP * cell - half_heading.y⟩)
+        draw_glass_box(canvas, heading_at, angle, half_heading, 0.2 * cell, GLASS_CYAN, 0.4, 1, cell)
+        asks := `scratch with_capital(clause_text(custom^, picker.clause))
+        room := 2 * half_heading.x - 0.3 * cell
+        heading_font := if f32'fonts.label.text_width(asks) <= room then fonts.label else fonts.small
+        draw_centred(canvas, heading_font, heading_at, angle, `scratch fitted_text(heading_font, asks, room), Draw.rgb(0xFFFFFF))
+    }
 
     // Subtle etched crystal rule separating the tens strip from the units
     // keypad.

@@ -19,7 +19,7 @@ part: the further the drag goes, the more damage.
 - **Life shortcuts** beside each total (+1, -1, or any amount),
   commander tax, conceding, and immortality, each turned on per player in
   their options.
-- **Custom actions**, made from what cards commonly do ("each opponent loses X
+- **Custom actions**, made from what cards commonly do ("all opponents lose X
   life, then you gain that much life"), put on a deck or on the table for
   everyone, and shared by QR code; with energy, experience and rad counters.
 - **Undo and redo** for everything, and several players can act at once.

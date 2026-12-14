@@ -1,31 +1,39 @@
-// Custom actions as a QR code's bytes, and back (the user's "Individual
-// actions and selected groups of actions can generate a QR code for sharing"):
-// "RZ", then ACTIONS_MARK where a profile's has its version (so a Raza from
-// before them says the code's a newer one's), then ACTIONS_VERSION, then how
-// many (6 bits) and each, packed as a profile's code is (profile_code.rain),
-// which carries its own decks' the same way: its name's length (6) and bytes,
-// its symbol (12, from GLYPH_FIRST), how many clauses less one (2), X's lowest
-// and highest (7 each), and each clause's who, verb and amount (3 each), number
-// (7) and noun (3).
+// Custom actions as a QR code's bytes, and back (the user's "Individual actions
+// and selected groups of actions can generate a QR code for sharing"): "RZ",
+// then ACTIONS_MARK where a profile's has its version (so a Raza from before
+// them says the code's a newer one's), then ACTIONS_VERSION, then how many (6
+// bits) and each, packed as a profile's code is (profile_code.rain), which
+// carries its own decks' the same way: its name's length (6) and bytes, its
+// symbol (12, from GLYPH_FIRST), its lower left's and lower right's (whether it
+// has it, 1, then as its symbol), how many clauses less one (2), and each
+// clause's who, verb and amount (3 each), number (7) and noun (3), and where
+// its number's asked for the lowest and highest it can be (7 each).
 
 ACTIONS_MARK :: 0x41 // "A"
 ACTIONS_VERSION :: 1
 GLYPH_FIRST :: 0xE600
-ACTION_BITS :: 6 + 8 * NAME_BYTES + 12 + 2 + 7 + 7 + MAX_CLAUSES * 19 // the most one takes
+ACTION_BITS :: 6 + 8 * NAME_BYTES + 12 + 2 * 13 + 2 + MAX_CLAUSES * (19 + 14) // the most one takes
 
 put_action :: (b: *Code_Bits, a: Custom_Action) #pure {
     put_bits(b, a.name.count, 6)
     for c: a.name.bytes[:a.name.count] { put_bits(b, i64'c, 8) }
     put_bits(b, i64'a.glyph - GLYPH_FIRST, 12)
+    for glyph: [2] i32⟦a.left_glyph, a.right_glyph⟧ {
+        put_bits(b, i64'(glyph != 0), 1)
+        if glyph != 0 then put_bits(b, i64'glyph - GLYPH_FIRST, 12)
+    }
+
     put_bits(b, a.count - 1, 2)
-    put_bits(b, i64'a.x_low, 7)
-    put_bits(b, i64'a.x_high, 7)
     for c: a.clauses[:a.count] {
         put_bits(b, i64'c.who, 3)
         put_bits(b, i64'c.verb, 3)
         put_bits(b, i64'c.amount, 3)
         put_bits(b, i64'c.number, 7)
         put_bits(b, i64'c.noun, 3)
+        if asks_number(c) {
+            put_bits(b, i64'c.low, 7)
+            put_bits(b, i64'c.high, 7)
+        }
     }
 }
 
@@ -42,9 +50,19 @@ take_coded_action :: (r: *Code_Reader -> a: Custom_Action) [damaged] {
     a.name.set(string'name[:length])
     point := r.take_bits(12) + GLYPH_FIRST
     if glyph_known(point) then a.glyph = i32'point
+    *small: [2] i32
+    for *s: small {
+        if r.take_bits(1) == 1 {
+            small_point := r.take_bits(12) + GLYPH_FIRST
+            if glyph_known(small_point) then s = i32'small_point
+        }
+    }
+
+    a.left_glyph = small[0]
+    a.right_glyph = small[1]
     a.count = r.take_bits(2) + 1
-    a.x_low = i32'r.take_bits(7)
-    a.x_high = i32'r.take_bits(7)
+    if a.count > MAX_CLAUSES then fail: damaged
+
     for i: 0 < a.count {
         who := r.take_bits(3)
         verb := r.take_bits(3)
@@ -55,6 +73,10 @@ take_coded_action :: (r: *Code_Reader -> a: Custom_Action) [damaged] {
             fail: damaged
 
         a.clauses[i] = ⟨who: Who'who, verb: Verb'verb, amount: Amount'amount, number: i32'number, noun: Noun'noun⟩
+        if asks_number(a.clauses[i]) {
+            a.clauses[i].low = i32'r.take_bits(7)
+            a.clauses[i].high = i32'r.take_bits(7)
+        }
     }
 
     if r.over then fail: damaged
@@ -146,9 +168,10 @@ action_codes_round_trip :: () #test {
         for 1 <= 3 { if _ := new_action() is full then assert(false, "room") }
         library.list[0].name.set("Drain")
         library.list[0].count = 2
-        library.list[0].clauses[0] = ⟨who: .EACH_OPPONENT, verb: .LOSES, amount: .X, noun: .LIFE⟩
+        library.list[0].clauses[0] = ⟨who: .EACH_OPPONENT, verb: .LOSES, amount: .X, noun: .LIFE, low: 2, high: 5⟩
         library.list[0].clauses[1] = ⟨who: .YOU, verb: .GAINS, amount: .THAT_MUCH, noun: .LIFE⟩
-        library.list[0].x_high = 5
+        library.list[0].left_glyph = GLYPH_FIRST
+        library.list[0].right_glyph = 0xEA50
         library.list[2].glyph = 0xE604
         library.list[2].clauses[0] = ⟨who: .TARGET_PLAYER, verb: .GAINS, number: 99, noun: .RAD⟩
         *picked: [MAX_ACTIONS] bool
