@@ -148,10 +148,14 @@ Raza :: program {
 #import UI
 #import Wide
 
+#include "action_code.rain"
+#include "action_page.rain"
+#include "action_play.rain"
 #include "backlit_glass.rain"
 #include "brushed_bronze.rain"
 #include "commanders.rain"
 #include "count-table.rain"
+#include "custom_actions.rain"
 #include "elements.rain"
 #include "frames.rain"
 #include "game.rain"
@@ -163,6 +167,7 @@ Raza :: program {
 #include "layout.rain"
 #include "life_font.rain"
 #include "log.rain"
+#include "mana_glyphs.rain"
 #include "materials.rain"
 #include "motes.rain"
 #include "profile_code.rain"
@@ -1106,7 +1111,7 @@ attack_rows_of :: (layout: Layout, k: i64, count: i64, together: i64 -> across: 
 }
 
 // The most attack icons a seat shows.
-MAX_ATTACK_SLOTS :: 10
+MAX_ATTACK_SLOTS :: 12
 
 // Where the attack icons of a part with no room for a row between its life
 // total and the pill go (one pinched, as lay_out marks it), in its player's
@@ -1115,17 +1120,20 @@ MAX_ATTACK_SLOTS :: 10
 // line's icons as near its middle as clear the pill, either side of it, or
 // all on the side its part lies (five players' side parts, upright); closer
 // together where they'd not fit, and left to right in their order.
-pinched_places :: (layout: Layout, k: i64, count: i64 -> places: [MAX_ATTACK_SLOTS] V2) #pure {
+// Clear of the buttons in its corners where there's a way to be.
+pinched_places :: (layout: Layout, k: i64, count: i64, corners: Corner_Controls -> places: [MAX_ATTACK_SLOTS] V2) #pure {
     seat := layout.seats[k]
     cell := widget_cell(layout)
     half := slot_half_for(f32'layout.life_size)
     spot_above := 0 - local_of(seat.middle, seat.angle, seat.icon).y
     places = ⟨⟩
-    for attempt: 0 < 2 * PINCHED_SQUEEZES.count {
+    for attempt: 0 < 5 * PINCHED_SQUEEZES.count {
         // (toward the centre alone at every squeeze, before any go beside the
-        // wheels, where the life shortcuts are)
+        // wheels, where the life shortcuts are: then the spot's line and one
+        // below it, then one above those too, before they're scattered over
+        // every line)
         squeeze := PINCHED_SQUEEZES[attempt % PINCHED_SQUEEZES.count]
-        rows := if attempt < PINCHED_SQUEEZES.count then PINCHED_ROWS[:3] else PINCHED_ROWS[:]
+        rows := if attempt / PINCHED_SQUEEZES.count is { case 0: PINCHED_ROWS[:3]; case 1: PINCHED_BESIDE[:2]; case 2: PINCHED_BESIDE[:3]; case: PINCHED_ROWS[:] }
         places = ⟨⟩
         apart := 2 * DAMAGE_ICON_APART * squeeze * cell
         *placed_count: i64 = 0
@@ -1138,7 +1146,9 @@ pinched_places :: (layout: Layout, k: i64, count: i64 -> places: [MAX_ATTACK_SLO
                         continue side
 
                     x := side * f32'step * PINCHED_STEP * cell
-                    *free := attack_fits(layout, seat, placed(seat.icon, seat.angle, ⟨x, y⟩))
+                    middle := placed(seat.icon, seat.angle, ⟨x, y⟩)
+                    *free := attack_fits(layout, seat, middle)
+                    if attempt < 4 * PINCHED_SQUEEZES.count and !corners.clear_of_corners(middle, DAMAGE_ICON_RADIUS * cell) then free = false
 
                     // (clear of the wheels and the chips round them)
                     beyond := V2⟨Math.max(Math.abs(x) - half.x, 0), Math.max(Math.abs(y - spot_above) - half.y, 0)⟩
@@ -1163,8 +1173,31 @@ pinched_places :: (layout: Layout, k: i64, count: i64 -> places: [MAX_ATTACK_SLO
     }
 }
 
+// The buttons in a part's corners (its profile's, its deck's and its
+// options'): where, and how far each reaches.
+Corner_Controls :: struct {
+    at: [3] V2
+    radii: [3] f32
+}
+
+corner_controls :: (layout: Layout, k: i64 -> Corner_Controls) {
+    button := FIVE_COLOURS_SIDE / 2 * cell_of(layout)
+    return ⟨⟦toggle_folded(layout, k), commander_button_place(layout, k), options_folded(layout, k)⟧, ⟦button, commander_button_radius(layout), button⟧⟩
+}
+
+// Whether something `reach` round a point is clear of them.
+clear_of_corners :: (corners: Corner_Controls, p: V2, reach: f32 -> bool) #pure {
+    for at, i: corners.at {
+        if Math.length(at - p) < corners.radii[i] + reach
+            return false
+    }
+
+    return true
+}
+
 PINCHED_SQUEEZES :: [4] f32⟦1, 0.9, 0.8, 0.7⟧
 PINCHED_ROWS :: [6] f32⟦0, -1, -2, 1, 2, 3⟧ // (from the spot, toward the player: those below it beside the wheels)
+PINCHED_BESIDE :: [3] f32⟦0, 1, -1⟧
 PINCHED_STEPS :: 100
 PINCHED_STEP :: 0.05 // (widget cells)
 
@@ -1180,7 +1213,7 @@ pinched_cache: Pinched_Cache
 pinched_place :: (layout: Layout, k: i64, i: i64, count: i64 -> V2) {
     key := Attack_Rows_Key⟨layout.seats[k], layout.size, layout.centre, cell_of(layout), widget_cell(layout), count, 0⟩
     if !pinched_cache.made[k] or !(pinched_cache.keys[k] == key) {
-        found := pinched_places(layout, k, count)
+        found := pinched_places(layout, k, count, corner_controls(layout, k))
         pinched_cache.made[k] = true
         pinched_cache.keys[k] = key
         pinched_cache.places[k] = found
@@ -1196,7 +1229,7 @@ Attack_Slot :: struct {
 
 // The attack icons a seat displays (in order): plain damage and commander
 // actions first (`together`), duplicating commander actions for the seat's
-// partner commander when playing a partner deck.
+// partner commander when playing a partner deck; and the custom actions last.
 attack_slots_of :: (game: Game, k: i64 -> slots: [MAX_ATTACK_SLOTS] Attack_Slot, count: i64, together: i64) {
     slots = ⟨⟩
     count = 0
@@ -1218,6 +1251,20 @@ attack_slots_of :: (game: Game, k: i64 -> slots: [MAX_ATTACK_SLOTS] Attack_Slot,
             count += 1
             together += 1
         }
+    }
+
+    // (then the custom ones: their deck's own, and the table's)
+    if has_seat_action(game, k) and count < MAX_ATTACK_SLOTS {
+        slots[count] = ⟨seat_kind(k), false⟩
+        count += 1
+    }
+
+    _, on_table := table_actions()
+    for i: 0 < on_table {
+        if count >= MAX_ATTACK_SLOTS then break i
+
+        slots[count] = ⟨table_kind(i), false⟩
+        count += 1
     }
 }
 
@@ -1369,11 +1416,18 @@ move_split_with_clearance :: (splits: *Splits, k: i64, share: f32, size: V2, wid
 // Its main shape's middle at a place (the table's icons', whose rows are laid
 // out by it); or, centred, the middle of the whole, its badges or sign too
 // (glass_symbol_box's): set alone, in a toggle or beside a number.
-draw_glass_damage_symbol :: (canvas: *Draw.Canvas, fonts: Fonts, place: V2, angle: f32, cell: f32, kind: Action, shows: f32, glow_scale: f32 = 1.0, centred := false, lamp: V4 = ⟨⟩) {
-    whole_middle, _ := glass_symbol_box(fonts, cell, kind)
+draw_glass_damage_symbol :: (canvas: *Draw.Canvas, fonts: Fonts, place: V2, angle: f32, cell: f32, kind: Action, shows: f32, glow_scale: f32 = 1.0, centred := false, lamp: V4 = ⟨⟩, badged := true) {
+    whole_middle, _ := glass_symbol_box(fonts, cell, kind, badged: badged)
     at := if centred then placed(place, angle, whole_middle * -1.0) else place
     if self_life_delta(kind) != 0 {
         draw_life_shortcut(canvas, fonts, at, angle, cell, kind, shows, glow_scale)
+        return
+    }
+
+    if is_custom(kind) {
+        a := custom_of(kind)
+        if a != null then draw_action_symbol(canvas, fonts, at, angle, cell, a^, shows, glow_scale, lamp, badged)
+
         return
     }
 
@@ -1382,12 +1436,14 @@ draw_glass_damage_symbol :: (canvas: *Draw.Canvas, fonts: Fonts, place: V2, angl
         case .DAMAGE, .LIFELINK: .DAMAGE
         case .POISON: .POISON
         case .COMMANDER, .COMMANDER_LIFELINK, .GAIN_ONE, .LOSE_ONE, .GAIN_TWO, .LOSE_TWO, .COMMANDER_ONLY, .LIFE_UP, .LIFE_DOWN: .COMMANDER
+        case .CUSTOM, .SEAT_ONE, .SEAT_TWO, .SEAT_THREE, .SEAT_FOUR, .SEAT_FIVE, .SEAT_SIX, .TABLE_ONE, .TABLE_TWO, .TABLE_THREE: .COMMANDER
     }
 
     shape_col := if kind is {
         case .DAMAGE, .LIFELINK: GLASS_STEEL
         case .POISON: GLASS_VENOM
         case .COMMANDER, .COMMANDER_LIFELINK, .GAIN_ONE, .LOSE_ONE, .GAIN_TWO, .LOSE_TWO, .COMMANDER_ONLY, .LIFE_UP, .LIFE_DOWN: GLASS_AMBER
+        case .CUSTOM, .SEAT_ONE, .SEAT_TWO, .SEAT_THREE, .SEAT_FOUR, .SEAT_FIVE, .SEAT_SIX, .TABLE_ONE, .TABLE_TWO, .TABLE_THREE: GLASS_AMBER
     }
 
     draw_glass_icon(canvas, shape, at, angle, em, shape_col, 0.85 * glow_scale, shows, cell, lamp: lamp)
@@ -1424,7 +1480,7 @@ BADGE_Y :: 0.19
 // draw_life_shortcut place them). A life shortcut's main, its change, as it
 // is (centred in an option's circle by what it shows), or, widest, taken as
 // "+X" whatever it is (the table's: so a column's hearts line up).
-glass_symbol_box :: (fonts: Fonts, cell: f32, kind: Action, widest := false -> middle: V2, half: V2) {
+glass_symbol_box :: (fonts: Fonts, cell: f32, kind: Action, widest := false, badged := true -> middle: V2, half: V2) {
     *low: V2
     *high: V2
     if self_life_delta(kind) != 0 {
@@ -1449,6 +1505,15 @@ glass_symbol_box :: (fonts: Fonts, cell: f32, kind: Action, widest := false -> m
         heart, heart_half := shortcut_heart(fonts, cell)
         low = Math.min(low, heart - heart_half)
         high = Math.max(high, heart + heart_half)
+    }
+    else if is_custom(kind) {
+        a := custom_of(kind)
+        amount := if a != null and badged then `scratch action_badge(a^) else ""
+        if amount != "" {
+            badge_middle, badge_half := action_badge_box(fonts, cell, amount)
+            low = Math.min(low, badge_middle - badge_half)
+            high = Math.max(high, badge_middle + badge_half)
+        }
     }
     else if kind != .DAMAGE {
         right := V2⟨BADGE_X, BADGE_Y⟩ * cell
@@ -1551,6 +1616,16 @@ ATTACK_ACCENT :: [Action] Draw.RGBA⟦
     COMMANDER_ONLY: COMMANDER_PARCHMENT,
     LIFE_UP: LIFE_GAIN_JADE,
     LIFE_DOWN: LIFE_LOSS_CORAL,
+    CUSTOM: COMMANDER_PARCHMENT,
+    SEAT_ONE: COMMANDER_PARCHMENT,
+    SEAT_TWO: COMMANDER_PARCHMENT,
+    SEAT_THREE: COMMANDER_PARCHMENT,
+    SEAT_FOUR: COMMANDER_PARCHMENT,
+    SEAT_FIVE: COMMANDER_PARCHMENT,
+    SEAT_SIX: COMMANDER_PARCHMENT,
+    TABLE_ONE: COMMANDER_PARCHMENT,
+    TABLE_TWO: COMMANDER_PARCHMENT,
+    TABLE_THREE: COMMANDER_PARCHMENT,
 ⟧
 
 // Each player's damage symbols: carved directly out of sky-backlit frosted
@@ -1573,7 +1648,9 @@ draw_damage_icons :: (canvas: *Draw.Canvas, layout: Layout, game: Game, screen: 
             // (one its arrow comes from drawn after the arrow, over it)
             if icon_dragged(screen, k, slot.kind, slot.partner) then continue slot
 
-            draw_glass_damage_symbol(canvas, as_widget(fonts), at, seat.angle, cell, slot.kind, 1)
+            // (a custom action that's tapped lit under the finger)
+            lit := is_tapped(slot.kind) and fingered(screen.fingers, at, DAMAGE_ICON_RADIUS * cell)
+            draw_glass_damage_symbol(canvas, as_widget(fonts), at, seat.angle, cell, slot.kind, 1, glow_scale: touch_lit(1, lit))
             if has_partner and is_commander(slot.kind) {
                 pip_at := placed(at, seat.angle, V2⟨-0.24, -0.22⟩ * cell)
                 draw_commander_pip(canvas, team_commander_of(game, k, slot.partner), pip_at, 0.17 * cell, seat.angle, cell)
@@ -1754,19 +1831,21 @@ fill_toggle_cache :: (layout: Layout) {
 // (OPTIONS_GLYPH) as the colours fold into theirs, and opened by it; turned
 // on and off as the colours are, a run of taps one step to undo.
 
-OPTION_KINDS :: [11] Action⟦.GAIN_ONE, .GAIN_TWO, .LIFE_UP, .COMMANDER, .LOSE_ONE, .LOSE_TWO, .LIFE_DOWN, .COMMANDER_ONLY, .LIFELINK, .POISON, .COMMANDER_LIFELINK⟧
+OPTION_KINDS :: [10] Action⟦.GAIN_ONE, .CUSTOM, .LIFE_UP, .COMMANDER, .LOSE_ONE, .LIFE_DOWN, .COMMANDER_ONLY, .LIFELINK, .POISON, .COMMANDER_LIFELINK⟧
 CONCEDE_CORAL :: Draw.rgb(0xE86A5E)
 IMMORTAL_GOLD :: Draw.rgb(0xF6D365)
 IMMORTAL_GLYPH :: "\u{E95A}" // Mana ms-ability-indestructible
 IMMORTAL_OPTION_SLOT :: 10 // column 2, row 2 (under lifelink and poison)
 IMMORTAL_OPTION_INDEX :: 11
-// Each option's place in the panel's grid (OPTION_COLUMNS across, row by
-// row): each gain beside its loss (+1 -1, +2 -2, life+ life-, a row each),
-// lifelink, poison and immortal down the third column, the commander's
-// three down the right (damage, damage alone, lifelink: as attacks_of
-// orders them when they're on). (Conceding is the surrender button below
-// the panel.)
-OPTION_SLOTS :: [11] i64⟦0, 4, 8, 3, 1, 5, 9, 7, 2, 6, 11⟧
+ACTIONS_OPTION_INDEX :: 10 // the actions' page's button (the user's "+cog icon"), beside the deck's own action
+
+// Each option's place in the panel's grid (OPTION_COLUMNS across, row by row),
+// the actions' page's button's last: each gain beside its loss (+1 -1, life+
+// life-), the deck's own action and the button between them, lifelink, poison
+// and immortal down the third column, the commander's three down the right
+// (damage, damage alone, lifelink: as attacks_of orders them when they're on).
+// (Conceding is the surrender button below the panel.)
+OPTION_SLOTS :: [11] i64⟦0, 4, 8, 3, 1, 9, 7, 2, 6, 11, 5⟧
 OPTIONS_GLYPH :: "\u{E9DE}" // Mana ms-ability-improvise
 
 // Every player's options folded, as they start.
@@ -1824,6 +1903,25 @@ immortal_option_at :: (layout: Layout, screen: Screen_State, p: V2 -> seat: i64)
 
         places := options_of(layout, k)
         if Math.length(p - places[IMMORTAL_OPTION_INDEX]) <= r * 1.15 {
+            seat = k
+            return
+        }
+    }
+
+    fail: absent
+}
+
+// The actions' page's button in an open options panel at a point: its part;
+// or absent.
+actions_option_at :: (layout: Layout, screen: Screen_State, p: V2 -> seat: i64) [absent] {
+    seat = 0
+    r := TOGGLE_RADIUS * widget_cell(layout)
+    for i: 0 < layout.count {
+        k := layout.count - 1 - i
+        if controls_hidden(layout, screen, k) or !screen.options.open[k]
+            continue
+
+        if Math.length(p - options_of(layout, k)[ACTIONS_OPTION_INDEX]) <= r * 1.15 {
             seat = k
             return
         }
@@ -1982,6 +2080,13 @@ draw_options :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts,
         for kind, i: OPTION_KINDS {
             at := Math.mix(centre, spots[i], s)
             allowed := uses_commander_damage(game.format) or !is_commander(kind)
+
+            // (the deck's own action's: its symbol, or a + where it has none)
+            if kind == .CUSTOM {
+                draw_action_option(canvas, as_widget(fonts), at, r, seat.angle, cell, k, has_seat_action(game, k), fingered(screen.fingers, at, r), alpha)
+                continue kind
+            }
+
             selected := allowed and has_attack(game.attacks[k], kind)
             touched := allowed and fingered(screen.fingers, at, r)
             if selected {
@@ -1997,6 +2102,8 @@ draw_options :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts,
             draw_option_symbol(canvas, as_widget(fonts), at, seat.angle, cell, kind, symbol_alpha, touch_lit(symbol_glow, touched))
             if allowed and alpha >= 0.5 then button_tip(.OPTION, at, r, seat.angle, detail: u8'kind)
         }
+
+        draw_actions_button(canvas, as_widget(fonts), Math.mix(centre, spots[ACTIONS_OPTION_INDEX], s), r, seat.angle, cell, screen.fingers, alpha)
 
         // The Immortal toggle in slot 10 (column 2, row 2): per-game flag
         // keeping the player in the game at lethal life, commander or poison.
@@ -2843,11 +2950,17 @@ aim :: (layout: Layout, game: Game, from: i64, at: V2, kind: Action = .DAMAGE ->
 
     if is_out(game, target) then fail: missed
 
+    custom := custom_of(kind)
     if target == from {
         if !on_own_life(layout, game, from, at) then fail: missed
 
+        // (a custom action's only where it can be its own player's, and a
+        // fixed one has nothing to ask)
+        if custom != null and !can_target_self(custom^)
+            fail: missed
+
         to = from
-        amount = Drag_Amount.asked
+        amount = if is_fixed(kind) then Drag_Amount.damage(1) else Drag_Amount.asked
 
         return
     }
@@ -2857,7 +2970,7 @@ aim :: (layout: Layout, game: Game, from: i64, at: V2, kind: Action = .DAMAGE ->
     axis := seat.middle - entry
     share := Math.dot(at - entry, axis) / Math.max(Math.dot(axis, axis), 1)
     to = target
-    amount = amount_for(share, kind)
+    amount = if custom != null then custom_amount_for(custom^, share) else amount_for(share, kind)
 }
 
 // Whether a point is over a player's life total (its digits' place, as
@@ -2892,6 +3005,7 @@ Picker_Mode :: enum u8 {
     DEAL // deal attack damage or add/subtract life
     SET_POISON // set to's total poison counters (0..99)
     SET_COMMANDER // set to's total commander damage from subject (0..99)
+    SET_COUNTER // set to's total of another counter, `counter` (0..99)
 }
 
 Picker :: struct {
@@ -2908,18 +3022,19 @@ Picker :: struct {
     mode: Picker_Mode = .DEAL
     subject: i64 = -1 // for SET_COMMANDER: which seat's commander damage is being set
     partner: bool // true when dealing or setting a seat's partner commander damage
+    counter: Noun = .POISON // for SET_COUNTER: which
     at: V2 // where it was asked for: where the finger let go, or touched
 }
 
 // Open the picker pre-selected on an existing counter total (0..99) so the
 // player can adjust it or set it to 00 + 0 to clear it.
-value_picker :: (owner: i64, mode: Picker_Mode, kind: Action, current: i32, at: V2, subject: i64 = -1, partner := false -> Picker) #pure {
+value_picker :: (owner: i64, mode: Picker_Mode, kind: Action, current: i32, at: V2, subject: i64 = -1, partner := false, counter := Noun.POISON -> Picker) #pure {
     clamped := Math.clamp(current, 0, 99)
     tens := (clamped / 10) * 10
     units := clamped % 10
     page: i64 = if tens <= 30 then 0 else if tens <= 60 then 1 else 2
 
-    return Picker⟨open: true, from: owner, to: owner, tens: tens, units: units, started: clamped, tens_page: page, tens_from: f32'page, tens_progress: 1, kind: kind, mode: mode, subject: subject, partner: partner, at: at⟩
+    return Picker⟨open: true, from: owner, to: owner, tens: tens, units: units, started: clamped, tens_page: page, tens_from: f32'page, tens_progress: 1, kind: kind, mode: mode, subject: subject, partner: partner, counter: counter, at: at⟩
 }
 
 PICK_PAGE_SECONDS :: 0.22
@@ -3167,6 +3282,8 @@ Confirm :: struct {
     kind: Action = .COMMANDER
     partner: bool
     amount: i32
+    low: i32 = 1 // the least and the most it can be (amount_range's)
+    high: i32 = MOST_CONFIRMED
     at: V2 // where the finger let go
     elapsed: f32 // seconds untouched since it opened
     age: f32 // seconds since it opened (drives entrance bloom even while held)
@@ -3260,7 +3377,8 @@ confirm_buttons :: (layout: Layout, confirm: Confirm, wide: f32 -> buttons: [5] 
     buttons = ⟨⟩
     count = 0
     for button: all {
-        if button.damage < 1 then continue
+        if button.damage < confirm.low or button.damage > confirm.high
+            continue
 
         buttons[count] = button
         count += 1
@@ -3290,7 +3408,7 @@ confirm_symbol_scale :: (kind: Action -> f32) #pure {
 // label, or what its own needs.
 confirm_width :: (fonts: Fonts, confirm: Confirm, cell: f32 -> f32) {
     label := amount_label(fonts, cell, confirm.kind)
-    amount := f32'fonts.confirming.text_width("«confirm.amount»")
+    amount := f32'fonts.confirming.text_width(`scratch amount_text(confirm.kind, confirm.amount))
     number := Math.max(amount, f32'fonts.output.text_width("«confirm.amount + 2»+"))
     roomy := label.symbol_width + label.gap + Math.max(number, label.room) + 0.4 * cell
 
@@ -3482,12 +3600,14 @@ draw_confirm :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, confirm: Co
 // at a scale; its symbol that and `symbol_scale` again, its backlight
 // `glow_scale` times its own, and lit by a `lamp` (Glass_Icon_Params') or none.
 draw_confirm_amount :: (canvas: *Draw.Canvas, fonts: Fonts, font: Draw.Font, at: V2, angle: f32, cell: f32, kind: Action, amount: i32, style: Draw.Text_Style, scale: f32 = 1, shows: f32 = 1, symbol_scale: f32 = 1, glow_scale: f32 = 1, lamp: V4 = ⟨⟩) {
-    text := "«amount»"
-    label := amount_label(fonts, cell, kind)
+    // (a fixed custom action whose amount's no number is its symbol alone)
+    text := `scratch amount_text(kind, amount)
+    *label := amount_label(fonts, cell, kind)
+    if text == "" then label.gap = 0
     symbol_width := label.symbol_width * symbol_scale
     left := 0 - (symbol_width + label.gap + f32'font.text_width(text)) * scale / 2
     symbol_at := placed(at, angle, ⟨left + symbol_width * scale / 2, 0⟩)
-    draw_glass_damage_symbol(canvas, fonts, symbol_at, angle, cell * 0.88 * scale * symbol_scale, kind, shows, glow_scale: glow_scale, centred: true, lamp: lamp)
+    draw_glass_damage_symbol(canvas, fonts, symbol_at, angle, cell * 0.88 * scale * symbol_scale, kind, shows, glow_scale: glow_scale, centred: true, lamp: lamp, badged: false)
     number_at := placed(at, angle, ⟨left + (symbol_width + label.gap) * scale, f32'font.cap_height * scale / 2⟩)
     canvas.draw_text(font, number_at, text, Draw.rgba(0xFFFFFF, shows), style, angle: angle, scale: scale)
 }
@@ -3577,6 +3697,11 @@ strike_confirm :: (screen: *Screen_State, timeline: *Timeline, game: *Game, spli
     }
 
     cue_sample(.CONFIRM, at: origin, volume: 0.72, replaces_tick: true)
+    if is_custom(confirm.kind) {
+        use_action(timeline, game, splits, confirm.kind, confirm.from, confirm.to, button.damage)
+        return
+    }
+
     timeline.remember(game, splits, action: ⟨from: confirm.from, to: confirm.to, amount: button.damage, attack: confirm.kind, partner: confirm.partner⟩)
     strike_attack(game, volleys, layout, confirm.from, confirm.to, button.damage, confirm.kind, confirm.partner)
 }
@@ -3596,7 +3721,7 @@ step_confirms :: (screen: *Screen_State, timeline: *Timeline, game: *Game, split
             confirm.fold = Math.max(0, confirm.fold - seconds)
             confirm.again -= seconds
             if confirm.loops and confirm.again <= 0 {
-                confirm = ⟨open: true, from: confirm.from, to: confirm.to, kind: confirm.kind, partner: confirm.partner, amount: confirm.amount, at: confirm.at, loops: true⟩
+                confirm = ⟨open: true, from: confirm.from, to: confirm.to, kind: confirm.kind, partner: confirm.partner, amount: confirm.amount, low: confirm.low, high: confirm.high, at: confirm.at, loops: true⟩
             }
         }
         else {
@@ -4407,7 +4532,7 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
     // (the chips, poison and tax at the widgets' scale, as the rest round
     // the life total is)
     area_drop := life_area_drop(fonts)
-    chips, partner_chips := chip_places(layout, k, life_width, life_area_height(fonts), has_poison: game.poison[k] > 0, drop: area_drop, paired: paired_chips(game, k))
+    chips, partner_chips := chip_places(layout, k, life_width, life_area_height(fonts), has_poison: badge_count(game, k) > 0, badges: badge_count(game, k), drop: area_drop, paired: paired_chips(game, k))
     if uses_commander_damage(game.format) {
         for from: 0 < layout.count {
             if from == k then continue
@@ -4475,13 +4600,19 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
         button_tip(.IMMORTAL_CREST, crest, shield_w * 0.6, seat.angle)
     }
 
-    poison_visible := game.poison[k] > 0
+    // (the counters they have at the poison's place, the tax by the odometer)
+    badges := badge_count(game, k)
+    *badge: i64 = 0
+    for counter: BADGE_COUNTERS {
+        count := tally_of(game, counter, k)
+        if count <= 0 then continue
 
-    // (the poison alone at its place, the tax by the odometer)
-    poison_at := chips[k]
-    if poison_visible {
-        draw_poison_badge(canvas, poison_at, seat.angle, as_widget(fonts), game.poison[k], widget, poison_bump, lethal: lethal_poison_of(game.format))
-        if !has_conceded(game, k) then button_tip(.POISON_CHIP, poison_at, POISON_HALF * widget, seat.angle)
+        badge_at := badge_place(layout, k, chips[k], badge, badges)
+        badge += 1
+        if counter == .POISON { draw_counter_badge(canvas, badge_at, seat.angle, as_widget(fonts), counter, count, widget, poison_bump, lethal: lethal_poison_of(game.format)) }
+        else { draw_counter_badge(canvas, badge_at, seat.angle, as_widget(fonts), counter, count, widget, 0) }
+        tip: Tip_Kind = if counter == .POISON then .POISON_CHIP else .COUNTER_CHIP
+        if !has_conceded(game, k) then button_tip(tip, badge_at, POISON_HALF * widget, seat.angle)
     }
 
     if !out {
@@ -5925,9 +6056,50 @@ poison_hit_bump :: (volleys: Volleys, player: i64 -> f32) #pure {
 
 POISON_BADGE_FACE :: Draw.rgb(0x10281D)
 
-draw_poison_badge :: (canvas: *Draw.Canvas, slot: V2, angle: f32, fonts: Fonts, count: i32, cell: f32, bump: f32, lethal: i32 = LETHAL_POISON) {
+// The counters a player can have, in their badges' order.
+BADGE_COUNTERS :: [4] Noun⟦.POISON, .ENERGY, .EXPERIENCE, .RAD⟧
+BADGE_PITCH :: V2⟨1.0, 0.56⟩ // one badge's middle to the next, across and down (widget cells)
+
+// How many kinds of counter a player has: a badge each.
+badge_count :: (game: Game, k: i64 -> count: i64) #pure {
+    count = 0
+    if k >= game.players then return
+
+    for counter: BADGE_COUNTERS { if tally_of(game, counter, k) > 0 then count += 1 }
+}
+
+// The `i`'th of `count` badges from their middle, in rows of `across`, each
+// row centred (widget cells).
+badge_offset :: (i: i64, count: i64, across: i64 -> V2) #pure {
+    rows := (count + across - 1) / across
+    row := i / across
+    in_row := Math.min(across, count - row * across)
+
+    return V2⟨f32'(i - row * across) - f32'(in_row - 1) / 2, f32'row - f32'(rows - 1) / 2⟩ * BADGE_PITCH
+}
+
+// Where a player's `i`'th of `count` badges is, their middle at `middle`
+// (chip_places', just asked for).
+badge_place :: (layout: Layout, k: i64, middle: V2, i: i64, count: i64 -> V2) {
+    return placed(middle, layout.seats[k].angle, badge_offset(i, count, Math.clamp(chip_cache.across[k], 1, Math.max(count, 1))) * widget_cell(layout))
+}
+
+// A counter's symbol (Mana's): infect's, energy's, a book, rad's.
+counter_glyph :: (counter: Noun -> i32) #pure {
+    return if counter is {
+        case .ENERGY: 0xE907
+        case .EXPERIENCE: 0xE936
+        case .RAD: 0xEA50
+        case .LIFE, .DAMAGE, .COMMANDER_DAMAGE, .POISON, .TAX: 0xEA73
+    }
+}
+
+// A counter's badge: its symbol and how many, on glass of its colour (the
+// poison's hotter as it nears `lethal`).
+draw_counter_badge :: (canvas: *Draw.Canvas, slot: V2, angle: f32, fonts: Fonts, counter: Noun, count: i32, cell: f32, bump: f32, lethal: i32 = 1000) {
     text := "«count»"
-    symbol_width := f32'fonts.commander_badge.text_width(POISON_GLYPH)
+    glyph := `scratch glyph_text(counter_glyph(counter))
+    symbol_width := f32'fonts.commander_badge.text_width(glyph)
     number_width := f32'fonts.small.text_width(text)
     gap := 0.08 * cell
     radius := 0.23 * cell
@@ -5935,14 +6107,14 @@ draw_poison_badge :: (canvas: *Draw.Canvas, slot: V2, angle: f32, fonts: Fonts, 
     left := 0 - width / 2
     y := 0 - 0.12 * cell * bump
     centre := placed(slot, angle, ⟨0, y⟩)
-    glow_col := if count >= lethal then GLASS_CORAL else if count == lethal - 1 then Draw.rgb(0xBBF466) else GLASS_VENOM
+    glow_col := if count >= lethal then GLASS_CORAL else if count == lethal - 1 then Draw.rgb(0xBBF466) else noun_colour(counter)
     glow_str: f32 = if count >= lethal then 1.0 else if count == lethal - 1 then 0.92 else 0.80
     draw_glass_box(canvas, centre, angle, V2⟨width / 2, radius⟩, radius, glow_col, glow_str, 1, cell)
     content := left + (width - symbol_width - gap - number_width) / 2
     symbol := placed(slot, angle, ⟨content + symbol_width / 2, y⟩)
     number := placed(slot, angle, ⟨content + symbol_width + gap + number_width / 2, y⟩)
     style := glass_glyph_style(cell, 1)
-    canvas.draw_text(fonts.commander_badge, placed(symbol, angle, ⟨0 - symbol_width / 2, f32'fonts.commander_badge.cap_height / 2⟩), POISON_GLYPH, Math.mix(POISON_GREEN, Draw.rgb(0xFFFFFF), 0.24), style, angle: angle)
+    canvas.draw_text(fonts.commander_badge, placed(symbol, angle, ⟨0 - symbol_width / 2, f32'fonts.commander_badge.cap_height / 2⟩), glyph, Math.mix(if counter == .POISON then POISON_GREEN else noun_colour(counter), Draw.rgb(0xFFFFFF), 0.24), style, angle: angle)
     canvas.draw_text(fonts.small, placed(number, angle, ⟨0 - number_width / 2, f32'fonts.small.cap_height / 2⟩), text, Draw.rgb(0xFFFFFF), style, angle: angle)
 }
 
@@ -5968,6 +6140,7 @@ Chip_Key :: struct {
     life_width: f32
     life_height: f32
     has_poison: bool
+    badges: i64
     widget_scale: f32 // (the attack icons the poison keeps clear of)
     life_size: i32 // (the parts' middles, which lay_out moves by it)
     drop: f32
@@ -5980,6 +6153,7 @@ Chip_Cache :: struct {
     keys: [MAX_PLAYERS] Chip_Key
     places: [MAX_PLAYERS] [MAX_PLAYERS] V2
     partners: [MAX_PLAYERS] [MAX_PLAYERS] V2
+    across: [MAX_PLAYERS] i64 // the counters' badges in a row
 }
 
 chip_cache: Chip_Cache
@@ -5987,14 +6161,15 @@ chip_cache: Chip_Cache
 // A part's chips (placed_chips'), from the cache: round a life area
 // `life_width` by `life_height`, its middle `drop` below the life's place (the
 // wheels', the change's odometer below them); `paired`, paired_chips'.
-chip_places :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_poison := true, drop: f32 = 0, paired: [MAX_PLAYERS] bool = ⟨⟩ -> places: [MAX_PLAYERS] V2, partners: [MAX_PLAYERS] V2) {
-    key := Chip_Key⟨layout.size, layout.splits, life_width, life_height, has_poison, layout.widget_scale, layout.life_size, drop, layout.zoom, paired⟩
+chip_places :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_poison := true, drop: f32 = 0, paired: [MAX_PLAYERS] bool = ⟨⟩, badges: i64 = 1 -> places: [MAX_PLAYERS] V2, partners: [MAX_PLAYERS] V2) {
+    key := Chip_Key⟨layout.size, layout.splits, life_width, life_height, has_poison, badges, layout.widget_scale, layout.life_size, drop, layout.zoom, paired⟩
     if !chip_cache.made[k] or chip_cache.keys[k] != key {
-        found, found_partners := placed_chips(layout, k, life_width, life_height, has_poison, drop: drop, paired: paired)
+        found, found_partners, found_across := placed_chips(layout, k, life_width, life_height, has_poison, drop: drop, paired: paired, badges: badges)
         chip_cache.made[k] = true
         chip_cache.keys[k] = key
         chip_cache.places[k] = found
         chip_cache.partners[k] = found_partners
+        chip_cache.across[k] = found_across
     }
 
     places = chip_cache.places[k]
@@ -6021,7 +6196,7 @@ paired_chips :: (game: Game, k: i64 -> paired: [MAX_PLAYERS] bool) #pure {
 // their place, `places` the main's, on the left (or above), and `partners`
 // the partner's; unpaired, both the same. places[k], its own: the poison's
 // place.
-placed_chips :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_poison: bool, drop: f32 = 0, paired: [MAX_PLAYERS] bool = ⟨⟩ -> places: [MAX_PLAYERS] V2, partners: [MAX_PLAYERS] V2) {
+placed_chips :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_poison: bool, drop: f32 = 0, paired: [MAX_PLAYERS] bool = ⟨⟩, badges: i64 = 1 -> places: [MAX_PLAYERS] V2, partners: [MAX_PLAYERS] V2, across: i64) {
     with scratch.rewind()
     places = ⟨⟩
     partners = ⟨⟩
@@ -6037,7 +6212,9 @@ placed_chips :: (layout: Layout, k: i64, life_width: f32, life_height: f32, has_
 
     // (its own: the poison's place, on its centre line, below its life, or
     // above it where there's no room below)
-    places[k] = own_poison_place(seat, points, life_width, life_height, cell, has_poison)
+    poison_at, poison_across := own_poison_place(seat, points, life_width, life_height, cell, has_poison, badges, corner_controls(layout, k))
+    places[k] = poison_at
+    across = poison_across
     wheels := layout.seats[k]
 
     // The path the chips' middles keep to, CHIP_BESIDE clear of the slot (its
@@ -6347,62 +6524,93 @@ area_seat :: (seat: Seat, drop: f32 -> Seat) #pure {
 // time; and where the line has no room for it, off it, the place nearest
 // just below that's clear of the life total. (None anywhere, or no poison:
 // just below.) The tax isn't placed by it: it's the odometer's
-// (tax_place's). In the widgets' cell.
+// (tax_place's). In the widgets' cell. With other counters too, the middle of
+// all their badges, side by side where a row of them fits, else in
+// rows of fewer; and clear of the buttons in the part's corners where there's
+// a way to be.
 POISON_LINE_STEPS :: 30
 POISON_SEARCH_CELLS :: 5.0
 ATTACK_BAND_HALF :: 2.5 + DAMAGE_ICON_RADIUS // a row of six attack icons' half width, in cells
 
-own_poison_place :: (seat: Seat, points: [] V2, life_width: f32, life_height: f32, cell: f32, has_poison: bool -> V2) #pure {
+own_poison_place :: (seat: Seat, points: [] V2, life_width: f32, life_height: f32, cell: f32, has_poison: bool, badges: i64, corners: Corner_Controls -> at: V2, across: i64) #pure {
+    *avoiding := true
     away := life_height / 2 + (PAIR_REACH + 0.2) * cell
-    if !has_poison
-        return placed(seat.middle, seat.angle, ⟨0, away⟩)
+    across = 1
+    if !has_poison {
+        at = placed(seat.middle, seat.angle, ⟨0, away⟩)
+        return
+    }
 
-    fits :: (at: V2 -> bool) #pure {
+    one_fits :: (p: V2 -> bool) #pure {
         // (clear of the attack icons: their rows, across the attack spot
         // and up from it, ATTACK_BAND_HALF cells each way)
-        local := local_of(seat.icon, seat.angle, at)
+        local := local_of(seat.icon, seat.angle, p)
         off_attacks := Math.abs(local.x) >= (ATTACK_BAND_HALF + PAIR_REACH) * cell or local.y >= (DAMAGE_ICON_RADIUS + PAIR_REACH + 0.05) * cell
 
-        return chip_fits(at, points, PAIR_REACH * cell) and off_attacks
+        return chip_fits(p, points, PAIR_REACH * cell) and off_attacks and (!avoiding or corners.clear_of_corners(p, PAIR_REACH * cell))
     }
 
-    for i: 0 < POISON_LINE_STEPS {
-        for side: [2] f32⟦1, -1⟧ {
-            at := placed(seat.middle, seat.angle, ⟨0, side * (away + f32'i * 0.1 * cell)⟩)
-            if fits(at) then return at
+    fits :: (middle: V2, in_row: i64 -> bool) #pure {
+        for i: 0 < badges {
+            if !one_fits(placed(middle, seat.angle, badge_offset(i, badges, in_row) * cell))
+                return false
         }
+
+        return true
     }
 
-    // (off the line: the poison, POISON_HALF across and PAIR_REACH up and
-    // down, stays clear of the life total)
-    across := POISON_HALF * cell
-    reach := PAIR_REACH * cell
+    // (how far the middle of rows of so many is past a row's alone)
+    rows_past :: (in_row: i64 -> f32) #pure {
+        rows := (badges + in_row - 1) / in_row
+        return f32'(rows - 1) / 2 * BADGE_PITCH.y * cell
+    }
+
+    half_across := POISON_HALF * cell
+    reach := PAIR_REACH * cell + rows_past(1)
     wanted := V2⟨0, away⟩
-    *best := wanted
-    *best_distance: f32 = 1e30
     step := 0.25 * cell
     steps := i64'(POISON_SEARCH_CELLS * cell / step)
-    for i: -steps <= steps {
-        for j: -steps <= steps {
-            local := V2⟨f32'i * step, f32'j * step⟩
-            if Math.abs(local.x) < life_width / 2 + across and local.y + reach > 0 - life_height / 2 and local.y - reach < life_height / 2
-                continue j
-
-            distance := Math.length(local - wanted)
-            if distance >= best_distance then continue j
-
-            if !fits(placed(seat.middle, seat.angle, local))
-                continue j
-
-            best = local
-            best_distance = distance
+    at = placed(seat.middle, seat.angle, wanted)
+    for clear: [2] bool⟦true, false⟧ {
+        avoiding = clear
+        for i: 0 < POISON_LINE_STEPS {
+            for side: [2] f32⟦1, -1⟧ {
+                for less: 0 < badges {
+                    across = badges - less
+                    at = placed(seat.middle, seat.angle, ⟨0, side * (away + rows_past(across) + f32'i * 0.1 * cell)⟩)
+                    if fits(at, across) then return
+                }
+            }
         }
-    }
 
-    return placed(seat.middle, seat.angle, best)
+        // (off the line: the poison, POISON_HALF across and PAIR_REACH up and
+        // down, stays clear of the life total)
+        across = 1
+        *best := wanted
+        *best_distance: f32 = 1e30
+        for i: -steps <= steps {
+            for j: -steps <= steps {
+                local := V2⟨f32'i * step, f32'j * step⟩
+                if Math.abs(local.x) < life_width / 2 + half_across and local.y + reach > 0 - life_height / 2 and local.y - reach < life_height / 2
+                    continue j
+
+                distance := Math.length(local - wanted)
+                if distance >= best_distance then continue j
+
+                if !fits(placed(seat.middle, seat.angle, local), 1)
+                    continue j
+
+                best = local
+                best_distance = distance
+            }
+        }
+
+        at = placed(seat.middle, seat.angle, best)
+        if best_distance < 1e30 then return
+    }
 }
 
-LIFE_SHORTCUTS :: [6] Action⟦.GAIN_ONE, .GAIN_TWO, .LOSE_ONE, .LOSE_TWO, .LIFE_UP, .LIFE_DOWN⟧
+LIFE_SHORTCUTS :: [4] Action⟦.GAIN_ONE, .LOSE_ONE, .LIFE_UP, .LIFE_DOWN⟧
 
 // The life shortcuts either side of the life total, beyond its commander
 // damage chips (the user's "draw the -life actions to the left of the life
@@ -6410,7 +6618,7 @@ LIFE_SHORTCUTS :: [6] Action⟦.GAIN_ONE, .GAIN_TWO, .LOSE_ONE, .LOSE_TWO, .LIFE
 // +life actions to the right of the life totals in the same way", "they
 // should be placed outside the commander damage indicators"): the losses
 // down a column on its left, the gains down one on its right, each in the
-// options panel's order (one, two, then the number grid's), those turned on
+// options panel's order (one, then the number grid's), those turned on
 // packed together about the life's middle height; moved up or down as
 // little as keeps them in the part and clear of its controls (the colour
 // toggles' pentagon, open or not, and the buttons in its corners). Where
@@ -6420,8 +6628,8 @@ LIFE_SHORTCUTS :: [6] Action⟦.GAIN_ONE, .GAIN_TWO, .LOSE_ONE, .LOSE_TWO, .LIFE
 // used": a row beyond the odometer and the chips at its foot, the losses
 // leftward from the life's middle and the gains rightward, each in its
 // column's order.
-LOSS_SHORTCUTS :: [3] Action⟦.LOSE_ONE, .LOSE_TWO, .LIFE_DOWN⟧
-GAIN_SHORTCUTS :: [3] Action⟦.GAIN_ONE, .GAIN_TWO, .LIFE_UP⟧
+LOSS_SHORTCUTS :: [2] Action⟦.LOSE_ONE, .LIFE_DOWN⟧
+GAIN_SHORTCUTS :: [2] Action⟦.GAIN_ONE, .LIFE_UP⟧
 
 // The shifts up or down (in a seat's own frame) that keep each of `places`
 // in the seat's part, 0.35 cells clear of its walls: from `low` to `high`,
@@ -6677,7 +6885,7 @@ life_shortcut_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_St
             continue
 
         width := drawn_life_width(fonts, screen, game, k)
-        chips, partner_chips := chip_places(layout, k, width, life_area_height(fonts), has_poison: game.poison[k] > 0, drop: life_area_drop(fonts), paired: paired_chips(game, k))
+        chips, partner_chips := chip_places(layout, k, width, life_area_height(fonts), has_poison: badge_count(game, k) > 0, badges: badge_count(game, k), drop: life_area_drop(fonts), paired: paired_chips(game, k))
         for kind: LIFE_SHORTCUTS {
             if !has_attack(game.attacks[k], kind) then continue kind
 
@@ -6744,21 +6952,37 @@ tax_button_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_State
     fail: absent
 }
 
-// The poison badge at a point (shown whenever poison > 0, even if lethal so
-// a player can correct or clear it): its player, or absent.
-poison_badge_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_State, at: V2 -> player: i64) [absent] {
+// The counter's badge at a point (shown whenever they've any, even if lethal
+// so a player can correct or clear it): its player and which, or absent.
+counter_badge_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_State, at: V2 -> player: i64, counter: Noun) [absent] {
+    player = -1
+    counter = .POISON
     widget := widget_cell(layout)
     for k: 0 < layout.count {
-        if has_conceded(game, k) or game.poison[k] <= 0 or !has_room(layout, k)
-            continue
+        badges := badge_count(game, k)
+        if has_conceded(game, k) or badges <= 0 or !has_room(layout, k)
+            continue k
 
         width := drawn_life_width(fonts, screen, game, k)
-        chips, _ := chip_places(layout, k, width, life_area_height(fonts), has_poison: true, drop: life_area_drop(fonts), paired: paired_chips(game, k))
+        chips, _ := chip_places(layout, k, width, life_area_height(fonts), has_poison: true, badges: badges, drop: life_area_drop(fonts), paired: paired_chips(game, k))
         seat := layout.seats[k]
-        poison_at := chips[k]
-        local := local_of(poison_at, seat.angle, at)
-        if Math.abs(local.x) <= (POISON_HALF + 0.12) * widget and Math.abs(local.y) <= 0.36 * widget
-            return k
+
+        // (each as far as half way to the next, where there's one)
+        reach := if badges > 1 then V2⟨BADGE_PITCH.x / 2, BADGE_PITCH.y / 2⟩ else V2⟨POISON_HALF + 0.12, 0.36⟩
+        *badge: i64 = 0
+        for each: BADGE_COUNTERS {
+            if tally_of(game, each, k) <= 0
+                continue each
+
+            local := local_of(badge_place(layout, k, chips[k], badge, badges), seat.angle, at)
+            badge += 1
+            if Math.abs(local.x) <= reach.x * widget and Math.abs(local.y) <= reach.y * widget {
+                player = k
+                counter = each
+
+                return
+            }
+        }
     }
 
     fail: absent
@@ -6780,7 +7004,7 @@ commander_chip_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_S
 
         seat := layout.seats[k]
         width := drawn_life_width(fonts, screen, game, k)
-        chips, partner_chips := chip_places(layout, k, width, life_area_height(fonts), has_poison: game.poison[k] > 0, drop: life_area_drop(fonts), paired: paired_chips(game, k))
+        chips, partner_chips := chip_places(layout, k, width, life_area_height(fonts), has_poison: badge_count(game, k) > 0, badges: badge_count(game, k), drop: life_area_drop(fonts), paired: paired_chips(game, k))
         for from: 0 < layout.count {
             if from == k or from >= game.players
                 continue from
@@ -6904,7 +7128,7 @@ draw_drag_labels :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fo
         // fitted totals are many cells tall)
         slot := drum_shape_of(fonts.life_digit, life_cap(fonts), f32'fonts.change.cap_height, DRUM_LEAST_WHEELS, 0, false).half.y
         life_reach := Math.max(life_cap(fonts) * 0.62 + 0.1 * cell, slot)
-        text := if amount is { case damage: "«damage»"; case asked: "«first_asked(drag.kind)»+" }
+        text := if amount is { case damage: `scratch amount_text(drag.kind, damage); case asked: "«asked_from(drag.kind)»+" }
         label := drag_badge_label(fonts, cell, drag.kind, text)
 
         // (bordered in its part's own colours, as its arrow is)
@@ -6936,10 +7160,18 @@ Amount_Label :: struct {
 
 AMOUNT_ROOM :: "10+"
 
+// How wide a kind's symbol is beside its amount: life+ and life-, and the
+// shortcuts, draw a heart, not an attack's glyph, and a custom action its own:
+// theirs as wide as an attack's em.
+label_symbol_width :: (fonts: Fonts, cell: f32, kind: Action -> f32) {
+    if self_life_delta(kind) != 0 or is_custom(kind)
+        return cell * ATTACK_EM
+
+    return f32'fonts.attack.text_width(ATTACK_GLYPH[Attack_Action'kind])
+}
+
 amount_label :: (fonts: Fonts, cell: f32, kind: Action -> label: Amount_Label) {
-    // (life+ and life-, and the shortcuts, draw a heart, not an attack's
-    // glyph: theirs as wide as an attack's em)
-    symbol: f32 = if self_life_delta(kind) != 0 then cell * ATTACK_EM else f32'fonts.attack.text_width(ATTACK_GLYPH[Attack_Action'kind])
+    symbol := label_symbol_width(fonts, cell, kind)
     label.symbol_width = Math.max(symbol, cell * 0.6)
     label.gap = 0.16 * cell
     label.room = f32'fonts.output.text_width(AMOUNT_ROOM)
@@ -6951,12 +7183,19 @@ amount_label :: (fonts: Fonts, cell: f32, kind: Action -> label: Amount_Label) {
 // width for 1..9 (zero jitter as you drag) and smoothly expanding only for
 // "10+".
 drag_badge_label :: (fonts: Fonts, cell: f32, kind: Action, text: string -> label: Amount_Label) {
-    symbol: f32 = if self_life_delta(kind) != 0 then cell * ATTACK_EM * 0.85 else f32'fonts.attack.text_width(ATTACK_GLYPH[Attack_Action'kind]) * 0.85
+    symbol := label_symbol_width(fonts, cell, kind) * 0.85
     badge_width: f32 = if is_commander(kind) then 0.69 else 0.46
     label.symbol_width = Math.max(symbol, cell * badge_width)
     label.gap = 0.13 * cell
     digit_w := f32'fonts.output.text_width("8")
     label.room = Math.max(f32'fonts.output.text_width(text), digit_w)
+
+    // (a custom action whose amount's no number: its symbol alone)
+    if text == "" {
+        label.gap = 0
+        label.room = 0
+    }
+
     label.left = (0 - label.symbol_width - label.gap - label.room) / 2
     half_h := Math.max(f32'fonts.output.cap_height, f32'fonts.attack.cap_height * 0.85) / 2 + 0.14 * cell
     pad_x := Math.max(half_h * 0.62, 0.22 * cell)
@@ -6983,7 +7222,7 @@ draw_amount_label :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, label:
 
     // (the symbol a little smaller than the icon's, as the badge's room for it
     // is)
-    draw_glass_damage_symbol(canvas, fonts, symbol_at, angle, cell * 0.85, kind, 1)
+    draw_glass_damage_symbol(canvas, fonts, symbol_at, angle, cell * 0.85, kind, 1, badged: !is_custom(kind))
     canvas.draw_text(fonts.output, number_at, text, Draw.rgb(0xFFFFFF), glass_glyph_style(cell, 1), angle: angle)
 }
 
@@ -7076,7 +7315,7 @@ draw_picker :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, picker: Pick
 
     // (the glow of what it does: jade where it heals (life+), venom green for
     // poison, coral for damage and the rest: its chosen keys' and its tick's)
-    deed := deed_glass_colour(picker.kind, picker.mode)
+    deed := if picker.mode == .SET_COUNTER then noun_colour(picker.counter) else deed_glass_colour(picker.kind, picker.mode)
     pad := GLASS_PAD * cell
     tall := PICK_KEYS_TALL * pitch
     middle_grid := V2⟨0, 0 - tall / 2⟩
@@ -7161,13 +7400,27 @@ draw_picker :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, picker: Pick
         btn_phase: f32 = if tick then 1.2 else 0.3
         radius := Math.min(half.y, 0.24 * cell)
         draw_glass_box(canvas, at, angle, half, radius, btn_col, btn_glow, 1, cell, aura: btn_aura, aura_phase: btn_phase)
-        if tick {
-            draw_confirm_amount(canvas, fonts, fonts.output, at, angle, cell, picker.kind, picker.tens + picker.units, style)
+        if tick and picker.mode == .SET_COUNTER {
+            draw_counter_amount(canvas, fonts, at, angle, cell, picker.counter, picked_number(picker), style)
+        }
+        else if tick {
+            draw_confirm_amount(canvas, fonts, fonts.output, at, angle, cell, picker.kind, picked_number(picker), style)
         }
         else {
             draw_glass_button_icon(canvas, layout, CROSS_ICON, at, angle, 1, 0.56)
         }
     }
+}
+
+// How many of a counter the grid's tick sets: the counter's symbol, then the
+// number.
+draw_counter_amount :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, cell: f32, counter: Noun, amount: i32, style: Draw.Text_Style) {
+    text := "«amount»"
+    symbol := 0.56 * cell
+    gap := 0.14 * cell
+    left := 0 - (symbol + gap + f32'fonts.output.text_width(text)) / 2
+    draw_plain_glyph(canvas, fonts, counter_glyph(counter), placed(at, angle, ⟨left + symbol / 2, 0⟩), symbol, angle, Draw.rgb(0xFFFFFF))
+    canvas.draw_text(fonts.output, placed(at, angle, ⟨left + symbol + gap, f32'fonts.output.cap_height / 2⟩), text, Draw.rgb(0xFFFFFF), style, angle: angle)
 }
 
 // A pane of backlit frosted glass, in a frame (`origin`, `angle`): its middle
@@ -9009,6 +9262,7 @@ History_Action :: struct {
     attack: Action
     partner: bool
     title: Moment_Title
+    said: String.Array_String(LOG_TEXT) // a custom action's: what it did, in words
 }
 
 // A moment's own title, Undo's while it's held, where it isn't a damage's
@@ -9022,9 +9276,10 @@ Moment_Title :: enum u8 {
     SHUFFLED
     PROFILE_SEATED
     PLAYERS_SWAPPED // its action's from and to's
+    CUSTOM_ACTION // its action's from's, on its to (-1: no target)
 }
 
-MOMENT_TITLE :: [Moment_Title] string⟦NONE: "", NEW_GAME: "New game", TABLE_RESET: "Table reset", DECK_PICKED: "Deck picked", SHUFFLED: "Deck shuffled", PROFILE_SEATED: "Profile seated", PLAYERS_SWAPPED: "Players swapped"⟧
+MOMENT_TITLE :: [Moment_Title] string⟦NONE: "", NEW_GAME: "New game", TABLE_RESET: "Table reset", DECK_PICKED: "Deck picked", SHUFFLED: "Deck shuffled", PROFILE_SEATED: "Profile seated", PLAYERS_SWAPPED: "Players swapped", CUSTOM_ACTION: "Action"⟧
 
 Moment :: struct {
     action: History_Action
@@ -9161,11 +9416,12 @@ Setting :: enum {
     WIDGET_SCALE
     GAME
     LOG // the log, as text (log_stored_text's)
+    ACTIONS // the custom actions, as JSON (library_json's)
 }
 
 // Each Setting's key before Setting was (builds up to 0.1.12 stored them by
 // these), for move_old_settings.
-OLD_SETTING_KEYS :: [Setting] string⟦PROFILES: "profiles", ORIENTATION: "orientation", MOTION: "motion", LINES_STYLE: "lines_style", SOUND_ON: "sound_on", BRIGHTNESS: "brightness", WIDGET_SCALE: "widget_scale", GAME: "game", LOG: ⟨⟩⟧
+OLD_SETTING_KEYS :: [Setting] string⟦PROFILES: "profiles", ORIENTATION: "orientation", MOTION: "motion", LINES_STYLE: "lines_style", SOUND_ON: "sound_on", BRIGHTNESS: "brightness", WIDGET_SCALE: "widget_scale", GAME: "game", LOG: ⟨⟩, ACTIONS: ⟨⟩⟧
 
 // What an older build stored by its old key moved to its Setting's, as it
 // was, before anything's read: once, as the old key's then gone, and never
@@ -9348,6 +9604,8 @@ World :: struct {
     fps_time: f64
     // (the globals a frame changes)
     profiles: Profiles
+    library: Action_Library
+    action_page: Action_Page
     editor: Editor
     shuffles: [MAX_PLAYERS] Shuffle
     deck_named: [MAX_PLAYERS] i32
@@ -9364,6 +9622,8 @@ put_globals :: (world: World) {
     table_clock = world.clock
     unix_at_zero = world.unix_at_zero
     profiles = world.profiles
+    library = world.library
+    action_page = world.action_page
     editor = world.editor
     shuffles = world.shuffles
     deck_named = world.deck_named
@@ -9378,6 +9638,8 @@ take_globals :: (world: *World) {
     world.clock = table_clock
     world.unix_at_zero = unix_at_zero
     world.profiles = profiles
+    world.library = library
+    world.action_page = action_page
     world.editor = editor
     world.shuffles = shuffles
     world.deck_named = deck_named
@@ -9616,6 +9878,7 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
     begin_tips()
     if editor.open {
         if !shut then step_editor(w, layout, run.fonts, pointers)
+        take_given_action(game)
     }
     else {
         step_input(input, screen, timeline, game, splits, volleys, layout, run.fonts, pointers, frame_start, random)
@@ -9757,6 +10020,7 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
     settle_seat_decks(game, log: ^timeline.log)
     follow_profile_options(game, ^timeline)
     store_profiles(unix_seconds(), write: run.storing and !Record.replaying())
+    store_library(write: run.storing and !Record.replaying())
 
     // (a run of taps ends as its toggles fold: a player's colours', or
     // their options', MAX_PLAYERS on)
@@ -9964,6 +10228,7 @@ main :: (args: [] string) [failed: string] {
     defer raza_stamp_image.destroy()
     defer raza_logo_image.destroy()
     defer glass_icon_atlas.destroy()
+    defer action_icons.image.destroy()
 
     // (the commanders' catalog, and their art's pages read as they're
     // wanted, on a thread of their own)
@@ -10114,6 +10379,7 @@ main :: (args: [] string) [failed: string] {
     // as they were left last time (Storage's: the registry's), or a new game
     // of four and lines as equal_splits starts them.
     *kept := Storage.get(Setting.GAME, Game⟨players: 0⟩)
+    if kept.players == 0 then kept = from_before_counters(Storage.get(Setting.GAME, Game_Before_Counters⟨players: 0⟩))
     if kept.players == 0 then kept = from_before_partner(Storage.get(Setting.GAME, Game_Before_Partner⟨players: 0⟩))
     if kept.players == 0 then kept = from_before_format(Storage.get(Setting.GAME, Game_Before_Format⟨players: 0⟩))
     if kept.players == 0 then kept = from_bytes(Storage.get(Setting.GAME, Game_Of_Bytes⟨players: 0⟩))
@@ -10132,6 +10398,7 @@ main :: (args: [] string) [failed: string] {
     // back, and where there's none, their thumbnails' pages first, waited
     // for, so their commander buttons are there in the first frame)
     load_profiles(unix_seconds())
+    load_library(unix_seconds())
     show_splash()
     {
         *playing: [MAX_PLAYERS] i64

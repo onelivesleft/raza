@@ -146,6 +146,7 @@ open_profiles :: (layout: Layout, k: i64, team: i64 = -1) {
     quarter := f32'Math.PI / 2
     angle := Math.round(layout.seats[seat].angle / quarter) * quarter
     editor = ⟨⟩
+    action_page = ⟨⟩
     erase_nameless()
     editor = ⟨open: true, profile: -1, angle: angle, highlight: profiles.seat[k]⟩
 }
@@ -219,7 +220,8 @@ grid_to_top :: () {
 // Escape on the page (or done): adding, back to the decks; from an editor,
 // back to the profiles; from them, closed.
 escape_editor :: (w: ^Window) {
-    if sharing.panel != .NONE { close_share() }
+    if action_page.open { escape_actions(w) }
+    else if sharing.panel != .NONE { close_share() }
     else if editor.field == .DECK_NAME { focus_field(w, .NONE) }
     else if editor.profile >= 0 and editor.mode == .ADD { leave_adding(w) }
     else if editor.profile >= 0 { leave_profile(w) }
@@ -1144,7 +1146,7 @@ draw_editor :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
     if !editor.open then return
 
     if editor.profile < 0 or editor.profile >= profiles.count {
-        draw_profile_list(canvas, layout, fonts)
+        if action_page.open then draw_actions(canvas, layout, fonts) else draw_profile_list(canvas, layout, fonts)
         draw_share(canvas, layout, fonts)
         draw_import_notice(canvas, layout, fonts)
 
@@ -1454,7 +1456,7 @@ delete_button_box :: (parts: Editor_Parts, cell: f32, now: f64 -> V4) {
     return ⟨right - w, parts.delete_button.y - r, w, d⟩
 }
 
-draw_delete_profile_button :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, parts: Editor_Parts, cell: f32, now: f64) {
+draw_delete_profile_button :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.Font, parts: Editor_Parts, cell: f32, now: f64, tip: Tip_Kind = .DELETE_PROFILE) {
     delete_text_cells = f32'font.text_width("Delete") / cell
     box := delete_button_box(parts, cell, now)
     open := delete_opened(now)
@@ -1479,7 +1481,7 @@ draw_delete_profile_button :: (canvas: *Draw.Canvas, layout: Layout, font: Draw.
         canvas.draw_text(font, editor_place(layout, baseline), "Delete", faded(PAGE_BUTTON_INK, text_a), angle: editor.angle)
     }
 
-    page_tip(.DELETE_PROFILE, layout, box)
+    page_tip(tip, layout, box)
 }
 
 // Undo toast pill shown briefly at the foot of the profile editor (above the
@@ -1839,6 +1841,11 @@ step_editor :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer) 
     // (the code's or the camera's panel open: it takes every touch)
     if step_share(w, layout, fonts, pointers) then return
 
+    if action_page.open {
+        step_actions(w, layout, fonts, pointers)
+        return
+    }
+
     if editor.profile < 0 or editor.profile >= profiles.count {
         editor.profile = -1
         step_profile_list(w, layout, pointers)
@@ -1851,35 +1858,11 @@ step_editor :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer) 
     parts := editor_parts(layout)
     now := now_seconds()
 
-    // The keys: a keyboard's into the field that has them (the page's own
-    // keyboard's too: press_board_key), edited as UI's lines are (the
-    // caret and selection, words, copy, cut and paste with the system's
-    // clipboard, undo and redo); the initials two characters at most.
-    if editor.field != .NONE and !no_keyboard_pretended {
-        for e: w.events {
-            if e is key_down then field_key(key_down.key, key_down.modifiers, now)
-        }
-
-        `scratch {
-            *typed: [..] u8
-            for c: w.typed { if c >= 0x20 and c != 0x7F then typed.add(c) }
-            field_type(typed, now)
-        }
-    }
-
+    take_field_keys(w, parts, cell, now)
     items := `scratch editor_items()
     most := most_scroll(parts, tile_count(items.count))
     dt := f32'Math.clamp(now - editor.last_step, 0, 0.05)
     editor.last_step = now
-
-    // (the page's keyboard's Backspace held: it repeats)
-    if editor.board_key >= 0 and parts.keyboard.z > 0 {
-        keys, count := board_keys(parts.keyboard, cell)
-        if editor.board_key < count and keys[editor.board_key].kind == .BACKSPACE and now >= editor.board_repeat {
-            field_key(.BACKSPACE, ⟨⟩, now)
-            editor.board_repeat = now + BOARD_REPEAT_EVERY
-        }
-    }
 
     // Adding: Tab and Shift+Tab move the result Enter adds (kept in sight);
     // Enter adds it (the search emptied for the next), or with no search,
@@ -1905,64 +1888,7 @@ step_editor :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer) 
     // stops adding.
     for pointer: pointers {
         local := editor_local(layout, pointer.at)
-        if editor.selecting and pointer.id == editor.field_pointer {
-            if pointer.released {
-                editor.selecting = false
-            }
-            else if !pointer.pressed and editor.field != .NONE {
-                // (dragged, selecting; held still a moment, its menu)
-                if Math.length(local - editor.last_touch_at) > 0.15 * cell then editor.field_dragged = true
-                if editor.field_dragged {
-                    text := field_text(editor.field)
-                    editor.line.cursor = editor_text_at(fonts, parts, editor.field, text, local, cell)
-                    editor.caret_since = now
-                }
-                else if now - editor.last_touch >= FIELD_MENU_AFTER {
-                    editor.menu_open = true
-                    editor.selecting = false
-                    cue_sample(.FIELD_MENU, at: pointer.at)
-                }
-            }
-
-            continue
-        }
-
-        // (a field's menu open: one of its items touched, done; a touch
-        // anywhere else closes it, and goes on as it would)
-        if editor.menu_open and pointer.pressed {
-            editor.menu_open = false
-            boxes := field_menu(parts, fonts, cell)
-            *chosen: i64 = -1
-            for b, i: boxes { if inside_box(b, local) then chosen = i }
-            if chosen >= 0 {
-                key: Window.Key = if chosen == 0 then .C else if chosen == 1 then .V else .A
-                field_key(key, .CONTROL, now)
-                cue_sample(.KEY_TAP, at: pointer.at, volume: 0.55)
-                continue
-            }
-        }
-
-        // (the page's keyboard: a key acts as it's touched, Backspace held
-        // repeating till it's let go)
-        if editor.board_key >= 0 and pointer.id == editor.board_pointer {
-            if pointer.released then let_go_of_key(now)
-            continue
-        }
-
-        if pointer.pressed and !editor.held and parts.keyboard.z > 0 and inside_box(parts.keyboard, local) {
-            keys, count := board_keys(parts.keyboard, cell)
-            if at := board_key_at(keys[:count], local) is not absent {
-                editor.board_key = at
-                editor.board_pointer = pointer.id
-                editor.board_repeat = now + BOARD_REPEAT_AFTER
-                press_board_key(w, keys[at], items, p, now)
-                key_pitch: f32 = if keys[at].kind == .BACKSPACE then 0.84 else if keys[at].kind == .ENTER then 1.12 else 1.0
-                cue_sample(.TYPE_TICK, at: pointer.at, pitch: key_pitch)
-                if pointer.released then let_go_of_key(now)
-            }
-
-            continue
-        }
+        if step_field_pointer(w, fonts, parts, pointer, local, items, p, now, cell) then continue
 
         if pointer.pressed and !editor.held {
             // (undo toast for a recently popped deck, along the foot)
@@ -2260,6 +2186,98 @@ GLIDE_FRICTION :: 2.2
 GLIDE_SPRING :: 160.0
 GLIDE_DAMPING :: 11.0
 
+// The keys: a keyboard's into the field that has them (the page's own
+// keyboard's too: press_board_key), edited as UI's lines are (the caret and
+// selection, words, copy, cut and paste with the system's clipboard, undo and
+// redo); the initials two characters at most. And the page's keyboard's
+// Backspace, held: it repeats.
+take_field_keys :: (w: ^Window, parts: Editor_Parts, cell: f32, now: f64) {
+    if editor.field != .NONE and !no_keyboard_pretended {
+        for e: w.events {
+            if e is key_down then field_key(key_down.key, key_down.modifiers, now)
+        }
+
+        `scratch {
+            *typed: [..] u8
+            for c: w.typed { if c >= 0x20 and c != 0x7F then typed.add(c) }
+            field_type(typed, now)
+        }
+    }
+
+    if editor.board_key >= 0 and parts.keyboard.z > 0 {
+        keys, count := board_keys(parts.keyboard, cell)
+        if editor.board_key < count and keys[editor.board_key].kind == .BACKSPACE and now >= editor.board_repeat {
+            field_key(.BACKSPACE, ⟨⟩, now)
+            editor.board_repeat = now + BOARD_REPEAT_EVERY
+        }
+    }
+}
+
+// A finger on the field that has the keys, its menu or the page's keyboard:
+// whether it was theirs. (`items` and `p`: what Enter adds to, adding.)
+step_field_pointer :: (w: ^Window, fonts: Fonts, parts: Editor_Parts, pointer: Pointer, local: V2, items: [] i32, p: ^Profile, now: f64, cell: f32 -> bool) {
+    if editor.selecting and pointer.id == editor.field_pointer {
+        if pointer.released {
+            editor.selecting = false
+        }
+        else if !pointer.pressed and editor.field != .NONE {
+            // (dragged, selecting; held still a moment, its menu)
+            if Math.length(local - editor.last_touch_at) > 0.15 * cell then editor.field_dragged = true
+            if editor.field_dragged {
+                text := field_text(editor.field)
+                editor.line.cursor = editor_text_at(fonts, parts, editor.field, text, local, cell)
+                editor.caret_since = now
+            }
+            else if now - editor.last_touch >= FIELD_MENU_AFTER {
+                editor.menu_open = true
+                editor.selecting = false
+                cue_sample(.FIELD_MENU, at: pointer.at)
+            }
+        }
+
+        return true
+    }
+
+    // (a field's menu open: one of its items touched, done; a touch anywhere
+    // else closes it, and goes on as it would)
+    if editor.menu_open and pointer.pressed {
+        editor.menu_open = false
+        boxes := field_menu(parts, fonts, cell)
+        *chosen: i64 = -1
+        for b, i: boxes { if inside_box(b, local) then chosen = i }
+        if chosen >= 0 {
+            key: Window.Key = if chosen == 0 then .C else if chosen == 1 then .V else .A
+            field_key(key, .CONTROL, now)
+            cue_sample(.KEY_TAP, at: pointer.at, volume: 0.55)
+
+            return true
+        }
+    }
+
+    // (the page's keyboard: a key acts as it's touched, Backspace held
+    // repeating till it's let go)
+    if editor.board_key >= 0 and pointer.id == editor.board_pointer {
+        if pointer.released then let_go_of_key(now)
+        return true
+    }
+
+    if !pointer.pressed or editor.held or parts.keyboard.z <= 0 or !inside_box(parts.keyboard, local)
+        return false
+
+    keys, count := board_keys(parts.keyboard, cell)
+    if at := board_key_at(keys[:count], local) is not absent {
+        editor.board_key = at
+        editor.board_pointer = pointer.id
+        editor.board_repeat = now + BOARD_REPEAT_AFTER
+        press_board_key(w, keys[at], items, p, now)
+        key_pitch: f32 = if keys[at].kind == .BACKSPACE then 0.84 else if keys[at].kind == .ENTER then 1.12 else 1.0
+        cue_sample(.TYPE_TICK, at: pointer.at, pitch: key_pitch)
+        if pointer.released then let_go_of_key(now)
+    }
+
+    return true
+}
+
 // Enter (a keyboard's, or the page's own): adding, the result outlined
 // added (the search emptied for the next), or with no search, adding
 // stopped; elsewhere, the keyboard let go.
@@ -2360,6 +2378,19 @@ names_are_capitalised :: () #test {
 
 // The field that has the keys given its text.
 store_field :: (text: [] u8) {
+    if action_page.open {
+        // (a blank one is called by what it does)
+        place := action_page.at
+        if editor.field == .NAME and place >= 0 and place < library.count {
+            library.list[place].name.set(string'text)
+            editor.line.cursor = Math.min(editor.line.cursor, library.list[place].name.count)
+            editor.line.anchor = Math.min(editor.line.anchor, library.list[place].name.count)
+            library.changed = true
+        }
+
+        return
+    }
+
     if editor.field is {
         case .DECK_NAME:
             p := ^profiles.list[editor.profile]
@@ -2752,6 +2783,11 @@ pop_deck :: (parts: Editor_Parts, deck: i64, now: f64) {
 
 // A field's text, as it is.
 field_text :: (field: Editor_Field -> string) {
+    if action_page.open {
+        a := shown_action()
+        return if a != null and field == .NAME then a.name.as_string() else ""
+    }
+
     if editor.profile < 0 or editor.profile >= profiles.count
         return ""
 
@@ -2913,6 +2949,7 @@ close_editor :: (w: ^Window) {
     // (closed on a profile left with no name: it's deleted)
     if leave_profile_editor() then editor.profile = -1
     editor.open = false
+    action_page.open = false
     profiles.changed = true
 }
 
@@ -3087,7 +3124,7 @@ a_decks_bin_removes_it :: () #test {
 // it, rather than keeping its own into the deck.
 deck_options_toggle_on_the_deck :: () #test {
     with scratch.rewind()
-    assert(attack_bit(DECK_OPTIONS[0]) | attack_bit(DECK_OPTIONS[1]) | attack_bit(DECK_OPTIONS[2]) == DECK_ATTACKS, "a deck's own options, each")
+    assert(attack_bit(DECK_OPTIONS[0]) | attack_bit(DECK_OPTIONS[1]) | attack_bit(DECK_OPTIONS[2]) == CODED_ATTACKS, "a deck's own options, each")
     ensure_catalog()
     `scratch {
         saved := profiles

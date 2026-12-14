@@ -98,6 +98,11 @@ build/raza_debug.exe -scene:table -quit_after:6 -live_shot:folder    the live wi
 | `tools/screenshots.rain` | The README's screenshots: four snapshots made half-size JPEGs in `docs/screenshots/` |
 | `src/profiles.rain` | Player profiles: their data, sessions and the shuffle, storing them, each seat's profile and commander buttons and panels |
 | `src/swap.rain` | Two players swapped: a profile button held, its icon dragged to another part |
+| `src/custom_actions.rain` | Custom actions: their clauses, the library, which is whose (`custom_of`), what they say and do, storing them |
+| `src/action_page.rain` | The action page: the list, an action's page, its menus and symbols |
+| `src/action_play.rain` | Custom actions on the table: their icons, drags, taps and colours |
+| `src/action_code.rain` | Actions as a QR code's bytes, and back |
+| `src/mana_glyphs.rain` | Mana's symbols an action can have |
 | `src/log.rain` | The log: each step of undo's, undo and redo a line, said as what was done; sessions and games split; a ring of LOG_MOST lines, stored as text; its panel |
 | `src/profile_editor.rain` | The profile editor: name, initials, decks (add, remove, star, enable), drawn turned to its player |
 | `commanders/` | The catalog and art: `build_atlas.rain` packs Scryfall's download into `art/atlas/` (see its README) |
@@ -114,13 +119,16 @@ build/raza_debug.exe -scene:table -quit_after:6 -live_shot:folder    the live wi
   `"custom_lines.portrait"` (the lines the lines' button keeps, a `Lines`),
   `"motion"`, `"sound"` (the sound's set), `"brightness"`, `"widget_scale"`, `"orientation"`,
   `"profiles"` (JSON: the profiles, decks by their commanders' names, each
-  seat's profile and deck, the session), and `"log"` (text: the log's
+  seat's profile and deck, the session), `"actions"` (JSON: the custom
+  actions' library), and `"log"` (text: the log's
   lines, a line each, its fields apart by tabs, a deck's picture by its
   commander's number in numbers.json). A change to `Game`'s fields
   changes what's read back: add a migration from the old layout, as
   `from_bytes` reads a game whose attacks were a byte.
 - **Action values.** A player's attacks are a bit for each `Action` value
-  (`Actions`, a u16), saved: a new kind goes at the end of `Action`, never
+  (`Actions`, a u16), saved (the kinds that stand for a library action,
+  `SEAT_ONE` to `TABLE_THREE`, are past its bits: never `attack_bit` of one):
+  a new kind goes at the end of `Action`, never
   between, or every saved game's attacks change meaning. `Attack_Action`
   is the actions that attack another player (not the life shortcuts):
   a new attack goes in it too. `OPTION_KINDS`

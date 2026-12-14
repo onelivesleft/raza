@@ -1,21 +1,26 @@
 // A profile as a QR code's bytes, and back: what one Raza shows and another
 // reads, with a camera or from a picture on the clipboard.
 //
-// The bytes: "RZ", then the format's version (CODE_VERSION), then the
-// profile packed a bit at a time, highest first: the name's length (6 bits)
-// and its bytes, the initials' length (4 bits) and theirs, whether the
-// initials were typed (1), the profile's own options (16: its Actions, the
-// decks' own bits and conceding left out), auto-shuffle (1), how many decks
-// (6), and each deck's commander by its number (COMMANDER_NUMBER_BITS: the
-// catalog's numbering, each commander's for good, in the order Scryfall
-// added them) and its own three options (3: commander lifelink, lifelink,
-// poison), then from version 2, where a deck has a title of its own, its
-// title (its length, 6 bits, and its bytes; 0: its commander's name). Not
-// what's this session's: which decks are enabled or played, the last deck
-// played. The QR code's own error correction checks it, so it has no
-// checksum of its own.
+// The bytes: "RZ", then the format's version (CODE_VERSION), then the profile
+// packed a bit at a time, highest first: the name's length (6 bits) and its
+// bytes, the initials' length (4 bits) and theirs, whether the initials were
+// typed (1), the profile's own options (16: its Actions, the decks' own bits
+// and conceding left out), auto-shuffle (1), how many decks (6), and each
+// deck's commander by its number (COMMANDER_NUMBER_BITS: the catalog's
+// numbering, each commander's for good, in the order Scryfall added them) and
+// its own three options (3: commander lifelink, lifelink, poison), then from
+// version 2, where a deck has a title of its own, its title (its length, 6
+// bits, and its bytes; 0: its commander's name), from version 3 its partner,
+// and from version 4, after the decks, the custom actions they use (how many, 4
+// bits, and each as action_code.rain packs it) and which each deck's is, then
+// the profile's own for no deck (4 bits: 0 none, else its place among them from
+// 1; and whether it's on, 1). Not what's this session's: which decks are
+// enabled or played, the last deck played. The QR code's own error correction
+// checks it, so it has no checksum of its own.
 
-CODE_VERSION :: 3
+CODE_VERSION :: 4
+CODE_ACTIONS :: 15 // the most custom actions one carries
+MOST_CODE_BYTES :: 2300 // a QR code's most, as a profile's is made
 COMMANDER_NUMBER_BITS :: 14 // room for 16384 commanders
 
 // Each commander's number: its name's place in numbers.json (made by
@@ -123,11 +128,15 @@ Profile_Code :: struct {
     decks: [MAX_DECKS] Deck // (none enabled or played: a code hasn't the session's)
     deck_count: i64
     missing: i64
+    actions: [CODE_ACTIONS] Custom_Action // the decks' actions (each deck's `action` here its place among these, from 1; 0: none)
+    action_count: i64
+    action: i64 // ...and the profile's own for no deck
 }
 
 // Why a code isn't a profile: another program's, a newer Raza's (its
-// version), or Raza's but broken.
-Code_Fault :: enum u8 { NOT_RAZA; NEWER; DAMAGED }
+// version), or Raza's but broken; or it's custom actions', or (where they're
+// wanted) a profile's.
+Code_Fault :: enum u8 { NOT_RAZA; NEWER; DAMAGED; ACTIONS; PROFILE }
 
 Code_Bits :: struct {
     bytes: [CODE_BYTES] u8
@@ -135,8 +144,8 @@ Code_Bits :: struct {
 }
 
 // The most a code's bytes are: its mark, its version, the longest name and
-// initials, and every deck.
-CODE_BYTES :: 3 + (6 + 8 * NAME_BYTES + 4 + 8 * INITIALS_BYTES + 1 + 16 + 1 + 6 + MAX_DECKS * (COMMANDER_NUMBER_BITS + 3 + 6 + 8 * NAME_BYTES + 1 + COMMANDER_NUMBER_BITS) + 7) / 8
+// initials, and every deck, and the actions they use; or every action.
+CODE_BYTES :: 4 + MAX_ACTIONS * ((ACTION_BITS + 7) / 8) + MAX_DECKS + 4 + (6 + 8 * NAME_BYTES + 4 + 8 * INITIALS_BYTES + 1 + 16 + 1 + 6 + MAX_DECKS * (COMMANDER_NUMBER_BITS + 3 + 6 + 8 * NAME_BYTES + 1 + COMMANDER_NUMBER_BITS) + 7) / 8
 
 put_bits :: (b: *Code_Bits, value: i64, n: i64) #pure {
     for k: n > 0 {
@@ -145,9 +154,49 @@ put_bits :: (b: *Code_Bits, value: i64, n: i64) #pure {
     }
 }
 
-// The profile's code's bytes, in the current arena.
+// The bits written so far as bytes, in the current arena.
+bytes_of_code :: (b: ^Code_Bits -> [] u8) {
+    count := (b.count + 7) / 8
+    *out: [count] u8 in #arena
+    for c, i: b.bytes[:count] { out[i] = c }
+
+    return out
+}
+
+// The profile's code's bytes, in the current arena: with the custom actions its
+// decks use, where a QR code has room for them.
 code_of_profile :: (p: ^Profile -> [] u8) {
+    whole := `scratch packed_profile(p, true)
+    return packed_profile(p, whole.count <= MOST_CODE_BYTES)
+}
+
+packed_profile :: (p: ^Profile, with_actions: bool -> [] u8) {
     *b: Code_Bits
+
+    // (the actions its decks, and it for none, use: each once)
+    *used: [CODE_ACTIONS] i64
+    *used_count: i64 = 0
+
+    coded_place :: (id: i64 -> i64) {
+        if !with_actions or action_by_id(id) == null
+            return 0
+
+        for u, i: used[:used_count] {
+            if u == id
+                return i + 1
+        }
+
+        if used_count >= CODE_ACTIONS then return 0
+
+        used[used_count] = id
+        used_count += 1
+
+        return used_count
+    }
+
+    *places: [MAX_DECKS] i64
+    for deck, i: p.decks[:p.deck_count] { if commander_number(deck.commander) >= 0 then places[i] = coded_place(deck.action) }
+    own := coded_place(p.action)
     put_bits(b, 0x52, 8) // "R"
     put_bits(b, 0x5A, 8) // "Z"
     *version := 1
@@ -156,6 +205,7 @@ code_of_profile :: (p: ^Profile -> [] u8) {
         else if deck.title.count > 0 and version < 2 { version = 2 }
     }
 
+    if used_count > 0 then version = 4
     put_bits(b, version, 8)
     name := name_of(p)
     put_bits(b, name.count, 6)
@@ -177,7 +227,7 @@ code_of_profile :: (p: ^Profile -> [] u8) {
         if number < 0 then continue
 
         put_bits(b, number, COMMANDER_NUMBER_BITS)
-        put_bits(b, i64'((deck.attacks & DECK_ATTACKS) >> 2), 3)
+        put_bits(b, i64'((deck.attacks & CODED_ATTACKS) >> 2), 3)
         if version >= 2 {
             put_bits(b, deck.title.count, 6)
             for c: deck.title.bytes[:deck.title.count] { put_bits(b, i64'c, 8) }
@@ -195,12 +245,30 @@ code_of_profile :: (p: ^Profile -> [] u8) {
         }
     }
 
-    count := (b.count + 7) / 8
-    *out: [count] u8 in #arena
-    for c, i: b.bytes[:count] { out[i] = c }
+    if version >= 4 {
+        put_bits(b, used_count, 4)
+        for id: used[:used_count] {
+            a := action_by_id(id)
+            if a != null then put_action(b, a^)
+        }
 
-    return out
+        for deck, i: p.decks[:p.deck_count] {
+            if commander_number(deck.commander) < 0
+                continue deck
+
+            put_bits(b, places[i], 4)
+            put_bits(b, i64'(deck.attacks & attack_bit(.CUSTOM) != 0), 1)
+        }
+
+        put_bits(b, own, 4)
+        put_bits(b, i64'(p.attacks & attack_bit(.CUSTOM) != 0), 1)
+    }
+
+    return bytes_of_code(^b)
 }
+
+// A deck's own options a code has in three bits: all but its custom action's.
+CODED_ATTACKS :: Actions'0x1C
 
 // Whether text has a control character (below a space, or delete).
 has_control :: (text: [] u8 -> bool) #pure {
@@ -245,6 +313,8 @@ profile_of_code :: (bytes: [] u8 -> code: Profile_Code) [fault: Code_Fault] {
     if bytes.count < 3 or bytes[0] != 0x52 or bytes[1] != 0x5A
         fail: fault = .NOT_RAZA
 
+    if bytes[2] == ACTIONS_MARK then fail: fault = .ACTIONS
+
     if i64'bytes[2] > CODE_VERSION
         fail: fault = .NEWER
 
@@ -267,7 +337,10 @@ profile_of_code :: (bytes: [] u8 -> code: Profile_Code) [fault: Code_Fault] {
     decks := r.take_bits(6)
     if decks > MAX_DECKS then fail: fault = .DAMAGED
 
-    for 1 <= decks {
+    // (where each of its decks went: -1, one left out)
+    *places: [MAX_DECKS] i64
+    for k: 0 < decks {
+        places[k] = -1
         number := r.take_bits(COMMANDER_NUMBER_BITS)
         own := Actions'(r.take_bits(3) << 2)
         *title: [NAME_BYTES] u8
@@ -293,8 +366,9 @@ profile_of_code :: (bytes: [] u8 -> code: Profile_Code) [fault: Code_Fault] {
             // (a commander given twice is one deck)
             *again := false
             for deck: code.decks[:code.deck_count] { if deck.commander == commander then again = true }
-            if again then continue
+            if again then continue k
 
+            places[k] = code.deck_count
             code.decks[code.deck_count] = ⟨commander: commander, partner: partner, attacks: own⟩
             code.decks[code.deck_count].title.set(string'title[:length])
             code.deck_count += 1
@@ -302,6 +376,33 @@ profile_of_code :: (bytes: [] u8 -> code: Profile_Code) [fault: Code_Fault] {
         else if absent {
             code.missing += 1
         }
+    }
+
+    if bytes[2] >= 4 {
+        count := r.take_bits(4)
+        for 1 <= count {
+            if a := take_coded_action(r) is damaged
+                fail: fault = .DAMAGED
+
+            code.actions[code.action_count] = a
+            code.action_count += 1
+        }
+
+        for k: 0 < decks {
+            which := r.take_bits(4)
+            on := r.take_bits(1) != 0
+            if which > count then fail: fault = .DAMAGED
+
+            if places[k] < 0 then continue k
+
+            code.decks[places[k]].action = which
+            if on and which > 0 then code.decks[places[k]].attacks |= attack_bit(.CUSTOM)
+        }
+
+        code.action = r.take_bits(4)
+        if code.action > count then fail: fault = .DAMAGED
+
+        if r.take_bits(1) != 0 and code.action > 0 then code.attacks |= attack_bit(.CUSTOM)
     }
 
     if r.over then fail: fault = .DAMAGED
@@ -333,8 +434,53 @@ take_code :: (index: i64, code: ^Profile_Code) {
     if index < 0 or index >= profiles.count
         return
 
+    bring_actions(code)
     fill_from_code(profiles.list[index], code)
     profiles.changed = true
+}
+
+// The custom actions a code's decks use put in the library (as many as there's
+// room for), those it has already left as they are.
+bring_actions :: (code: ^Profile_Code) {
+    for a: code.actions[:code.action_count] {
+        if _ := take_action(a) is full
+            break a
+    }
+}
+
+// The library's id of a code's action, by its place among the code's from 1 (0:
+// none, or the library hasn't it: -1).
+code_action_id :: (code: ^Profile_Code, at: i64 -> i64) {
+    if at < 1 or at > code.action_count
+        return 0
+
+    id := known_action(code.actions[at - 1])
+
+    return if id == 0 then -1 else id
+}
+
+// A code's deck as a profile's takes it, in place of one it has (null: none):
+// its options and its custom action the code's, but one with none leaving the
+// profile's deck its own.
+taken_deck :: (code: ^Profile_Code, deck: Deck, had: ^Deck -> taken: Deck) {
+    taken = deck
+    taken.attacks = deck.attacks & ~PROFILE_ATTACKS
+    taken.action = Math.max(code_action_id(code, deck.action), 0)
+    if deck.action == 0 and had != null {
+        taken.action = had.action
+        taken.attacks = (taken.attacks & ~attack_bit(.CUSTOM)) | (had.attacks & attack_bit(.CUSTOM))
+    }
+}
+
+// Whether taking a code's deck would change the options or the custom action of
+// the profile's own.
+deck_options_change :: (code: ^Profile_Code, deck: Deck, had: ^Deck -> bool) {
+    if code_action_id(code, deck.action) < 0
+        return true
+
+    taken := taken_deck(code, deck, had)
+
+    return taken.attacks != had.attacks or taken.action != had.action
 }
 
 fill_from_code :: (p: *Profile, code: ^Profile_Code) {
@@ -343,8 +489,10 @@ fill_from_code :: (p: *Profile, code: ^Profile_Code) {
     p.initials = code.initials
     p.own_initials = code.own_initials
     p.attacks = code.attacks | (STARTING_ACTIONS & ~PROFILE_ATTACKS)
+    p.attacks |= code.attacks & attack_bit(.CUSTOM)
+    p.action = Math.max(code_action_id(code, code.action), 0)
     p.auto_shuffle = code.auto_shuffle
-    for deck: code.decks[:code.deck_count] { place_deck(p, deck) }
+    for deck: code.decks[:code.deck_count] { place_deck(p, taken_deck(code, deck, null)) }
 }
 
 // A code's decks, each with its own options, brought into a profile, the
@@ -356,6 +504,7 @@ take_decks :: (index: i64, code: ^Profile_Code, replacing: bool) {
     if index < 0 or index >= profiles.count
         return
 
+    bring_actions(code)
     fill_decks(profiles.list[index], code, replacing)
 
     // (the parts playing its decks take their options again as the next
@@ -377,11 +526,13 @@ fill_decks :: (p: *Profile, code: ^Profile_Code, replacing: bool) {
     for deck: code.decks[:code.deck_count] {
         at := deck_index(^p, deck.commander)
         if at >= 0 {
-            p.decks[at].attacks = deck.attacks & ~PROFILE_ATTACKS
+            taken := taken_deck(code, deck, ^p.decks[at])
+            p.decks[at].attacks = taken.attacks
+            p.decks[at].action = taken.action
             if replacing or deck.title.count > 0 then p.decks[at].title = deck.title
             if replacing or deck.partner >= 0 then p.decks[at].partner = deck.partner
         }
-        else { place_deck(p, deck) }
+        else { place_deck(p, taken_deck(code, deck, null)) }
     }
 }
 
@@ -397,7 +548,7 @@ same_decks :: (code: ^Profile_Code, p: ^Profile -> bool) {
 
     for deck: code.decks[:code.deck_count] {
         at := deck_index(p, deck.commander)
-        if at < 0 or p.decks[at].attacks != deck.attacks & ~PROFILE_ATTACKS or p.decks[at].title != deck.title or p.decks[at].partner != deck.partner
+        if at < 0 or deck_options_change(code, deck, ^p.decks[at]) or p.decks[at].title != deck.title or p.decks[at].partner != deck.partner
             return false
     }
 
@@ -449,6 +600,61 @@ codes_round_trip :: () #test {
             assert(q.decks[deck_index(^q, b)].attacks == attack_bit(.POISON) and q.decks[deck_index(^q, a)].attacks == 0, "each deck's own options")
             again := code_of_profile(^q)
             assert(again == bytes, "made again, the same")
+        }
+        else if fault {
+            assert(false, fault_message(fault))
+        }
+    }
+}
+
+// A profile's code has the custom actions its decks use: brought in where the
+// library hasn't them, each deck has its own again, and brought in where it
+// has them, there's still one of each.
+codes_carry_custom_actions :: () #test {
+    with scratch.rewind()
+    ensure_catalog()
+    `scratch {
+        saved := profiles
+        defer profiles = saved
+        profiles = ⟨⟩
+        saved_library := library
+        defer library = saved_library
+        library = ⟨⟩
+        *krenko: i32 = -1
+        if found := commander_named("Krenko, Mob Boss") { krenko = i32'found } else if absent { assert(false, "no Krenko") }
+        *drain: Custom_Action = ⟨glyph: 0xE907, x_low: 2, x_high: 9, count: 2⟩
+        drain.name.set("Drain")
+        drain.clauses[0] = ⟨who: .EACH_OPPONENT, verb: .LOSES, amount: .X, noun: .LIFE⟩
+        drain.clauses[1] = ⟨who: .YOU, verb: .GAINS, amount: .THAT_MUCH, noun: .LIFE⟩
+        *id: i64 = 0
+        if drain_id := take_action(drain) { id = drain_id } else if full { assert(false, "room for one") }
+
+        *p: Profile
+        set_name(p, "Ann")
+        toggle_deck(p, krenko)
+        deck := deck_index(^p, krenko)
+        p.decks[deck].action = id
+        p.decks[deck].attacks = attack_bit(.CUSTOM) | attack_bit(.POISON)
+        bytes := code_of_profile(^p)
+
+        // (on a device whose library has another action of that id)
+        library = ⟨⟩
+        *other: Custom_Action
+        other.clauses[0] = ⟨who: .YOU, verb: .GAINS, amount: .NUMBER, number: 1, noun: .ENERGY⟩
+        if _ := take_action(other) is full then assert(false, "room for another")
+
+        if code := profile_of_code(bytes) {
+            assert(code.action_count == 1 and same_action(code.actions[0], drain), "the deck's action is in the code")
+            for times: 1 <= 2 {
+                if at := add_code(^code) {
+                    taken := profiles.list[at].decks[0]
+                    assert(library.count == 2, "brought in once: «times»")
+                    if place := action_index(taken.action) { assert(same_action(library.list[place], drain), "the deck has its own action") }
+                    else if absent { assert(false, "the deck has no action") }
+                    assert(taken.attacks == attack_bit(.CUSTOM) | attack_bit(.POISON), "and it's still on")
+                }
+                else if full { assert(false, "room for a profile") }
+            }
         }
         else if fault {
             assert(false, fault_message(fault))
@@ -641,5 +847,7 @@ fault_message :: (fault: Code_Fault -> string) {
         case .NOT_RAZA: Translation.say(.TEXT_NOT_RAZA, ⟨⟩)
         case .NEWER: Translation.say(.TEXT_NEWER, ⟨⟩)
         case .DAMAGED: Translation.say(.TEXT_DAMAGED, ⟨⟩)
+        case .ACTIONS: Translation.say(.TEXT_ACTIONS_CODE, ⟨⟩)
+        case .PROFILE: Translation.say(.TEXT_PROFILE_CODE, ⟨⟩)
     }
 }

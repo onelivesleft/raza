@@ -469,9 +469,24 @@ touch_options :: (screen: *Screen_State, timeline: *Timeline, game: *Game, split
         return true
     }
 
+    if actor := actions_option_at(layout, screen, at) is not absent {
+        cue_sample(.PANEL_OPEN, at: at, replaces_tick: true)
+        open_actions(layout, actor)
+
+        return true
+    }
+
     if chooser, option := option_at(layout, screen, at) is not absent {
         if !uses_commander_damage(game.format) and is_commander(option)
             return true
+
+        // (no action of their deck's own yet: one to choose)
+        if option == .CUSTOM and action_by_id(seat_action_id(chooser)) == null {
+            cue_sample(.PANEL_OPEN, at: at, replaces_tick: true)
+            open_actions(layout, chooser)
+
+            return true
+        }
 
         timeline.remember_colours(game, splits, MAX_PLAYERS + chooser)
         toggle_attack(game, chooser, option)
@@ -479,8 +494,9 @@ touch_options :: (screen: *Screen_State, timeline: *Timeline, game: *Game, split
         toggle_cue := if enabled then Sound_Sample.TOGGLE_ON else Sound_Sample.TOGGLE_OFF
         cue_sample(toggle_cue, at: at, replaces_tick: true)
         if !enabled {
-            if screen.drags[chooser].active and screen.drags[chooser].kind == option then screen.drags[chooser].active = false
-            if screen.pickers[chooser].open and screen.pickers[chooser].kind == option then screen.pickers[chooser].open = false
+            stopped := if option == .CUSTOM then seat_kind(chooser) else option
+            if screen.drags[chooser].active and screen.drags[chooser].kind == stopped then screen.drags[chooser].active = false
+            if screen.pickers[chooser].open and screen.pickers[chooser].kind == stopped then screen.pickers[chooser].open = false
         }
 
         return true
@@ -532,7 +548,7 @@ touch_grid :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits: 
                 return true
             case accept:
                 picker := screen.pickers[k]
-                value := picker.tens + picker.units
+                value := picked_number(picker)
                 screen.pickers[k].open = false
 
                 // (a set accepted as it opened changes nothing: a count past
@@ -558,6 +574,10 @@ touch_grid :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits: 
                 if picker.mode == .SET_POISON {
                     if counter_changes(game.poison[picker.to], .POISON) then game.poison[picker.to] = value
                 }
+                else if picker.mode == .SET_COUNTER {
+                    was := tally_of(game, picker.counter, picker.to)
+                    if counter_changes(was, .CONFIRM) then _ := change_tally(game, picker.counter, picker.to, value - was)
+                }
                 else if picker.mode == .SET_COMMANDER {
                     attacker := picker.subject
                     if attacker < 0 or attacker >= MAX_PLAYERS {
@@ -576,6 +596,9 @@ touch_grid :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits: 
                     cue_sample(.CONFIRM, at: at, volume: 0.72, replaces_tick: true)
                     if picker.kind == .LIFE_UP or picker.kind == .LIFE_DOWN {
                         apply_life_shortcut(timeline, game, splits, picker.from, value * self_life_delta(picker.kind))
+                    }
+                    else if is_custom(picker.kind) {
+                        use_action(timeline, game, splits, picker.kind, picker.from, picker.to, value)
                     }
                     else {
                         timeline.remember(game, splits, action: ⟨from: picker.from, to: picker.to, amount: value, attack: picker.kind, partner: picker.partner⟩)
@@ -702,6 +725,12 @@ touch_part :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
     // (each followed by the finger that took it: another on it does nothing,
     // as the crest's and the tax's do)
     if spot, kind, drag_partner := icon_at(layout, game, at) is not absent {
+        // (a custom action with no target: done, or its number asked for)
+        if is_tapped(kind) {
+            tap_action(screen, timeline, game, splits, spot, kind, at)
+            return true
+        }
+
         if !screen.drags[spot].active {
             screen.drags[spot] = ⟨active: true, from: spot, kind: kind, partner: drag_partner, finger: at, pointer: pointer.id⟩
             input.drag_aim_key[spot] = 0
@@ -721,8 +750,9 @@ touch_part :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
         return true
     }
 
-    if poisoned := poison_badge_at(layout, fonts, shown, screen, at) is not absent {
-        screen.pickers[poisoned] = value_picker(poisoned, .SET_POISON, .POISON, game.poison[poisoned], at)
+    if counted, counter := counter_badge_at(layout, fonts, shown, screen, at) is not absent {
+        if counter == .POISON then screen.pickers[counted] = value_picker(counted, .SET_POISON, .POISON, game.poison[counted], at)
+        else screen.pickers[counted] = value_picker(counted, .SET_COUNTER, .COMMANDER, tally_of(game, counter, counted), at, counter: counter)
         cue_sample(.PANEL_OPEN, at: at, replaces_tick: true)
 
         return true
@@ -1157,11 +1187,12 @@ follow_drags :: (input: *Input, screen: *Screen_State, game: Game, layout: Layou
         if to, amount := aim(layout, game, d.from, d.finger, d.kind) is not missed {
             if amount is {
                 case damage:
-                    screen.confirms[d.from] = ⟨open: true, from: d.from, to: to, kind: d.kind, partner: d.partner, amount: damage, at: d.finger, loops: input.loops_confirms⟩
+                    low, high := amount_range(d.kind)
+                    screen.confirms[d.from] = ⟨open: true, from: d.from, to: to, kind: d.kind, partner: d.partner, amount: damage, low: low, high: high, at: d.finger, loops: input.loops_confirms⟩
                     cue_sample(.CONFIRM_OPEN, at: layout.seats[to].middle)
                 case asked:
                     // (opened at the number the drag showed: 10, or poison's 4)
-                    first := first_asked(d.kind)
+                    first := asked_from(d.kind)
                     screen.pickers[d.from] = ⟨open: true, from: d.from, to: to, kind: d.kind, partner: d.partner, at: d.finger, tens: first / 10 * 10, units: first % 10⟩
                     cue_sample(.PANEL_OPEN, at: d.finger)
             }
@@ -1280,7 +1311,7 @@ undo_description :: (moment: Moment, game: Game -> string) {
     before := moment.game
     action := moment.action
     if action.title != .NONE
-        return MOMENT_TITLE[action.title]
+        return if action.title == .CUSTOM_ACTION then "«history_seat(before, action.from)»: «action.said.as_string()»" else MOMENT_TITLE[action.title]
 
     if action.from >= 0 {
         source := history_seat(before, action.from)
@@ -1304,6 +1335,9 @@ undo_description :: (moment: Moment, game: Game -> string) {
     for k: 0 < game.players {
         if before.life[k] != game.life[k] then return "«history_seat(before, k)» life «before.life[k]» → «game.life[k]»"
         if before.poison[k] != game.poison[k] then return "«history_seat(before, k)» poison «before.poison[k]» → «game.poison[k]»"
+        if before.energy[k] != game.energy[k] then return "«history_seat(before, k)» energy «before.energy[k]» → «game.energy[k]»"
+        if before.experience[k] != game.experience[k] then return "«history_seat(before, k)» experience «before.experience[k]» → «game.experience[k]»"
+        if before.rad[k] != game.rad[k] then return "«history_seat(before, k)» rad «before.rad[k]» → «game.rad[k]»"
 
         for j: 0 < game.players {
             if before.commander[k][j] != game.commander[k][j] {

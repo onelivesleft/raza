@@ -40,6 +40,7 @@ Deck :: struct {
     attacks: Actions // its own options (those not PROFILE_ATTACKS')
     enabled: bool // for this session (none enabled: every deck)
     played: bool // this session
+    action: i64 // the custom action in its options' slot, by its id (0: none)
 }
 
 Profile :: struct {
@@ -52,6 +53,7 @@ Profile :: struct {
     deck_count: i64
     last_deck: i32 = -1 // the deck it last played (OWN_COLOURS: its own colours; -1: none), taken again as it's seated
     auto_shuffle: bool = true // its deck shuffled as Restart's pressed, before its spin (its deck panel's toggle: on for a new profile)
+    action: i64 // its custom action where its part plays no deck, by its id (0: none)
 }
 
 Profiles :: struct {
@@ -305,7 +307,7 @@ toggle_deck :: (p: *Profile, commander: i32) {
     }
 
     // (its options to start with the profile's own, as it plays no deck)
-    place_deck(p, ⟨commander: commander, attacks: p.attacks⟩)
+    place_deck(p, ⟨commander: commander, attacks: p.attacks, action: p.action⟩)
     profiles.changed = true
 }
 
@@ -326,16 +328,17 @@ place_deck :: (p: *Profile, deck: Deck) {
     p.deck_count += 1
 }
 
-// The options each deck keeps for itself: commander lifelink, lifelink and
-// poison (Action's 2, 3 and 4). The rest are the profile's, whatever deck
+// The options each deck keeps for itself: commander lifelink, lifelink, poison
+// (Action's 2, 3 and 4), and its custom action's (12). The rest are the
+// profile's, whatever deck
 // it plays: commander damage, commander damage alone, gaining or losing one
 // or two, and the life shortcuts (life+ and life-, the number grid); plain
 // damage's always on.
-DECK_ATTACKS :: Actions'0x1C
+DECK_ATTACKS :: Actions'0x101C
 PROFILE_ATTACKS :: ~(DECK_ATTACKS | GAME_STATE_BITS)
 
 deck_attacks_are_theirs :: () #test {
-    assert(DECK_ATTACKS == attack_bit(.COMMANDER_LIFELINK) | attack_bit(.LIFELINK) | attack_bit(.POISON), "the deck's three")
+    assert(DECK_ATTACKS == attack_bit(.COMMANDER_LIFELINK) | attack_bit(.LIFELINK) | attack_bit(.POISON) | attack_bit(.CUSTOM), "the deck's four")
 }
 
 // A part's options as it changes deck: lifelink set while one deck's played
@@ -1239,6 +1242,9 @@ reseat_profiles :: (order: Seating) {
     fresh := profiles.fresh_seat
     taken := parts_taken
     shuffled := shuffles
+    own := library.seat
+    for *id, k: library.seat { id = own[order[k]] }
+    library.changed = library.changed or own != library.seat
     for k: 0 < MAX_PLAYERS {
         profiles.seat[k] = seat[order[k]]
         profiles.deck[k] = deck[order[k]]
@@ -1905,6 +1911,8 @@ Stored_Profile :: struct {
     deck_partners: [..] string // optional partner commander names, in the same order as decks ("" for none)
     deck_names: [..] string // optional custom titles, in the same order as decks
     deck_attacks: [..] i64 // each deck's options, as decks has them (none, from before decks had their own: the profile's)
+    deck_actions: [..] i64 // each deck's custom action, as decks has them (0: none)
+    action: i64
     enabled: [..] string
     played: [..] string
     last_deck: string // the deck it last played, by name (OWN_COLOURS_NAME: its own colours; "": none)
@@ -1941,13 +1949,14 @@ profiles_json :: (-> text: string) {
     `scratch {
         for *p: profiles.list[:profiles.count] {
             last := if p.last_deck == OWN_COLOURS then OWN_COLOURS_NAME else commander_name(p.last_deck)
-            *s := Stored_Profile⟨id: p.id, name: name_of(^p), initials: initials_of(^p), own_initials: p.own_initials, attacks: i64'p.attacks, last_deck: last, auto_shuffle: p.auto_shuffle⟩
+            *s := Stored_Profile⟨id: p.id, name: name_of(^p), initials: initials_of(^p), own_initials: p.own_initials, attacks: i64'p.attacks, last_deck: last, auto_shuffle: p.auto_shuffle, action: p.action⟩
             for deck: p.decks[:p.deck_count] {
                 name := commander_name(deck.commander)
                 s.decks.add(name)
                 s.deck_partners.add(if deck.partner >= 0 then commander_name(deck.partner) else "")
                 s.deck_names.add(String.copy(deck.title.as_string()))
                 s.deck_attacks.add(i64'deck.attacks)
+                s.deck_actions.add(deck.action)
                 if deck.enabled then s.enabled.add(name)
                 if deck.played then s.played.add(name)
             }
@@ -2012,11 +2021,13 @@ read_profiles :: (text: string -> read: Profiles) [bad_profiles] {
             partner: i32 = if i < s.deck_partners.count and s.deck_partners[i] != "" then find(s.deck_partners[i]) else -1
             *deck := Deck⟨commander: d, partner: partner, attacks: attacks, enabled: has_name(s.enabled, name), played: has_name(s.played, name)⟩
             if i < s.deck_names.count then deck.title.set(s.deck_names[i])
+            if i < s.deck_actions.count then deck.action = s.deck_actions[i]
             place_deck(p, deck)
         }
 
         p.last_deck = if s.last_deck == OWN_COLOURS_NAME then OWN_COLOURS else if s.last_deck == "" then -1 else find(s.last_deck)
         p.auto_shuffle = s.auto_shuffle
+        p.action = s.action
         read.list[read.count] = p
         read.count += 1
         read.next_id = Math.max(read.next_id, s.id + 1)

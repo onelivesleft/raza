@@ -1,0 +1,292 @@
+////////////////////////////////
+// Custom actions on the table: their icons in each player's row (their deck's
+// own, then the table's), as the attacks' are; one with a target dragged onto
+// them as an attack is, one without tapped; what's done to the game a step to
+// undo, and a line of the log. (What they are is custom_actions.rain's.)
+
+// Whether an action stands for a custom one that's done as it is, with no
+// number to choose.
+is_fixed :: (kind: Action -> bool) {
+    a := custom_of(kind)
+    return a != null and !uses_x(a^)
+}
+
+// Whether it's tapped, not dragged.
+is_tapped :: (kind: Action -> bool) {
+    a := custom_of(kind)
+    return a != null and !has_target(a^)
+}
+
+// What a kind's amount is written as: the number, or a fixed action's badge.
+amount_text :: (kind: Action, amount: i32 -> string) {
+    a := custom_of(kind)
+    if a != null and !uses_x(a^)
+        return action_badge(a^)
+
+    return "«amount»"
+}
+
+// The numbers a kind can be confirmed at: a custom action's X's, and a fixed
+// one's the one it has.
+amount_range :: (kind: Action -> low: i32, high: i32) {
+    low = 1
+    high = MOST_CONFIRMED
+    a := custom_of(kind)
+    if a == null then return
+
+    high = 1
+    if !uses_x(a^)
+        return
+
+    low = a.x_low
+    high = Math.max(a.x_low, a.x_high)
+}
+
+MOST_CONFIRMED :: 9999
+
+// The most of X a drag gives before it asks: nine numbers from its lowest.
+most_by_drag :: (a: Custom_Action -> i32) #pure {
+    return Math.min(a.x_low + MOST_BY_DRAG - 1, Math.max(a.x_low, a.x_high))
+}
+
+// A custom action's drag's amount, by how far along it is (amount_for's
+// share): its lowest to its highest in equal slots, then a number to pick
+// where there are more than the slots.
+custom_amount_for :: (a: Custom_Action, share: f32 -> Drag_Amount) #pure {
+    if !uses_x(a)
+        return Drag_Amount.damage(1)
+
+    top := most_by_drag(a)
+    if share > QUESTION_FROM
+        return if a.x_high > top then Drag_Amount.asked else Drag_Amount.damage(top)
+
+    slot := i32'Math.floor(Math.max(share, 0) / QUESTION_FROM * f32'(top - a.x_low + 1))
+
+    return Drag_Amount.damage(Math.clamp(a.x_low + slot, a.x_low, top))
+}
+
+// What a drag past its last amount shows, and the number grid opens at.
+asked_from :: (kind: Action -> i32) {
+    a := custom_of(kind)
+    if a == null
+        return first_asked(kind)
+
+    return x_in_range(a^, most_by_drag(a^) + 1)
+}
+
+// The number a grid has chosen: a custom action's kept to X's range.
+picked_number :: (picker: Picker -> i32) {
+    chosen := picker.tens + picker.units
+    if picker.mode != .DEAL then return chosen
+
+    a := custom_of(picker.kind)
+
+    return if a != null then x_in_range(a^, chosen) else chosen
+}
+
+// A tapped action's icon touched: done at once, or its number asked for.
+tap_action :: (screen: *Screen_State, timeline: *Timeline, game: *Game, lines: Lines, k: i64, kind: Action, at: V2) {
+    a := custom_of(kind)
+    if a == null then return
+
+    if uses_x(a^) {
+        screen.pickers[k] = value_picker(k, .DEAL, kind, x_in_range(a^, MOST_BY_DRAG + 1), at)
+        cue_sample(.PANEL_OPEN, at: at, replaces_tick: true)
+
+        return
+    }
+
+    cue_sample(.CONFIRM, at: at, volume: 0.72, replaces_tick: true)
+    use_action(timeline, game, lines, kind, k, -1, 0)
+}
+
+// A custom action used by a player on a target (-1: none): a step to undo,
+// with what it said in the log.
+use_action :: (timeline: *Timeline, game: *Game, lines: Lines, kind: Action, user: i64, target: i64, x: i32) {
+    found := custom_of(kind)
+    if found == null then return
+
+    a := found^
+    *action := History_Action⟨from: user, to: if has_target(a) then target else -1, attack: kind, amount: x, title: .CUSTOM_ACTION⟩
+    with scratch.rewind() {
+        `scratch {
+            does := action_text(a, x)
+            given := String.trim(a.name.as_string())
+            if given != "" then action.said.set("«given»: «does»") else action.said.set(does)
+        }
+    }
+
+    timeline.remember(game, lines, action: action)
+    before := game
+    do_action(game, a, user, action.to, x)
+
+    // (the sounds of what it did: life up, life down, and poison)
+    *gained: i32 = 0
+    *lost: i32 = 0
+    *poisoned := false
+    for k: 0 < game.players {
+        gained = Math.max(gained, game.life[k] - before.life[k])
+        lost = Math.max(lost, before.life[k] - game.life[k])
+        if game.poison[k] > before.poison[k] then poisoned = true
+    }
+
+    if gained > 0 then cue_sound(.GAIN, magnitude: gained)
+    if lost > 0 then cue_sound(.LOSE, magnitude: lost)
+    if poisoned then cue_sample(.POISON, volume: 0.56)
+}
+
+////////////////////////////////
+// How they look
+
+GLASS_RAD :: Draw.rgb(0xC6F04A) // sickly yellow-green (rad counters)
+GLASS_ENERGY :: Draw.rgb(0xFF9A3C) // hot orange (energy counters)
+GLASS_EXPERIENCE :: Draw.rgb(0xB78CFF) // violet (experience counters)
+
+noun_colour :: (noun: Noun -> Draw.RGBA) #pure {
+    return if noun is {
+        case .LIFE: GLASS_JADE
+        case .DAMAGE: GLASS_STEEL
+        case .COMMANDER_DAMAGE, .TAX: GLASS_AMBER
+        case .POISON: GLASS_VENOM
+        case .ENERGY: GLASS_ENERGY
+        case .EXPERIENCE: GLASS_EXPERIENCE
+        case .RAD: GLASS_RAD
+    }
+}
+
+// An action's colour: what it does to its target, or first.
+action_colour :: (a: Custom_Action -> Draw.RGBA) #pure {
+    c := a.clauses[Math.max(target_clause(a), 0)]
+    if c.verb == .SWAPS then return GLASS_ROSE
+    if c.verb == .PROLIFERATES then return GLASS_VENOM
+
+    if c.noun == .LIFE and c.verb == .LOSES
+        return GLASS_CORAL
+
+    if c.noun == .LIFE and c.verb == .BECOMES
+        return GLASS_GOLD
+
+    return noun_colour(c.noun)
+}
+
+custom_colour :: (kind: Action -> Draw.RGBA) {
+    a := custom_of(kind)
+    return if a != null then action_colour(a^) else GLASS_ICE
+}
+
+// An action's badge, its amount in small figures at its symbol's lower right:
+// its middle from the symbol's, and its half size.
+ACTION_BADGE_SCALE :: 0.62
+
+action_badge_box :: (fonts: Fonts, cell: f32, badge: string -> middle: V2, half: V2) {
+    middle = V2⟨BADGE_X * 1.15, BADGE_Y * 1.25⟩ * cell
+    half = if badge == "" then V2⟨0, 0⟩ else V2⟨f32'fonts.shortcut.text_width(badge), f32'fonts.shortcut.cap_height⟩ * (ACTION_BADGE_SCALE / 2)
+}
+
+// An action's symbol, the one of Mana's it was given, carved from backlit glass
+// as the attacks' are, in its colour, with its badge unless its amount's said
+// beside it.
+draw_action_symbol :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, angle: f32, cell: f32, a: Custom_Action, shows: f32, glow_scale: f32, lamp: V4, badged: bool) {
+    draw_action_glyph(canvas, a.glyph, at, angle, cell * ATTACK_EM, action_colour(a), 0.85 * glow_scale, shows, cell, lamp)
+    badge := `scratch action_badge(a)
+    if !badged or badge == ""
+        return
+
+    middle, half := action_badge_box(fonts, cell, badge)
+    canvas.draw_text(fonts.shortcut, placed(at, angle, middle + V2⟨0 - half.x, half.y⟩), badge, Draw.rgba(0xFFFFFF, shows), glass_glyph_style(cell, shows), angle: angle, scale: ACTION_BADGE_SCALE)
+}
+
+// A part's own action in its options panel: its symbol, lit when it's on, or a
+// + where it has none (touched, the action page opens to choose one).
+draw_action_option :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, r: f32, angle: f32, cell: f32, k: i64, on: bool, touched: bool, alpha: f32) {
+    a := action_by_id(seat_action_id(k))
+    if a == null {
+        draw_glass_circle(canvas, at, r, angle, GLASS_ICE, touch_lit(0.12, touched), 0.7 * alpha, cell)
+        draw_icon_at(canvas, ADD_ICON, at, 0.42 * cell, faded(INK, 0.45 * alpha), angle: angle)
+        if alpha >= 0.5 then button_tip(.OPTION, at, r, angle, detail: u8'Action.CUSTOM)
+
+        return
+    }
+
+    colour := action_colour(a^)
+    if on then draw_glass_circle(canvas, at, r, angle, colour, touch_lit(ENABLED_OPTION_GLOW, touched), alpha, cell, enabled_rim(colour))
+    else draw_glass_circle(canvas, at, r, angle, GLASS_ICE, touch_lit(0.12, touched), alpha, cell)
+
+    draw_option_symbol(canvas, fonts, at, angle, cell, seat_kind(k), if on then alpha else 0.58 * alpha, touch_lit(if on then 1 else 0.34, touched))
+    if alpha >= 0.5 then button_tip(.OPTION, at, r, angle, detail: u8'seat_kind(k))
+}
+
+// The action page's button in the options panel (the user's "+cog icon"): the
+// options' cog with a + at its lower right.
+draw_actions_button :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, r: f32, angle: f32, cell: f32, fingers: Fingers, alpha: f32) {
+    touched := fingered(fingers, at, r)
+    draw_glass_circle(canvas, at, r, angle, GLASS_AMBER, touch_lit(0.5, touched), alpha, cell)
+    draw_glass_icon(canvas, .OPTIONS, placed(at, angle, V2⟨-0.05, -0.04⟩ * cell), angle, cell * MANA_EM * 0.92, GLASS_AMBER, touch_lit(0.9, touched), alpha, cell)
+
+    font := fonts.option_shortcut
+    x, y, width, height := Draw.ink_box(font, "+")
+    plus := V2⟨0.17, 0.15⟩ * cell - V2⟨x + width / 2, y + height / 2⟩
+    canvas.draw_text(font, placed(at, angle, plus), "+", Draw.rgba(0xFFFFFF, alpha), glass_glyph_style(cell, alpha), angle: angle)
+    if alpha >= 0.5 then button_tip(.OPTION_ACTIONS, at, r, angle)
+}
+
+// The glyphs the glass icons are made of now, a picture of the same cells as
+// the glass icons' own (GLASS_ATLAS_W across): those on the table, and the one
+// the action page shows. Made again only as one's wanted that isn't there.
+Action_Icons :: struct {
+    image: Draw.Image
+    glyphs: [GLASS_ICON_COLS * GLASS_ICON_ROWS] i32
+    count: i64
+}
+
+action_icons: Action_Icons
+
+draw_action_glyph :: (canvas: *Draw.Canvas, glyph: i32, at: V2, angle: f32, em: f32, glow_colour: Draw.RGBA, glow_strength: f32, shows: f32, cell: f32, lamp: V4 = ⟨⟩) {
+    for g, slot: action_icons.glyphs[:action_icons.count] {
+        if g == glyph {
+            draw_glass_cell(canvas, action_icons.image, slot, at, angle, em, glow_colour, glow_strength, shows, cell, lamp)
+            return
+        }
+    }
+}
+
+// The glass icons' picture made to hold what's to be drawn, before a frame's
+// drawn.
+refresh_action_icons :: (players: i64) {
+    *wanted := Action_Icons⟨⟩
+
+    want :: (a: ^Custom_Action) {
+        if a == null or wanted.count >= wanted.glyphs.count
+            return
+
+        for g: wanted.glyphs[:wanted.count] { if g == a.glyph then return }
+        wanted.glyphs[wanted.count] = a.glyph
+        wanted.count += 1
+    }
+
+    for k: 0 < Math.min(players, MAX_PLAYERS) { want(action_by_id(seat_action_id(k))) }
+    places, on_table := table_actions()
+    for i: places[:on_table] { want(^library.list[i]) }
+    want(shown_action())
+
+    // (all there already?)
+    *missing := false
+    for g: wanted.glyphs[:wanted.count] {
+        *there := false
+        for have: action_icons.glyphs[:action_icons.count] { if have == g then there = true }
+        if !there then missing = true
+    }
+
+    if !missing then return
+
+    if image := make_glyph_atlas(wanted.glyphs[:wanted.count]) {
+        action_icons.image.destroy()
+        wanted.image = image
+    }
+    else if failed {
+        // (none drawn, and not tried again till another's wanted)
+        wanted.image = action_icons.image
+    }
+
+    action_icons = wanted
+}

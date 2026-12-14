@@ -124,7 +124,9 @@ stays behind what's on it.
   is the locked one: then the part is pinched (four and five players' side
   parts in portrait, angled), its total where it would be with no pill, and
   its attack icons laid round the pill (pinched_places): above and below its
-  end, or on the side the part lies, the rest beside the wheels. A locked
+  end, or on the side the part lies, the rest beside the wheels, clear of the
+  buttons in the part's corners, closer together before they're scattered. A
+  locked
   total that would reach
   past the screen's edge where its part puts it (five players' upper two in
   landscape) is drawn back to it.
@@ -324,8 +326,10 @@ throws**, each colour as its own element, as damage or commander damage.
   toggles in their bottom left: the options button (Mana's
   ms-ability-improvise alone, at the attack icons' size, outlined, at 80%
   opacity) opens a panel of toggles, four across and three down: +1, -1,
-  lifelink and commander damage along the top; +2, -2, poison and
-  commander damage alone (counted toward the 21, no life taken: the
+  lifelink and commander damage along the top; the deck's own custom action
+  (a plus in a ring while it has none), the action page's button (the options'
+  cog with a plus, always lit; both in +2's and -2's places, which are gone:
+  see Custom actions), poison and commander damage alone (counted toward the 21, no life taken: the
   commander with first strike's symbol, Duels', as its badge) below them;
   then life+ and life-, a gap, and commander damage with lifelink
   under the other commanders (each gain on its loss's left; the
@@ -348,8 +352,8 @@ throws**, each colour as its own element, as damage or commander damage.
   warm white when it's on, dim when it's off. The life shortcuts stand
   either side of the life total as hearts (jade green for gains, coral red
   for losses, their change in white at their lower right), outside its
-  commander damage chips: the losses down a column on its left, -1, -2,
-  then life-, the gains down one on its right, +1, +2, then life+, as the
+  commander damage chips: the losses down a column on its left, -1
+  then life-, the gains down one on its right, +1 then life+, as the
   options panel's rows have them, those turned on packed together about the
   wheels' middle height (2026-12-03, the user's "draw the -life actions to
   the left of the life totals, in a column in the same order as in the
@@ -364,7 +368,7 @@ throws**, each colour as its own element, as damage or commander damage.
   than the wheels), both go below the life total instead (2026-12-06, the
   user's "the space below the life totals could be used"): one row beyond
   the odometer and any chip at its foot, the losses leftward from the
-  life's middle (-1, -2, life-) and the gains rightward (+1, +2, life+),
+  life's middle (-1, life-) and the gains rightward (+1, life+),
   moved sideways as little as keeps it inside the part and clear of the
   corners' controls level with it (the open pentagon's too where that
   leaves room), and closed up where they hem it in, to 0.55 widget cells
@@ -541,9 +545,67 @@ throws**, each colour as its own element, as damage or commander damage.
   there, sharp, in the first frame (a circle drawn from one till its page
   comes); a deck with none kept yet has its thumbnails' page read first
   and waited for.
+- **Custom actions** (custom_actions.rain the actions, action_page.rain the
+  page, action_play.rain their play, action_code.rain their codes). The user's
+  "We're going to add custom actions. Remove the +2 and -2 life actions. Add a
+  +cog icon to the options panel; this takes us to the action editor (styled
+  similar to the profile page). In it we will choose actions composed of verbs
+  and targets", "We dont have to cover every niche and nook; just common
+  effects". An action is one to four clauses, joined by "then" ("Actions can be
+  conjoined, so: <all opponents><lose><X life> <then> <you><gain><X life>"),
+  each of: who (you, each opponent, each player, target opponent, target
+  player; after a clause with a target, that player and each other opponent
+  too), what (gains, loses, takes, goes to, doubles, swaps life with you, or
+  another of each counter they have: proliferate), how much (1 to 99, X, half
+  rounded up or down, all, as much as the clause before did, or your
+  experience) and of what: life, damage, commander damage, poison, energy,
+  experience, rad and commander tax, all counted by Raza (none are reminders
+  alone). It has one target at most, and one X, the same number all through it,
+  between a lowest and a highest the page sets ("The set can set ranges"). A
+  player who's out isn't touched by it.
+  On the table it's one of Mana's symbols ("The user gets to pick from teh Mana
+  icons": 418, mana_glyphs.rain), coloured by what it does to its target or
+  first (coral for life lost, jade gained, venom poison, orange energy, violet
+  experience, yellow-green rad, amber commander damage and tax), its amount in
+  small figures at its lower right. They follow the attacks in each player's
+  row: their deck's own (the options panel's slot: "lets the user assign one to
+  the remaining empty slot in the options panel (bound to that deck), and to
+  the table itself"), then the table's, three at most, the same in every
+  player's row, "you" whoever uses it. One with a target is dragged onto them
+  with the arrow, as an attack is ("If it's targetted it will use the arrow and
+  be a drag"), and confirmed in the circle: with X, by how far it's dragged,
+  nine numbers from its lowest, then the number grid ("an x with a target uses
+  the arrow drag damage confirm"); with none, the circle alone, with no other
+  numbers round it. One with no target is tapped, done at once, or with X
+  asks the number grid ("an X without a target uses the damage picker"). Each
+  use is one step of undo, and a line of the log saying what it did.
+  The page is the profile page's slate, turned to who opened it: the list
+  (every action on this device, 48 at most, one library for all its players),
+  each a plaque with its symbol, its name (or, unnamed, what it does) and two
+  toggles: this player's deck's action (its profile's own with no deck, the
+  part's with no profile) and the table's (a fourth is refused, saying so);
+  below them Create Action and Import Actions; above, the QR code (which starts
+  picking a group: each row touched picked, then the code made of them) and
+  close. An action touched opens its own page: its plaque, its name behind a
+  pencil as a profile's is; its symbol (touched, every symbol to choose from)
+  beside its sentence; its clauses as chips, a row each, a chip touched opening
+  what it can be; "+ then"; X's range where it has one; and the two toggles.
+  Delete takes two touches, and leaves the slots it was in empty. Giving a deck
+  an action turns it on at that part. An empty slot in the options panel opens
+  the page. The library's kept as JSON, each deck's action by its number with
+  its profile.
+- **Sharing actions** ("Individual actions and selected groups of actions can
+  generate a QR code for sharing"). The same panel as a profile's, with the code
+  alone, and the list's import panel: the code's actions by symbol and name,
+  those the library hasn't added to it. A profile's code carries the actions
+  its decks use too (15 at most, left out if the code would be too big with
+  them): brought in, they're put in the library where it hasn't the same ones
+  already, and each deck has its own again; a code's deck with no action leaves
+  a deck already there its own.
 - **Sharing profiles** (profile_code.rain, profile_share.rain). A profile
   goes from one Raza to another as a QR code of its bytes (byte mode, no
-  text form): "RZ", the format's version (1, or 2 for custom deck names), then the profile packed a bit
+  text form): "RZ", the format's version (1; 2 with custom deck names, 3 with partners, 4 with
+  custom actions), then the profile packed a bit
   at a time: its name and initials (their lengths, then their bytes),
   whether the initials were typed, its own options (16 bits: the decks'
   own three and conceding left out), auto-shuffle, how many decks, and
@@ -556,9 +618,9 @@ throws**, each colour as its own element, as damage or commander damage.
   refresh, before build_atlas), which numbers those new to it after the
   rest, in the order Scryfall added them (their earliest printing's
   released_at, then their names), never renumbering one. A code read is
-  checked: another program's says "That isn't a Raza profile", a newer
+  checked: another program's says "That isn't a Raza code", a newer
   format's "Made by a newer Raza: update this one", one cut short or
-  holding what a profile can't "That profile code is damaged"; a commander
+  holding what a profile can't "That code is damaged"; a commander
   this Raza hasn't (a newer one) is left out, and once it's imported the
   page's foot says how many were, a few seconds. The profile page's QR
   button (left of the list and close; greyed, and nothing, till the
@@ -756,7 +818,11 @@ throws**, each colour as its own element, as damage or commander damage.
   it where there's no room below, or further out along that line; where the
   line has no room for it (a part dragged thin), off it, the nearest
   place to just below that's clear of the life total; every place clear of
-  the attack icons' rows too. Lifelink's life counts up for the attacker as its dots land.
+  the attack icons' rows and the corners' buttons too. Energy, experience and
+  rad counters (custom actions give them) have badges as the poison's is, each
+  with its own symbol and colour, shown while there are any: side by side in
+  its place, in rows of fewer where the part's too narrow for them all; one
+  touched opens the number grid on its count. Lifelink's life counts up for the attacker as its dots land.
 - **Each colour's element** gives the colour of the damage it throws (the
   volley, below): white's sun a pale gold, blue's water blue, black's oil
   violet, red's fire orange-red, green's wind green, and colourless metal
@@ -1235,7 +1301,9 @@ game start entry", "the log should use icons and symbols whenever possible",
 "use the 5 color mana symbol like its drawn on the table, with the chosen
 colors lit. if they are using a deck, use the small circle deck image and
 the deck naem"): every gameplay action is a line in it (life, damage,
-commander damage, poison, tax, immortal, concede/rejoin, options, shuffles,
+commander damage, poison, the other counters, custom actions (said in full:
+"Ann · Drain: each opponent loses 3 life, then you gain that much life"), tax,
+immortal, concede/rejoin, options, shuffles,
 player count, seating/unseating, picking a deck or switching to Manual
 Colours, starting a new game or resetting, the starting-player spin's
 winner, eliminations at 0 life / 21 commander / 10 poison, comebacks from
@@ -1458,7 +1526,11 @@ on, the colours folded and the first player immortal; `raza_6_portrait_white.png
 the README's, six upright, a white player beside an artifact, no
 shortcuts; `raza_5_partners.png`, `raza_6_partners.png`, the portraits' and
 the phone's, every seat a partner deck's with both taxes and every pair of
-chips, `_partners_confirm`, a partner's damage let go, and
+chips; `raza_2_actions.png` and the rest, each part with custom actions and
+counters, and for four players `raza_actions_...`, each way round, the same
+(`_table`), the options, the action page's list, an action, what its parts are
+chosen from, its code, the import panel and a counter being set;
+`_partners_confirm`, a partner's damage let go, and
 `_partners_large`, the first at the largest widgets),
 `raza_2_phone.png`,
 `raza_4_phone.png` and `raza_6_phone.png` (a phone's 1080×2376 at 480 dpi,
@@ -1735,8 +1807,8 @@ key positions. Small ticks mark the digits and open glowing bands surround the c
 tens and units. The grey cancel and red apply strands sit below. Apply pairs
 the attack icon with its amount, so choosing 20 and 3 shows the icon and 23.
 The hit areas, tens paging and look are the same for all number pickers:
-one dialog, whether a drag's damage, life+ or life-, or a poison or
-commander damage total set (the user's "its supposed to use the damage
+one dialog, whether a drag's damage, life+ or life-, a custom action's X, or a
+counter's or commander damage's total set (a counter's in its own colour) (the user's "its supposed to use the damage
 picker dialog, instead its using a copy of it"), its selection bands and
 apply button green for life+, the toxic green a poison volley's arrow glows
 for poison (the user's "make the poison version use the toxic poison

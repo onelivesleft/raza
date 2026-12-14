@@ -1,0 +1,1213 @@
+////////////////////////////////
+// The action page (the user's "this takes us to the action editor (styled
+// similar to the profile page)"), opened by the options panel's +cog, or by a
+// deck's slot with no action: the library's actions, each its symbol and its
+// name (or what it does) on a plaque, with two toggles at its right, on this
+// deck and on the table; and an action's own page, its name and symbol on the
+// plaque as a profile's are, what it does in words, and each clause a row of
+// chips (who, verb, how much, of what), each touched for what else it can be.
+//
+// The page is the profile editor's (editor.open, its angle, its name field and
+// keyboard, its buttons' places), with `action_page` open over it.
+//
+// What can be touched is worked out in one place, as a list of spots
+// (page_spots', or while something's being chosen menu_spots'), which the
+// drawing draws and the touches look through.
+
+// What's being chosen, over the page.
+Action_Menu :: enum u8 {
+    NONE
+    WHO
+    VERB
+    AMOUNT
+    NOUN
+    X_LOW
+    X_HIGH
+    SYMBOL
+}
+
+Action_Page :: struct {
+    open: bool
+    seat: i64 // the part that opened it
+    at: i64 = -1 // the action whose page it is, by its place in the library (-1: the list)
+    menu: Action_Menu
+    clause: i64 // ...of which clause
+    picking: bool // the list: actions being picked to share
+    picked: [MAX_ACTIONS] bool
+    scroll: f32 // the list's (pixels), and the symbols'
+    menu_scroll: f32
+    velocity: f32 // ...of whichever's moving (pixels a second)
+    last_step: f64
+    // (a finger down: where, on what, and the scroll then)
+    held: bool
+    pointer: u32
+    pressed: V2
+    moved: bool
+    scroll_from: f32
+    spot: Spot_Kind
+    spot_index: i64
+    full_at: f64 = -100 // when the table was last said to be full
+    turns_on: bool // the part's slot was just given an action: turned on there (take_given_action's)
+}
+
+action_page: Action_Page
+
+Spot_Kind :: enum u8 {
+    NONE
+    LABEL // (words alone: nothing to touch)
+    CLOSE
+    BACK
+    SHARE
+    DELETE
+    NAME
+    SYMBOL
+    ROW
+    ROW_DECK
+    ROW_TABLE
+    CREATE
+    IMPORT
+    SHOW_CODE
+    WHO
+    VERB
+    AMOUNT
+    NOUN
+    REMOVE
+    THEN
+    X_LOW
+    X_HIGH
+    ON_DECK
+    ON_TABLE
+    CHOICE
+    LESS
+    NOW // (the number - and + change)
+    MORE
+    GLYPH
+}
+
+Action_Spot :: struct {
+    kind: Spot_Kind
+    index: i64 // which row, clause, choice or symbol
+    box: V4 // in the page's frame
+    text: string
+    lit: bool
+    scrolls: bool // in what scrolls: touched as it's let go, not as it's pressed
+    font: Draw.Font // its words'
+}
+
+WORD_TALL :: 0.86 // a chip's height, in cells
+WORD_GAP :: 0.14
+ACTION_ROW :: V2⟨11.0, 1.0⟩ // a row of the list's widest, and its height, in cells
+ROW_TOGGLE_RADIUS :: 0.33 // a row's toggles', in cells
+ROW_TOGGLE_PITCH :: 0.8
+GLYPH_PITCH :: 1.12 // one symbol to the next, in cells
+FULL_TIME :: 2.5 // seconds "the table's full" is said
+
+// The page opened from a part: the list.
+open_actions :: (layout: Layout, k: i64) {
+    open_profiles(layout, k)
+    action_page = ⟨open: true, seat: k⟩
+}
+
+// An action's own page opened.
+enter_action :: (at: i64) {
+    action_page.at = at
+    action_page.menu = .NONE
+    action_page.picking = false
+    editor.edit_names = true
+    editor.delete_armed = -100
+}
+
+leave_action :: (w: ^Window) {
+    focus_field(w, .NONE)
+    action_page.at = -1
+    action_page.menu = .NONE
+    editor.edit_names = false
+    editor.delete_armed = -100
+}
+
+// Escape on the page: what's being chosen, else the name's keys, else the
+// action's page, else the picking, else the page.
+escape_actions :: (w: ^Window) {
+    if sharing.panel != .NONE { close_share() }
+    else if action_page.menu != .NONE { action_page.menu = .NONE }
+    else if editor.field != .NONE { focus_field(w, .NONE) }
+    else if action_page.at >= 0 { leave_action(w) }
+    else if action_page.picking { stop_picking() }
+    else { close_editor(w) }
+}
+
+stop_picking :: () {
+    action_page.picking = false
+    action_page.picked = ⟨⟩
+}
+
+picked_count :: (-> count: i64) {
+    count = 0
+    for i: 0 < library.count { if action_page.picked[i] then count += 1 }
+}
+
+// The action the page is on (null: the list).
+shown_action :: (-> ^Custom_Action) {
+    if !action_page.open or action_page.at < 0 or action_page.at >= library.count
+        return null
+
+    return ^library.list[action_page.at]
+}
+
+// The part's slot turned on, as the page has just given it an action.
+take_given_action :: (game: *Game) {
+    if !action_page.turns_on then return
+
+    action_page.turns_on = false
+    k := action_page.seat
+    if k < game.players and !has_attack(game.attacks[k], .CUSTOM) then toggle_attack(game, k, .CUSTOM)
+}
+
+// Whose action the first toggle gives: the part's deck, its profile with no
+// deck, or the part itself.
+owner_words :: (k: i64 -> string) {
+    if profile_at(k) == null
+        return "This Player"
+
+    return if seat_deck(k) >= 0 then "This Deck" else "This Profile"
+}
+
+////////////////////////////////
+// What's on it
+
+// A chip's words, of a row, before it's laid: a label has no pill round it.
+Chip :: struct {
+    kind: Spot_Kind
+    index: i64
+    text: string
+    lit: bool
+}
+
+chip_width :: (font: Draw.Font, chip: Chip, cell: f32 -> f32) {
+    if chip.kind == .REMOVE
+        return WORD_TALL * cell
+
+    text := f32'font.text_width(chip.text)
+
+    return if chip.kind == .LABEL then text + 0.2 * cell else Math.max(text + 0.66 * cell, cell)
+}
+
+chips_width :: (font: Draw.Font, chips: [] Chip, cell: f32 -> width: f32) {
+    width = 0
+    for c, i: chips {
+        if i > 0 then width += WORD_GAP * cell
+        width += chip_width(font, c, cell)
+    }
+}
+
+// A clause's amount in a chip's words.
+amount_words :: (amount: Amount, number: i32 -> string) {
+    return if amount is {
+        case .NUMBER: "«number»"
+        case .X: "X"
+        case .HALF_UP: "half, rounded up"
+        case .HALF_DOWN: "half, rounded down"
+        case .ALL: "all"
+        case .THAT_MUCH: "that much"
+        case .EXPERIENCE: "1 per experience"
+    }
+}
+
+// A clause's chips, in its words' order.
+clause_chips :: (a: Custom_Action, i: i64 -> chips: [..] Chip) {
+    chips = ⟨max_count: 8⟩
+    c := a.clauses[i]
+    first := target_clause(a)
+    if i > 0 then chips.add(⟨.LABEL, i, "then", false⟩)
+    chips.add(⟨.WHO, i, who_text(c.who, first >= 0 and first < i), false⟩)
+    chips.add(⟨.VERB, i, verb_text(c.verb, c.who), false⟩)
+    if has_amount(c.verb) then chips.add(⟨.AMOUNT, i, amount_words(c.amount, c.number), false⟩)
+    if has_noun(c.verb) then chips.add(⟨.NOUN, i, noun_text(c.noun), false⟩)
+    if a.count > 1 then chips.add(⟨.REMOVE, i, "", false⟩)
+}
+
+range_chips :: (a: Custom_Action -> chips: [..] Chip) {
+    chips = ⟨max_count: 4⟩
+    chips.add(⟨.LABEL, 0, "X is from", false⟩)
+    chips.add(⟨.X_LOW, 0, "«a.x_low»", false⟩)
+    chips.add(⟨.LABEL, 0, "to", false⟩)
+    chips.add(⟨.X_HIGH, 0, "«a.x_high»", false⟩)
+}
+
+// The largest font all of an action's rows fit a width in, and the widest's
+// width.
+chips_font :: (fonts: Fonts, a: Custom_Action, room: f32, cell: f32 -> font: Draw.Font, widest: f32) {
+    font = fonts.card
+    widest = 0
+    for f: [3] Draw.Font⟦fonts.label, fonts.small, fonts.card⟧ {
+        font = f
+        widest = 0
+
+        // (the first hung as far in as "then" hangs the rest)
+        hang: f32 = if a.count > 1 then chip_width(f, ⟨.LABEL, 0, "then", false⟩, cell) + WORD_GAP * cell else 0
+        for i: 0 < a.count {
+            indent: f32 = if i == 0 then hang else 0
+            widest = Math.max(widest, indent + chips_width(f, `scratch clause_chips(a, i), cell))
+        }
+
+        if widest <= room then return
+    }
+}
+
+// The list's rows: how many across, their size, and how far it scrolls.
+List_Shape :: struct {
+    area: V4 // what they're in, below the buttons
+    rows: i64
+    across: i64
+    row: V2
+    pitch: V2
+    corner: V2 // the first row's, unscrolled
+    most: f32 // how far it can be scrolled
+}
+
+list_shape :: (layout: Layout -> shape: List_Shape) {
+    shape = ⟨⟩
+    cell := cell_of(layout)
+    size := editor_size(layout)
+    top := 1.75 * cell
+    foot: f32 = if action_page.picking then 1.6 * cell else 0.5 * cell
+    shape.area = ⟨0.4 * cell, top, size.x - 0.8 * cell, size.y - top - foot⟩
+    shape.rows = if action_page.picking then library.count else library.count + 1
+    tall := ACTION_ROW.y * cell
+    shape.pitch.y = tall + LIST_GAP * cell
+    fit := Math.max(1, i64'((shape.area.w + LIST_GAP * cell) / shape.pitch.y))
+    *wide := Math.min(ACTION_ROW.x * cell, shape.area.z)
+    shape.across = if shape.rows > fit and shape.area.z >= 15 * cell then 2 else 1
+    if shape.across == 2 then wide = Math.min(wide, (shape.area.z - 0.5 * cell) / 2)
+    shape.row = ⟨wide, tall⟩
+    shape.pitch.x = wide + 0.5 * cell
+    down := (shape.rows + shape.across - 1) / shape.across
+    height := f32'down * shape.pitch.y - LIST_GAP * cell
+    whole := f32'shape.across * shape.pitch.x - 0.5 * cell
+    shape.most = Math.max(0, height - shape.area.w)
+    shape.corner = ⟨(size.x - whole) / 2, if shape.most > 0 then top else top + (shape.area.w - height) / 2⟩
+}
+
+// Whether an action's one of those the table shows.
+shown_on_table :: (i: i64 -> bool) {
+    places, count := table_actions()
+    for p: places[:count] { if p == i then return true }
+
+    return false
+}
+
+round_box :: (at: V2, radius: f32 -> V4) #pure {
+    return ⟨at.x - radius, at.y - radius, 2 * radius, 2 * radius⟩
+}
+
+page_spots :: (layout: Layout, fonts: Fonts -> spots: [..] Action_Spot) {
+    spots = ⟨max_count: 4 * MAX_ACTIONS + 64⟩
+    parts := action_parts(layout)
+    spots.add(⟨.CLOSE, 0, round_box(parts.buttons[CLOSE_BUTTON], parts.button_radius), "", false, false, fonts.label⟩)
+    a := shown_action()
+    if a == null then add_list_spots(spots, layout, fonts, parts) else add_action_spots(spots, layout, fonts, parts, a^)
+}
+
+// The list's: its rows in sight, each with its toggles (or, picking, none),
+// and what makes one.
+add_list_spots :: (spots: *[..] Action_Spot, layout: Layout, fonts: Fonts, parts: Editor_Parts) {
+    cell := cell_of(layout)
+    size := editor_size(layout)
+    if library.count > 0 then spots.add(⟨.SHARE, 0, round_box(parts.buttons[BACK_BUTTON], parts.button_radius), "", action_page.picking, false, fonts.label⟩)
+    shape := list_shape(layout)
+    given := seat_action_id(action_page.seat)
+    for i: 0 < shape.rows {
+        corner := shape.corner + V2⟨f32'(i % shape.across) * shape.pitch.x, f32'(i / shape.across) * shape.pitch.y - action_page.scroll⟩
+        box := V4⟨corner.x, corner.y, shape.row.x, shape.row.y⟩
+        if box.y + box.w < shape.area.y - 0.1 * cell or box.y > shape.area.y + shape.area.w + 0.1 * cell
+            continue i
+
+        if i == library.count {
+            halves := making_halves(box, cell)
+            spots.add(⟨.CREATE, 0, halves[CREATE_HALF], "Create Action", false, true, fonts.label⟩)
+            spots.add(⟨.IMPORT, 0, halves[IMPORT_HALF], "Import Actions", false, true, fonts.label⟩)
+
+            continue i
+        }
+
+        row := library.list[i]
+        spots.add(⟨.ROW, i, box, action_name(row), action_page.picking and action_page.picked[i], true, fonts.label⟩)
+        if action_page.picking then continue i
+
+        right := V2⟨box.x + box.z - 0.5 * cell, box.y + box.w / 2⟩
+        spots.add(⟨.ROW_DECK, i, round_box(right - V2⟨ROW_TOGGLE_PITCH * cell, 0⟩, ROW_TOGGLE_RADIUS * cell), "", row.id == given, true, fonts.label⟩)
+        spots.add(⟨.ROW_TABLE, i, round_box(right, ROW_TOGGLE_RADIUS * cell), "", shown_on_table(i), true, fonts.label⟩)
+    }
+
+    if action_page.picking {
+        count := picked_count()
+        words := if count == 0 then "Touch the actions to share" else if count == 1 then "Show QR Code for 1 action" else "Show QR Code for «count» actions"
+        wide := f32'fonts.label.text_width(words) + 1.2 * cell
+        spots.add(⟨.SHOW_CODE, 0, ⟨(size.x - wide) / 2, size.y - 1.35 * cell, wide, 0.95 * cell⟩, words, count > 0, false, fonts.label⟩)
+    }
+}
+
+// An action's page's.
+add_action_spots :: (spots: *[..] Action_Spot, layout: Layout, fonts: Fonts, parts: Editor_Parts, a: Custom_Action) {
+    cell := cell_of(layout)
+    size := editor_size(layout)
+    spots.add(⟨.BACK, 0, round_box(parts.buttons[BACK_BUTTON], parts.button_radius), "", false, false, fonts.label⟩)
+    spots.add(⟨.SHARE, 0, round_box(parts.buttons[QR_BUTTON], parts.button_radius), "", false, false, fonts.label⟩)
+    spots.add(⟨.DELETE, 0, delete_button_box(parts, cell, now_seconds()), "", false, false, fonts.small⟩)
+    spots.add(⟨.SYMBOL, 0, parts.initials, "", false, false, fonts.label⟩)
+    spots.add(⟨.NAME, 0, parts.name, "", false, false, fonts.label⟩)
+
+    // (the clauses' rows, "then" hanging left of those after the first)
+    words := words_area(layout, parts)
+    room := size.x - 1.0 * cell
+    font, widest := chips_font(fonts, a, room, cell)
+    hang: f32 = if a.count > 1 then chip_width(font, ⟨.LABEL, 0, "then", false⟩, cell) + WORD_GAP * cell else 0
+    left := 0.5 * cell + (room - widest) / 2
+    *y := words.y + words.w + 0.35 * cell
+
+    lay :: (chips: [] Chip, from: f32) {
+        *x := from
+        for c: chips {
+            wide := chip_width(font, c, cell)
+            spots.add(⟨c.kind, c.index, ⟨x, y, wide, WORD_TALL * cell⟩, c.text, c.lit, false, font⟩)
+            x += wide + WORD_GAP * cell
+        }
+
+        y += (WORD_TALL + 0.2) * cell
+    }
+
+    for i: 0 < a.count { lay(clause_chips(a, i), if i == 0 then left + hang else left) }
+    if a.count < MAX_CLAUSES then lay([1] Chip⟦⟨.THEN, 0, "+ then", false⟩⟧, left + hang)
+    if uses_x(a) {
+        y += 0.25 * cell
+        lay(range_chips(a), left + hang)
+    }
+
+    // (and where it is: this deck's, the table's)
+    owner := owner_words(action_page.seat)
+    foot := [2] Chip⟦⟨.ON_DECK, 0, owner, a.id == seat_action_id(action_page.seat)⟩, ⟨.ON_TABLE, 0, "The Table", shown_on_table(action_page.at)⟩⟧
+    *wide: f32 = 0
+    for c: foot { wide = Math.max(wide, f32'fonts.label.text_width(c.text) + 1.75 * cell) }
+    y = Math.max(y + 0.3 * cell, Math.min(size.y - 2.0 * cell, y + 1.2 * cell))
+    for c, i: foot {
+        from: f32 = if i == 0 then 0 - wide - 0.2 * cell else 0.2 * cell
+        spots.add(⟨c.kind, 0, ⟨size.x / 2 + from, y, wide, 1.0 * cell⟩, c.text, c.lit, false, fonts.label⟩)
+    }
+}
+
+// The profile page's parts, as this page has them: its Delete where the
+// pencil would be.
+action_parts :: (layout: Layout -> parts: Editor_Parts) {
+    parts = editor_parts(layout)
+    parts.delete_button = parts.buttons[EDIT_BUTTON]
+}
+
+WORDS_TALL :: 2.0 // what an action does, in words, over its rows (cells)
+
+words_area :: (layout: Layout, parts: Editor_Parts -> V4) {
+    cell := cell_of(layout)
+    size := editor_size(layout)
+    wide := Math.min(size.x - 1.0 * cell, 17 * cell)
+
+    return ⟨(size.x - wide) / 2, parts.plaque.y + parts.plaque.w + 0.35 * cell, wide, WORDS_TALL * cell⟩
+}
+
+////////////////////////////////
+// What's chosen from
+
+// The numbers there are to touch (the rest by - and +).
+CHOICE_NUMBERS :: [26] i32⟦1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 25, 30, 40, 50, 75, 99⟧
+NUMBER_CHOICE :: 100 // a choice from this up is a number
+
+// The number being chosen, and the least it can be.
+asked_number :: (a: Custom_Action -> number: i32, least: i32) {
+    c := a.clauses[Math.clamp(action_page.clause, 0, MAX_CLAUSES - 1)]
+    least = 1
+    number = if action_page.menu is {
+        case .X_LOW: a.x_low
+        case .X_HIGH: a.x_high
+        case .NONE, .WHO, .VERB, .AMOUNT, .NOUN, .SYMBOL: c.number
+    }
+
+    if action_page.menu == .AMOUNT and c.verb == .BECOMES then least = 0
+}
+
+// What a clause's part can be instead, as chips (but the numbers).
+menu_choices :: (a: Custom_Action, clause: i64 -> choices: [..] Chip) {
+    choices = ⟨max_count: 16⟩
+    c := a.clauses[clause]
+    if action_page.menu is {
+        case .WHO:
+            first := target_clause(a)
+            again := first >= 0 and first < clause
+            #unroll for who: #values_of(Who) {
+                // (a target named already is "that player", once)
+                if who_fits(a, clause, who, c.verb) and !(again and who == .TARGET_OPPONENT) {
+                    lit := who == c.who or (again and is_target(who) and is_target(c.who))
+                    choices.add(⟨.CHOICE, i64'who, who_text(who, again), lit⟩)
+                }
+            }
+        case .VERB: #unroll for verb: #values_of(Verb) { choices.add(⟨.CHOICE, i64'verb, verb_text(verb, c.who), verb == c.verb⟩) }
+        case .NOUN:
+            #unroll for noun: #values_of(Noun) {
+                if noun_fits(c.verb, noun) then choices.add(⟨.CHOICE, i64'noun, noun_text(noun), noun == c.noun⟩)
+            }
+        case .AMOUNT:
+            #unroll for amount: #values_of(Amount) {
+                if amount != .NUMBER and amount_fits(c.verb, amount, clause) then choices.add(⟨.CHOICE, i64'amount, amount_words(amount, 0), amount == c.amount⟩)
+            }
+        case .X_LOW, .X_HIGH, .NONE, .SYMBOL: _
+    }
+}
+
+// What's being chosen from: its panel, and its spots, in rows.
+menu_spots :: (layout: Layout, fonts: Fonts -> panel: V4, spots: [..] Action_Spot) {
+    panel = ⟨⟩
+    spots = ⟨max_count: ACTION_GLYPHS.count + 64⟩
+    a := shown_action()
+    if a == null or action_page.menu == .NONE
+        return
+
+    cell := cell_of(layout)
+    size := editor_size(layout)
+    pad := (INFO_PIPING + 0.4) * cell
+    if action_page.menu == .SYMBOL {
+        shape := glyphs_shape(layout)
+        panel = shape.panel
+        for point, i: ACTION_GLYPHS {
+            at := V2⟨shape.inside.x + f32'(i % shape.across) * shape.pitch, shape.inside.y + f32'(i / shape.across) * shape.pitch - action_page.menu_scroll⟩
+            if at.y + shape.pitch < shape.inside.y or at.y > shape.inside.y + shape.inside.w
+                continue point
+
+            spots.add(⟨.GLYPH, i, ⟨at.x, at.y, shape.pitch, shape.pitch⟩, "", point == a.glyph, true, fonts.label⟩)
+        }
+
+        return
+    }
+
+    // (laid in rows, each centred: the numbers after the rest, then - and +)
+    font := fonts.label
+    room := Math.min(13.5 * cell, size.x - 1.0 * cell) - 2 * pad
+    *y: f32 = 0
+    *widest: f32 = 0
+
+    lay_rows :: (chips: [] Chip) {
+        *from: i64 = 0
+        while from < chips.count {
+            *to := from + 1
+            while to < chips.count and chips_width(font, chips[from:to + 1], cell) <= room { to += 1 }
+            wide := chips_width(font, chips[from:to], cell)
+            widest = Math.max(widest, wide)
+            *x := 0 - wide / 2
+            for chip: chips[from:to] {
+                each := chip_width(font, chip, cell)
+                spots.add(⟨chip.kind, chip.index, ⟨x, y, each, WORD_TALL * cell⟩, chip.text, chip.lit, false, font⟩)
+                x += each + WORD_GAP * cell
+            }
+
+            y += (WORD_TALL + WORD_GAP) * cell
+            from = to
+        }
+    }
+
+    clause := Math.clamp(action_page.clause, 0, a.count - 1)
+    choices := menu_choices(a^, clause)
+    lay_rows(choices)
+    if action_page.menu == .AMOUNT or action_page.menu == .X_LOW or action_page.menu == .X_HIGH {
+        if choices.count > 0 then y += 0.2 * cell
+        number, least := asked_number(a^)
+        chosen := action_page.menu != .AMOUNT or a.clauses[clause].amount == .NUMBER
+        *figures: [..] Chip = ⟨max_count: 32⟩
+        if least == 0 then figures.add(⟨.CHOICE, NUMBER_CHOICE, "0", chosen and number == 0⟩)
+        for n: CHOICE_NUMBERS { figures.add(⟨.CHOICE, NUMBER_CHOICE + i64'n, "«n»", chosen and number == n⟩) }
+        lay_rows(figures)
+        y += 0.2 * cell
+        lay_rows([3] Chip⟦⟨.LESS, 0, "-", false⟩, ⟨.NOW, 0, "«number»", chosen⟩, ⟨.MORE, 0, "+", false⟩⟧)
+    }
+
+    y -= WORD_GAP * cell
+    panel = ⟨(size.x - widest) / 2 - pad, (size.y - y) / 2 - pad, widest + 2 * pad, y + 2 * pad⟩
+    for *s: spots { s.box = ⟨s.box.x + size.x / 2, s.box.y + panel.y + pad, s.box.z, s.box.w⟩ }
+}
+
+Glyphs_Shape :: struct {
+    panel: V4
+    inside: V4
+    across: i64
+    pitch: f32
+    most: f32 // how far they scroll
+}
+
+glyphs_shape :: (layout: Layout -> shape: Glyphs_Shape) {
+    shape = ⟨⟩
+    cell := cell_of(layout)
+    size := editor_size(layout)
+    pad := (INFO_PIPING + 0.3) * cell
+    shape.pitch = GLYPH_PITCH * cell
+    shape.across = Math.max(1, i64'((Math.min(size.x - 0.8 * cell, 19 * cell) - 2 * pad) / shape.pitch))
+    down := (ACTION_GLYPHS.count + shape.across - 1) / shape.across
+    tall := f32'down * shape.pitch
+    shown := Math.min(tall, size.y - 0.8 * cell - 2 * pad)
+    wide := f32'shape.across * shape.pitch
+    shape.panel = ⟨(size.x - wide) / 2 - pad, (size.y - shown) / 2 - pad, wide + 2 * pad, shown + 2 * pad⟩
+    shape.inside = ⟨shape.panel.x + pad, shape.panel.y + pad, wide, shown⟩
+    shape.most = tall - shown
+}
+
+////////////////////////////////
+// Its drawing
+
+// One of Mana's symbols as text, centred by its ink, no bigger than `size`
+// either way.
+draw_plain_glyph :: (canvas: *Draw.Canvas, fonts: Fonts, point: i32, at: V2, size: f32, angle: f32, ink: Draw.RGBA) {
+    text := `scratch glyph_text(point)
+    x, y, width, height := Draw.ink_box(fonts.attack, text)
+    if width <= 0 or height <= 0
+        return
+
+    scale := size / Math.max(width, height)
+    canvas.draw_text(fonts.attack, placed(at, angle, V2⟨x + width / 2, y + height / 2⟩ * (0 - scale)), text, ink, angle: angle, scale: scale)
+}
+
+draw_actions :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
+    with scratch.rewind()
+    cell := cell_of(layout)
+    now := now_seconds()
+    parts := action_parts(layout)
+    draw_editor_background(canvas, layout, cell)
+    a := shown_action()
+    spots := `scratch page_spots(layout, fonts)
+    if a != null {
+        _ := draw_name_plaque(canvas, layout, parts.plaque, cell, steel: editor.field != .NAME)
+        draw_field(canvas, layout, fonts.label, .NAME, parts.name, a.name.as_string(), "Name", cell, now)
+        draw_words(canvas, layout, fonts, parts, a^, cell)
+    }
+    else {
+        // (the rows cut to their area)
+        shape := list_shape(layout)
+        size := editor_size(layout)
+        low, high := screen_box(layout, ⟨0, shape.area.y - 0.1 * cell, size.x, shape.area.w + 0.2 * cell⟩)
+        clip_screen(canvas, low, high)
+        for s: spots { if s.scrolls then draw_spot(canvas, layout, fonts, s, cell, now) }
+        canvas.unclip()
+        if library.count == 0 {
+            hint := `scratch fitted_text(fonts.label, "Make an action, then put it on a deck or the table.", size.x - cell)
+            at := V2⟨size.x / 2, shape.corner.y - 0.8 * cell⟩
+            draw_centred(canvas, fonts.label, editor_place(layout, at), editor.angle, hint, faded(EDITOR_INK, 0.8))
+        }
+    }
+
+    for s: spots { if !s.scrolls then draw_spot(canvas, layout, fonts, s, cell, now) }
+    if now - action_page.full_at < FULL_TIME then draw_table_full(canvas, layout, fonts, cell, now)
+    if editor.field != .NONE and parts.keyboard.z > 0 then draw_keyboard(canvas, layout, fonts, parts.keyboard, cell)
+    if editor.menu_open and editor.field != .NONE then draw_field_menu(canvas, layout, fonts, parts, cell)
+    if action_page.menu != .NONE then draw_action_menu(canvas, layout, fonts, cell, now)
+}
+
+// What an action does: its symbol as the table has it, and its words beside
+// it.
+draw_words :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, parts: Editor_Parts, a: Custom_Action, cell: f32) {
+    with scratch.rewind()
+    area := words_area(layout, parts)
+    text := `scratch action_text(a)
+    room := area.z - 1.9 * cell
+    *font := fonts.card
+    *lines: [4] string
+    *count: i64 = 0
+    for f: [3] Draw.Font⟦fonts.label, fonts.small, fonts.card⟧ {
+        font = f
+        lines, count = wrap_words(f, text, room)
+        if f32'count * offer_line_pitch(f, cell) <= area.w and count < 4
+            break
+    }
+
+    *widest: f32 = 0
+    for line: lines[:count] { widest = Math.max(widest, f32'font.text_width(line)) }
+    whole := Math.min(widest, room) + 1.9 * cell
+    left := area.x + (area.z - whole) / 2
+    middle := area.y + area.w / 2
+    at := editor_place(layout, V2⟨left + 0.75 * cell, middle⟩)
+    draw_glass_circle(canvas, at, 0.62 * cell, editor.angle, action_colour(a), 0.45, 1, cell)
+    draw_action_symbol(canvas, fonts, at, editor.angle, cell, a, 1, 1, ⟨⟩, true)
+    pitch := offer_line_pitch(font, cell)
+    top := middle - f32'count * pitch / 2
+    for line, i: lines[:count] {
+        baseline := V2⟨left + 1.9 * cell, top + (f32'i + 0.5) * pitch + f32'font.cap_height / 2⟩
+        canvas.draw_text(font, editor_place(layout, baseline), `scratch fitted_text(font, line, room), EDITOR_INK, angle: editor.angle)
+    }
+}
+
+draw_spot :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, s: Action_Spot, cell: f32, now: f64) {
+    with scratch.rewind()
+    angle := editor.angle
+    middle := s.box.xy + s.box.zw / 2
+    at := editor_place(layout, middle)
+    r := s.box.w / 2
+    if s.kind is {
+        case .CLOSE:
+            draw_page_button(canvas, at, r, CROSS_ICON, angle)
+            button_tip(.PAGE_CLOSE, at, r, angle)
+        case .BACK:
+            draw_page_button(canvas, at, r, BACK_ICON, angle)
+            button_tip(.BACK, at, r, angle)
+        case .SHARE:
+            draw_page_button(canvas, at, r, QR_ICON, angle, ink: if s.lit then EDITOR_LIT else PAGE_BUTTON_INK)
+            if s.lit then draw_ring(canvas, at, r * 0.84, Math.max(1.5, 0.035 * cell), EDITOR_LIT)
+            tip: Tip_Kind = if action_page.at >= 0 then .SHARE_ACTION else .SHARE_ACTIONS
+            button_tip(tip, at, r, angle)
+        case .DELETE: draw_delete_profile_button(canvas, layout, fonts.small, action_parts(layout), cell, now, tip: .DELETE_ACTION)
+        case .SYMBOL:
+            a := shown_action()
+            if a != null then draw_plain_glyph(canvas, fonts, a.glyph, at, 0.56 * cell, angle, action_colour(a^))
+            page_tip(.ACTION_SYMBOL, layout, s.box)
+        case .NAME: page_tip(.NAME, layout, s.box)
+        case .ROW: draw_action_row(canvas, layout, fonts, s, cell)
+        case .ROW_DECK, .ROW_TABLE:
+            tabled := s.kind == .ROW_TABLE
+            ink := if s.lit then PICK_CHOSEN else faded(PAGE_BUTTON_INK, 0.5)
+            draw_dome(canvas, at, r, angle, face: chip_face(s.lit))
+            draw_icon_at(canvas, if tabled then TABLET_ICON else CARDS_ICON, at, 1.16 * r, ink, angle: angle)
+            if s.lit then draw_ring(canvas, at, r * 0.86, Math.max(1.5, 0.03 * cell), PICK_CHOSEN)
+            tip: Tip_Kind = if tabled then .ON_TABLE else .ON_DECK
+            button_tip(tip, at, r, angle)
+        case .CREATE, .IMPORT:
+            creates := s.kind == .CREATE
+            draw_add_face(canvas, layout, s.box, r, cell)
+            draw_icon_at(canvas, if creates then ADD_ICON else QR_ICON, editor_place(layout, V2⟨s.box.x + r, middle.y⟩), 0.6 * cell, ADD_GOLD, angle: angle)
+            words := `scratch fitted_text(s.font, s.text, s.box.z - 2 * r - 0.3 * cell)
+            baseline := V2⟨s.box.x + 2 * r + 0.15 * cell, middle.y + f32's.font.cap_height / 2⟩
+            canvas.draw_text(s.font, editor_place(layout, baseline), words, ADD_GOLD, angle: angle)
+            page_tip(if creates then .CREATE_ACTION else .IMPORT_ACTIONS, layout, s.box)
+        case .ON_DECK, .ON_TABLE:
+            tabled := s.kind == .ON_TABLE
+            _ := draw_domed_pill(canvas, layout, s.box, chip_face(s.lit), cell)
+            ink := if s.lit then PICK_CHOSEN else faded(PAGE_BUTTON_INK, 0.7)
+            draw_icon_at(canvas, if tabled then TABLET_ICON else CARDS_ICON, editor_place(layout, V2⟨s.box.x + 0.62 * cell, middle.y⟩), 0.56 * cell, ink, angle: angle)
+            baseline := V2⟨s.box.x + 1.12 * cell, middle.y + f32's.font.cap_height / 2⟩
+            canvas.draw_text(s.font, editor_place(layout, baseline), s.text, ink, angle: angle)
+            page_tip(if tabled then .ON_TABLE else .ON_DECK, layout, s.box)
+        case .SHOW_CODE:
+            if s.lit {
+                _ := draw_domed_pill(canvas, layout, s.box, PAGE_BUTTON_FACE, cell)
+            }
+
+            draw_centred(canvas, s.font, at, angle, s.text, if s.lit then ADD_GOLD else faded(EDITOR_INK, 0.8))
+        case .LABEL: draw_centred(canvas, s.font, at, angle, s.text, faded(EDITOR_INK, 0.75))
+        case .REMOVE:
+            draw_icon_at(canvas, CROSS_ICON, at, 0.42 * cell, faded(EDITOR_INK, 0.55), angle: angle)
+            page_tip(.REMOVE_CLAUSE, layout, s.box)
+        case .THEN:
+            draw_add_face(canvas, layout, s.box, r, cell)
+            draw_centred(canvas, s.font, at, angle, s.text, ADD_GOLD)
+            page_tip(.ADD_CLAUSE, layout, s.box)
+        case .WHO, .VERB, .AMOUNT, .NOUN, .X_LOW, .X_HIGH, .CHOICE, .LESS, .NOW, .MORE: draw_chip(canvas, layout, s, cell)
+        case .GLYPH:
+            if s.lit {
+                inset := 0.05 * cell
+                fill_editor_box(canvas, layout, ⟨s.box.x + inset, s.box.y + inset, s.box.z - 2 * inset, s.box.w - 2 * inset⟩, 0.16 * cell, faded(PICK_CHOSEN, 0.3))
+            }
+
+            draw_plain_glyph(canvas, fonts, ACTION_GLYPHS[s.index], at, 0.62 * cell, angle, if s.lit then PICK_CHOSEN else PAGE_BUTTON_INK)
+        case .NONE: _
+    }
+}
+
+// A toggle's or a choice's face, greened where it's on.
+chip_face :: (lit: bool -> Draw.RGBA) #pure {
+    return if lit then Math.mix(PAGE_BUTTON_FACE, PICK_CHOSEN, 0.3) else PAGE_BUTTON_FACE
+}
+
+// A chip: what an action is made of on a domed pill, the verb gold, the amount
+// and what it's of in its colour; or a choice, green if it's the one now.
+draw_chip :: (canvas: *Draw.Canvas, layout: Layout, s: Action_Spot, cell: f32) {
+    a := shown_action()
+    if a == null then return
+
+    *ink := if s.lit then PICK_CHOSEN else PAGE_BUTTON_INK
+    part := s.kind == .WHO or s.kind == .VERB or s.kind == .AMOUNT or s.kind == .NOUN
+    if s.kind == .VERB then ink = EDITOR_LIT
+    if s.kind == .AMOUNT or s.kind == .NOUN then ink = noun_colour(a.clauses[Math.clamp(s.index, 0, MAX_CLAUSES - 1)].noun)
+
+    // (the number - and + change: not a button, so no pill)
+    if s.kind != .NOW {
+        _ := draw_domed_pill(canvas, layout, s.box, chip_face(s.lit), cell)
+    }
+
+    draw_centred(canvas, s.font, editor_place(layout, s.box.xy + s.box.zw / 2), editor.angle, s.text, ink)
+    if part then page_tip(.ACTION_PART, layout, s.box)
+    if s.kind == .X_LOW or s.kind == .X_HIGH then page_tip(.X_RANGE, layout, s.box)
+}
+
+// A row of the list: the plaque, its symbol on the dark at its left end, its
+// name etched in the steel (what it does, on two lines if it needs them);
+// picked to share, lit, with a tick for its symbol.
+draw_action_row :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, s: Action_Spot, cell: f32) {
+    with scratch.rewind()
+    if s.index >= library.count then return
+
+    a := library.list[s.index]
+    middle_y := s.box.y + s.box.w / 2
+    radius := s.box.w / 2
+    groove := draw_name_plaque(canvas, layout, s.box, cell, lit: s.lit)
+    at := editor_place(layout, V2⟨s.box.x + radius, middle_y⟩)
+    if s.lit then draw_icon_at(canvas, TICK_ICON, at, 0.62 * cell, PICK_CHOSEN, angle: editor.angle)
+    else draw_plain_glyph(canvas, fonts, a.glyph, at, 0.6 * cell, editor.angle, action_colour(a))
+
+    left := groove + 0.3 * cell
+    toggles: f32 = if action_page.picking then 0.5 else 1.85
+    room := s.box.x + s.box.z - toggles * cell - left
+    *font := fonts.label
+    *lines: [4] string
+    *count: i64 = 1
+    lines[0] = s.text
+    if f32'font.text_width(s.text) > room {
+        font = fonts.card
+        lines, count = wrap_words(font, s.text, room)
+
+        // (past two lines, the second the rest, cut to fit)
+        if count > 2 {
+            lines[1] = s.text[lines[0].count + 1:]
+            count = 2
+        }
+    }
+
+    pitch := Math.max(1.5 * f32'font.cap_height, 0.36 * cell)
+    for line, i: lines[:count] {
+        y := middle_y + (f32'i - f32'(count - 1) / 2) * pitch + f32'font.cap_height / 2
+        words := `scratch fitted_text(font, line, room)
+        if s.lit then canvas.draw_text(font, editor_place(layout, V2⟨left, y⟩), words, Draw.rgb(0xFFF6E0), angle: editor.angle)
+        else draw_etched_at(canvas, layout, font, V2⟨left, y⟩, words, cell)
+    }
+
+    if !action_page.picking then page_tip(.LIST_ACTION, layout, ⟨s.box.x, s.box.y, s.box.z - 1.85 * cell, s.box.w⟩)
+}
+
+// What's being chosen, over the page dimmed: a slate panel piped in bronze.
+draw_action_menu :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, cell: f32, now: f64) {
+    with scratch.rewind()
+    panel, spots := `scratch menu_spots(layout, fonts)
+
+    // (the page's buttons under it, hidden: their tips too)
+    tooltips.count = 0
+    fill_box(canvas, layout.centre, 0, layout.size / 2, 0, Draw.rgba(0x000000, 0.5))
+    middle := editor_place(layout, panel.xy + panel.zw / 2)
+    radius := INFO_RADIUS * cell
+    fill_box(canvas, middle + V2⟨0.05, 0.08⟩ * cell, editor.angle, panel.zw / 2, radius, Draw.rgba(0x000000, 0.5))
+    draw_control_panel(canvas, middle, panel.zw / 2, editor.angle, radius, cell)
+    if action_page.menu == .SYMBOL {
+        low, high := screen_box(layout, glyphs_shape(layout).inside)
+        clip_screen(canvas, low, high)
+    }
+
+    for s: spots { draw_spot(canvas, layout, fonts, s, cell, now) }
+    if action_page.menu == .SYMBOL then canvas.unclip()
+    draw_piped(canvas, layout, panel, radius, INFO_PIPING * cell, false, cell)
+}
+
+// Said a moment as a fourth action's put on the table.
+draw_table_full :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, cell: f32, now: f64) {
+    with scratch.rewind()
+    size := editor_size(layout)
+    shown := f32'Math.clamp((FULL_TIME - (now - action_page.full_at)) / 0.4, 0, 1)
+    text := `scratch String.copy("The table has room for «TABLE_ACTIONS» actions: take one off first")
+    width := f32'fonts.label.text_width(text) + 1.0 * cell
+    box := V4⟨(size.x - width) / 2, size.y - 1.4 * cell, width, 0.9 * cell⟩
+    fill_editor_box(canvas, layout, box, box.w / 2, Draw.rgba(0x000000, 0.8 * shown))
+    draw_centred(canvas, fonts.label, editor_place(layout, box.xy + box.zw / 2), editor.angle, text, faded(NOTE_INK, shown))
+}
+
+////////////////////////////////
+// Its touches
+
+// The spot at a point: the last drawn there (a row's toggle, not its row).
+spot_at :: (spots: [] Action_Spot, local: V2, area: V4 -> found: Action_Spot) {
+    found = ⟨⟩
+    for s: spots {
+        if s.kind == .LABEL or s.kind == .NOW or !inside_box(s.box, local)
+            continue
+
+        // (what scrolls, only where it isn't cut off)
+        if s.scrolls and !inside_box(area, local)
+            continue
+
+        found = s
+    }
+}
+
+step_actions :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer) {
+    with scratch.rewind()
+    cell := cell_of(layout)
+    now := now_seconds()
+    parts := action_parts(layout)
+    take_field_keys(w, parts, cell, now)
+    if w.keys[.ENTER].PRESSED and !no_keyboard_pretended and editor.field != .NONE then focus_field(w, .NONE)
+    glide_actions(layout, now)
+    for pointer: pointers {
+        local := editor_local(layout, pointer.at)
+        if step_field_pointer(w, fonts, parts, pointer, local, ⟨⟩, null, now, cell)
+            continue
+
+        if pointer.pressed and !action_page.held {
+            press_actions(w, layout, fonts, parts, pointer, local, now, cell)
+        }
+        else if action_page.held and pointer.id == action_page.pointer and !pointer.released {
+            drag_actions(layout, action_page.pressed.y - local.y, now, cell)
+        }
+
+        if pointer.released and action_page.held and pointer.id == action_page.pointer {
+            action_page.held = false
+            touched := action_page.spot
+            action_page.spot = .NONE
+            if !action_page.moved and touched != .NONE then touch_spot(w, touched, action_page.spot_index, pointer.at, now)
+        }
+    }
+
+    action_page.last_step = now
+}
+
+// The scroll of what's showing: the symbols', else the list's.
+scrolled :: (-> f32) {
+    return if action_page.menu == .SYMBOL then action_page.menu_scroll else action_page.scroll
+}
+
+set_scrolled :: (to: f32, layout: Layout) {
+    if action_page.menu == .SYMBOL then action_page.menu_scroll = Math.clamp(to, 0, glyphs_shape(layout).most)
+    else action_page.scroll = Math.clamp(to, 0, list_shape(layout).most)
+}
+
+// What scrolls, where a finger's drag moves it (none tall: nothing does).
+scrolling_area :: (layout: Layout -> V4) {
+    if action_page.menu == .SYMBOL
+        return glyphs_shape(layout).inside
+
+    if action_page.menu != .NONE or action_page.at >= 0
+        return ⟨0, 0, 0, 0⟩
+
+    return list_shape(layout).area
+}
+
+// The finger down moved so far up from where it went down: past a little, a
+// scroll, not a tap.
+drag_actions :: (layout: Layout, along: f32, now: f64, cell: f32) {
+    if scrolling_area(layout).w <= 0
+        return
+
+    if Math.abs(along) > 0.15 * cell then action_page.moved = true
+    if !action_page.moved then return
+
+    was := scrolled()
+    set_scrolled(action_page.scroll_from + along, layout)
+    dt := f32'Math.max(now - action_page.last_step, 0.004)
+    action_page.velocity = Math.mix(action_page.velocity, (scrolled() - was) / dt, 0.4)
+}
+
+// A flick's glide, slowing; and the list kept within its ends as it's made
+// shorter.
+glide_actions :: (layout: Layout, now: f64) {
+    dt := f32'Math.clamp(now - action_page.last_step, 0, 0.05)
+    if !action_page.held and Math.abs(action_page.velocity) > 1 {
+        set_scrolled(scrolled() + action_page.velocity * dt, layout)
+        action_page.velocity *= Math.exp(-3.5 * dt)
+    }
+
+    if action_page.menu != .SYMBOL and action_page.at < 0 then set_scrolled(action_page.scroll, layout)
+}
+
+press_actions :: (w: ^Window, layout: Layout, fonts: Fonts, parts: Editor_Parts, pointer: Pointer, local: V2, now: f64, cell: f32) {
+    with scratch.rewind()
+    action_page.velocity = 0
+    area := scrolling_area(layout)
+    *found: Action_Spot
+    if action_page.menu != .NONE {
+        panel, spots := `scratch menu_spots(layout, fonts)
+
+        // (off it: nothing chosen)
+        if !inside_box(panel, local) {
+            action_page.menu = .NONE
+            cue_sample(.PANEL_CLOSE, at: pointer.at)
+
+            return
+        }
+
+        found = spot_at(spots, local, area)
+    }
+    else {
+        found = spot_at(`scratch page_spots(layout, fonts), local, area)
+    }
+
+    if editor.field != .NONE and found.kind != .NAME then focus_field(w, .NONE)
+    if found.kind == .NAME {
+        // (its ×, while it has the keys: emptied)
+        if editor.field == .NAME and Math.length(local - field_clear_at(parts.name, cell)) < 0.4 * cell {
+            store_field(⟨⟩)
+            focus_field(w, .NAME)
+
+            return
+        }
+
+        touch_field(w, fonts, parts, .NAME, local, pointer.id, now, cell)
+
+        return
+    }
+
+    action_page.held = true
+    action_page.pointer = pointer.id
+    action_page.pressed = local
+    action_page.moved = false
+    action_page.scroll_from = scrolled()
+    action_page.spot = .NONE
+    if found.kind == .NONE {
+        empty_press(pointer, now)
+    }
+    else if found.scrolls {
+        action_page.spot = found.kind
+        action_page.spot_index = found.index
+    }
+    else {
+        touch_spot(w, found.kind, found.index, pointer.at, now)
+    }
+}
+
+open_menu :: (menu: Action_Menu, clause: i64, at: V2) {
+    action_page.menu = menu
+    action_page.clause = clause
+    action_page.menu_scroll = 0
+    cue_sample(.PANEL_OPEN, at: at)
+}
+
+// What a spot does, touched.
+touch_spot :: (w: ^Window, kind: Spot_Kind, index: i64, at: V2, now: f64) {
+    place := action_page.at
+    if kind is {
+        case .CLOSE: close_editor(w)
+        case .BACK:
+            cue_sample(.PAGE_FLIP, at: at, volume: 0.72)
+            leave_action(w)
+        case .SHARE:
+            if place >= 0 {
+                action_page.picked = ⟨⟩
+                action_page.picked[place] = true
+                open_actions_code(w)
+            }
+            else if action_page.picking {
+                stop_picking()
+            }
+            else {
+                action_page.picking = true
+                action_page.picked = ⟨⟩
+                cue_sample(.TOGGLE_ON, at: at, volume: 0.68)
+            }
+        case .SHOW_CODE: if picked_count() > 0 then open_actions_code(w)
+        case .DELETE:
+            if !delete_armed_now(now) {
+                editor.delete_armed = now
+                cue_sample(.TOGGLE_ON, at: at, volume: 0.68)
+            }
+            else {
+                leave_action(w)
+                remove_action(place)
+                cue_sample(.DECK_POP, at: at)
+            }
+        case .SYMBOL: open_menu(.SYMBOL, 0, at)
+        case .ROW:
+            if action_page.picking {
+                action_page.picked[index] = !action_page.picked[index]
+                cue_sample(.TOGGLE_ON, at: at, volume: 0.68)
+            }
+            else {
+                cue_sample(.PAGE_FLIP, at: at, volume: 0.72)
+                enter_action(index)
+            }
+        case .ROW_DECK: toggle_seat_action(index, at)
+        case .ROW_TABLE: toggle_table_action(index, at, now)
+        case .ON_DECK: toggle_seat_action(place, at)
+        case .ON_TABLE: toggle_table_action(place, at, now)
+        case .CREATE:
+            if made := new_action() is full
+                return
+
+            cue_sample(.DECK_ADD, at: at)
+            enter_action(made)
+        case .IMPORT: open_code_panel(w)
+        case .WHO: open_menu(.WHO, index, at)
+        case .VERB: open_menu(.VERB, index, at)
+        case .AMOUNT: open_menu(.AMOUNT, index, at)
+        case .NOUN: open_menu(.NOUN, index, at)
+        case .X_LOW: open_menu(.X_LOW, 0, at)
+        case .X_HIGH: open_menu(.X_HIGH, 0, at)
+        case .THEN:
+            add_clause(place)
+            cue_sample(.DECK_ADD, at: at)
+        case .REMOVE:
+            remove_clause(place, index)
+            cue_sample(.DECK_POP, at: at, volume: 0.6)
+        case .CHOICE, .LESS, .MORE, .GLYPH:
+            take_choice(place, kind, index)
+            cue_sample(.KEY_TAP, at: at, volume: 0.55)
+        case .NONE, .LABEL, .NAME, .NOW: _
+    }
+}
+
+// An action given to the part that opened the page (its deck, or its
+// profile), and on there; or taken from it.
+toggle_seat_action :: (i: i64, at: V2) {
+    if i < 0 or i >= library.count
+        return
+
+    k := action_page.seat
+    id := library.list[i].id
+    given := seat_action_id(k) == id
+    give_seat_action(k, if given then 0 else id)
+    action_page.turns_on = !given
+    cue_sample(if given then .TOGGLE_OFF else .TOGGLE_ON, at: at)
+}
+
+toggle_table_action :: (i: i64, at: V2, now: f64) {
+    if i < 0 or i >= library.count
+        return
+
+    if toggle_on_table(i) {
+        action_page.full_at = -100
+        cue_sample(if library.list[i].on_table then .TOGGLE_ON else .TOGGLE_OFF, at: at)
+    }
+    else {
+        action_page.full_at = now
+    }
+}
+
+// Another clause: what's likeliest to follow, you gaining life, or (after one
+// of yours) each opponent.
+add_clause :: (i: i64) {
+    if i < 0 or i >= library.count or library.list[i].count >= MAX_CLAUSES
+        return
+
+    n := library.list[i].count
+    who: Who = if library.list[i].clauses[n - 1].who == .YOU then .EACH_OPPONENT else .YOU
+    library.list[i].clauses[n] = ⟨who: who, verb: if who == .YOU then .GAINS else .LOSES, noun: .LIFE⟩
+    library.list[i].count = n + 1
+    action_changed(i)
+}
+
+remove_clause :: (i: i64, clause: i64) {
+    if i < 0 or i >= library.count or library.list[i].count <= 1 or clause < 0 or clause >= library.list[i].count
+        return
+
+    for c: clause < library.list[i].count - 1 { library.list[i].clauses[c] = library.list[i].clauses[c + 1] }
+    library.list[i].count -= 1
+    action_changed(i)
+}
+
+action_changed :: (i: i64) {
+    mend_action(library.list[i])
+    library.changed = true
+}
+
+// What was chosen put in the action; the menu closed, but by - and +.
+take_choice :: (i: i64, kind: Spot_Kind, index: i64) {
+    if i < 0 or i >= library.count
+        return
+
+    menu := action_page.menu
+    clause := Math.clamp(action_page.clause, 0, library.list[i].count - 1)
+    if kind == .GLYPH {
+        library.list[i].glyph = ACTION_GLYPHS[Math.clamp(index, 0, ACTION_GLYPHS.count - 1)]
+    }
+    else if kind != .CHOICE or index >= NUMBER_CHOICE {
+        was, least := asked_number(library.list[i])
+        to := if kind == .LESS then was - 1 else if kind == .MORE then was + 1 else i32'(index - NUMBER_CHOICE)
+        number := Math.clamp(to, least, MOST_OF_ANYTHING)
+        if menu is {
+            // (each end of the range pushes the other along)
+            case .X_LOW:
+                library.list[i].x_low = number
+                library.list[i].x_high = Math.max(library.list[i].x_high, number)
+            case .X_HIGH:
+                library.list[i].x_high = number
+                library.list[i].x_low = Math.min(library.list[i].x_low, number)
+            case .AMOUNT:
+                library.list[i].clauses[clause].amount = .NUMBER
+                library.list[i].clauses[clause].number = number
+            case .NONE, .WHO, .VERB, .NOUN, .SYMBOL: _
+        }
+    }
+    else {
+        if menu is {
+            case .WHO: library.list[i].clauses[clause].who = Who'index
+            case .VERB: library.list[i].clauses[clause].verb = Verb'index
+            case .NOUN: library.list[i].clauses[clause].noun = Noun'index
+            case .AMOUNT: library.list[i].clauses[clause].amount = Amount'index
+            case .NONE, .X_LOW, .X_HIGH, .SYMBOL: _
+        }
+    }
+
+    if kind == .CHOICE or kind == .GLYPH then action_page.menu = .NONE
+    action_changed(i)
+}
+
+////////////////////////////////
+// Tests
+
+// The user's own "<all opponents><lose><X life> <then> <you><gain><X life>",
+// made by what the page does as its chips and choices are touched.
+an_action_is_made_of_choices :: () #test {
+    with scratch.rewind()
+    saved := library
+    defer library = saved
+    saved_page := action_page
+    defer action_page = saved_page
+    saved_editor := editor
+    defer editor = saved_editor
+    library = ⟨⟩
+    if made := new_action() is full {
+        assert(false, "room")
+        return
+    }
+
+    action_page = ⟨open: true, at: made⟩
+    action_page.menu = .AMOUNT
+    take_choice(made, .CHOICE, i64'Amount.X)
+    add_clause(made)
+    action_page.menu = .AMOUNT
+    action_page.clause = 1
+    take_choice(made, .CHOICE, i64'Amount.X)
+    assert(action_page.menu == .NONE, "chosen: the menu closed")
+    assert(`scratch action_text(library.list[made]) == "Each opponent loses X life, then you gain X life", `scratch action_text(library.list[made]))
+
+    // (X's range, each end pushing the other)
+    action_page.menu = .X_HIGH
+    take_choice(made, .CHOICE, NUMBER_CHOICE + 5)
+    action_page.menu = .X_LOW
+    take_choice(made, .CHOICE, NUMBER_CHOICE + 8)
+    take_choice(made, .MORE, 0)
+    assert(library.list[made].x_low == 9 and library.list[made].x_high == 9 or action_page.menu == .NONE, "pushed along")
+
+    // (a target named, a later clause's is that player)
+    action_page.menu = .WHO
+    action_page.clause = 0
+    take_choice(made, .CHOICE, i64'Who.TARGET_OPPONENT)
+    action_page.menu = .WHO
+    action_page.clause = 1
+    choices := `scratch menu_choices(library.list[made], 1)
+    *those: i64 = 0
+    for c: choices { if c.text == "that player" then those += 1 }
+    assert(those == 1, "that player, once")
+    remove_clause(made, 0)
+    assert(library.list[made].count == 1 and library.list[made].clauses[0].who == .YOU, "the first taken out")
+}
+
+// The table takes three; a fourth is refused, and said.
+the_table_takes_three :: () #test {
+    saved := library
+    defer library = saved
+    saved_page := action_page
+    defer action_page = saved_page
+    library = ⟨⟩
+    action_page = ⟨open: true⟩
+    for 1 <= 4 { if _ := new_action() is full then assert(false, "room") }
+    for i: 0 < 4 { toggle_table_action(i, ⟨0, 0⟩, 50) }
+    _, count := table_actions()
+    assert(count == 3 and !library.list[3].on_table and action_page.full_at == 50, "the fourth refused")
+    toggle_table_action(0, ⟨0, 0⟩, 51)
+    toggle_table_action(3, ⟨0, 0⟩, 52)
+    assert(library.list[3].on_table and !library.list[0].on_table, "one off, another on")
+}

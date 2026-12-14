@@ -16,9 +16,12 @@ part: the further the drag goes, the more damage.
   (tracked from each commander, shown in chips beside the life total),
   commander damage alone, lifelink, and poison. A short drag deals 1 to 9;
   dragging past the life total opens a number grid for more.
-- **Life shortcuts** beside each total (+1, +2, -1, -2, or any amount),
+- **Life shortcuts** beside each total (+1, -1, or any amount),
   commander tax, conceding, and immortality, each turned on per player in
   their options.
+- **Custom actions**, made from what cards commonly do ("each opponent loses X
+  life, then you gain that much life"), put on a deck or on the table for
+  everyone, and shared by QR code; with energy, experience and rad counters.
 - **Undo and redo** for everything, and several players can act at once.
 - **A new game** picks the starting player with a light that spins round the
   table.

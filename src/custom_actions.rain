@@ -1,0 +1,779 @@
+////////////////////////////////
+// Custom actions (the user's "we will choose actions composed of verbs and
+// targets. For instance <all opponents><lose><2 life> or <target
+// opponent><gains><1 poison>"): each up to MAX_CLAUSES clauses joined by
+// "then", a clause who it's done to, what's done, how much, and of what. The
+// parts are the common effects of Magic's cards that change what Raza counts
+// (the user's "We dont have to cover every niche and nook; just common
+// effects"). X is one number through an action, asked for as it's used, from
+// its lowest to its highest; an action with a target is dragged onto them,
+// one without is a button.
+//
+// They're kept in one library, everyone's on this device: an action can be
+// put on the table (an icon in every player's row), and one given to each deck
+// (its slot in the options panel), or to a profile playing none, or a part
+// with no profile. Stored as JSON (Setting.ACTIONS).
+
+MAX_ACTIONS :: 48
+MAX_CLAUSES :: 4
+TABLE_ACTIONS :: 3 // the most on the table at once
+MOST_OF_ANYTHING :: 99 // the most an amount, or X, can be
+
+Who :: enum u8 {
+    YOU // whoever uses it
+    EACH_OPPONENT
+    EACH_PLAYER
+    TARGET_OPPONENT
+    TARGET_PLAYER // (in a clause after one with a target, that same player)
+    EACH_OTHER // each opponent but the target
+}
+
+Verb :: enum u8 {
+    GAINS
+    LOSES
+    TAKES // damage
+    BECOMES // what they have made a number
+    DOUBLES
+    SWAPS // life with you
+    PROLIFERATES // another of each kind of counter they have
+}
+
+Noun :: enum u8 {
+    LIFE
+    DAMAGE
+    COMMANDER_DAMAGE
+    POISON
+    ENERGY
+    EXPERIENCE
+    RAD
+    TAX
+}
+
+Amount :: enum u8 {
+    NUMBER // the clause's own
+    X
+    HALF_UP // of what they have, rounded up
+    HALF_DOWN
+    ALL
+    THAT_MUCH // what the clause before moved, all told
+    EXPERIENCE // one for each experience counter of yours
+}
+
+Clause :: struct {
+    who: Who = .EACH_OPPONENT
+    verb: Verb = .LOSES
+    amount: Amount
+    number: i32 = 1
+    noun: Noun
+}
+
+Custom_Action :: struct {
+    id: i64
+    name: String.Array_String(NAME_BYTES) // ("": what it does)
+    glyph: i32 = 0xEA2F // one of Mana's symbols, by its code point (ms-power-mtga, as damage's)
+    clauses: [MAX_CLAUSES] Clause
+    count: i64 = 1
+    x_low: i32 = 1
+    x_high: i32 = MOST_OF_ANYTHING
+    on_table: bool
+}
+
+Action_Library :: struct {
+    list: [MAX_ACTIONS] Custom_Action
+    count: i64
+    next_id: i64 = 1
+    seat: [MAX_PLAYERS] i64 // the action of each part with no profile, by its id (0: none)
+    changed: bool // to be stored
+}
+
+library: Action_Library
+
+// The place in the library of an action's id; absent if it's gone (deleted:
+// a deck it was given to has none, its slot empty).
+action_index :: (id: i64 -> i64) [absent] {
+    if id > 0 {
+        for a, i: library.list[:library.count] { if a.id == id then return i }
+    }
+
+    fail: absent
+}
+
+action_by_id :: (id: i64 -> ^Custom_Action) {
+    if at := action_index(id) is absent
+        return null
+
+    return ^library.list[at]
+}
+
+// The actions on the table, in the library's order: the places of the first
+// TABLE_ACTIONS.
+table_actions :: (-> places: [TABLE_ACTIONS] i64, count: i64) {
+    places = ⟨⟩
+    count = 0
+    for a, i: library.list[:library.count] {
+        if a.on_table and count < TABLE_ACTIONS {
+            places[count] = i
+            count += 1
+        }
+    }
+}
+
+// The id of the action a part has in its options panel's slot: its deck's,
+// else its profile's for no deck, else the part's own (0: none).
+seat_action_id :: (k: i64 -> i64) {
+    if k < 0 or k >= MAX_PLAYERS
+        return 0
+
+    p := profile_at(k)
+    if p == null
+        return library.seat[k]
+
+    at := deck_index(p, seat_deck(k))
+
+    return if at >= 0 then p.decks[at].action else p.action
+}
+
+// ...set (0: none).
+give_seat_action :: (k: i64, id: i64) {
+    if k < 0 or k >= MAX_PLAYERS
+        return
+
+    index := profiles.seat[k]
+    if index < 0 or index >= profiles.count {
+        library.seat[k] = id
+        library.changed = true
+
+        return
+    }
+
+    at := deck_index(^profiles.list[index], seat_deck(k))
+    if at >= 0 then profiles.list[index].decks[at].action = id else profiles.list[index].action = id
+    profiles.changed = true
+}
+
+////////////////////////////////
+// As Actions: each part's own, and the table's, an Action of its own
+// (SEAT_ONE..., TABLE_ONE...), so a drag, its confirm and the number grid
+// take one as they do an attack.
+
+is_custom :: (kind: Action -> bool) #pure {
+    return u8'kind >= u8'Action.SEAT_ONE
+}
+
+// A part's own action, as an Action.
+seat_kind :: (k: i64 -> Action) #pure {
+    return Action'(u8'Action.SEAT_ONE + u8'Math.clamp(k, 0, MAX_PLAYERS - 1))
+}
+
+table_kind :: (i: i64 -> Action) #pure {
+    return Action'(u8'Action.TABLE_ONE + u8'Math.clamp(i, 0, TABLE_ACTIONS - 1))
+}
+
+// The custom action an Action stands for; null if it's an attack, or if
+// there's none there now.
+custom_of :: (kind: Action -> ^Custom_Action) {
+    if !is_custom(kind) then return null
+
+    if u8'kind >= u8'Action.TABLE_ONE {
+        places, count := table_actions()
+        at := i64'kind - i64'Action.TABLE_ONE
+
+        return if at < count then ^library.list[places[at]] else null
+    }
+
+    return action_by_id(seat_action_id(i64'kind - i64'Action.SEAT_ONE))
+}
+
+// Whether a player has their own action's icon: it's given, and on.
+has_seat_action :: (game: Game, k: i64 -> bool) {
+    return has_attack(game.attacks[k], .CUSTOM) and action_by_id(seat_action_id(k)) != null
+}
+
+////////////////////////////////
+// What goes with what
+
+// Whether a clause's who is a target (the first to say one is dragged to).
+is_target :: (who: Who -> bool) #pure {
+    return who == .TARGET_OPPONENT or who == .TARGET_PLAYER
+}
+
+// The clause an action's target is first named in; -1, it has none.
+target_clause :: (a: Custom_Action -> i64) #pure {
+    for c, i: a.clauses[:a.count] { if is_target(c.who) then return i }
+    return -1
+}
+
+has_target :: (a: Custom_Action -> bool) #pure {
+    return target_clause(a) >= 0
+}
+
+// Whether it can be dragged onto its own player too.
+can_target_self :: (a: Custom_Action -> bool) #pure {
+    at := target_clause(a)
+    return at >= 0 and a.clauses[at].who == .TARGET_PLAYER
+}
+
+uses_x :: (a: Custom_Action -> bool) #pure {
+    for c: a.clauses[:a.count] {
+        if has_amount(c.verb) and c.amount == .X
+            return true
+    }
+
+    return false
+}
+
+has_noun :: (verb: Verb -> bool) #pure {
+    return verb != .SWAPS and verb != .PROLIFERATES
+}
+
+has_amount :: (verb: Verb -> bool) #pure {
+    return has_noun(verb) and verb != .DOUBLES
+}
+
+noun_fits :: (verb: Verb, noun: Noun -> bool) #pure {
+    is_damage := noun == .DAMAGE or noun == .COMMANDER_DAMAGE
+    return if verb is {
+        case .TAKES: is_damage
+        case .DOUBLES: !is_damage and noun != .TAX
+        case .GAINS, .LOSES, .BECOMES: !is_damage
+        case .SWAPS, .PROLIFERATES: false
+    }
+}
+
+// Whether an amount can be a verb's, in the clause at a place: half or all
+// only of what's lost, that much only after another clause.
+amount_fits :: (verb: Verb, amount: Amount, at: i64 -> bool) #pure {
+    if !has_amount(verb) then return false
+
+    return if amount is {
+        case .NUMBER, .X, .EXPERIENCE: true
+        case .HALF_UP, .HALF_DOWN, .ALL: verb == .LOSES
+        case .THAT_MUCH: at > 0
+    }
+}
+
+// Whether a clause at a place can be done to someone: swapping life needs
+// another player, one alone; each other opponent, a target before it.
+who_fits :: (a: Custom_Action, at: i64, who: Who, verb: Verb -> bool) #pure {
+    targeted := target_clause(a) >= 0 and target_clause(a) < at
+    if who == .EACH_OTHER and !targeted
+        return false
+
+    return verb != .SWAPS or is_target(who)
+}
+
+// An action put right after a change (a part that no longer goes with the
+// rest made one that does), and its numbers kept in their range.
+mend_action :: (a: *Custom_Action) #pure {
+    a.count = Math.clamp(a.count, 1, MAX_CLAUSES)
+    a.x_low = Math.clamp(a.x_low, 1, MOST_OF_ANYTHING)
+    a.x_high = Math.clamp(a.x_high, a.x_low, MOST_OF_ANYTHING)
+    for i: 0 < a.count {
+        *c := a.clauses[i]
+        if !who_fits(a, i, c.who, c.verb) {
+            c.who = if c.verb == .SWAPS then .TARGET_OPPONENT else .EACH_OPPONENT
+        }
+
+        if has_noun(c.verb) and !noun_fits(c.verb, c.noun) {
+            c.noun = if c.verb == .TAKES then .DAMAGE else .LIFE
+        }
+
+        if has_amount(c.verb) and !amount_fits(c.verb, c.amount, i) then c.amount = .NUMBER
+        least: i32 = if c.verb == .BECOMES then 0 else 1
+        c.number = Math.clamp(c.number, least, MOST_OF_ANYTHING)
+        a.clauses[i] = c
+    }
+
+    // (what's past its last clause is nothing of its)
+    for i: a.count < MAX_CLAUSES { a.clauses[i] = ⟨⟩ }
+}
+
+////////////////////////////////
+// What they do
+
+// How many of something a player has (life, for damage).
+tally_of :: (game: Game, noun: Noun, k: i64 -> i32) #pure {
+    return if noun is {
+        case .LIFE, .DAMAGE, .COMMANDER_DAMAGE: game.life[k]
+        case .POISON: game.poison[k]
+        case .ENERGY: game.energy[k]
+        case .EXPERIENCE: game.experience[k]
+        case .RAD: game.rad[k]
+        case .TAX: game.tax[k]
+    }
+}
+
+// The most of a counter a player can have.
+MOST_COUNTERS :: 999
+
+// A player's count of something changed by so many: life no higher than
+// MAX_LIFE (nor brought down to it), a counter never below 0. How far it
+// moved.
+change_tally :: (game: *Game, noun: Noun, k: i64, by: i32 -> moved: i32) #pure {
+    was := tally_of(game, noun, k)
+    moved = 0
+    if noun is {
+        case .LIFE, .DAMAGE, .COMMANDER_DAMAGE:
+            game.life[k] = if by > 0 then Math.max(was, Math.min(was + by, MAX_LIFE)) else was + by
+            moved = game.life[k] - was
+
+            return
+        case .POISON: game.poison[k] = Math.clamp(was + by, 0, MOST_COUNTERS)
+        case .ENERGY: game.energy[k] = Math.clamp(was + by, 0, MOST_COUNTERS)
+        case .EXPERIENCE: game.experience[k] = Math.clamp(was + by, 0, MOST_COUNTERS)
+        case .RAD: game.rad[k] = Math.clamp(was + by, 0, MOST_COUNTERS)
+        case .TAX: game.tax[k] = Math.clamp(was + by, 0, MOST_COUNTERS)
+    }
+
+    moved = tally_of(game, noun, k) - was
+}
+
+// An action done by a player, to a target if it has one (-1: none), with a
+// number for X: each clause in its order, to each it names who isn't out.
+do_action :: (game: *Game, a: Custom_Action, user: i64, target: i64, x: i32) #pure {
+    before := game
+    *moved_before: i32 = 0
+    for c: a.clauses[:a.count] {
+        // (who's out is as it was when the action began: each opponent loses
+        // life, then each gains, is the same players)
+        *moved: i32 = 0
+        for k: 0 < game.players {
+            named := if c.who is {
+                case .YOU: k == user
+                case .EACH_OPPONENT: k != user
+                case .EACH_PLAYER: true
+                case .TARGET_OPPONENT, .TARGET_PLAYER: k == target
+                case .EACH_OTHER: k != user and k != target
+            }
+
+            if !named or is_out(before, k)
+                continue k
+
+            moved += do_clause(game, c, user, k, x, moved_before)
+        }
+
+        moved_before = moved
+    }
+}
+
+// A clause done to a player: how much it moved, of whatever it's of.
+do_clause :: (game: *Game, c: Clause, user: i64, k: i64, x: i32, before: i32 -> moved: i32) #pure {
+    has := tally_of(game, c.noun, k)
+    amount: i32 = if c.amount is {
+        case .NUMBER: c.number
+        case .X: x
+        case .HALF_UP: (Math.max(has, 0) + 1) / 2
+        case .HALF_DOWN: Math.max(has, 0) / 2
+        case .ALL: Math.max(has, 0)
+        case .THAT_MUCH: before
+        case .EXPERIENCE: game.experience[user]
+    }
+
+    moved = 0
+    if c.verb is {
+        case .GAINS: moved = change_tally(game, c.noun, k, amount)
+        case .LOSES: moved = change_tally(game, c.noun, k, 0 - amount)
+        case .TAKES:
+            moved = change_tally(game, .LIFE, k, 0 - amount)
+            if c.noun == .COMMANDER_DAMAGE then game.commander[k][user] += amount
+        case .BECOMES: moved = change_tally(game, c.noun, k, amount - has)
+        case .DOUBLES: moved = change_tally(game, c.noun, k, has)
+        case .SWAPS:
+            theirs := game.life[k]
+            game.life[k] = game.life[user]
+            game.life[user] = theirs
+            moved = game.life[k] - theirs
+        case .PROLIFERATES:
+            for noun: [4] Noun⟦.POISON, .ENERGY, .EXPERIENCE, .RAD⟧ {
+                if tally_of(game, noun, k) > 0 then moved += change_tally(game, noun, k, 1)
+            }
+    }
+
+    moved = Math.abs(moved)
+}
+
+// What a number for X is kept to.
+x_in_range :: (a: Custom_Action, x: i32 -> i32) #pure {
+    return Math.clamp(x, a.x_low, Math.max(a.x_low, a.x_high))
+}
+
+////////////////////////////////
+// In words
+
+who_text :: (who: Who, again: bool -> string) #pure {
+    return if who is {
+        case .YOU: "you"
+        case .EACH_OPPONENT: "each opponent"
+        case .EACH_PLAYER: "each player"
+        case .TARGET_OPPONENT: if again then "that player" else "target opponent"
+        case .TARGET_PLAYER: if again then "that player" else "target player"
+        case .EACH_OTHER: "each other opponent"
+    }
+}
+
+verb_text :: (verb: Verb, who: Who -> string) #pure {
+    you := who == .YOU
+
+    return if verb is {
+        case .GAINS: if you then "gain" else "gains"
+        case .LOSES: if you then "lose" else "loses"
+        case .TAKES: if you then "take" else "takes"
+        case .BECOMES: if you then "go to" else "goes to"
+        case .DOUBLES: if you then "double your" else "doubles their"
+        case .SWAPS: "swaps life with you"
+        case .PROLIFERATES: if you then "get another of each counter you have" else "gets another of each counter they have"
+    }
+}
+
+noun_text :: (noun: Noun -> string) #pure {
+    return if noun is {
+        case .LIFE: "life"
+        case .DAMAGE: "damage"
+        case .COMMANDER_DAMAGE: "commander damage"
+        case .POISON: "poison"
+        case .ENERGY: "energy"
+        case .EXPERIENCE: "experience"
+        case .RAD: "rad"
+        case .TAX: "commander tax"
+    }
+}
+
+// A clause in words ("each opponent loses 2 life"), its X the number it is,
+// if it's been chosen (`x` over 0); in the current arena.
+clause_text :: (a: Custom_Action, at: i64, x: i32 = 0 -> string) {
+    c := a.clauses[at]
+    first := target_clause(a)
+    who := who_text(c.who, first >= 0 and first < at)
+    verb := verb_text(c.verb, c.who)
+    if !has_noun(c.verb) then return "«who» «verb»"
+
+    noun := noun_text(c.noun)
+    if !has_amount(c.verb) then return "«who» «verb» «noun»"
+
+    whose := if c.who == .YOU then "your" else "their"
+
+    return if c.amount is {
+        case .NUMBER: "«who» «verb» «c.number» «noun»"
+        case .X: if x > 0 then "«who» «verb» «x» «noun»" else "«who» «verb» X «noun»"
+        case .HALF_UP: "«who» «verb» half «whose» «noun», rounded up"
+        case .HALF_DOWN: "«who» «verb» half «whose» «noun», rounded down"
+        case .ALL: "«who» «verb» all «whose» «noun»"
+        case .THAT_MUCH: "«who» «verb» that much «noun»"
+        case .EXPERIENCE: "«who» «verb» 1 «noun» for each of your experience"
+    }
+}
+
+// What an action does, in words, its first letter a capital; in the
+// current arena.
+action_text :: (a: Custom_Action, x: i32 = 0 -> string) {
+    *b: String.Builder
+    for i: 0 < a.count {
+        if i > 0 then b.add(", then ")
+        b.add(`scratch clause_text(a, i, x))
+    }
+
+    text := b.build_and_reset()
+    if text == "" then return text
+
+    *first: [1] u8 = ⟦text[0]⟧
+    if first[0] >= 0x61 and first[0] <= 0x7A then first[0] -= 0x20
+
+    return "«string'first[:]»«text[1:]»"
+}
+
+// An action's name: the one it's been given, or what it does.
+action_name :: (a: Custom_Action -> string) {
+    given := String.trim(a.name.as_string())
+    return if given != "" then String.copy(given) else action_text(a)
+}
+
+// What an action's amount is, in a badge's few letters: its target's clause's
+// (else its first's): "3", "X", "½"; "" where a number says nothing.
+action_badge :: (a: Custom_Action -> string) {
+    at := Math.max(target_clause(a), 0)
+    c := a.clauses[at]
+    if c.verb == .DOUBLES then return "x2"
+    if !has_amount(c.verb) then return ""
+
+    return if c.amount is {
+        case .NUMBER: "«c.number»"
+        case .X: "X"
+        case .HALF_UP, .HALF_DOWN: "½"
+        case .ALL: "all"
+        case .THAT_MUCH, .EXPERIENCE: ""
+    }
+}
+
+////////////////////////////////
+// The library
+
+// A new action at the library's end: its place, or `full`.
+new_action :: (-> at: i64) [full] {
+    if library.count >= MAX_ACTIONS then fail: full
+
+    at = library.count
+    library.list[at] = ⟨id: library.next_id⟩
+    library.next_id += 1
+    library.count += 1
+    library.changed = true
+}
+
+remove_action :: (at: i64) {
+    if at < 0 or at >= library.count
+        return
+
+    for i: at < library.count - 1 { library.list[i] = library.list[i + 1] }
+    library.count -= 1
+    library.list[library.count] = ⟨⟩
+    library.changed = true
+}
+
+// An action put on the table or taken off; false if the table has
+// TABLE_ACTIONS already.
+toggle_on_table :: (at: i64 -> bool) {
+    if at < 0 or at >= library.count
+        return false
+
+    if !library.list[at].on_table {
+        _, count := table_actions()
+        if count >= TABLE_ACTIONS then return false
+    }
+
+    library.list[at].on_table = !library.list[at].on_table
+    library.changed = true
+
+    return true
+}
+
+// Whether two actions are the same but for their ids and whether they're on
+// the table.
+same_action :: (a: Custom_Action, b: Custom_Action -> bool) #pure {
+    if a.count != b.count or a.name != b.name or a.glyph != b.glyph or a.x_low != b.x_low or a.x_high != b.x_high
+        return false
+
+    for i: 0 < a.count { if a.clauses[i] != b.clauses[i] then return false }
+
+    return true
+}
+
+// An action from elsewhere (a code's) put in the library: the id of the one
+// the same that's there already, or of a new one; `full` if there's no room.
+take_action :: (given: Custom_Action -> id: i64) [full] {
+    for a: library.list[:library.count] {
+        if same_action(a, given) {
+            id = a.id
+            return
+        }
+    }
+
+    if at := new_action() is full
+        fail: full
+
+    id = library.list[at].id
+    library.list[at] = given
+    library.list[at].id = id
+    library.list[at].on_table = false
+}
+
+Stored_Action :: struct {
+    id: i64
+    name: string
+    glyph: i64
+    clauses: [..] Clause
+    x_low: i32 = 1
+    x_high: i32 = MOST_OF_ANYTHING
+    on_table: bool
+}
+
+Stored_Library :: struct {
+    actions: [..] Stored_Action
+    next_id: i64
+    seats: [..] i64
+}
+
+library_json :: (-> text: string) {
+    *stored := Stored_Library⟨next_id: library.next_id⟩
+    `scratch {
+        for a: library.list[:library.count] {
+            *s := Stored_Action⟨id: a.id, name: String.copy(a.name.as_string()), glyph: i64'a.glyph, x_low: a.x_low, x_high: a.x_high, on_table: a.on_table⟩
+            for c: a.clauses[:a.count] { s.clauses.add(c) }
+            stored.actions.add(s)
+        }
+
+        for id: library.seat { stored.seats.add(id) }
+    }
+
+    text = Json.to_json(stored)
+}
+
+read_library :: (text: string -> read: Action_Library) [bad_library] {
+    with scratch.rewind()
+    read = ⟨⟩
+    if stored := `scratch text.parse_json(Stored_Library) is bad_json or mismatch
+        fail: bad_library
+
+    read.next_id = Math.max(stored.next_id, 1)
+    for s: stored.actions[:Math.min(stored.actions.count, MAX_ACTIONS)] {
+        if s.clauses.count == 0 or s.id <= 0
+            continue
+
+        *a := Custom_Action⟨id: s.id, count: Math.min(s.clauses.count, MAX_CLAUSES), x_low: s.x_low, x_high: s.x_high, on_table: s.on_table⟩
+        if glyph_known(s.glyph) then a.glyph = i32's.glyph
+        a.name.set(s.name)
+        for c, i: s.clauses[:a.count] { a.clauses[i] = c }
+        mend_action(a)
+        read.list[read.count] = a
+        read.count += 1
+        read.next_id = Math.max(read.next_id, s.id + 1)
+    }
+
+    for id, k: stored.seats[:Math.min(stored.seats.count, MAX_PLAYERS)] { read.seat[k] = id }
+}
+
+// Whether a number's a code point Mana's symbols have (its private use
+// area).
+glyph_known :: (point: i64 -> bool) #pure {
+    return point >= 0xE600 and point <= 0xEFFF
+}
+
+// A symbol's text, in the current arena.
+glyph_text :: (point: i32 -> string) {
+    *out: [3] u8 in #arena
+    out[0] = u8'(0xE0 | (point >> 12))
+    out[1] = u8'(0x80 | ((point >> 6) & 0x3F))
+    out[2] = u8'(0x80 | (point & 0x3F))
+
+    return string'out[:]
+}
+
+// The library read as Raza starts; stored text that can't be read kept aside,
+// as the profiles' is.
+load_library :: (now: i64) {
+    with scratch.rewind()
+    text := `scratch Storage.get(Setting.ACTIONS, "")
+    library = ⟨⟩
+    if text == "" then return
+
+    if read := read_library(text) {
+        library = read
+    }
+    else if bad_library {
+        kept := `scratch String.copy("actions-unreadable-«now»")
+        if Storage.rename(Setting.ACTIONS, kept) is { case absent, os_error: _ }
+    }
+}
+
+store_library :: (write: bool) {
+    with scratch.rewind()
+    if !library.changed then return
+
+    library.changed = false
+    if !write then return
+
+    text := `scratch library_json()
+
+    // (unstored, written whole at the next change)
+    if Storage.set(Setting.ACTIONS, text) is { case os_error: _ }
+}
+
+////////////////////////////////
+// Tests
+
+// The user's own examples, done and in words.
+actions_do_what_they_say :: () #test {
+    with scratch.rewind()
+    *game := new_game(4)
+    *a: Custom_Action
+    a.clauses[0] = ⟨who: .EACH_OPPONENT, verb: .LOSES, amount: .NUMBER, number: 2, noun: .LIFE⟩
+    assert(`scratch action_text(a) == "Each opponent loses 2 life", "in words")
+    do_action(game, a, 1, -1, 0)
+    assert(game.life[0] == 38 and game.life[1] == 40 and game.life[3] == 38, "each opponent")
+    a.clauses[0] = ⟨who: .TARGET_OPPONENT, verb: .GAINS, amount: .NUMBER, number: 1, noun: .POISON⟩
+    assert(`scratch action_text(a) == "Target opponent gains 1 poison" and has_target(a) and !can_target_self(a), "in words, a target's")
+    do_action(game, a, 1, 2, 0)
+    assert(game.poison[2] == 1 and game.poison[0] == 0, "the target alone")
+    a.clauses[0] = ⟨who: .EACH_OPPONENT, verb: .LOSES, amount: .X, noun: .LIFE⟩
+    a.clauses[1] = ⟨who: .YOU, verb: .GAINS, amount: .X, noun: .LIFE⟩
+    a.count = 2
+    assert(uses_x(a) and `scratch action_text(a) == "Each opponent loses X life, then you gain X life", "two clauses")
+    assert(`scratch action_text(a, 3) == "Each opponent loses 3 life, then you gain 3 life", "X chosen")
+    do_action(game, a, 1, -1, 3)
+    assert(game.life[0] == 35 and game.life[1] == 43, "X through both")
+
+    // (as much as was lost: three opponents' three)
+    a.clauses[1].amount = .THAT_MUCH
+    do_action(game, a, 1, -1, 3)
+    assert(game.life[1] == 52, "all that was lost")
+}
+
+// Halves, totals set, counters doubled and proliferated, life swapped, and
+// nothing done to a player who's out.
+every_verb_works :: () #test {
+    *game := new_game(4)
+    *a: Custom_Action
+    game.life[2] = 21
+    a.clauses[0] = ⟨who: .TARGET_PLAYER, verb: .LOSES, amount: .HALF_UP, noun: .LIFE⟩
+    do_action(game, a, 0, 2, 0)
+    assert(game.life[2] == 10, "half, rounded up")
+    a.clauses[0] = ⟨who: .YOU, verb: .BECOMES, amount: .NUMBER, number: 10, noun: .ENERGY⟩
+    do_action(game, a, 0, -1, 0)
+    assert(game.energy[0] == 10, "set")
+    a.clauses[0] = ⟨who: .YOU, verb: .DOUBLES, noun: .ENERGY⟩
+    do_action(game, a, 0, -1, 0)
+    assert(game.energy[0] == 20, "doubled")
+    game.poison[1] = 3
+    a.clauses[0] = ⟨who: .EACH_PLAYER, verb: .PROLIFERATES⟩
+    do_action(game, a, 0, -1, 0)
+    assert(game.energy[0] == 21 and game.poison[1] == 4 and game.poison[0] == 0, "another of what they have")
+    a.clauses[0] = ⟨who: .TARGET_OPPONENT, verb: .SWAPS⟩
+    do_action(game, a, 0, 2, 0)
+    assert(game.life[0] == 10 and game.life[2] == 40, "swapped")
+    set_conceded(game, 3, true)
+    a.clauses[0] = ⟨who: .EACH_OPPONENT, verb: .TAKES, amount: .NUMBER, number: 5, noun: .COMMANDER_DAMAGE⟩
+    do_action(game, a, 0, -1, 0)
+    assert(game.life[1] == 35 and game.commander[1][0] == 5 and game.life[3] == 40, "commander damage, none to one who's out")
+}
+
+// A part that no longer goes with the rest is made one that does.
+actions_are_mended :: () #test {
+    *a: Custom_Action
+    a.clauses[0] = ⟨who: .EACH_OTHER, verb: .TAKES, amount: .THAT_MUCH, number: 500, noun: .POISON⟩
+    a.x_low = 8
+    a.x_high = 3
+    mend_action(a)
+    assert(a.clauses[0] == Clause⟨who: .EACH_OPPONENT, verb: .TAKES, amount: .NUMBER, number: 99, noun: .DAMAGE⟩, "mended")
+    assert(a.x_low == 8 and a.x_high == 8, "a range the right way round")
+    a.clauses[0] = ⟨who: .YOU, verb: .SWAPS⟩
+    mend_action(a)
+    assert(a.clauses[0].who == .TARGET_OPPONENT, "swaps with another")
+}
+
+the_library_is_stored_and_read_back :: () #test {
+    with scratch.rewind()
+    saved := library
+    defer library = saved
+    library = ⟨⟩
+    if at := new_action() {
+        library.list[at].name.set("Drain")
+        library.list[at].glyph = 0xEA4B
+        library.list[at].count = 2
+        library.list[at].clauses[1] = ⟨who: .YOU, verb: .GAINS, amount: .X, noun: .LIFE⟩
+        library.list[at].x_high = 7
+        library.list[at].on_table = true
+        library.seat[3] = library.list[at].id
+    }
+    else if full {
+        assert(false, "no room")
+    }
+
+    text := `scratch library_json()
+    if back := read_library(text) {
+        assert(back.count == 1 and same_action(back.list[0], library.list[0]) and back.list[0].on_table, "the action: «text»")
+        assert(back.seat[3] == library.list[0].id and back.next_id == library.next_id, "the parts")
+    }
+    else if bad_library {
+        assert(false, "not read back: «text»")
+    }
+
+    if again := take_action(library.list[0]) { assert(again == library.list[0].id and library.count == 1, "one the same isn't added") } else if full { assert(false, "no room") }
+}

@@ -25,7 +25,7 @@ MANA_GLASS :: [Mana] Draw.RGBA⟦
     GREEN: Draw.rgb(0x38DF78),
 ⟧
 
-action_glass_colour :: (kind: Action -> Draw.RGBA) #pure {
+action_glass_colour :: (kind: Action -> Draw.RGBA) {
     return if kind is {
         case .DAMAGE: GLASS_STEEL
         case .COMMANDER: GLASS_AMBER
@@ -35,13 +35,17 @@ action_glass_colour :: (kind: Action -> Draw.RGBA) #pure {
         case .POISON: GLASS_VENOM
         case .GAIN_ONE, .GAIN_TWO, .LIFE_UP: GLASS_JADE
         case .LOSE_ONE, .LOSE_TWO, .LIFE_DOWN: GLASS_CORAL
+        case .CUSTOM, .SEAT_ONE, .SEAT_TWO, .SEAT_THREE, .SEAT_FOUR, .SEAT_FIVE, .SEAT_SIX, .TABLE_ONE, .TABLE_TWO, .TABLE_THREE: custom_colour(kind)
     }
 }
 
 // Semantic backlit glass hue for a number's effect in the confirm and number
 // picker dialogs: jade for healing (life+), toxic venom green for poison,
 // coral-crimson for damage and life loss.
-deed_glass_colour :: (kind: Action, mode := Picker_Mode.DEAL -> Draw.RGBA) #pure {
+deed_glass_colour :: (kind: Action, mode := Picker_Mode.DEAL -> Draw.RGBA) {
+    if is_custom(kind)
+        return custom_colour(kind)
+
     if mode == .DEAL and self_life_delta(kind) > 0
         return GLASS_JADE
 
@@ -54,7 +58,7 @@ deed_glass_colour :: (kind: Action, mode := Picker_Mode.DEAL -> Draw.RGBA) #pure
 // button (`ring`: 0 center orb, 1 inner collar, 2 outer petal): luminance and
 // aurora step down gently from the hero orb to the outer petals while keeping
 // every ring luminous and alive.
-confirm_glass_style :: (ring: i64, kind: Action -> colour: Draw.RGBA, glow: f32, aura: f32) #pure {
+confirm_glass_style :: (ring: i64, kind: Action -> colour: Draw.RGBA, glow: f32, aura: f32) {
     if ring == 0
         return deed_glass_colour(kind), 0.98, 1.0
 
@@ -974,31 +978,75 @@ make_glass_icon_atlas :: () {
         }
     }
 
+    // (the SVG shapes, the lifelink heart and hands, laid over each other and
+    // placed as their viewBox has them: not centred)
+    *as_drawn: [GLASS_ICON_COLS * GLASS_ICON_ROWS] bool
+    as_drawn[i64'Glass_Icon.LIFELINK_HEART] = true
+    as_drawn[i64'Glass_Icon.LIFELINK_HANDS] = true
+    if packed := pack_glass_atlas(temp, GLASS_ICON_COUNT, as_drawn) is not failed {
+        glass_icon_atlas = packed
+    }
+}
+
+// Symbols of Mana's by their code points, baked as the icons above are, each
+// in its own cell in their order.
+make_glyph_atlas :: (glyphs: [] i32 -> image: Draw.Image) [failed] {
+    *temp: Draw.Canvas
+    if made := Draw.create_canvas(⟨GLASS_ATLAS_W, i32'GLASS_ATLAS_H⟩) is os_error
+        fail: failed
+
+    temp = made
+    defer temp.destroy()
+    *font: Draw.Font
+    if loaded := Draw.load_font(ICON_FAMILY, GLASS_ICON_EM) is os_error
+        fail: failed
+
+    font = loaded
+    defer font.destroy()
+
+    temp.clear(Draw.rgb(0x000000))
+    with scratch.rewind() {
+        for point, slot: glyphs {
+            glyph := `scratch glyph_text(point)
+            middle := V2⟨(f32'(slot % GLASS_ICON_COLS) + 0.5) * f32'GLASS_ICON_CELL, (f32'(slot / GLASS_ICON_COLS) + 0.5) * f32'GLASS_ICON_CELL⟩
+            x, y, width, height := Draw.ink_box(font, glyph)
+
+            // (one wider than the rest, a set's or a split cost's, made as
+            // wide as an icon's em)
+            fits := Math.min(1, f32'GLASS_ICON_EM * 1.1 / Math.max(Math.max(width, height), 1))
+            temp.draw_text(font, middle - V2⟨x + width / 2, y + height / 2⟩ * fits, glyph, Draw.rgb(0xFFFFFF), scale: fits)
+        }
+    }
+
+    if packed := pack_glass_atlas(temp, glyphs.count, ⟨⟩) is failed
+        fail: failed
+
+    image = packed
+}
+
+// The shapes drawn white on a canvas's cells made the glass icons' picture:
+// each one's coverage, its bevel's height and its glow's falloff; the ink
+// centred in its cell, but those `as_drawn`.
+pack_glass_atlas :: (temp: *Draw.Canvas, count: i64, as_drawn: [GLASS_ICON_COLS * GLASS_ICON_ROWS] bool -> image: Draw.Image) [failed] {
     *work := arena()
     `work {
         *raw: [GLASS_ATLAS_W * GLASS_ATLAS_H] u32 in work
         if temp.read_pixels(raw[:]) is os_error
-            return
+            fail: failed
 
         *mask: [GLASS_ICON_CELL * GLASS_ICON_CELL] u8 in work
         *in_d: [GLASS_ICON_CELL * GLASS_ICON_CELL] i32 in work
         *out_d: [GLASS_ICON_CELL * GLASS_ICON_CELL] i32 in work
         *packed: [GLASS_ATLAS_W * GLASS_ATLAS_H] u32 in work
-        for slot: 0 < GLASS_ICON_COUNT {
+        for slot: 0 < count {
             ox := (slot % GLASS_ICON_COLS) * GLASS_ICON_CELL
             oy := (slot / GLASS_ICON_COLS) * GLASS_ICON_CELL
 
             // (a glyph's ink centred in its cell, as a glyph's drawn by its
             // font's cap height, not its ink: each sat about 4 of the cell's
-            // pixels low, so a symbol sat low in its circle. Not the SVG
-            // shapes, the lifelink heart and hands, laid over each other and
-            // placed as their viewBox has them)
+            // pixels low, so a symbol sat low in its circle)
             *shift := Wide.i32x2⟨0, 0⟩
-            if Glass_Icon'slot is {
-                case .LIFELINK_HEART, .LIFELINK_HANDS: _
-                case .DAMAGE, .COMMANDER, .FIRST_STRIKE, .POISON, .IMMORTAL, .OPTIONS:
-                    shift = ink_offset(raw[:], ox, oy)
-            }
+            if !as_drawn[slot] then shift = ink_offset(raw[:], ox, oy)
 
             for y: 0 < GLASS_ICON_CELL {
                 for x: 0 < GLASS_ICON_CELL {
@@ -1028,9 +1076,10 @@ make_glass_icon_atlas :: () {
             }
         }
 
-        if img := Draw.image_from_pixels(⟨GLASS_ATLAS_W, i32'GLASS_ATLAS_H⟩, packed[:]) is not bad_image {
-            glass_icon_atlas = img
-        }
+        if img := Draw.image_from_pixels(⟨GLASS_ATLAS_W, i32'GLASS_ATLAS_H⟩, packed[:]) is bad_image
+            fail: failed
+
+        image = img
     }
 }
 
@@ -1176,10 +1225,14 @@ GLASS_ICON :: Glass_Icon_Shader(Draw.SHADER_TARGET)
 // Draw a player icon directly carved out of sky-backlit frosted glass (no
 // backing circle), a `lamp` (Glass_Icon_Params') near it or none.
 draw_glass_icon :: (canvas: *Draw.Canvas, which: Glass_Icon, at: V2, angle: f32, em: f32, glow_colour: Draw.RGBA, glow_strength: f32, shows: f32, cell: f32, lamp: V4 = ⟨⟩) {
-    if shows <= 0.002 or em <= 0 or glass_icon_atlas.size[0] <= 0
+    draw_glass_cell(canvas, glass_icon_atlas, i64'which, at, angle, em, glow_colour, glow_strength, shows, cell, lamp)
+}
+
+// ...a cell of a picture of them (pack_glass_atlas's).
+draw_glass_cell :: (canvas: *Draw.Canvas, atlas: Draw.Image, slot: i64, at: V2, angle: f32, em: f32, glow_colour: Draw.RGBA, glow_strength: f32, shows: f32, cell: f32, lamp: V4) {
+    if shows <= 0.002 or em <= 0 or atlas.size[0] <= 0
         return
 
-    slot := i64'which
     uv_w := f32'GLASS_ICON_CELL / f32'GLASS_ATLAS_W
     uv_h := f32'GLASS_ICON_CELL / f32'GLASS_ATLAS_H
     uv_x := f32'(slot % GLASS_ICON_COLS) * uv_w
@@ -1197,5 +1250,5 @@ draw_glass_icon :: (canvas: *Draw.Canvas, which: Glass_Icon, at: V2, angle: f32,
         V4⟨glow_colour.r, glow_colour.g, glow_colour.b, glow_strength⟩,
         lamp,
     ⟩
-    canvas.draw_shader_image(at - V2⟨reach, reach⟩, V2⟨reach * 2, reach * 2⟩, GLASS_ICON.code, GLASS_ICON.bindings.g, params, glass_icon_atlas, GLASS_ICON.bindings.atlas, GLASS_ICON.bindings.filtering)
+    canvas.draw_shader_image(at - V2⟨reach, reach⟩, V2⟨reach * 2, reach * 2⟩, GLASS_ICON.code, GLASS_ICON.bindings.g, params, atlas, GLASS_ICON.bindings.atlas, GLASS_ICON.bindings.filtering)
 }

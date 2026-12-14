@@ -1,0 +1,177 @@
+// Custom actions as a QR code's bytes, and back (the user's "Individual
+// actions and selected groups of actions can generate a QR code for sharing"):
+// "RZ", then ACTIONS_MARK where a profile's has its version (so a Raza from
+// before them says the code's a newer one's), then ACTIONS_VERSION, then how
+// many (6 bits) and each, packed as a profile's code is (profile_code.rain),
+// which carries its own decks' the same way: its name's length (6) and bytes,
+// its symbol (12, from GLYPH_FIRST), how many clauses less one (2), X's lowest
+// and highest (7 each), and each clause's who, verb and amount (3 each), number
+// (7) and noun (3).
+
+ACTIONS_MARK :: 0x41 // "A"
+ACTIONS_VERSION :: 1
+GLYPH_FIRST :: 0xE600
+ACTION_BITS :: 6 + 8 * NAME_BYTES + 12 + 2 + 7 + 7 + MAX_CLAUSES * 19 // the most one takes
+
+put_action :: (b: *Code_Bits, a: Custom_Action) #pure {
+    put_bits(b, a.name.count, 6)
+    for c: a.name.bytes[:a.name.count] { put_bits(b, i64'c, 8) }
+    put_bits(b, i64'a.glyph - GLYPH_FIRST, 12)
+    put_bits(b, a.count - 1, 2)
+    put_bits(b, i64'a.x_low, 7)
+    put_bits(b, i64'a.x_high, 7)
+    for c: a.clauses[:a.count] {
+        put_bits(b, i64'c.who, 3)
+        put_bits(b, i64'c.verb, 3)
+        put_bits(b, i64'c.amount, 3)
+        put_bits(b, i64'c.number, 7)
+        put_bits(b, i64'c.noun, 3)
+    }
+}
+
+take_coded_action :: (r: *Code_Reader -> a: Custom_Action) [damaged] {
+    a = ⟨⟩
+    length := r.take_bits(6)
+    if length > NAME_BYTES then fail: damaged
+
+    *name: [NAME_BYTES] u8
+    for k: 0 < length { name[k] = u8'r.take_bits(8) }
+    if !valid_utf8(name[:length]) or has_control(name[:length])
+        fail: damaged
+
+    a.name.set(string'name[:length])
+    point := r.take_bits(12) + GLYPH_FIRST
+    if glyph_known(point) then a.glyph = i32'point
+    a.count = r.take_bits(2) + 1
+    a.x_low = i32'r.take_bits(7)
+    a.x_high = i32'r.take_bits(7)
+    for i: 0 < a.count {
+        who := r.take_bits(3)
+        verb := r.take_bits(3)
+        amount := r.take_bits(3)
+        number := r.take_bits(7)
+        noun := r.take_bits(3)
+        if who >= #values_of(Who).count or verb >= #values_of(Verb).count or amount >= #values_of(Amount).count or noun >= #values_of(Noun).count
+            fail: damaged
+
+        a.clauses[i] = ⟨who: Who'who, verb: Verb'verb, amount: Amount'amount, number: i32'number, noun: Noun'noun⟩
+    }
+
+    if r.over then fail: damaged
+
+    mend_action(a)
+}
+
+// Actions read from a code, none of them in the library yet.
+Action_Code :: struct {
+    list: [MAX_ACTIONS] Custom_Action
+    count: i64
+}
+
+// The code's bytes of the library's actions picked (by their places), in the
+// current arena.
+code_of_actions :: (picked: [MAX_ACTIONS] bool -> [] u8) {
+    *b: Code_Bits
+    put_bits(b, 0x52, 8) // "R"
+    put_bits(b, 0x5A, 8) // "Z"
+    put_bits(b, ACTIONS_MARK, 8)
+    put_bits(b, ACTIONS_VERSION, 8)
+    *count: i64 = 0
+    for i: 0 < library.count { if picked[i] then count += 1 }
+    put_bits(b, count, 6)
+    for i: 0 < library.count { if picked[i] then put_action(b, library.list[i]) }
+
+    return bytes_of_code(^b)
+}
+
+actions_of_code :: (bytes: [] u8 -> code: Action_Code) [fault: Code_Fault] {
+    code = ⟨⟩
+    if bytes.count < 3 or bytes[0] != 0x52 or bytes[1] != 0x5A
+        fail: fault = .NOT_RAZA
+
+    if bytes[2] != ACTIONS_MARK then fail: fault = if i64'bytes[2] > CODE_VERSION then .NEWER else .PROFILE
+
+    if bytes.count < 5 then fail: fault = .DAMAGED
+
+    if bytes[3] > ACTIONS_VERSION then fail: fault = .NEWER
+
+    *r := Code_Reader⟨bytes[4:], 0, false⟩
+    count := r.take_bits(6)
+    if count < 1 or count > MAX_ACTIONS
+        fail: fault = .DAMAGED
+
+    for 1 <= count {
+        if a := take_coded_action(r) is damaged
+            fail: fault = .DAMAGED
+
+        code.list[code.count] = a
+        code.count += 1
+    }
+}
+
+// How many of a code's actions the library hasn't.
+actions_added :: (code: ^Action_Code -> count: i64) {
+    count = 0
+    for a: code.list[:code.count] { if known_action(a) == 0 then count += 1 }
+}
+
+// The id of the library's action that's the same as one (0: none).
+known_action :: (given: Custom_Action -> i64) {
+    for a: library.list[:library.count] {
+        if same_action(a, given)
+            return a.id
+    }
+
+    return 0
+}
+
+// A code's actions put in the library, those it has already left as they are;
+// as many as there's room for.
+add_actions :: (code: ^Action_Code) {
+    for a: code.list[:code.count] {
+        if _ := take_action(a) is full
+            break a
+    }
+}
+
+////////////////////////////////
+// Tests
+
+action_codes_round_trip :: () #test {
+    with scratch.rewind()
+    `scratch {
+        saved := library
+        defer library = saved
+        library = ⟨⟩
+        for 1 <= 3 { if _ := new_action() is full then assert(false, "room") }
+        library.list[0].name.set("Drain")
+        library.list[0].count = 2
+        library.list[0].clauses[0] = ⟨who: .EACH_OPPONENT, verb: .LOSES, amount: .X, noun: .LIFE⟩
+        library.list[0].clauses[1] = ⟨who: .YOU, verb: .GAINS, amount: .THAT_MUCH, noun: .LIFE⟩
+        library.list[0].x_high = 5
+        library.list[2].glyph = 0xE604
+        library.list[2].clauses[0] = ⟨who: .TARGET_PLAYER, verb: .GAINS, number: 99, noun: .RAD⟩
+        *picked: [MAX_ACTIONS] bool
+        picked[0] = true
+        picked[2] = true
+        bytes := code_of_actions(picked)
+        assert(bytes.count < 32, "two in a few bytes: «bytes.count»")
+        kept := library
+        if code := actions_of_code(bytes) {
+            assert(code.count == 2 and same_action(code.list[0], kept.list[0]) and same_action(code.list[1], kept.list[2]), "the same two")
+            assert(actions_added(^code) == 0, "nothing new to this library")
+            library = ⟨⟩
+            assert(actions_added(^code) == 2, "both new to an empty one")
+            add_actions(^code)
+            add_actions(^code)
+            assert(library.count == 2 and library.list[0].id != library.list[1].id, "each added once")
+        }
+        else if fault {
+            assert(false, fault_message(fault))
+        }
+
+        // (a profile's page says what they are; cut short, they're damaged)
+        if _ := profile_of_code(bytes) { assert(false, "read") } else if fault { assert(fault == .ACTIONS, "actions, not a profile") }
+        if _ := actions_of_code(bytes[:8]) { assert(false, "read") } else if fault { assert(fault == .DAMAGED, "short") }
+    }
+}
