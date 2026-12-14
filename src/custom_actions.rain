@@ -74,8 +74,8 @@ Clause :: struct {
 Custom_Action :: struct {
     id: i64
     name: String.Array_String(NAME_BYTES) // ("": what it does)
-    glyph: i32 = 0xEA2F // one of Mana's symbols, by its code point (ms-power-mtga, as damage's)
-    left_glyph: i32 // a small one at its lower left, and at its lower right (0: none)
+    glyph: i32 // one of Mana's symbols, by its code point (0: none chosen, so an apt one: action_glyphs.rain)
+    left_glyph: i32 // a small one at its lower left, and at its lower right
     right_glyph: i32
     clauses: [MAX_CLAUSES] Clause
     count: i64 = 1
@@ -622,10 +622,15 @@ Stored_Library :: struct {
     actions: [..] Stored_Action
     next_id: i64
     seats: [..] i64
+    blanks: bool // whether a symbol not chosen is 0 (before, it was BLANK_ONCE)
 }
 
+// What an action was made with, before one could have no symbol chosen
+// (ms-power-mtga): read as none.
+BLANK_ONCE :: 0xEA2F
+
 library_json :: (-> text: string) {
-    *stored := Stored_Library⟨next_id: library.next_id⟩
+    *stored := Stored_Library⟨next_id: library.next_id, blanks: true⟩
     `scratch {
         for a: library.list[:library.count] {
             *s := Stored_Action⟨id: a.id, name: String.copy(a.name.as_string()), glyph: i64'a.glyph, left_glyph: i64'a.left_glyph, right_glyph: i64'a.right_glyph, on_table: a.on_table⟩
@@ -651,7 +656,7 @@ read_library :: (text: string -> read: Action_Library) [bad_library] {
             continue
 
         *a := Custom_Action⟨id: s.id, count: Math.min(s.clauses.count, MAX_CLAUSES), on_table: s.on_table⟩
-        if glyph_known(s.glyph) then a.glyph = i32's.glyph
+        if glyph_known(s.glyph) and (stored.blanks or s.glyph != BLANK_ONCE) then a.glyph = i32's.glyph
         if glyph_known(s.left_glyph) then a.left_glyph = i32's.left_glyph
         if glyph_known(s.right_glyph) then a.right_glyph = i32's.right_glyph
         a.name.set(s.name)
@@ -821,11 +826,18 @@ the_library_is_stored_and_read_back :: () #test {
         assert(false, "not read back: «text»")
     }
 
+    // (no symbol chosen stays so, and the sword stays the sword)
+    for point: [2] i32⟦0, BLANK_ONCE⟧ {
+        library.list[0].glyph = point
+        if kept := read_library(`scratch library_json()) { assert(kept.list[0].glyph == point, "kept") } else if bad_library { assert(false, "not read") }
+    }
+
     // (one from when an action had one X, and four clauses: its range each's
     // that asks, and its first three clauses)
-    old := #"{"actions":[{"id":4,"name":"","glyph":59814,"clauses":[{"who":"EACH_PLAYER","verb":"BECOMES","amount":"X","number":50,"noun":"LIFE"},{"who":"YOU","verb":"GAINS","amount":"X","number":1,"noun":"LIFE"},{"who":"EACH_OPPONENT","verb":"LOSES","amount":"NUMBER","number":1,"noun":"LIFE"},{"who":"YOU","verb":"GAINS","amount":"NUMBER","number":1,"noun":"LIFE"}],"x_low":2,"x_high":30,"on_table":false}],"next_id":5,"seats":[0,4,0,0,0,0]}"#
+    old := #"{"actions":[{"id":4,"name":"","glyph":59951,"clauses":[{"who":"EACH_PLAYER","verb":"BECOMES","amount":"X","number":50,"noun":"LIFE"},{"who":"YOU","verb":"GAINS","amount":"X","number":1,"noun":"LIFE"},{"who":"EACH_OPPONENT","verb":"LOSES","amount":"NUMBER","number":1,"noun":"LIFE"},{"who":"YOU","verb":"GAINS","amount":"NUMBER","number":1,"noun":"LIFE"}],"x_low":2,"x_high":30,"on_table":false}],"next_id":5,"seats":[0,4,0,0,0,0]}"#
     if older := read_library(old) {
         one := older.list[0]
+        assert(one.glyph == 0, "the symbol it was made with: none chosen")
         assert(one.count == 3 and one.clauses[0].high == 30 and one.clauses[1].low == 2 and one.clauses[2].high == MOST_OF_ANYTHING, "an older one's range")
         assert(`scratch action_text(one) == "All players go to X life, then you gain Y life, then all opponents lose 1 life", "an older one's words")
     }

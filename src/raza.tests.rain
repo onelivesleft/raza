@@ -821,8 +821,7 @@ history_spins_the_wheels :: () #test {
 }
 
 // Commander damage alone counts toward the 21 and takes no life, and its
-// volley pends none; life+ and life- are life shortcuts, their sign their
-// change's.
+// volley pends none; the life buttons give one and take one.
 commander_damage_alone_takes_no_life :: () #test {
     *game := new_game(4)
     game.deal_attack(.COMMANDER_ONLY, 1, 0, 7)
@@ -832,7 +831,7 @@ commander_damage_alone_takes_no_life :: () #test {
     *struck := new_game(4)
     strike(struck, volleys, laid_out(4, LANDSCAPE), 1, 0, 5, .COMMANDER_ONLY)
     assert(volleys.pending[0][1] == 0 and struck.life[0] == STARTING_LIFE and struck.commander[0][1] == 5, "none the chip grows as it lands")
-    assert(self_life_delta(.LIFE_UP) == 1 and self_life_delta(.LIFE_DOWN) == -1, "life+ and life-: their signs")
+    assert(self_life_delta(.GAIN_ONE) == 1 and self_life_delta(.LOSE_ONE) == -1, "the life buttons' changes")
 }
 
 // The number grid asked for where a finger let go (or touched) is centred
@@ -843,7 +842,7 @@ grids_centred_where_asked :: () #test {
         cell := cell_of(layout)
         for k: 0 < 4 {
             seat := layout.seats[k]
-            origin, angle, pitch := picker_frame(layout, Picker⟨open: true, from: k, to: k, kind: .LIFE_UP, at: layout.centre⟩)
+            origin, angle, pitch := picker_frame(layout, Picker⟨open: true, from: k, to: (k + 1) % 4, at: layout.centre⟩)
             below := (GLASS_PAD + PICK_BUTTON_GAP + PICK_BUTTON_TALL) * cell
             middle := placed(origin, angle, V2⟨0, (below - PICK_KEYS_TALL * pitch) / 2⟩)
             assert(Math.length(middle - layout.centre) < 0.01, "«size», «k»: the grid centred where it was asked for: «middle»")
@@ -1230,10 +1229,9 @@ self_life_shortcuts_undo_individually :: () #test {
     }
 }
 
-// A player's life shortcuts sit beyond their commander damage chips: the
-// losses down a column on their left (-1, life-), the gains down one on their
-// right (+1, life+), as the options panel has them, on the screen.
-life_shortcuts_beside_damage :: () #test {
+// A player's life buttons sit left of their life total, beyond its commander
+// damage chips, up over down, on the screen.
+life_buttons_left_of_the_life :: () #test {
     for size: [2] V2⟦LANDSCAPE, PORTRAIT⟧ {
         for players: 2 <= MAX_PLAYERS {
             layout := laid_out(players, size)
@@ -1241,57 +1239,40 @@ life_shortcuts_beside_damage :: () #test {
             for seat, k: layout.seats[:players] {
                 width := f32'life_size_of(layout) * 0.95
                 chips, _ := chip_places(layout, k, width, cell)
-                for column: [2] [2] Action⟦LOSS_SHORTCUTS, GAIN_SHORTCUTS⟧ {
-                    *positions: [2] V2
-                    for kind, i: column {
-                        world := life_shortcut_place(layout, k, kind, 0xFFF, chips, chips, width)
-                        assert(world.x > 0 and world.y > 0 and world.x < layout.size.x and world.y < layout.size.y, "«players» players at «size»: «k»'s «kind» off the screen")
-                        positions[i] = local_of(seat.middle, seat.angle, world)
-                        side: f32 = if self_life_delta(kind) > 0 then 1 else -1
-                        assert(side * positions[i].x > width / 2, "«players» players at «size»: «k»'s «kind» on the wrong side")
+                *positions: [2] V2
+                for kind, i: LIFE_SHORTCUTS {
+                    world := life_shortcut_place(layout, k, kind, chips, chips, width)
+                    assert(world.x > 0 and world.y > 0 and world.x < layout.size.x and world.y < layout.size.y, "«players» players at «size»: «k»'s «kind» off the screen")
+                    positions[i] = local_of(seat.middle, seat.angle, world)
+                    assert(positions[i].x < 0 - width / 2, "«players» players at «size»: «k»'s «kind» not left of the life")
 
-                        // (outside the chips on its side)
-                        for chip, j: chips[:players] {
-                            if j != k then assert(side * positions[i].x >= side * local_of(seat.middle, seat.angle, chip).x + CHIP_RADIUS * cell, "«players» players at «size»: «k»'s «kind» inside «j»'s chip")
-                        }
+                    // (outside the chips on its side)
+                    for chip, j: chips[:players] {
+                        if j != k then assert(positions[i].x <= local_of(seat.middle, seat.angle, chip).x - CHIP_RADIUS * cell, "«players» players at «size»: «k»'s «kind» inside «j»'s chip")
                     }
-
-                    assert(Math.abs(positions[0].x - positions[1].x) < 0.01 and positions[0].y < positions[1].y, "«players» players at «size»: «k»'s column out of order")
                 }
+
+                assert(Math.abs(positions[0].x - positions[1].x) < 0.01 and Math.abs(positions[1].y - positions[0].y - OPTION_PITCH * cell) < 0.01, "«players» players at «size»: «k»'s up over down")
             }
         }
     }
 }
 
-// Those turned on pack together down their column, in its order.
-enabled_shortcuts_pack_in_order :: () #test {
-    layout := laid_out(2, LANDSCAPE)
-    cell := widget_cell(layout)
-    seat := layout.seats[0]
-    chips, _ := chip_places(layout, 0, cell, cell)
-    for mask: 0 < 16 {
-        *selection := new_game(2)
-        for key, i: LIFE_SHORTCUTS {
-            if (mask & (i64'1 << i)) != 0 then toggle_attack(selection, 0, key)
-        }
-
-        enabled := selection.attacks[0]
-        for column: [2] [2] Action⟦LOSS_SHORTCUTS, GAIN_SHORTCUTS⟧ {
-            *previous: V2
-            *seen := false
-            for key: column {
-                if !has_attack(enabled, key) then continue key
-
-                at := local_of(seat.middle, seat.angle, life_shortcut_place(layout, 0, key, enabled, chips, chips, cell))
-                if seen {
-                    assert(Math.abs(at.x - previous.x) < 0.01)
-                    assert(Math.abs(at.y - previous.y - OPTION_PITCH * cell) < 0.01)
-                }
-
-                previous = at
-                seen = true
-            }
-        }
+// The two are one option: turned on and off together; a game kept when each
+// was its own, one of them on, has both, turned off together too.
+life_buttons_are_one_option :: () #test {
+    *game := new_game(2)
+    assert(!has_attack(game.attacks[0], .GAIN_ONE) and !has_attack(game.attacks[0], .LOSE_ONE), "off to start with")
+    started := game.attacks[0]
+    toggle_attack(game, 0, .GAIN_ONE)
+    assert(game.attacks[0] == started | attack_bit(.GAIN_ONE) | attack_bit(.LOSE_ONE), "both on")
+    toggle_attack(game, 0, .GAIN_ONE)
+    assert(game.attacks[0] == started, "both off")
+    for kept: LIFE_SHORTCUTS {
+        game.attacks[0] = started | attack_bit(kept)
+        assert(has_attack(game.attacks[0], .GAIN_ONE) and has_attack(game.attacks[0], .LOSE_ONE), "«kept» kept: both on")
+        toggle_attack(game, 0, .GAIN_ONE)
+        assert(game.attacks[0] == started, "«kept» kept: both off")
     }
 }
 
@@ -1308,7 +1289,7 @@ life_shortcuts_clear_of_the_slot :: () #test {
                 for seat, k: layout.seats[:players] {
                     chips, _ := chip_places(layout, k, 2 * half.x, cell)
                     for kind: LIFE_SHORTCUTS {
-                        world := life_shortcut_place(layout, k, kind, 0xFFF, chips, chips, 2 * half.x)
+                        world := life_shortcut_place(layout, k, kind, chips, chips, 2 * half.x)
                         at := local_of(seat.middle, seat.angle, world)
                         r := 0.25 * cell
                         assert(Math.abs(at.x) > half.x + r or at.y > foot + r or at.y < 0 - half.y - r, "«style» lines, «players» players at «size»: «k»'s «kind» over its life")
@@ -1371,7 +1352,7 @@ options_are_in_the_bottom_right :: () #test {
                 assert(local_of(seat.middle, seat.angle, button).x > 0, "«players» on «size», «k»: the options button on its player's right")
 
                 // (a grid as its player sees it, each option in its slot's
-                // row and column; each gain on its loss's left, in one row)
+                // row and column, none in another's)
                 for a, i: OPTION_SLOTS {
                     pa := local_of(options_hub, seat.angle, options[i])
                     for b, j: OPTION_SLOTS {
@@ -1382,17 +1363,13 @@ options_are_in_the_bottom_right :: () #test {
                     }
                 }
 
-                for pair: [2] [2] i64⟦⟦0, 4⟧, ⟦2, 5⟧⟧ {
-                    gain := local_of(options_hub, seat.angle, options[pair[0]])
-                    loss := local_of(options_hub, seat.angle, options[pair[1]])
-                    assert(Math.abs(gain.y - loss.y) < 0.01 and gain.x < loss.x, "«OPTION_KINDS[pair[0]]» on «OPTION_KINDS[pair[1]]»'s left")
-                }
+                assert(OPTION_SLOTS[ACTIONS_OPTION_INDEX] == (OPTION_ROWS - 1) * OPTION_COLUMNS, "the actions' page's button in the bottom left corner")
 
                 // (on the screen, though not held to the part; the panel above
                 // the options button, its right edge the button's; the concede
                 // button on the screen, left of the options button, clear of
                 // it)
-                for place: options[:OPTION_KINDS.count] { assert(place.x > 0 and place.y > 0 and place.x < size.x and place.y < size.y, "«players» on «size», «k»: an option off the screen") }
+                for place: options { assert(place.x > 0 and place.y > 0 and place.x < size.x and place.y < size.y, "«players» on «size», «k»: an option off the screen") }
                 cell := widget_cell(layout)
                 button_r := FIVE_COLOURS_SIDE / 2 * cell_of(layout)
                 panel := local_of(button, seat.angle, options_hub)
@@ -1408,13 +1385,15 @@ options_are_in_the_bottom_right :: () #test {
                 } }
 
                 assert(nearest_edge >= 0, "«players» on «size», «k»: the panel on the screen")
-                left_at := concede_left(layout, options_hub, seat.angle)
                 concede := concede_size(cell)
+                left_at := concede_left(layout, options_hub, seat.angle, concede.x)
 
                 // (the concede button's corners too: the two are moved
                 // together, the button kept on the screen at its widest)
+                widest := concede.x + (CONCEDE_TEXT_MOST - concede_text_cells) * cell
+                widest_left := concede_left(layout, options_hub, seat.angle, widest)
                 for x: [2] f32⟦0, 1⟧ { for sy: [2] f32⟦-1, 1⟧ {
-                    at := placed(left_at, seat.angle, ⟨x * (concede.x + (CONCEDE_TEXT_MOST - concede_text_cells) * cell), sy * concede.y / 2⟩)
+                    at := placed(widest_left, seat.angle, ⟨x * widest, sy * concede.y / 2⟩)
                     nearest_edge = Math.min(nearest_edge, Math.min(Math.min(at.x, at.y), Math.min(size.x - at.x, size.y - at.y)))
                 } }
 
@@ -1829,7 +1808,7 @@ damage_icons_are_in_their_parts :: () #test {
             cell := cell_of(layout)
 
             // (as they start, damage and commander damage; and with every
-            // option on, the life shortcuts too, which aren't attack icons)
+            // option on)
             for every: [2] bool⟦false, true⟧ {
                 *game := new_game(players)
                 if every {
@@ -1840,11 +1819,8 @@ damage_icons_are_in_their_parts :: () #test {
 
                 for seat, k: layout.seats[:players] {
                     kinds, count := attacks_of(game.attacks[k])
-                    if every then assert(count == 10, "«players» players: «k» has every option on: «count»")
+                    if every then assert(count == 6 and has_attack(game.attacks[k], .LOSE_ONE), "«players» players: «k» has every option on: «count»")
                     for kind: kinds[:count] {
-                        if self_life_delta(kind) != 0
-                            continue kind
-
                         at := attack_icon(layout, game, k, kind)
                         for i: 0 < 8 {
                             a := f32'i / 8 * f32'Math.TAU
@@ -1867,9 +1843,6 @@ damage_icons_are_in_their_parts :: () #test {
                     // the first)
                     first := local_of(seat.middle, seat.angle, attack_icon(layout, game, k, .DAMAGE)).y
                     for kind: kinds[:count] {
-                        if self_life_delta(kind) != 0
-                            continue kind
-
                         y := local_of(seat.middle, seat.angle, attack_icon(layout, game, k, kind)).y
                         assert(y <= first + 0.01, "«players» players on «screen»: «k»'s «kind» icon below their first line")
                     }
@@ -4347,7 +4320,8 @@ concede_option_marks_player_out_and_keeps_life :: () #test {
         *random := Random.generator(1)
 
         // (the button's circle: the flag's middle, on it closed and open)
-        concede_spot := placed(concede_left(layout, options_middle(layout, 0), layout.seats[0].angle), layout.seats[0].angle, ⟨0.5 * CONCEDE_TALL * widget_cell(layout), 0⟩)
+        closed_wide := CONCEDE_TALL * widget_cell(layout)
+        concede_spot := placed(concede_left(layout, options_middle(layout, 0), layout.seats[0].angle, closed_wide), layout.seats[0].angle, ⟨0.5 * closed_wide, 0⟩)
 
         // A touch opens it; left, it closes, and the next touch opens it again.
         step_input(input, screen, timeline, game, splits, volleys, layout, fonts, [1] Pointer⟦⟨1, concede_spot, true, true⟩⟧, 1.0, random)

@@ -16,7 +16,7 @@ part: the further the drag goes, the more damage.
   (tracked from each commander, shown in chips beside the life total),
   commander damage alone, lifelink, and poison. A short drag deals 1 to 9;
   dragging past the life total opens a number grid for more.
-- **Life shortcuts** beside each total (+1, -1, or any amount),
+- **Life buttons** beside each total (one up, one down),
   commander tax, conceding, and immortality, each turned on per player in
   their options.
 - **Custom actions**, made from what cards commonly do ("all opponents lose X

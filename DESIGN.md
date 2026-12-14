@@ -162,8 +162,8 @@ stays behind what's on it.
   directly opposites commander damage indicator *should* appear above the
   top of the life counter"); all clear of the wheels as they're drawn (a
   wheel or a minus more while they're turned through 100 or below 0); the
-  life shortcuts' columns stand outside them (or their row below, where the
-  part's too narrow for the columns). Text a player reads across the table (a
+  life buttons' column stands outside them (or their row below, where the
+  part's too narrow for it). Text a player reads across the table (a
   card's name, a deck's count, a note, the search's match count) is never
   smaller than `CARD_EM` (0.26 cells) nor fainter than three quarters
   white. The commander tax uses the same 0.30-cell type as the other
@@ -325,18 +325,22 @@ throws**, each colour as its own element, as damage or commander damage.
 - **Options**, in each player's bottom right corner, mirroring the colour
   toggles in their bottom left: the options button (Mana's
   ms-ability-improvise alone, at the attack icons' size, outlined, at 80%
-  opacity) opens a panel of toggles, four across and three down: +1, -1,
-  lifelink and commander damage along the top; the deck's own custom action
-  (a plus in a ring while it has none), the action page's button (the options'
-  cog with a plus, always lit; both in +2's and -2's places, which are gone:
-  see Custom actions), poison and commander damage alone (counted toward the 21, no life taken: the
-  commander with first strike's symbol, Duels', as its badge) below them;
-  then life+ and life-, a gap, and commander damage with lifelink
-  under the other commanders (each gain on its loss's left; the
-  commander's column in the order their attack icons take, left to right,
-  when they're on). The panel is above the options button as its player
+  opacity) opens a panel of toggles, three across and three down
+  (OPTION_SLOTS). Down its left: the life buttons, one option for the two (the
+  user's "remove the +x -x options", "combine the +-1 options into one option,
+  that places two buttons to the left of the life total, an up arrow and a down
+  arrow"); the deck's own custom action (a plus in a ring while it has none);
+  and in the bottom left corner the action page's button, always lit (see
+  Custom actions): Third Edition's tap symbol, a T on its side, with a plus
+  ("movie the +cog option to the botom left corner", "use the tap 3rd ed icon
+  with a + instead of the cog+"). Down its middle: lifelink, poison and
+  Immortal. Down its right: commander damage, commander damage alone (counted
+  toward the 21, no life taken: the commander with first strike's symbol,
+  Duels', as its badge) and commander damage with lifelink, in the order their
+  attack icons take, left to right, when they're on. The panel is above the options button as its player
   sees it, its right edge the button's; left of the button, level with
-  it, Concede on the same glass, its left edge the panel's: a white flag
+  it, Concede on the same glass, its left edge the panel's (or, open, as far
+  left of that as its word needs): a white flag
   in a circle, which touched opens (0.15 s) to the flag and "Concede",
   no wider than they need, tinted coral; touched again while it's open
   (2.5 s), it concedes, else it closes again. The glass, coral fill, flag and
@@ -349,32 +353,26 @@ throws**, each colour as its own element, as damage or commander damage.
   screen: where they'd be off it, the panel and Concede are moved onto it
   together, the options button staying where it is.
   Each is its symbol in a dark circle: tinted toward its colour and ringed in
-  warm white when it's on, dim when it's off. The life shortcuts stand
-  either side of the life total as hearts (jade green for gains, coral red
-  for losses, their change in white at their lower right), outside its
-  commander damage chips: the losses down a column on its left, -1
-  then life-, the gains down one on its right, +1 then life+, as the
-  options panel's rows have them, those turned on packed together about the
-  wheels' middle height (2026-12-03, the user's "draw the -life actions to
-  the left of the life totals, in a column in the same order as in the
-  options panel. draw the +life actions to the right of the life totals in
-  the same way", "they should be placed outside the commander damage
-  indicators"). A column moves up or down as little as keeps it inside the
-  part and clear of the colour toggles' pentagon and the corners' buttons;
-  where no move clears the open pentagon (a narrow part's corner), it keeps
-  clear of the buttons alone, the pentagon open over it only until the
-  colours are set. Where either column has no room beside the wheels in its
-  part (square lines' narrow parts: six upright are columns barely wider
-  than the wheels), both go below the life total instead (2026-12-06, the
-  user's "the space below the life totals could be used"): one row beyond
-  the odometer and any chip at its foot, the losses leftward from the
-  life's middle (-1, life-) and the gains rightward (+1, life+),
-  moved sideways as little as keeps it inside the part and clear of the
-  corners' controls level with it (the open pentagon's too where that
-  leaves room), and closed up where they hem it in, to 0.55 widget cells
-  apart (ROW_LEAST_PITCH). Life+ and life- (a heart with + or -) open the number grid, centred where
-  they're touched, its tick adding its number to that player's life or
-  taking it away.
+  warm white when it's on, dim when it's off. The life buttons
+  are Mana's spree symbol, a wedge with a plus, pointing up and jade green for
+  a life gained, over an edit of it pointing down with a minus, coral red, for
+  one lost (the user's "for the life up down buttons ,use the spree icon
+  pointing up, and an edit of it pointing down that shows - instead of +"), in
+  a column left of the life total, outside its commander damage chips (the
+  user's "they should be placed outside the commander damage indicators"),
+  about the wheels' middle height. The column moves up or down as little as
+  keeps it inside the part and clear of the colour toggles' pentagon and the
+  corners' buttons; where no move clears the open pentagon (a narrow part's
+  corner), it keeps clear of the buttons alone, the pentagon open over it only
+  until the colours are set. Where it has no room beside the wheels in its part
+  (square lines' narrow parts: six upright are columns barely wider than the
+  wheels), they go below the life total instead (2026-12-06, the user's "the
+  space below the life totals could be used"), side by side beyond the
+  odometer and any chip at its foot, the loss on the left and the gain on the
+  right, moved sideways as little as keeps them inside the part and clear of
+  the corners' controls level with them (the open pentagon's too where that
+  leaves room), and closed up where they hem them in, to 0.55 widget cells
+  apart (ROW_LEAST_PITCH).
   The button stays while they're open, and they stay open until it's
   touched again (or their middle is): they don't fold by themselves. They're
   undone as the colours are, a run of taps one step. An attack turned off
@@ -580,7 +578,14 @@ throws**, each colour as its own element, as damage or commander damage.
   experience, yellow-green rad, amber commander damage and tax), with a small
   white one at its lower left and its lower right where they're chosen ("Allow
   the user to pick a main icon, a bottom left icon and a bottom right icon");
-  with none at its lower right, its amount's there in small figures. They follow the attacks in each player's
+  with none at its lower right, its amount's there in small figures. One with no
+  symbol chosen has an apt one, by what it does (action_glyphs.rain; the user's
+  "always have a close x in the top left of the icon grid, which means blank/use
+  default. work out which icons best suit the various options and combinations,
+  and suggest apt ones when its blank"): by its clauses together where Magic has
+  a symbol for that (all opponents losing life and you gaining it a drain, ...),
+  else by its target's clause, or its first, with what else it does at its lower
+  left. An action with a symbol chosen has no others suggested. They follow the attacks in each player's
   row: their deck's own (the options panel's slot: "lets the user assign one to
   the remaining empty slot in the options panel (bound to that deck), and to
   the table itself"), then the table's, three at most, the same in every
@@ -596,22 +601,38 @@ throws**, each colour as its own element, as damage or commander damage.
   nothing's done till the last is chosen, and a cross at any of them does
   nothing at all. Each
   use is one step of undo, and a line of the log saying what it did.
-  The page is the profile page's slate, turned to who opened it: the list
-  (every action on this device, 48 at most, one library for all its players),
-  each a plaque with its symbol, its name (or, unnamed, what it does) and two
-  toggles: this player's deck's action (its profile's own with no deck, the
-  part's with no profile) and the table's (a fourth is refused, saying so);
-  below them Create Action and Import Actions; above, the QR code (which starts
-  picking a group: each row touched picked, then the code made of them) and
-  close. An action touched opens its own page: its plaque, its name behind a
-  pencil as a profile's is; its symbol, big, with its two corners' on its rim
-  (a faint + where there's none), each touched to choose from every symbol, as
-  the plaque's is ("clicking the main icon should popup the icon picker the same
-  as clicking the top left icon"), a corner's choice having none first,
-  beside its sentence; its clauses as chips, a row each, a chip touched opening
-  what it can be; "+ then" while it has fewer than three; the range of each of
-  its numbers asked for; and the two toggles.
-  Delete takes two touches, and leaves the slots it was in empty. Giving a deck
+  The page is the profile page's slate, turned to who opened it, and all of it
+  one page (the user's "combine the editor and select menu: put the actions down
+  the left side, with create and import at the top. on the right side have the
+  constructor, with the icon drawn at scale and then the name in a lozenge with
+  no icon on its left. Below have the players options panel, whith the default
+  options greyed out, and let them use the available slots to select, delete,
+  assign actions"). Down its left Create and Import, then every action on this
+  device (48 at most, one library for all its players), each a plaque with its
+  symbol and its name (or, unnamed, what it does), the one chosen lit. On its
+  right that one: its symbol as the table has it, its name on a plain lozenge,
+  behind a pencil as a profile's is; what it does, in a sentence, its two
+  corners' buttons beside that (a faint + where there's none); its clauses as
+  chips, a row each, a chip touched opening what it can be; "+ then" while it
+  has fewer than three; and the range of each of its numbers asked for. The
+  symbol and each corner are touched to choose from every symbol, in a grid
+  that goes to the top and bottom of its panel ("remove the top and bottom
+  padding from the icon select panel"), no entry first ("dont use x, use the no
+  entry sign fro mdi"), which is none: an apt one, gold in the grid while none's
+  chosen. At its top right delete, the QR code (which starts picking a group:
+  each row touched picked, the chosen one to start with, then the code made of
+  them) and close.
+  Below it the slots: the options panel of the part that opened the page, its
+  own options greyed and doing nothing there, the slot for its own action
+  among them (its deck's, its profile's with no deck, or the part's with no
+  profile, as it says above); and the table's three beside it. An empty slot
+  touched takes the action chosen; one with another action in it chooses that;
+  and one with the action chosen gives it up. (There were toggles for both on
+  the list's rows and on an action's own page: "remove the this player and the
+  table buttons from the action editor".) An upright page has no room for two
+  columns: the list's over the rest, as tall as the rest leaves it.
+  Delete takes two touches, leaves the slots it was in empty, and chooses the
+  next action. Giving a deck
   an action turns it on at that part. An empty slot in the options panel opens
   the page. The library's kept as JSON, each deck's action by its number with
   its profile.
@@ -730,7 +751,7 @@ throws**, each colour as its own element, as damage or commander damage.
   halves are most even, a bold run across the split closed and opened
   again, a led line's second half under its words. Every button says
   what it is as it's drawn (the capsule's, the settings', each player's
-  colours, options, attacks, life shortcuts, life, tax, drum, confirm,
+  colours, options, attacks, life buttons, life, tax, drum, confirm,
   profile and deck buttons and panels; the profile page's list, buttons,
   fields and cards; the QR panel's squares and buttons; the number grid's
   and the keyboard's keys have none), so what's told is what's on the
@@ -1337,7 +1358,7 @@ from the table wherever possible — each attack's backlit glass symbol
 skull; with the attacking deck's circular portrait on commander damage),
 jade and coral hearts for life gains and losses, the amber shield for
 commander tax (`+0 → +2`), the gold crest for immortal, coral/jade flags for
-concede and rejoin, dice for shuffles, the options cog, the person icon for
+concede and rejoin, dice for shuffles, the options symbol, the person icon for
 player count and seating, the starting-player badge, the elimination skull,
 the winner's trophy, the five-colour mana symbol with chosen colours lit
 for colour identities (and colour changes, before `→` after), and the small
@@ -1549,8 +1570,8 @@ shortcuts; `raza_5_partners.png`, `raza_6_partners.png`, the portraits' and
 the phone's, every seat a partner deck's with both taxes and every pair of
 chips; `raza_2_actions.png` and the rest, each part with custom actions and
 counters, and for four players `raza_actions_...`, each way round, the same
-(`_table`), the options, the action page's list, an action, what its parts are
-chosen from, its code, the import panel and a counter being set;
+(`_table`), the options, the action page (with no actions, sharing some, and
+with one short and one long), what its parts are chosen from, a code, the import panel and a counter being set;
 `_partners_confirm`, a partner's damage let go, and
 `_partners_large`, the first at the largest widgets),
 `raza_2_phone.png`,
@@ -1819,8 +1840,7 @@ turning to the next page and back. Paging right selects the new page’s leftmos
 ```
 
 The grid (its keys and buttons together) is centred on where it was asked
-for (where the finger let go, or the life+, life- or drum's + or - was
-touched), moved onto the screen if it must be; the player's damage icons,
+for (where the finger let go, or the drum's + or - was touched), moved onto the screen if it must be; the player's damage icons,
 shortcuts and tax stay as they are, and work as they do without it. It's
 drawn over the corner controls (the colour toggles, the options), as the
 damage confirm strip is, so an open pentagon never covers it. For a damage picker, a fine mint line under each row connects the
@@ -1828,10 +1848,10 @@ key positions. Small ticks mark the digits and open glowing bands surround the c
 tens and units. The grey cancel and red apply strands sit below. Apply pairs
 the attack icon with its amount, so choosing 20 and 3 shows the icon and 23.
 The hit areas, tens paging and look are the same for all number pickers:
-one dialog, whether a drag's damage, life+ or life-, a custom action's X, or a
+one dialog, whether a drag's damage, the drum's + or -, a custom action's X, or a
 counter's or commander damage's total set (a counter's in its own colour) (the user's "its supposed to use the damage
 picker dialog, instead its using a copy of it"), its selection bands and
-apply button green for life+, the toxic green a poison volley's arrow glows
+apply button green for life gained, the toxic green a poison volley's arrow glows
 for poison (the user's "make the poison version use the toxic poison
 green"; a poison drag's confirm's amount too), and red otherwise. A tap outside
 the grid continues to the table. The numbers are Crimson Pro, white, outlined in black with

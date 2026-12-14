@@ -1,0 +1,234 @@
+////////////////////////////////
+// The symbols an action has where none's been chosen (the user's "work out
+// which icons best suit the various options and combinations, and suggest apt
+// ones when its blank"), worked out from its clauses: its main one by what it
+// does to its target (or does first), or by what its clauses make together;
+// and with that one, its corners': at its lower left what else it does, at its
+// lower right its amount (action_badge's), or a book, one for each experience.
+
+HEART_POINT :: 0xEA4B // ms-ability-lifelink
+DRAIN_POINT :: 0xE95C // ms-ability-lifelink-original, a heart with a dagger in it
+GIFT_POINT :: 0xEA46 // ms-ability-gift
+HEALER_POINT :: 0xEA59 // ms-party-cleric, hands raised under a light
+PHYREXIAN_POINT :: 0xE618 // ms-p: life paid
+SKULL_POINT :: 0xE602 // ms-b
+SKULL_RING_POINT :: 0xE940 // ms-counter-skull
+BURNING_SKULL_POINT :: 0xEA54 // ms-counter-finality
+CLEAVE_POINT :: 0xE9AD // ms-ability-cleave: half
+COFFIN_POINT :: 0xE92F // ms-counter-doom: all of it
+UNTAP_POINT :: 0xE61B // ms-untap: set
+SWAP_POINT :: 0xEA66 // ms-ability-duels-dfc, two arrows after each other
+PROLIFERATE_POINT :: 0xE981 // ms-ability-proliferate
+BOLT_POINT :: 0xE621 // ms-instant
+FLAME_POINT :: 0xE624 // ms-sorcery
+FIREBALL_POINT :: 0xE603 // ms-r
+CLAWS_POINT :: 0xE9DD // ms-counter-damage
+COMMANDER_POINT :: 0xE9C6 // ms-commander
+CROWN_POINT :: 0xEA77 // ms-ability-duels-legendary
+TOXIC_POINT :: 0xE9BF // ms-ability-toxic
+POISON_POINT :: 0xEA73 // ms-ability-duels-infect, as Raza's poison is
+ENERGY_POINT :: 0xE907 // ms-energy
+BOOK_POINT :: 0xE936 // ms-counter-lore
+RAD_POINT :: 0xEA50 // ms-counter-rad
+LESS_POINT :: 0xE939 // ms-counter-minus
+QUILL_POINT :: 0xE9E2 // ms-ability-bargain
+BLADES_POINT :: 0xE95F // ms-ability-raid, crossed
+
+// One of an action's symbols as it was chosen (0: it wasn't).
+glyph_of :: (a: Custom_Action, which: i64 -> i32) #pure {
+    return if which is { case LEFT_GLYPH: a.left_glyph; case RIGHT_GLYPH: a.right_glyph; case: a.glyph }
+}
+
+// ...and as it's shown: the one chosen, or an apt one. A corner's is suggested
+// only with the main one (0: nothing there), so an action whose symbol was
+// chosen has just what was.
+shown_glyph :: (a: Custom_Action, which: i64 -> i32) #pure {
+    chosen := glyph_of(a, which)
+    if chosen != 0 then return chosen
+
+    if which != MAIN_GLYPH and a.glyph != 0
+        return 0
+
+    return apt_glyph(a, which)
+}
+
+apt_glyph :: (a: Custom_Action, which: i64 -> i32) #pure {
+    lead := Math.max(target_clause(a), 0)
+    together := together_glyph(a)
+    middle := if together != 0 then together else clause_glyph(a.clauses[lead])
+
+    return if which is {
+        case LEFT_GLYPH: if together != 0 then 0 else beside_glyph(a, lead, middle)
+        case RIGHT_GLYPH: if has_amount(a.clauses[lead].verb) and a.clauses[lead].amount == .EXPERIENCE and middle != BOOK_POINT then BOOK_POINT else 0
+        case: middle
+    }
+}
+
+// What else an action does, by its first clause with another symbol; or, with
+// one clause, how counters are changed where they aren't gained.
+beside_glyph :: (a: Custom_Action, lead: i64, middle: i32 -> i32) #pure {
+    for c, i: a.clauses[:a.count] {
+        if i != lead and clause_glyph(c) != middle
+            return clause_glyph(c)
+    }
+
+    c := a.clauses[lead]
+    if c.noun == .LIFE then return 0
+
+    return if c.verb is {
+        case .LOSES: LESS_POINT
+        case .BECOMES: UNTAP_POINT
+        case .GAINS, .TAKES, .DOUBLES, .SWAPS, .PROLIFERATES: 0
+    }
+}
+
+// The symbol of what clauses make together; 0, nothing that has one.
+together_glyph :: (a: Custom_Action -> i32) #pure {
+    if a.count < 2 then return 0
+
+    *hurts_them := false
+    *hurts_you := false
+    *heals_you := false
+    *damages := false
+    *poisons := false
+    *gives_you := false
+    for c: a.clauses[:a.count] {
+        yours := c.who == .YOU
+        hurts := (c.verb == .LOSES and c.noun == .LIFE) or c.verb == .TAKES
+        if hurts and yours then hurts_you = true
+        if hurts and !yours then hurts_them = true
+        if c.verb == .TAKES and !yours then damages = true
+        if c.verb == .GAINS and yours {
+            gives_you = true
+            if c.noun == .LIFE then heals_you = true
+        }
+
+        if c.verb == .GAINS and !yours and c.noun == .POISON then poisons = true
+    }
+
+    if hurts_them and heals_you
+        return DRAIN_POINT
+
+    if damages and poisons
+        return TOXIC_POINT
+
+    if hurts_them and hurts_you
+        return BLADES_POINT
+
+    if hurts_you and gives_you
+        return QUILL_POINT
+
+    return 0
+}
+
+// A clause's own symbol.
+clause_glyph :: (c: Clause -> i32) #pure {
+    if c.verb == .SWAPS then return SWAP_POINT
+    if c.verb == .PROLIFERATES then return PROLIFERATE_POINT
+
+    return if c.noun is {
+        case .LIFE: life_glyph(c)
+        case .DAMAGE: damage_glyph(c.who)
+        case .COMMANDER_DAMAGE: COMMANDER_POINT
+        case .POISON: if is_target(c.who) then TOXIC_POINT else POISON_POINT
+        case .ENERGY: ENERGY_POINT
+        case .EXPERIENCE: BOOK_POINT
+        case .RAD: RAD_POINT
+        case .TAX: CROWN_POINT
+    }
+}
+
+life_glyph :: (c: Clause -> i32) #pure {
+    if c.verb is {
+        case .BECOMES: return UNTAP_POINT
+        case .DOUBLES: return HEART_POINT
+        case .GAINS:
+            return if c.who is {
+                case .YOU: HEART_POINT
+                case .EACH_PLAYER, .TARGET_PLAYER: HEALER_POINT
+                case .EACH_OPPONENT, .TARGET_OPPONENT, .EACH_OTHER: GIFT_POINT
+            }
+        case .LOSES, .TAKES, .SWAPS, .PROLIFERATES: _
+    }
+
+    if c.amount is {
+        case .HALF_UP, .HALF_DOWN: return CLEAVE_POINT
+        case .ALL: return COFFIN_POINT
+        case .NUMBER, .X, .THAT_MUCH, .EXPERIENCE: _
+    }
+
+    return if c.who is {
+        case .YOU: PHYREXIAN_POINT
+        case .EACH_PLAYER: BURNING_SKULL_POINT
+        case .EACH_OPPONENT, .EACH_OTHER: SKULL_RING_POINT
+        case .TARGET_OPPONENT, .TARGET_PLAYER: SKULL_POINT
+    }
+}
+
+damage_glyph :: (who: Who -> i32) #pure {
+    return if who is {
+        case .YOU: CLAWS_POINT
+        case .EACH_PLAYER: FIREBALL_POINT
+        case .EACH_OPPONENT, .EACH_OTHER: FLAME_POINT
+        case .TARGET_OPPONENT, .TARGET_PLAYER: BOLT_POINT
+    }
+}
+
+////////////////////////////////
+// Tests
+
+// Every clause there can be has a symbol that can be chosen too.
+every_clause_has_a_symbol :: () #test {
+    #unroll for who: #values_of(Who) {
+        #unroll for verb: #values_of(Verb) {
+            #unroll for noun: #values_of(Noun) {
+                #unroll for amount: #values_of(Amount) {
+                    point := clause_glyph(⟨who: who, verb: verb, amount: amount, noun: noun⟩)
+                    *there := false
+                    for g: ACTION_GLYPHS { if g == point then there = true }
+                    assert(there, "one of Mana's that's chosen from")
+                }
+            }
+        }
+    }
+
+    others := [5] i32⟦DRAIN_POINT, TOXIC_POINT, BLADES_POINT, QUILL_POINT, LESS_POINT⟧
+    for point: others {
+        *listed := false
+        for g: ACTION_GLYPHS { if g == point then listed = true }
+        assert(listed, "those of several clauses")
+    }
+}
+
+blank_symbols_are_apt :: () #test {
+    *a: Custom_Action
+    a.clauses[0] = ⟨who: .EACH_OPPONENT, verb: .LOSES, amount: .X, noun: .LIFE⟩
+    assert(shown_glyph(a, MAIN_GLYPH) == SKULL_RING_POINT and shown_glyph(a, LEFT_GLYPH) == 0 and shown_glyph(a, RIGHT_GLYPH) == 0, "a loss alone")
+    a.clauses[1] = ⟨who: .YOU, verb: .GAINS, amount: .THAT_MUCH, noun: .LIFE⟩
+    a.count = 2
+    assert(shown_glyph(a, MAIN_GLYPH) == DRAIN_POINT and shown_glyph(a, LEFT_GLYPH) == 0, "a drain, whole")
+    a.clauses[1] = ⟨who: .YOU, verb: .GAINS, noun: .ENERGY⟩
+    assert(shown_glyph(a, MAIN_GLYPH) == SKULL_RING_POINT and shown_glyph(a, LEFT_GLYPH) == ENERGY_POINT, "two things, the second in the corner")
+
+    // (the target's clause leads, wherever it is)
+    a.clauses[1] = ⟨who: .TARGET_PLAYER, verb: .TAKES, number: 3, noun: .DAMAGE⟩
+    assert(shown_glyph(a, MAIN_GLYPH) == BOLT_POINT and shown_glyph(a, LEFT_GLYPH) == SKULL_RING_POINT, "the target's first")
+    a.clauses[0] = ⟨who: .YOU, verb: .LOSES, noun: .LIFE⟩
+    assert(shown_glyph(a, MAIN_GLYPH) == BLADES_POINT, "both hurt")
+    a.clauses[1] = ⟨who: .YOU, verb: .GAINS, noun: .EXPERIENCE⟩
+    assert(shown_glyph(a, MAIN_GLYPH) == QUILL_POINT, "a bargain")
+
+    // (one clause: counters taken away, and one for each experience)
+    a.count = 1
+    a.clauses[0] = ⟨who: .YOU, verb: .LOSES, number: 2, noun: .ENERGY⟩
+    assert(shown_glyph(a, MAIN_GLYPH) == ENERGY_POINT and shown_glyph(a, LEFT_GLYPH) == LESS_POINT, "energy paid")
+    a.clauses[0] = ⟨who: .EACH_OPPONENT, verb: .LOSES, amount: .EXPERIENCE, noun: .LIFE⟩
+    assert(shown_glyph(a, RIGHT_GLYPH) == BOOK_POINT, "one for each")
+
+    // (chosen: that, and nothing suggested beside it)
+    a.glyph = SWAP_POINT
+    assert(shown_glyph(a, MAIN_GLYPH) == SWAP_POINT and shown_glyph(a, RIGHT_GLYPH) == 0, "the one chosen, alone")
+    a.glyph = 0
+    a.left_glyph = QUILL_POINT
+    assert(shown_glyph(a, LEFT_GLYPH) == QUILL_POINT and shown_glyph(a, MAIN_GLYPH) == SKULL_RING_POINT, "a corner's chosen, the main one not")
+}
