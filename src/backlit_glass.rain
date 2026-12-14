@@ -50,58 +50,25 @@ deed_glass_colour :: (kind: Action, mode := Picker_Mode.DEAL -> Draw.RGBA) #pure
     return GLASS_CORAL
 }
 
-// Toggleable polish features for the round damage confirm (all on by default;
-// toggled live from the side checkboxes to compare on and off).
-Confirm_Feature :: enum u8 {
-    FUSE
-    DEPTH
-    BLOOM
-    CURVE
-    PRESS
-    TEST
-}
-
-CONFIRM_FEATURE_NAMES :: [Confirm_Feature] string⟦
-    FUSE: "Fuse",
-    DEPTH: "Depth",
-    BLOOM: "Bloom",
-    CURVE: "Curve",
-    PRESS: "Press",
-    TEST: "Test",
-⟧
-
-CONFIRM_FEATURE_COUNT :: 6
-
-confirm_features: [Confirm_Feature] bool = ⟦FUSE: true, DEPTH: true, BLOOM: true, CURVE: true, PRESS: true, TEST: false⟧
-confirm_toggles_shown: bool = true
-
-// Backlit glass colour, glow intensity, aurora strength, and optional bezel
-// border for a confirm button (`ring`: 0 center orb, 1 inner collar, 2 outer
-// petal). When `depth` is enabled, glow and aura step down smoothly from orb to
-// outer petals with a subtle metallic hairline border on the nested arcs.
-confirm_glass_style :: (ring: i64, kind: Action, depth: bool -> colour: Draw.RGBA, glow: f32, aura: f32, border: V4) #pure {
+// Backlit glass colour, glow intensity, and aurora strength for a confirm
+// button (`ring`: 0 center orb, 1 inner collar, 2 outer petal): luminance and
+// aurora step down gently from the hero orb to the outer petals while keeping
+// every ring luminous and alive.
+confirm_glass_style :: (ring: i64, kind: Action -> colour: Draw.RGBA, glow: f32, aura: f32) #pure {
     if ring == 0
-        return deed_glass_colour(kind), 0.95, 0.96, ⟨⟩
+        return deed_glass_colour(kind), 0.98, 1.0
 
-    if !depth {
-        if kind == .POISON
-            return GLASS_VENOM, 0.64, 0.64, ⟨⟩
-
-        return GLASS_AMBER, 0.78, 0.78, ⟨⟩
-    }
-
-    bronze_trim := if kind == .POISON then V4⟨0.34, 0.50, 0.30, 1⟩ else V4⟨0.58, 0.44, 0.24, 1⟩
     if ring == 1 {
         if kind == .POISON
-            return GLASS_VENOM, 0.52, 0.36, bronze_trim
+            return GLASS_VENOM, 0.78, 0.74
 
-        return GLASS_AMBER, 0.58, 0.42, bronze_trim
+        return GLASS_AMBER, 0.86, 0.84
     }
 
     if kind == .POISON
-        return Draw.rgb(0x4CA85E), 0.32, 0.16, bronze_trim
+        return GLASS_VENOM, 0.60, 0.56
 
-    return Draw.rgb(0xC29852), 0.36, 0.20, bronze_trim
+    return GLASS_AMBER, 0.72, 0.68
 }
 
 // Confirm acceptance glass pulse timing: the button's shape (its
@@ -669,9 +636,9 @@ rim_light_goes_clockwise :: () #test {
 }
 
 // A white-hot line with its colour's glow round it, its head brightest; in
-// fuse mode (turn.w > 0.5), adds a dark smoked unlit groove, comet-tail taper,
-// energy shimmer, drifting ember sparks behind the head, and final-second
-// charge swell.
+// fuse mode (turn.w > 0.5), leaves the unlit border untouched and draws a thin
+// bright rim thread tipped by a radiant star/comet flare with a glowing curved
+// tail and tangential trailing sparks.
 rim_light_shade :: (from: Draw.Quad_Between, g: Shader.Uniforms(Rim_Light_Params) -> colour: V4) {
     offset := from.pixel - g.ring.xy
     p := V2⟨offset.x * g.turn.x + offset.y * g.turn.y, offset.y * g.turn.x - offset.x * g.turn.y⟩
@@ -696,62 +663,77 @@ rim_light_shade :: (from: Draw.Quad_Between, g: Shader.Uniforms(Rim_Light_Params
 
     *round := Math.atan2(p.x, 0 - p.y)
     if round < 0 then round += 2 * f32'Math.PI
-    ring_d := Math.abs(Math.length(p) - radius)
     share := g.fuse.y
     t := g.fuse.x
     charge := Math.smoothstep(0.62, 1.0, share)
-
-    // Smoked unlit groove on the remaining arc so the full 3 s gauge reads
-    // clearly even against bright poison or coral glass.
-    *track_a: f32 = 0
-    if share < 0.995 and round > sweep {
-        track_a = (1 - Math.smoothstep(wide * 0.65, wide * 1.65, ring_d)) * 0.52
-    }
-
     top := V2⟨0, 0 - radius⟩
-    *trail: f32 = 0
+
+    // Bright white-hot rim core along 0..sweep, swelling into an incandescent
+    // curved comet tail right behind the moving head.
+    *behind: f32 = 10
     if round <= sweep {
-        trail = Math.clamp(round / Math.max(sweep, 0.001), 0, 1)
+        behind = sweep - round
     }
     else if Math.length(p - head) < Math.length(p - top) {
-        trail = 1
+        behind = 0
     }
 
-    taper := 0.52 + 0.68 * Math.pow(trail, 0.75)
-    wave := 0.90 + 0.10 * Math.sin(round * 7.0 - t * 10.0)
-    local_wide := wide * taper * (1 + 0.24 * charge)
-    core := Math.clamp(local_wide + 0.5 - d, 0, 1) * (0.56 + 0.44 * trail)
-    far := d / (wide * (2.6 + 1.4 * trail + 0.8 * charge))
-    halo := Math.exp(0 - far * far) * (0.34 + 0.44 * trail) * wave * (1 + 0.35 * charge)
-    to_head := Math.length(p - head) / (wide * (2.6 + 1.0 * charge))
-    spark := Math.exp(0 - to_head * to_head) * (1.0 + 0.45 * charge)
+    comet_tail := Math.exp(0 - behind * 2.6)
+    line_w := wide * (0.72 + 0.46 * comet_tail) * (1 + 0.16 * charge)
+    core := Math.clamp(line_w + 0.5 - d, 0, 1)
+    far := d / (wide * (2.4 + 1.6 * comet_tail + 0.5 * charge))
+    halo := Math.exp(0 - far * far) * (0.54 + 0.40 * comet_tail) * (1 + 0.25 * charge)
 
+    // Radiant 4-point star flare + subtle diagonal twinkle glint at the head.
+    rel := p - head
+    n_rad := V2⟨Math.sin(sweep), 0 - Math.cos(sweep)⟩
+    n_tan := V2⟨Math.cos(sweep), Math.sin(sweep)⟩
+    u_tan := Math.dot(rel, n_tan)
+    u_rad := Math.dot(rel, n_rad)
+    twinkle := 0.88 + 0.16 * Math.sin(t * 11.0)
+    spike_len := wide * (5.8 + 2.2 * charge) * twinkle
+    spike_thin := wide * 0.55
+    spike_t := Math.exp(0 - Math.abs(u_tan) / spike_len) * Math.exp(0 - (u_rad / spike_thin) * (u_rad / spike_thin))
+    spike_r := Math.exp(0 - Math.abs(u_rad) / (spike_len * 0.88)) * Math.exp(0 - (u_tan / spike_thin) * (u_tan / spike_thin))
+    d1 := (u_tan + u_rad) * 0.70710678
+    d2 := (u_tan - u_rad) * 0.70710678
+    diag_len := spike_len * 0.48
+    diag_thin := wide * 0.46
+    diag1 := Math.exp(0 - Math.abs(d1) / diag_len) * Math.exp(0 - (d2 / diag_thin) * (d2 / diag_thin))
+    diag2 := Math.exp(0 - Math.abs(d2) / diag_len) * Math.exp(0 - (d1 / diag_thin) * (d1 / diag_thin))
+    star_rays := Math.clamp(Math.max(Math.max(spike_t, spike_r), Math.max(diag1, diag2) * 0.72), 0, 1)
+
+    r_head := Math.length(rel)
+    nucleus := Math.exp(0 - (r_head / (wide * 1.55)) * (r_head / (wide * 1.55)))
+    head_bloom := Math.exp(0 - (r_head / (wide * 4.2)) * (r_head / (wide * 4.2))) * (0.68 + 0.25 * charge)
+
+    // Tiny star-sparks peeling tangentially off the comet head's wake.
     *embers: f32 = 0
-    if sweep > 0.18 and share < 0.995 {
-        for k: 0 < 3 {
+    if sweep > 0.12 and share < 0.995 {
+        for k: 0 < 4 {
             fk := f32'k
-            lag := (0.08 + fk * 0.10) + 0.03 * Math.sin(t * (5.0 + fk * 2.3) + fk)
+            lag := 0.06 + fk * 0.085 + 0.02 * Math.sin(t * (6.0 + fk * 2.1) + fk)
             if sweep > lag {
                 ang := sweep - lag
-                drift := Math.sin(t * (6.5 + fk * 2.7) + fk * 2.1) * wide * (1.3 + fk * 0.6)
-                sp := V2⟨Math.sin(ang), 0 - Math.cos(ang)⟩ * (radius + drift)
-                sd := Math.length(p - sp) / (wide * (0.95 - fk * 0.15))
-                flicker := 0.65 + 0.35 * Math.sin(t * 14.0 + fk * 3.7)
-                embers = Math.max(embers, Math.exp(0 - sd * sd) * flicker * (0.85 - fk * 0.22))
+                fan := (fk + 0.6) * wide * 0.95 * Math.sin(t * (7.2 + fk * 2.4) + fk * 2.3)
+                sp := V2⟨Math.sin(ang), 0 - Math.cos(ang)⟩ * (radius + fan)
+                sd := Math.length(p - sp) / (wide * (0.72 - fk * 0.10))
+                flicker := 0.55 + 0.45 * Math.sin(t * 16.0 + fk * 3.9)
+                embers = Math.max(embers, Math.exp(0 - sd * sd) * flicker * (0.90 - fk * 0.18))
             }
         }
     }
 
-    glow := Math.max(Math.max(halo, spark * 0.95), embers)
-    hot := Math.mix(g.light.xyz, V3⟨1, 1, 0.94⟩, 0.88)
-    tail_col := Math.mix(g.light.xyz, hot, 0.16 + 0.72 * trail * trail)
-    lit_a := Math.clamp(core + glow * (1 - core), 0, 1)
-    lit_rgb := Math.mix(tail_col, hot, Math.clamp(0.4 + 0.6 * spark + 0.3 * charge, 0, 1)) * core + Math.mix(g.light.xyz, hot, Math.clamp(0.18 + 0.68 * spark + 0.55 * embers, 0, 1)) * (glow * (1 - core))
-    track_rgb := V3⟨0.02, 0.04, 0.07⟩ * track_a
-    out_rgb := lit_rgb + track_rgb * (1 - lit_a)
-    out_a := lit_a + track_a * (1 - lit_a)
+    star := Math.clamp(Math.max(nucleus, star_rays * 0.95), 0, 1)
+    bright := Math.clamp(Math.max(core, star), 0, 1)
+    glow := Math.clamp(Math.max(Math.max(halo, head_bloom), embers), 0, 1)
+    hot := V3⟨1.0, 0.99, 0.95⟩
+    warm_core := Math.mix(g.light.xyz, hot, 0.86 + 0.14 * Math.max(comet_tail, star))
+    glow_col := Math.mix(g.light.xyz, hot, Math.clamp(0.28 + 0.52 * comet_tail + 0.62 * embers, 0, 1))
+    a := bright + glow * (1 - bright)
+    rgb := Math.mix(warm_core, hot, star) * bright + glow_col * (glow * (1 - bright))
 
-    return V4⟨out_rgb.x, out_rgb.y, out_rgb.z, out_a⟩ * g.light.w
+    return V4⟨rgb.x, rgb.y, rgb.z, a⟩ * g.light.w
 }
 
 Rim_Light :: shader { vertex: Draw.quad_place; fragment: rim_light_shade }
@@ -765,8 +747,8 @@ draw_rim_light :: (canvas: *Draw.Canvas, centre: V2, radius: f32, angle: f32, sh
 
     clamped := Math.clamp(share, 0, 1)
     wide := Math.max(1.5, 0.045 * cell)
-    extent := V2⟨1, 1⟩ * (radius + wide * 9)
-    mode: f32 = if fuse and confirm_features[.FUSE] then 1 else 0
+    extent := V2⟨1, 1⟩ * (radius + wide * 12)
+    mode: f32 = if fuse then 1 else 0
     params := Rim_Light_Params⟨
         V4⟨centre.x, centre.y, radius, wide⟩,
         V4⟨Math.cos(angle), Math.sin(angle), clamped * 2 * f32'Math.PI, mode⟩,

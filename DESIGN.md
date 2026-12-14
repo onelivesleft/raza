@@ -811,14 +811,15 @@ nothing more. Left untouched for 3 s (5 s until the user's "drop the auto
 confirm time down to 3 seconds"), it automatically picks the main release
 amount, the circle's rim lighting up from its top, as the dragger sees it,
 clockwise, all the way round by then (the user's "light up the rim of the main
-circle button"): a white-hot line in its colour's glow, its head brightest,
-with five toggleable polish features (Fuse: smoked unlit track, tapered comet
-tail, ember sparks, last-second orb swell; Depth: stepped luminance/aura across
-the rings, orb contact shadow, bronze hairline bezels; Bloom: iris-bloom
-entrance unfold and deed-coloured puff with expanding shockwave; Curve:
-per-glyph arc placement, crisp `−`, tinted `+/-`; Press: tactile press lift
-and pausing the 3 s rim while holding a petal), each toggleable live via a side
-checkbox panel ("Confirm FX", all on by default). A
+circle button"): a bright white-hot rim core in its colour's glow tipped by a
+radiant 4-point star/comet flare with trailing sparks and a final-second orb
+swell (leaving the unlit border untouched). The buttons open with a staggered
+iris-bloom unfold and step gently in glow and aurora from the hero orb (with a
+soft contact shadow) out through the inner and outer curved petals; curved
+petals place each glyph along the arc from 2× supersampled fonts with a crisp
+`−` and tinted `+`/`−`, confirming launches a deed-coloured puff and expanding
+rim shockwave, and touching anywhere on the screen pauses the 3 s countdown
+while highlighting any pressed petal until release. A
 finger held down for a tip stops both. While it's open something's under way, so undo waits. A
 drag past the life total still opens the number grid instead.
 

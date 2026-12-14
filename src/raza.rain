@@ -2120,6 +2120,7 @@ Fonts :: struct {
     output: Draw.Font // the number grid's number
     tens: Draw.Font // the number grid's two-digit tens row
     confirming: Draw.Font // a damage being confirmed: twice the number grid's number
+    confirm_outer_2x: Draw.Font // outer confirm petals at 2x for crisp rotated 2x2 SSAA
     attack: Draw.Font // Mana power symbol
     commander_badge: Draw.Font // lower-right commander overlay
     mana: Draw.Font // Mana's, for the colour toggles
@@ -2262,6 +2263,9 @@ load_fonts :: (family: string, layout: Layout, lives: Life_Fonts = ⟨⟩ -> fon
     if confirming := Draw.load_font(family, i32'(cell * 1.6), weight: 500) is os_error
         fail: os_error
 
+    if confirm_outer_2x := Draw.load_font(family, 2 * i32'(cell * 0.8 * CONFIRM_BAND_SCALES[1]), weight: 500) is os_error
+        fail: os_error
+
     if mana := Draw.load_font(ICON_FAMILY, i32'(cell * MANA_EM)) is os_error
         fail: os_error
 
@@ -2289,7 +2293,7 @@ load_fonts :: (family: string, layout: Layout, lives: Life_Fonts = ⟨⟩ -> fon
     if card := Draw.load_font(family, i32'(cell * CARD_EM), weight: 600) is os_error
         fail: os_error
 
-    fonts = ⟨life_made: lives, small: small, tip_bold: tip_bold, loss: loss, label: label, output: output, tens: tens, confirming: confirming, mana: mana, option_badge: option_badge, attack: attack, commander_badge: commander_badge, shortcut: shortcut, option_shortcut: option_shortcut, widget: widget, credits: credits, card: card⟩
+    fonts = ⟨life_made: lives, small: small, tip_bold: tip_bold, loss: loss, label: label, output: output, tens: tens, confirming: confirming, confirm_outer_2x: confirm_outer_2x, mana: mana, option_badge: option_badge, attack: attack, commander_badge: commander_badge, shortcut: shortcut, option_shortcut: option_shortcut, widget: widget, credits: credits, card: card⟩
     if fonts.resize_life(family, layout) is os_error
         fail: os_error
 }
@@ -2319,6 +2323,7 @@ destroy_fonts :: (fonts: *Fonts) {
     fonts.output.destroy()
     fonts.tens.destroy()
     fonts.confirming.destroy()
+    fonts.confirm_outer_2x.destroy()
     fonts.mana.destroy()
     fonts.option_badge.destroy()
     fonts.attack.destroy()
@@ -3185,13 +3190,11 @@ confirm_button_at :: (layout: Layout, confirm: Confirm, wide: f32, p: V2 -> Conf
 
 // Animated placement and opacity for a confirm button during its iris-bloom
 // entrance (`bloom_t` seconds since opening).
-confirm_bloom_pose :: (button: Confirm_Button, orb_r: f32, bloom_t: f32 -> half: V2, arc: V4, shows: f32, label_scale: f32) {
+confirm_bloom_pose :: (button: Confirm_Button, orb_r: f32, bloom_t: f32 -> half: V2, arc: V4, shows: f32, label_scale: f32) #pure {
     half = button.half
     arc = button.arc
     shows = 1
     label_scale = button.scale
-    if !confirm_features[.BLOOM] then return
-
     if button.ring == 0 {
         t := Math.clamp(bloom_t / 0.16, 0, 1)
         inv := 1 - t
@@ -3232,10 +3235,8 @@ draw_confirm :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, confirm: Co
     orb_r := buttons[0].half.x
     bloom_t := Math.max(confirm.age, confirm.elapsed)
     share := Math.clamp(confirm.elapsed / CONFIRM_AUTO_SECONDS, 0, 1)
-    charge := if confirm_features[.FUSE] then Math.smoothstep(0.62, 1.0, share) else 0
+    charge := Math.smoothstep(0.62, 1.0, share)
     charge_pulse := if charge > 0 then 0.5 + 0.5 * Math.sin(confirm.elapsed * 16.0) else 0
-    depth_on := confirm_features[.DEPTH]
-    press_on := confirm_features[.PRESS]
 
     *draw_half: [5] V2
     *draw_arc: [5] V4
@@ -3244,7 +3245,7 @@ draw_confirm :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, confirm: Co
     for button, i: buttons[:count] {
         *h, *a, s, ls := confirm_bloom_pose(button, orb_r, bloom_t)
         *lsc := ls
-        if press_on and confirm.held_button == i {
+        if confirm.held_button == i {
             if button.ring == 0 {
                 h = h * 1.06
                 lsc *= 1.06
@@ -3271,8 +3272,8 @@ draw_confirm :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, confirm: Co
 
         half := draw_half[i]
         arc := draw_arc[i]
-        colour, *glow, *aura, border := confirm_glass_style(button.ring, confirm.kind, depth_on)
-        held := press_on and confirm.held_button == i
+        colour, *glow, *aura := confirm_glass_style(button.ring, confirm.kind)
+        held := confirm.held_button == i
         if held {
             glow = 1.0
             aura = 1.0
@@ -3283,15 +3284,15 @@ draw_confirm :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, confirm: Co
             canvas.fill_glow(origin, half.x * (1.28 + 0.14 * charge_pulse), faded(colour, (0.20 + 0.16 * charge_pulse) * charge * shows), add: 1)
         }
 
-        if i == 0 and depth_on {
+        if i == 0 {
             // Grounded contact shadow cast by the hero orb onto the nested
-            // inner collars so the column reads as stacked glass lenses.
-            canvas.fill_glow(origin, half.x * 1.24, Draw.rgba(0x03060B, 0.54 * shows))
+            // inner collars so the orb visibly floats in front.
+            canvas.fill_glow(origin, half.x * 1.18, Draw.rgba(0x03060B, 0.44 * shows))
         }
 
         radius := confirm_corner(half, arc, cell)
         rim_col := if held then Draw.rgb(0xFFF6DC) else Draw.RGBA⟨-1, 0, 0, 0⟩
-        draw_glass_box(canvas, origin, angle, half, radius, colour, glow, shows, cell, rim_colour: rim_col, border: border, aura: aura, aura_phase: f32'i * 0.65, arc: arc)
+        draw_glass_box(canvas, origin, angle, half, radius, colour, glow, shows, cell, rim_colour: rim_col, aura: aura, aura_phase: f32'button.ring * 0.85, arc: arc)
         if i == 0 then draw_rim_light(canvas, origin, half.x, angle, share, colour, cell, opacity: shows)
     }
 
@@ -3301,12 +3302,17 @@ draw_confirm :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, confirm: Co
 
         at := placed(origin, angle, button.middle)
         reach := Math.min(button.half.x, button.half.y)
-        font := if i == 0 then fonts.confirming else fonts.output
-        style_scale: f32 = if i == 0 then 1.15 else 1.0
+
+        // Curved petals render from 2x fonts at 0.5x scale (exact 2x2 bilinear
+        // supersampling) so rotated thin strokes and outlines never alias.
+        font := if button.ring == 2 then fonts.confirm_outer_2x else fonts.confirming
+        supersampled := button.ring > 0
+        style_scale: f32 = if button.ring == 0 then 1.15 else if button.ring == 2 then 1.7 else 2.0
         style := glass_glyph_style(cell * style_scale, shows)
-        minus_str := if confirm_features[.CURVE] then "−" else "-"
-        after := if button.kind is { case .DEAL: ""; case .MORE: "+"; case .LESS: minus_str }
-        draw_confirm_amount(canvas, fonts, font, origin, angle, cell, confirm.kind, button.damage, style, after: after, arc: draw_arc[i], scale: draw_scale[i], shows: shows)
+        after := if button.kind is { case .DEAL: ""; case .MORE: "+"; case .LESS: "−" }
+        base_text_scale := if button.ring == 2 then draw_scale[i] / Math.max(button.scale, 0.001) else draw_scale[i]
+        text_scale := if supersampled then base_text_scale * 0.5 else base_text_scale
+        draw_confirm_amount(canvas, fonts, font, origin, angle, cell, confirm.kind, button.damage, style, after: after, arc: draw_arc[i], scale: draw_scale[i], text_scale: text_scale, shows: shows)
         if button.kind is {
             case .DEAL: button_tip(.CONFIRM, at, reach, angle, value: i64'button.damage)
             case .MORE, .LESS: button_tip(.CONFIRM_MORE, at, reach, angle)
@@ -3314,11 +3320,11 @@ draw_confirm :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, confirm: Co
     }
 }
 
-// The attack and amount on a confirmation button (`after` it a + or -, "8+",
+// The attack and amount on a confirmation button (`after` it a + or −, "8+",
 // for the number grid at it): centred together on a point; or, given a curved
-// button's arc (Confirm_Button's) about that point, along its middle line,
-// each turned as it curves, at a scale.
-draw_confirm_amount :: (canvas: *Draw.Canvas, fonts: Fonts, font: Draw.Font, at: V2, angle: f32, cell: f32, kind: Action, amount: i32, style: Draw.Text_Style, after := "", arc: V4 = ⟨⟩, scale: f32 = 1, shows: f32 = 1) {
+// button's arc (Confirm_Button's) about that point, each glyph placed along its
+// middle line, turned as it curves, at a scale.
+draw_confirm_amount :: (canvas: *Draw.Canvas, fonts: Fonts, font: Draw.Font, at: V2, angle: f32, cell: f32, kind: Action, amount: i32, style: Draw.Text_Style, after := "", arc: V4 = ⟨⟩, scale: f32 = 1, text_scale: f32 = 1, shows: f32 = 1) {
     digits := "«amount»"
     text := "«digits»«after»"
     label := amount_label(fonts, cell, kind)
@@ -3338,27 +3344,15 @@ draw_confirm_amount :: (canvas: *Draw.Canvas, fonts: Fonts, font: Draw.Font, at:
             turned = angle - way * turn
         }
 
-        if !confirm_features[.CURVE] {
-            shown_width := text_width * scale
-            starts := 0 - whole.x - (gap + shown_width) / 2
-            symbol_middle, symbol_turned := along(starts + whole.x)
-            draw_glass_damage_symbol(canvas, fonts, symbol_middle, symbol_turned, symbol_cell * scale, kind, shows, centred: true)
-            number_middle, number_turned := along(starts + 2 * whole.x + gap + shown_width / 2)
-            canvas.draw_text(font, placed(number_middle, number_turned, ⟨0 - shown_width / 2, f32'font.cap_height * scale / 2⟩), text, Draw.rgba(0xFFFFFF, shows), style, angle: number_turned, scale: scale)
-
-            return
-        }
-
         // Per-glyph placement along the curve so multi-character labels (10+,
-        // 12−) hug the arc cleanly, with a slightly smaller tinted suffix.
-        suffix_scale := scale * 0.86
+        // 12−) hug the arc cleanly.
         *digits_width: f32 = 0
         for ci: 0 < digits.count {
-            digits_width += f32'font.text_width(digits[ci:ci + 1]) * scale
+            digits_width += f32'font.text_width(digits[ci:ci + 1]) * text_scale
         }
 
-        suffix_width: f32 = if after.count > 0 then f32'font.text_width(after) * suffix_scale else 0
-        suffix_gap: f32 = if after.count > 0 then 0.02 * cell * scale else 0
+        suffix_width: f32 = if after.count > 0 then f32'font.text_width(after) * text_scale else 0
+        suffix_gap: f32 = if after.count > 0 then 0.018 * cell * scale else 0
         total_w := 2 * whole.x + gap + digits_width + suffix_gap + suffix_width
         *cursor := 0 - total_w / 2
         symbol_middle, symbol_turned := along(cursor + whole.x)
@@ -3366,9 +3360,9 @@ draw_confirm_amount :: (canvas: *Draw.Canvas, fonts: Fonts, font: Draw.Font, at:
         cursor += 2 * whole.x + gap
         for ci: 0 < digits.count {
             ch := digits[ci:ci + 1]
-            cw := f32'font.text_width(ch) * scale
+            cw := f32'font.text_width(ch) * text_scale
             gm, gt := along(cursor + cw / 2)
-            canvas.draw_text(font, placed(gm, gt, ⟨0 - cw / 2, f32'font.cap_height * scale / 2⟩), ch, Draw.rgba(0xFFFFFF, shows), style, angle: gt, scale: scale)
+            canvas.draw_text(font, placed(gm, gt, ⟨0 - cw / 2, f32'font.cap_height * text_scale / 2⟩), ch, Draw.rgba(0xFFFFFF, shows), style, angle: gt, scale: text_scale)
             cursor += cw
         }
 
@@ -3376,99 +3370,17 @@ draw_confirm_amount :: (canvas: *Draw.Canvas, fonts: Fonts, font: Draw.Font, at:
             cursor += suffix_gap
             sm, st := along(cursor + suffix_width / 2)
             suffix_col := if kind == .POISON then Draw.rgba(0xC8FFAA, 0.94 * shows) else Draw.rgba(0xFFE6B0, 0.94 * shows)
-            canvas.draw_text(font, placed(sm, st, ⟨0 - suffix_width / 2, f32'font.cap_height * suffix_scale / 2⟩), after, suffix_col, style, angle: st, scale: suffix_scale)
+            canvas.draw_text(font, placed(sm, st, ⟨0 - suffix_width / 2, f32'font.cap_height * text_scale / 2⟩), after, suffix_col, style, angle: st, scale: text_scale)
         }
 
         return
     }
 
-    left := 0 - (label.symbol_width * scale + label.gap * scale + text_width * scale) / 2
+    left := 0 - (label.symbol_width * scale + label.gap * scale + text_width * text_scale) / 2
     symbol_at := placed(at, angle, ⟨left + label.symbol_width * scale / 2, 0⟩)
     draw_glass_damage_symbol(canvas, fonts, symbol_at, angle, symbol_cell * scale, kind, shows, centred: true)
-    number_at := placed(at, angle, ⟨left + (label.symbol_width + label.gap) * scale, f32'font.cap_height * scale / 2⟩)
-    canvas.draw_text(font, number_at, text, Draw.rgba(0xFFFFFF, shows), style, angle: angle, scale: scale)
-}
-
-// Side panel of experiment checkboxes (off to the left side of the table) so
-// each confirm polish feature can be toggled live on and off.
-confirm_toggles_box :: (layout: Layout -> origin: V2, width: f32, header_h: f32, row_h: f32, pad: f32, height: f32) #pure {
-    cell := cell_of(layout)
-    width = 1.65 * cell
-    pad = 0.14 * cell
-    header_h = 0.34 * cell
-    row_h = 0.42 * cell
-    height = pad * 2 + header_h + f32'CONFIRM_FEATURE_COUNT * row_h
-    origin = V2⟨0.18 * cell, Math.clamp(layout.size.y * 0.23, 0.2 * cell, Math.max(0.2 * cell, layout.size.y - height - 0.2 * cell))⟩
-}
-
-confirm_toggle_at :: (layout: Layout, at: V2 -> Confirm_Feature) [absent] {
-    if !confirm_toggles_shown then fail: absent
-
-    origin, width, header_h, row_h, pad, _ := confirm_toggles_box(layout)
-    if at.x < origin.x or at.x > origin.x + width
-        fail: absent
-
-    row_top := origin.y + pad + header_h
-    if at.y < row_top or at.y >= row_top + f32'CONFIRM_FEATURE_COUNT * row_h
-        fail: absent
-
-    idx := i64'((at.y - row_top) / row_h)
-    if idx < 0 or idx >= CONFIRM_FEATURE_COUNT
-        fail: absent
-
-    return Confirm_Feature'idx
-}
-
-in_confirm_toggles :: (layout: Layout, at: V2 -> bool) {
-    if !confirm_toggles_shown then return false
-
-    origin, width, _, _, _, height := confirm_toggles_box(layout)
-
-    return at.x >= origin.x and at.x <= origin.x + width and at.y >= origin.y and at.y <= origin.y + height
-}
-
-draw_confirm_toggles :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
-    if !confirm_toggles_shown then return
-
-    cell := cell_of(layout)
-    origin, width, header_h, row_h, pad, height := confirm_toggles_box(layout)
-    mid := origin + V2⟨width / 2, height / 2⟩
-    radius := 0.16 * cell
-    fill_box(canvas, mid, 0, V2⟨width / 2, height / 2⟩, radius, Draw.rgba(0x0A101A, 0.80))
-    canvas.stroke_rounded_rect(origin, V2⟨width, height⟩, radius, Math.max(1.2, 0.018 * cell), Draw.rgba(0xC8A86B, 0.42))
-
-    head_y := origin.y + pad + header_h * 0.5
-    draw_centred(canvas, fonts.small, V2⟨origin.x + width / 2, head_y⟩, 0, "Confirm FX", Draw.rgba(0xE8D2A4, 0.90))
-
-    box_side := 0.24 * cell
-    row_top := origin.y + pad + header_h
-    for i: 0 < CONFIRM_FEATURE_COUNT {
-        feat := Confirm_Feature'i
-        on := confirm_features[feat]
-        ry := row_top + (f32'i + 0.5) * row_h
-        bx := origin.x + pad + box_side * 0.5
-        box_at := V2⟨bx - box_side / 2, ry - box_side / 2⟩
-        if on {
-            canvas.fill_rounded_rect(box_at, V2⟨box_side, box_side⟩, box_side * 0.24, Draw.rgba(0xE5A83B, 0.95))
-            canvas.stroke_rounded_rect(box_at, V2⟨box_side, box_side⟩, box_side * 0.24, Math.max(1.2, 0.016 * cell), Draw.rgba(0xFFF2C8, 0.95))
-
-            // Crisp checkmark stroke inside the box.
-            p0 := V2⟨bx - box_side * 0.26, ry + box_side * 0.02⟩
-            p1 := V2⟨bx - box_side * 0.06, ry + box_side * 0.24⟩
-            p2 := V2⟨bx + box_side * 0.28, ry - box_side * 0.22⟩
-            w := Math.max(1.8, box_side * 0.15)
-            canvas.draw_line(p0, p1, w, Draw.rgb(0x120E08))
-            canvas.draw_line(p1, p2, w, Draw.rgb(0x120E08))
-        }
-        else {
-            canvas.fill_rounded_rect(box_at, V2⟨box_side, box_side⟩, box_side * 0.24, Draw.rgba(0x161E2B, 0.90))
-            canvas.stroke_rounded_rect(box_at, V2⟨box_side, box_side⟩, box_side * 0.24, Math.max(1.2, 0.016 * cell), Draw.rgba(0x8FA0B8, 0.55))
-        }
-
-        label_x := bx + box_side * 0.5 + 0.12 * cell
-        label_col := if on then Draw.rgba(0xFFFFFF, 0.96) else Draw.rgba(0x9BA8BC, 0.65)
-        canvas.draw_text(fonts.small, V2⟨label_x, ry + f32'fonts.small.cap_height / 2⟩, CONFIRM_FEATURE_NAMES[feat], label_col)
-    }
+    number_at := placed(at, angle, ⟨left + (label.symbol_width + label.gap) * scale, f32'font.cap_height * text_scale / 2⟩)
+    canvas.draw_text(font, number_at, text, Draw.rgba(0xFFFFFF, shows), style, angle: angle, scale: text_scale)
 }
 
 // Whether any player's damage is being confirmed.
@@ -3478,8 +3390,8 @@ any_confirming :: (screen: Screen_State -> bool) #pure {
 }
 
 // Advance open damage confirms; any left untouched for CONFIRM_AUTO_SECONDS
-// automatically picks its main release value (paused while holding a button
-// when PRESS is enabled).
+// automatically picks its main release value (paused while any finger touches
+// the screen).
 step_confirms :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines, volleys: *Volleys, layout: Layout, fonts: Fonts, seconds: f32) {
     if tooltips.down or tooltips.showing
         return
@@ -3489,19 +3401,11 @@ step_confirms :: (screen: *Screen_State, timeline: *Timeline, game: *Game, split
         if !confirm.open then continue
 
         confirm.age += seconds
-        if confirm_features[.PRESS] and confirm.held_button >= 0
+        if confirm.held_button >= 0 or screen.fingers.count > 0
             continue
 
         confirm.elapsed += seconds
         if confirm.elapsed < CONFIRM_AUTO_SECONDS then continue
-
-        if confirm_features[.TEST] {
-            while confirm.elapsed >= CONFIRM_AUTO_SECONDS {
-                confirm.elapsed -= CONFIRM_AUTO_SECONDS
-            }
-
-            continue
-        }
 
         buttons, count, origin, angle := confirm_buttons(layout, confirm, confirm_width(fonts, confirm, cell))
         if count > 0 {
