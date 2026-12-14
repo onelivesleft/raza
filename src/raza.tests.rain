@@ -4596,6 +4596,367 @@ an_action_asks_for_each_number :: () #test {
     }
 }
 
+// What a clause's words say it does, worked out from the game before it alone
+// (do_clause's check, so written without it).
+game_after :: (before: Game, out: [MAX_PLAYERS] bool, c: Clause, user: i64, target: i64, x: i32, that_much: i32 -> after: Game) #pure {
+    after = before
+    for k: 0 < before.players {
+        included := if c.who is {
+            case .YOU: k == user
+            case .EACH_OPPONENT: k != user
+            case .EACH_PLAYER: true
+            case .TARGET_OPPONENT, .TARGET_PLAYER: k == target
+            case .EACH_OTHER: k != user and k != target
+        }
+
+        if !included or out[k]
+            continue k
+
+        was := tally_of(before, c.noun, k)
+        had := Math.max(was, 0)
+        n: i32 = if c.amount is {
+            case .NUMBER: c.number
+            case .X: x
+            case .HALF_UP: had - had / 2
+            case .HALF_DOWN: had / 2
+            case .ALL: had
+            case .THAT_MUCH: that_much
+            case .EXPERIENCE: before.experience[user]
+        }
+
+        if c.verb == .SWAPS {
+            after.life[k] = before.life[user]
+            after.life[user] = before.life[k]
+            continue k
+        }
+
+        if c.verb == .PROLIFERATES {
+            if before.poison[k] > 0 then after.poison[k] = before.poison[k] + 1
+            if before.energy[k] > 0 then after.energy[k] = before.energy[k] + 1
+            if before.experience[k] > 0 then after.experience[k] = before.experience[k] + 1
+            if before.rad[k] > 0 then after.rad[k] = before.rad[k] + 1
+            continue k
+        }
+
+        now: i32 = if c.verb is {
+            case .GAINS: was + n
+            case .LOSES, .TAKES: was - n
+            case .BECOMES: n
+            case .DOUBLES: was * 2
+            case .SWAPS, .PROLIFERATES: was
+        }
+
+        if c.noun is {
+            case .LIFE, .DAMAGE: after.life[k] = Math.min(now, 999)
+            case .COMMANDER_DAMAGE:
+                after.life[k] = now
+                after.commander[k][user] = before.commander[k][user] + n
+            case .POISON: after.poison[k] = Math.clamp(now, 0, 999)
+            case .ENERGY: after.energy[k] = Math.clamp(now, 0, 999)
+            case .EXPERIENCE: after.experience[k] = Math.clamp(now, 0, 999)
+            case .RAD: after.rad[k] = Math.clamp(now, 0, 999)
+            case .TAX: after.tax[k] = Math.clamp(now, 0, 999)
+        }
+    }
+}
+
+// A game with something different of everything at each player: one conceded,
+// one immortal below 0, one a little under the most life there can be.
+mixed_game :: (players: i64 -> game: Game) {
+    game = new_game(players)
+    for k: 0 < players {
+        n := i32'k
+        game.life[k] = 40 - 7 * n
+        game.poison[k] = n % 3
+        game.energy[k] = 5 * n + 1
+        game.experience[k] = 3 + n
+        game.rad[k] = 2 * n
+        game.tax[k] = 2 * n
+    }
+
+    if players > 3 {
+        set_conceded(game, 1, true)
+        set_immortal(game, 2, true)
+        game.life[2] = -5
+        game.life[3] = 990
+    }
+}
+
+outs_of :: (game: Game -> outs: [MAX_PLAYERS] bool) #pure {
+    outs = ⟨⟩
+    for k: 0 < game.players { outs[k] = is_out(game, k) }
+}
+
+// Every clause an action can have at a place, one at a time: every who, verb,
+// amount and noun that go together (a.clauses[at] each in turn, the clauses
+// before it as they are).
+each_clause :: #for (a: Custom_Action, at: i64 -> c: Clause) {
+    for w: 0 < #values_of(Who).count {
+        for v: 0 < #values_of(Verb).count {
+            verb := Verb'(u8'v)
+            if !who_fits(a, at, Who'(u8'w), verb)
+                continue v
+
+            for n: 0 < (if has_noun(verb) then #values_of(Noun).count else 1) {
+                if has_noun(verb) and !noun_fits(verb, Noun'(u8'n))
+                    continue n
+
+                for m: 0 < (if has_amount(verb) then #values_of(Amount).count else 1) {
+                    if has_amount(verb) and !amount_fits(verb, Amount'(u8'm), at)
+                        continue m
+
+                    yield Clause⟨who: Who'(u8'w), verb: verb, amount: Amount'(u8'm), number: 6, noun: Noun'(u8'n)⟩
+                }
+            }
+        }
+    }
+}
+
+// Every clause there can be does what its words say and nothing else, alone and
+// after another, whoever uses it on whomever, at two, four and six players, to
+// none who's out (the user's "test alll the actions").
+every_clause_does_what_it_says :: () #test {
+    with scratch.rewind()
+    *tried: i64 = 0
+    for players: [3] i64⟦2, 4, 6⟧ {
+        start := mixed_game(players)
+        outs := outs_of(start)
+        for user: 0 < players {
+            if outs[user] then continue user
+
+            for target: 0 < players {
+                // (alone)
+                *alone: Custom_Action
+                for c: each_clause(alone, 0) {
+                    if c.who == .TARGET_OPPONENT and target == user
+                        continue c
+
+                    alone.clauses[0] = c
+                    *game := start
+                    do_action(game, alone, user, target, ⟦17, 0, 0⟧)
+                    assert(game == game_after(start, outs, c, user, target, 17, 0), "«players» players, «user» on «target»: «action_text(alone)»: life «game.life»")
+                    alone.clauses[0] = ⟨⟩
+                    tried += 1
+                }
+
+                // (after one with a target, and one without)
+                for first: [2] Clause⟦⟨who: .TARGET_PLAYER, verb: .LOSES, number: 4⟩, ⟨who: .EACH_OPPONENT, verb: .LOSES, amount: .HALF_UP, noun: .ENERGY⟩⟧ {
+                    *pair := Custom_Action⟨count: 2⟩
+                    pair.clauses[0] = first
+                    between := game_after(start, outs, first, user, target, 0, 0)
+                    *much: i32 = 0
+                    for k: 0 < players { much += Math.abs(tally_of(between, first.noun, k) - tally_of(start, first.noun, k)) }
+                    for c: each_clause(pair, 1) {
+                        if c.who == .TARGET_OPPONENT and target == user
+                            continue c
+
+                        pair.clauses[1] = c
+                        *game := start
+                        do_action(game, pair, user, target, ⟦0, 23, 0⟧)
+                        assert(game == game_after(between, outs, c, user, target, 23, much), "«players» players, «user» on «target»: «action_text(pair)»: life «game.life»")
+                        pair.clauses[1] = ⟨⟩
+                        tried += 1
+                    }
+                }
+            }
+        }
+    }
+
+    assert(tried > 10_000, "only «tried» tried")
+}
+
+// The table as fingers find it, for using actions by touch alone: their icon
+// tapped or dragged, the circle's buttons and the number grid's keys.
+Touched :: struct {
+    splits: Lines
+    layout: Layout
+    fonts: Fonts
+    game: Game
+    screen: Screen_State
+    timeline: Timeline
+    volleys: Volleys
+    input: Input
+    random: Random.Generator
+    finger: u32
+    now: f64
+}
+
+touched_table :: (t: *Touched, game: Game) {
+    t = ⟨⟩
+    t.splits[game.players] = equal_splits(game.players, LANDSCAPE)
+    t.layout = lay_out(LANDSCAPE, t.splits[game.players])
+    t.game = game
+    t.random = Random.generator(1)
+    fold_toggles(t.screen.toggles)
+}
+
+// The finger at a point, down or up this frame.
+touch_at :: (t: *Touched, at: V2, down: bool, up: bool) {
+    if down then t.finger += 1
+    t.now += 0.1
+    step_input(t.input, t.screen, t.timeline, t.game, t.splits, t.volleys, t.layout, t.fonts, [1] Pointer⟦⟨t.finger, at, down, up⟩⟧, t.now, t.random)
+}
+
+// A number picked on a player's grid by its keys, the tens' page turned to it,
+// then its tick.
+pick_by_touch :: (t: *Touched, user: i64, number: i32) {
+    key :: (row: i64, column: i64) {
+        origin, angle, pitch := picker_frame(t.layout, t.screen.pickers[user])
+        touch_at(t, placed(origin, angle, pick_key_middle(row, column, pitch)), true, true)
+    }
+
+    tens := number / 10 * 10
+    page: i64 = if tens <= 30 then 0 else if tens <= 60 then 1 else 2
+    for 1 <= TENS_PAGES {
+        shown := t.screen.pickers[user].tens_page
+        if shown < page then key(2, PICK_COLUMNS - 1) else if shown > page then key(2, 0)
+    }
+
+    key(2, i64'(tens / 10) - page * 3)
+    units := i64'(number % 10)
+    key(units / 5, units % 5)
+    assert(t.screen.pickers[user].tens + t.screen.pickers[user].units == number, "«number»'s keys")
+    frame_at, facing, _ := picker_frame(t.layout, t.screen.pickers[user])
+    tick, _ := picker_button(t.layout, true)
+    touch_at(t, placed(frame_at, facing, tick), true, true)
+}
+
+// A confirm's button touched: its main one, or the one that opens the grid.
+confirm_by_touch :: (t: *Touched, user: i64, more: bool) {
+    asked := t.screen.confirms[user]
+    buttons, count, origin, angle := confirm_buttons(t.layout, asked, confirm_width(t.fonts, asked, cell_of(t.layout)))
+    *hit: i64 = 0
+    for b, i: buttons[:count] { if more and b.kind == .MORE then hit = i }
+    touch_at(t, placed(origin, angle, buttons[hit].middle), true, true)
+}
+
+// How a drag's number is chosen: the circle's own, its + and the grid, or the
+// grid at once, let go past the life total.
+Drag_Route :: enum u8 {
+    CIRCLE
+    MORE
+    GRID
+}
+
+// An action used by touch: its icon tapped, or dragged onto its target, and the
+// number its first X asks for picked. What that number was (the circle's own
+// is the drag's).
+use_by_touch :: (t: *Touched, kind: Action, user: i64, target: i64, number: i32, route: Drag_Route -> i32) {
+    icon_spot := attack_icon(t.layout, t.game, user, kind)
+    if is_tapped(kind) {
+        touch_at(t, icon_spot, true, true)
+        if t.screen.pickers[user].open then pick_by_touch(t, user, number)
+
+        return number
+    }
+
+    seat := t.layout.seats[target]
+    entry := entry_point(t.layout.seats[user].icon, seat.middle, seat.outline[:seat.count])
+    land := if target == user then seat.middle else if route == .GRID then Math.mix(entry, seat.middle, 1.15) else Math.mix(entry, seat.middle, 0.5)
+    touch_at(t, icon_spot, true, false)
+    assert(t.screen.drags[user].active and t.screen.drags[user].kind == kind, "its icon dragged")
+    touch_at(t, land, false, false)
+    touch_at(t, land, false, true)
+    assert(t.screen.confirms[user].open != (asks_number(custom_of(kind).clauses[0]) and (route == .GRID or target == user)), "the circle, or the grid at once")
+    if t.screen.confirms[user].open {
+        circle := t.screen.confirms[user].amount
+        confirm_by_touch(t, user, route == .MORE)
+        if !t.screen.pickers[user].open then return circle
+    }
+
+    assert(t.screen.pickers[user].open, "its grid open")
+    pick_by_touch(t, user, number)
+
+    return number
+}
+
+// Every clause used by touch, each from its icon to the tick: what it says is
+// what's done, one step to undo, and done again as it's redone.
+every_clause_works_by_touch :: () #test {
+    with scratch.rewind()
+    `scratch {
+        saved := library
+        defer library = saved
+        library = ⟨⟩
+        if _ := new_action() is full then assert(false, "room")
+        library.list[0].on_table = true
+        start := mixed_game(4)
+        outs := outs_of(start)
+        USERS :: [3] i64⟦0, 2, 3⟧ // (1 is out)
+        PICKED :: [7] i32⟦5, 37, 64, 99, 10, 1, 80⟧
+        *t: Touched
+        *tried: i64 = 0
+        *blank: Custom_Action
+        for c: each_clause(blank, 0) {
+            library.list[0].clauses[0] = c
+            for route: 0 < #values_of(Drag_Route).count {
+                // (only a drag for an X has other ways to choose it)
+                if route > 0 and !(is_target(c.who) and asks_number(c))
+                    continue route
+
+                user := USERS[tried % 3]
+                *target := USERS[(tried / 3 + tried) % 3]
+                if c.who == .TARGET_OPPONENT and target == user then target = USERS[(tried + 1) % 3]
+                number := PICKED[tried % 7]
+                tried += 1
+                touched_table(t, start)
+                used := use_by_touch(t, .TABLE_ONE, user, target, number, Drag_Route'(u8'route))
+                wanted := game_after(start, outs, c, user, target, used, 0)
+                assert(t.game == wanted, "«user» on «target», «used»: «action_text(library.list[0])»: life «t.game.life», not «wanted.life»")
+                assert(t.timeline.past.count == 1 and step_history(t.screen, t.timeline, t.game, t.splits, false) and t.game == start, "undone: «action_text(library.list[0])»")
+                assert(step_history(t.screen, t.timeline, t.game, t.splits, true) and t.game == wanted, "redone: «action_text(library.list[0])»")
+            }
+        }
+
+        assert(tried > 400, "only «tried» tried")
+    }
+}
+
+// "All players go to X life": every number the grid has, at every count of
+// players (the user's "I just tried all players go to X life and it set the
+// wrong life total").
+all_players_go_to_x :: () #test {
+    with scratch.rewind()
+    `scratch {
+        saved := library
+        defer library = saved
+        library = ⟨⟩
+        if _ := new_action() is full then assert(false, "room")
+        library.list[0].on_table = true
+        library.list[0].clauses[0] = ⟨who: .EACH_PLAYER, verb: .BECOMES, amount: .X, noun: .LIFE⟩
+        *t: Touched
+        for players: 2 <= MAX_PLAYERS {
+            for number: 1 <= 99 {
+                touched_table(t, new_game(players))
+                _ := use_by_touch(t, .TABLE_ONE, i64'number % players, 0, i32'number, .CIRCLE)
+                for life, k: t.game.life[:players] { assert(life == i32'number, "«players» players to «number»: «k» at «life»") }
+            }
+        }
+
+        // (the action the user tried, as it was kept: three parts, so the
+        // totals go on from X. 10, then 10: you at 20, an opponent at 9, one
+        // who's out as they were)
+        library.list[0].count = 3
+        library.list[0].clauses[1] = ⟨who: .YOU, verb: .GAINS, amount: .X, noun: .LIFE⟩
+        library.list[0].clauses[2] = ⟨who: .EACH_OPPONENT, verb: .LOSES, amount: .NUMBER, number: 1, noun: .LIFE⟩
+        *three := new_game(3)
+        three.life[0] = -1
+        touched_table(t, three)
+        _ := use_by_touch(t, .TABLE_ONE, 1, 0, 10, .CIRCLE)
+        assert(t.game == three and t.screen.pickers[1].clause == 1, "nothing done till Y's chosen")
+        pick_by_touch(t, 1, 10)
+        assert(t.game.life[0] == -1 and t.game.life[1] == 20 and t.game.life[2] == 9, "each part in turn: «t.game.life»")
+
+        // (and one that asks three times)
+        library.list[0].clauses[2].amount = .X
+        touched_table(t, new_game(4))
+        _ := use_by_touch(t, .TABLE_ONE, 2, 0, 50, .CIRCLE)
+        pick_by_touch(t, 2, 7)
+        pick_by_touch(t, 2, 12)
+        assert(t.game.life[2] == 57 and t.game.life[0] == 38 and t.game.life[3] == 38, "X, Y and Z: «t.game.life»")
+    }
+}
+
 ////////////////////////////////
 // What only the tests use
 

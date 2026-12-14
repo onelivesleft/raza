@@ -567,7 +567,13 @@ throws**, each colour as its own element, as damage or commander damage.
   number of its own, between a lowest and a highest the page sets ("The set can
   set ranges"); the same amount again is "that much". One kept from when an
   action had one X and up to four clauses keeps its first three, X's range each
-  one's. A player who's out isn't touched by it.
+  one's. A player who's out isn't touched by it. Its clauses are done in turn,
+  each from where the one before left the totals ("all players go to X life,
+  then you gain Y life" leaves you at X + Y), and each to everyone it names
+  alike: "for each of your experience" is what you had as the clause began,
+  though it gives you more. Every clause there can be is tested, alone and after
+  another, and from its icon to the tick by touch (the user's "test alll the
+  actions").
   On the table it's one of Mana's symbols ("The user gets to pick from teh Mana
   icons": 418, mana_glyphs.rain), coloured by what it does to its target or
   first (coral for life lost, jade gained, venom poison, orange energy, violet
