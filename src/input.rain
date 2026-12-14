@@ -134,8 +134,7 @@ Input :: struct {
 escape_overlay :: (input: *Input, screen: *Screen_State, splits: *Lines -> bool) {
     if any_confirming(screen) {
         for *confirm, k: screen.confirms {
-            confirm.open = false
-            confirm.held_button = -1
+            close_confirm(confirm)
             input.confirm_hold[k].held = false
         }
 
@@ -300,53 +299,65 @@ touch_settings :: (input: *Input, screen: *Screen_State, layout: Layout, pointer
     }
 }
 
-// Apply a chosen confirm button (deal damage or open the number grid).
-fire_confirm_button :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines, volleys: *Volleys, layout: Layout, fonts: Fonts, confirm: *Confirm, button: Confirm_Button, at: V2) {
-    cell := cell_of(layout)
-    if button.kind is {
+// A confirm's chosen button (confirm_buttons' at `index`): its damage dealt, or
+// the number grid opened in its place at its number.
+choose_confirm_button :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines, volleys: *Volleys, layout: Layout, fonts: Fonts, player: i64, index: i64, at: V2) {
+    confirm := screen.confirms[player]
+    buttons, _, _, _ := confirm_buttons(layout, confirm, confirm_width(fonts, confirm, cell_of(layout)))
+    if buttons[index].kind is {
         case .DEAL:
-            _, _, origin, angle := confirm_buttons(layout, confirm, confirm_width(fonts, confirm, cell))
-            screen.confirm_puff = ⟨origin, button.half, button.arc, angle, CONFIRM_PUFF_TIME, confirm.kind⟩
-            cue_sample(.CONFIRM, at: at, volume: 0.72, replaces_tick: true)
-            timeline.remember(game, splits, action: ⟨from: confirm.from, to: confirm.to, amount: button.damage, attack: confirm.kind, partner: confirm.partner⟩)
-            strike_attack(game, volleys, layout, confirm.from, confirm.to, button.damage, confirm.kind, confirm.partner)
+            strike_confirm(screen, timeline, game, splits, volleys, layout, fonts, player, index)
         case .MORE, .LESS:
             cue_sample(.PANEL_OPEN, at: at, replaces_tick: true)
-            *grid := value_picker(confirm.from, .DEAL, confirm.kind, button.damage, confirm.at, partner: confirm.partner)
+            *grid := value_picker(confirm.from, .DEAL, confirm.kind, buttons[index].damage, confirm.at, partner: confirm.partner)
             grid.to = confirm.to
             screen.pickers[confirm.from] = grid
+
+            // (the grid's there at once: nothing folds away over it)
+            screen.confirms[player].open = false
+            screen.confirms[player].held_button = -1
     }
+}
+
+// The confirm and its button at a point: where two overlap, the one drawn on
+// top, the last.
+confirm_touched :: (screen: Screen_State, layout: Layout, fonts: Fonts, at: V2 -> player: i64, button: i64) [absent] {
+    cell := cell_of(layout)
+    player = -1
+    button = -1
+    for confirm, k: screen.confirms {
+        if !confirm.open then continue
+
+        if index := confirm_button_index_at(layout, confirm, confirm_width(fonts, confirm, cell), at) is not absent {
+            player = k
+            button = index
+        }
+    }
+
+    if player < 0 then fail: absent
 }
 
 // A touch while damage is being confirmed: touching anywhere on the screen
 // pauses the 3 s countdown until release; pressing or sliding onto a confirm
 // button highlights it, releasing over it strikes with its damage (or opens
 // the number grid for two more's "+" / two less's "−"), and releasing off the
-// buttons calls every open confirm off.
+// buttons calls every open confirm off. One touch acts on one confirm
+// (confirm_touched's), and calls off the rest.
 touch_confirm :: (input: *Input, screen: *Screen_State, layout: Layout, fonts: Fonts, pointer: Pointer -> bool) {
-    at := pointer.at
-    cell := cell_of(layout)
-    *confirmed := false
-
-    // (one tap acts on one confirm: where two overlap, the one drawn on top,
-    // the last)
-    *top: i64 = -1
-    *top_btn: i64 = -1
-    for confirm, k: screen.confirms {
-        if !confirm.open then continue
-
-        if idx := confirm_button_index_at(layout, confirm, confirm_width(fonts, confirm, cell), at) is not absent {
-            top = k
-            top_btn = idx
-        }
+    *player: i64 = -1
+    *button: i64 = -1
+    if top, index := confirm_touched(screen, layout, fonts, pointer.at) is not absent {
+        player = top
+        button = index
     }
 
+    *confirmed := false
     for *confirm, k: screen.confirms {
         if !confirm.open then continue
 
         if !input.confirm_hold[k].held {
             input.confirm_hold[k].take(pointer)
-            confirm.held_button = if k == top then top_btn else -1
+            confirm.held_button = if k == player then button else -1
         }
 
         confirmed = true
@@ -358,43 +369,40 @@ touch_confirm :: (input: *Input, screen: *Screen_State, layout: Layout, fonts: F
 // Follow held fingers on open confirms: tracks which button the finger is over
 // while held, and fires or cancels on release.
 follow_confirms :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines, volleys: *Volleys, layout: Layout, fonts: Fonts, pointers: [] Pointer) {
-    cell := cell_of(layout)
-    for *confirm, k: screen.confirms {
+    for k: 0 < MAX_PLAYERS {
         if !input.confirm_hold[k].held then continue
 
-        if !confirm.open {
+        if !screen.confirms[k].open {
             input.confirm_hold[k].held = false
-            confirm.held_button = -1
+            screen.confirms[k].held_button = -1
             continue
         }
 
         id := input.confirm_hold[k].pointer
-        if let_go(pointers, id) {
-            input.confirm_hold[k].held = false
-            confirm.held_button = -1
-            if p := pointer_with(pointers, id) is not absent {
-                if button := confirm_button_at(layout, confirm, confirm_width(fonts, confirm, cell), p.at) is not absent {
-                    fire_confirm_button(screen, timeline, game, splits, volleys, layout, fonts, confirm, button, p.at)
-                }
-                else {
-                    cue_sample(.CANCEL, at: p.at, replaces_tick: true)
-                }
+        *at := screen.confirms[k].at
+        *player: i64 = -1
+        *button: i64 = -1
+        if p := pointer_with(pointers, id) is not absent {
+            at = p.at
+            if top, index := confirm_touched(screen, layout, fonts, p.at) is not absent {
+                player = top
+                button = index
             }
-            else {
-                cue_sample(.CANCEL, at: confirm.at, replaces_tick: true)
-            }
+        }
 
-            confirm.open = false
+        if !let_go(pointers, id) {
+            screen.confirms[k].held_button = if k == player then button else -1
             continue
         }
 
-        if p := pointer_with(pointers, id) is not absent {
-            if idx := confirm_button_index_at(layout, confirm, confirm_width(fonts, confirm, cell), p.at) is not absent {
-                confirm.held_button = idx
-            }
-            else {
-                confirm.held_button = -1
-            }
+        input.confirm_hold[k].held = false
+        if k == player {
+            choose_confirm_button(screen, timeline, game, splits, volleys, layout, fonts, k, button, at)
+        }
+        else {
+            // (called off; quietly, if another's button was touched)
+            if player < 0 then cue_sample(.CANCEL, at: at, replaces_tick: true)
+            close_confirm(screen.confirms[k])
         }
     }
 }
@@ -1608,10 +1616,10 @@ follow_log :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
 close_out_player :: (screen: *Screen_State, k: i64) {
     screen.drags[k].active = false
     screen.pickers[k].open = false
-    screen.confirms[k].open = false
+    close_confirm(screen.confirms[k])
     for j: 0 < MAX_PLAYERS {
         if screen.pickers[j].open and screen.pickers[j].to == k then screen.pickers[j].open = false
-        if screen.confirms[j].open and screen.confirms[j].to == k then screen.confirms[j].open = false
+        if screen.confirms[j].open and screen.confirms[j].to == k then close_confirm(screen.confirms[j])
     }
 }
 

@@ -1507,6 +1507,12 @@ icon_dragged :: (screen: Screen_State, player: i64, kind: Action, partner := fal
             return true
     }
 
+    // (or one struck, its light still running down its arrow)
+    for s: screen.confirm_shots {
+        if s.left > 0 and s.from == player and s.kind == kind and s.partner == partner
+            return true
+    }
+
     return false
 }
 
@@ -2120,7 +2126,8 @@ Fonts :: struct {
     output: Draw.Font // the number grid's number
     tens: Draw.Font // the number grid's two-digit tens row
     confirming: Draw.Font // a damage being confirmed: twice the number grid's number
-    confirm_outer_2x: Draw.Font // outer confirm petals at 2x for crisp rotated 2x2 SSAA
+    confirm_inner_2x: Draw.Font // a confirm's curved buttons' numbers (CONFIRM_BAND_EMS), twice their size (draw_confirm_number's)
+    confirm_outer_2x: Draw.Font
     attack: Draw.Font // Mana power symbol
     commander_badge: Draw.Font // lower-right commander overlay
     mana: Draw.Font // Mana's, for the colour toggles
@@ -2263,7 +2270,10 @@ load_fonts :: (family: string, layout: Layout, lives: Life_Fonts = ⟨⟩ -> fon
     if confirming := Draw.load_font(family, i32'(cell * 1.6), weight: 500) is os_error
         fail: os_error
 
-    if confirm_outer_2x := Draw.load_font(family, 2 * i32'(cell * 0.8 * CONFIRM_BAND_SCALES[1]), weight: 500) is os_error
+    if confirm_inner_2x := Draw.load_font(family, 2 * i32'(cell * CONFIRM_BAND_EMS[0]), weight: 500) is os_error
+        fail: os_error
+
+    if confirm_outer_2x := Draw.load_font(family, 2 * i32'(cell * CONFIRM_BAND_EMS[1]), weight: 500) is os_error
         fail: os_error
 
     if mana := Draw.load_font(ICON_FAMILY, i32'(cell * MANA_EM)) is os_error
@@ -2293,7 +2303,7 @@ load_fonts :: (family: string, layout: Layout, lives: Life_Fonts = ⟨⟩ -> fon
     if card := Draw.load_font(family, i32'(cell * CARD_EM), weight: 600) is os_error
         fail: os_error
 
-    fonts = ⟨life_made: lives, small: small, tip_bold: tip_bold, loss: loss, label: label, output: output, tens: tens, confirming: confirming, confirm_outer_2x: confirm_outer_2x, mana: mana, option_badge: option_badge, attack: attack, commander_badge: commander_badge, shortcut: shortcut, option_shortcut: option_shortcut, widget: widget, credits: credits, card: card⟩
+    fonts = ⟨life_made: lives, small: small, tip_bold: tip_bold, loss: loss, label: label, output: output, tens: tens, confirming: confirming, confirm_inner_2x: confirm_inner_2x, confirm_outer_2x: confirm_outer_2x, mana: mana, option_badge: option_badge, attack: attack, commander_badge: commander_badge, shortcut: shortcut, option_shortcut: option_shortcut, widget: widget, credits: credits, card: card⟩
     if fonts.resize_life(family, layout) is os_error
         fail: os_error
 }
@@ -2323,6 +2333,7 @@ destroy_fonts :: (fonts: *Fonts) {
     fonts.output.destroy()
     fonts.tens.destroy()
     fonts.confirming.destroy()
+    fonts.confirm_inner_2x.destroy()
     fonts.confirm_outer_2x.destroy()
     fonts.mana.destroy()
     fonts.option_badge.destroy()
@@ -2371,7 +2382,8 @@ any_grid_open :: (screen: Screen_State -> bool) #pure {
 end_gestures :: (screen: *Screen_State) {
     for *d: screen.drags { d.active = false }
     for *p: screen.pickers { p.open = false }
-    for *c: screen.confirms { c.open = false }
+    for *c: screen.confirms { c = ⟨⟩ }
+    for *s: screen.confirm_shots { s.left = 0 }
 }
 
 // Whether anything's under way: a drag, a number grid, a confirm or a drum
@@ -3055,31 +3067,33 @@ Confirm :: struct {
     elapsed: f32 // seconds untouched since it opened
     age: f32 // seconds since it opened (drives entrance bloom even while held)
     held_button: i64 = -1 // index of currently pressed confirm button (-1 none)
+    press: [5] f32 // how far each button's pressed (0 to 1), coming up and going
+    calm: f32 // how far its countdown's light is dimmed, a finger holding it (0 to 1)
+    fold: f32 // closed, the seconds left of its folding away
+    struck: i64 = -1 // ...and the button it was struck by (-1: called off)
 }
 
-// The gap between the buttons, in cells; how thick the curved ones are, in
-// the amount's button's widths (one more's and less's, then two more's and
-// less's outside them), and how big what's on them is; and how far their
+// The gap between the buttons, in cells; how thick the curved ones are, in the
+// amount's button's widths (one more's and less's, then two more's and less's
+// outside them), and how big their numbers are, in cells; and how far their
 // sides are from the middle line (arc_distance's, coming in by ARC_TAPER as
 // they go out), in those widths: a column no wider than the amount's.
 CONFIRM_GAP :: 0.06
 CONFIRM_BANDS :: [2] f32⟦0.36, 0.32⟧
-CONFIRM_BAND_SCALES :: [2] f32⟦1.0, 0.8⟧
+CONFIRM_BAND_EMS :: [2] f32⟦1.0, 0.88⟧
 CONFIRM_SIDE :: 0.47
 
 // One of a confirm's buttons, in its frame (x across as its dragger sees
 // it, y toward them): its middle, its half size (a curved one's at its
 // middle line and across it), what it does, the damage it deals, a
 // curved one's arc about the frame's origin (Backlit_Glass_Params': zeros for
-// the amount's, a circle), how big what's on it is, and its ring (0 orb,
-// 1 inner collar, 2 outer petal).
+// the amount's, a circle), and its ring (0 orb, 1 inner collar, 2 outer petal).
 Confirm_Button :: struct {
     middle: V2
     half: V2
     damage: i32
     kind: Confirm_Kind = .DEAL
     arc: V4
-    scale: f32 = 1
     ring: i64 = 0
 }
 
@@ -3099,7 +3113,7 @@ confirm_band :: (wide: f32, gap: f32, out: i64, side: f32, damage: i32, kind := 
     reach := wide / 2 + f32'out * gap + within + thick / 2
     arc := V4⟨side * reach, thick / 2, CONFIRM_SIDE * wide, wide / 2⟩
 
-    return ⟨⟨0, side * reach⟩, ⟨arc_side(arc, reach).x, thick / 2⟩, damage, kind, arc, CONFIRM_BAND_SCALES[out - 1], out⟩
+    return ⟨⟨0, side * reach⟩, ⟨arc_side(arc, reach).x, thick / 2⟩, damage, kind, arc, out⟩
 }
 
 // The corners of the box round a confirm's button, in its frame.
@@ -3188,13 +3202,21 @@ confirm_button_at :: (layout: Layout, confirm: Confirm, wide: f32, p: V2 -> Conf
     fail: absent
 }
 
-// Animated placement and opacity for a confirm button during its iris-bloom
-// entrance (`bloom_t` seconds since opening).
-confirm_bloom_pose :: (button: Confirm_Button, orb_r: f32, bloom_t: f32 -> half: V2, arc: V4, shows: f32, label_scale: f32) #pure {
+// Seconds a confirm's opening takes (confirm_bloom_pose's, to its outer
+// numbers shown), its folding away as it closes, a button's press coming up or
+// going, and its countdown's light dimming as a finger holds it.
+CONFIRM_BLOOM_TIME :: 0.28
+CONFIRM_FOLD_TIME :: 0.13
+CONFIRM_PRESS_TIME :: 0.08
+CONFIRM_CALM_TIME :: 0.15
+
+// A confirm's button `bloom_t` seconds into its opening: the circle grown, the
+// curved ones slid out from under it, one ring after the other, and each one's
+// number shown as it comes to rest (sliding, they'd cross each other's).
+confirm_bloom_pose :: (button: Confirm_Button, orb_r: f32, bloom_t: f32 -> half: V2, arc: V4, shows: f32, label_scale: f32, label_shows: f32) #pure {
     half = button.half
     arc = button.arc
-    shows = 1
-    label_scale = button.scale
+    label_scale = 1
     if button.ring == 0 {
         t := Math.clamp(bloom_t / 0.16, 0, 1)
         inv := 1 - t
@@ -3202,7 +3224,8 @@ confirm_bloom_pose :: (button: Confirm_Button, orb_r: f32, bloom_t: f32 -> half:
         pop := 0.78 + 0.22 * ease + 0.055 * Math.sin(t * f32'Math.PI) * inv
         half = button.half * pop
         shows = Math.clamp(bloom_t / 0.085, 0, 1)
-        label_scale = button.scale * pop
+        label_scale = pop
+        label_shows = shows
 
         return
     }
@@ -3212,6 +3235,7 @@ confirm_bloom_pose :: (button: Confirm_Button, orb_r: f32, bloom_t: f32 -> half:
     inv := 1 - t
     ease := 1 - inv * inv * inv
     shows = Math.clamp((bloom_t - delay * 0.7) / 0.10, 0, 1)
+    label_shows = Math.smoothstep(0, 1, (bloom_t - delay - 0.11) / 0.09)
     if button.arc.z > 0 {
         way := arc_way(button.arc)
         full_out := button.arc.x * way
@@ -3226,59 +3250,74 @@ confirm_bloom_pose :: (button: Confirm_Button, orb_r: f32, bloom_t: f32 -> half:
 // glass infused with the living aurora glow and sweeping rim thread. Drawn from
 // outermost inward so buttons closer to the centre sit visually nearer the
 // viewer, with their borders and glow cleanly on top of outer buttons; then
-// what's on each, clear of its neighbours' glow.
+// what's on each, clear of its neighbours' glow: the attack on the amount's
+// alone, the others their numbers. The countdown's light, going round the
+// circle's rim, lights the glass it passes. Closed, they fold back as they
+// opened, but for the one struck, whose puff is in its place.
 draw_confirm :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, confirm: Confirm) {
+    if !confirm.open and confirm.fold <= 0
+        return
+
     cell := cell_of(layout)
     buttons, count, origin, angle := confirm_buttons(layout, confirm, confirm_width(fonts, confirm, cell))
     if count <= 0 then return
 
     orb_r := buttons[0].half.x
-    bloom_t := Math.max(confirm.age, confirm.elapsed)
+    age := Math.max(confirm.age, confirm.elapsed)
+    bloom_t := if confirm.open then age else Math.min(age, CONFIRM_BLOOM_TIME) * confirm.fold / CONFIRM_FOLD_TIME
+    struck := if confirm.open then -1 else confirm.struck
     share := Math.clamp(confirm.elapsed / CONFIRM_AUTO_SECONDS, 0, 1)
-    charge := Math.smoothstep(0.62, 1.0, share)
+    calm := Math.smoothstep(0, 1, confirm.calm)
+    charge := Math.smoothstep(0.62, 1.0, share) * (1 - calm)
     charge_pulse := if charge > 0 then 0.5 + 0.5 * Math.sin(confirm.elapsed * 16.0) else 0
 
     *draw_half: [5] V2
     *draw_arc: [5] V4
     *draw_shows: [5] f32
-    *draw_scale: [5] f32
+    *label_scale: [5] f32
+    *label_shows: [5] f32
     for button, i: buttons[:count] {
-        *h, *a, s, ls := confirm_bloom_pose(button, orb_r, bloom_t)
-        *lsc := ls
-        if confirm.held_button == i {
-            if button.ring == 0 {
-                h = h * 1.06
-                lsc *= 1.06
-            }
-            else if a.z > 0 {
-                way := arc_way(a)
-                a = V4⟨a.x + way * 0.03 * cell, a.y * 1.07, a.z * 1.03, a.w⟩
-                h = V2⟨arc_side(a, a.x * way).x, a.y⟩
-                lsc *= 1.05
-            }
+        *h, *a, s, *ls, shown := confirm_bloom_pose(button, orb_r, bloom_t)
+        pressed := Math.smoothstep(0, 1, confirm.press[i])
+        if button.ring == 0 {
+            h = h * (1 + 0.06 * pressed)
+            ls *= 1 + 0.06 * pressed
+        }
+        else if a.z > 0 {
+            way := arc_way(a)
+            a = V4⟨a.x + way * 0.03 * cell * pressed, a.y * (1 + 0.07 * pressed), a.z * (1 + 0.03 * pressed), a.w⟩
+            h = V2⟨arc_side(a, a.x * way).x, a.y⟩
+            ls *= 1 + 0.05 * pressed
         }
 
         draw_half[i] = h
         draw_arc[i] = a
         draw_shows[i] = s
-        draw_scale[i] = lsc
+        label_scale[i] = ls
+        label_shows[i] = shown
     }
+
+    // (the light's head, on the rim: where it is, how far it reaches, and how
+    // much it gives)
+    turn := share * f32'Math.TAU
+    lamp_at := placed(origin, angle, V2⟨Math.sin(turn), 0 - Math.cos(turn)⟩ * draw_half[0].x)
+    lamp_gives := if struck == 0 then 0 else draw_shows[0] * Math.smoothstep(0, 0.04, share) * (1 - 0.65 * calm) * (1 + 0.25 * charge)
+    lamp := V4⟨lamp_at.x, lamp_at.y, 0.55 * orb_r, lamp_gives⟩
+    deed := deed_glass_colour(confirm.kind)
 
     for step: 0 < count {
         i := count - 1 - step
         button := buttons[i]
         shows := draw_shows[i]
-        if shows <= 0.002 then continue
+        if shows <= 0.002 or i == struck
+            continue
 
         half := draw_half[i]
         arc := draw_arc[i]
+        pressed := Math.smoothstep(0, 1, confirm.press[i])
         colour, *glow, *aura := confirm_glass_style(button.ring, confirm.kind)
-        held := confirm.held_button == i
-        if held {
-            glow = 1.0
-            aura = 1.0
-        }
-
+        glow = Math.mix(glow, 1, pressed)
+        aura = Math.mix(aura, 1, pressed)
         if i == 0 and charge > 0 {
             glow = Math.min(1.0, glow + charge * (0.04 + 0.06 * charge_pulse))
             canvas.fill_glow(origin, half.x * (1.28 + 0.14 * charge_pulse), faded(colour, (0.20 + 0.16 * charge_pulse) * charge * shows), add: 1)
@@ -3291,28 +3330,29 @@ draw_confirm :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, confirm: Co
         }
 
         radius := confirm_corner(half, arc, cell)
-        rim_col := if held then Draw.rgb(0xFFF6DC) else Draw.RGBA⟨-1, 0, 0, 0⟩
-        draw_glass_box(canvas, origin, angle, half, radius, colour, glow, shows, cell, rim_colour: rim_col, aura: aura, aura_phase: f32'button.ring * 0.85, arc: arc)
-        if i == 0 then draw_rim_light(canvas, origin, half.x, angle, share, colour, cell, opacity: shows)
+        rim_col := Math.mix(colour, Draw.rgb(0xFFF6DC), pressed)
+        draw_glass_box(canvas, origin, angle, half, radius, colour, glow, shows, cell, rim_colour: rim_col, aura: aura, aura_phase: f32'button.ring * 0.85, arc: arc, lamp: lamp, lamp_colour: deed)
+        if i == 0 then draw_rim_light(canvas, origin, half.x, angle, share, colour, cell, opacity: shows, calm: calm)
     }
 
     for button, i: buttons[:count] {
-        shows := draw_shows[i]
-        if shows <= 0.002 then continue
+        shows := label_shows[i]
+        if i != struck and shows > 0.002 {
+            if button.ring == 0 {
+                draw_confirm_amount(canvas, fonts, fonts.confirming, origin, angle, cell, confirm.kind, button.damage, glass_glyph_style(cell * 1.15, shows), scale: label_scale[i], shows: shows)
+            }
+            else {
+                after := if button.kind is { case .DEAL: ""; case .MORE: "+"; case .LESS: "−" }
+                after_colour := if confirm.kind == .POISON then Draw.rgba(0xC8FFAA, 0.94 * shows) else Draw.rgba(0xFFE6B0, 0.94 * shows)
+                font := if button.ring == 1 then fonts.confirm_inner_2x else fonts.confirm_outer_2x
+                draw_confirm_number(canvas, font, origin, angle, cell, button.damage, after, after_colour, draw_arc[i], label_scale[i], shows)
+            }
+        }
+
+        if !confirm.open then continue
 
         at := placed(origin, angle, button.middle)
         reach := Math.min(button.half.x, button.half.y)
-
-        // Curved petals render from 2x fonts at 0.5x scale (exact 2x2 bilinear
-        // supersampling) so rotated thin strokes and outlines never alias.
-        font := if button.ring == 2 then fonts.confirm_outer_2x else fonts.confirming
-        supersampled := button.ring > 0
-        style_scale: f32 = if button.ring == 0 then 1.15 else if button.ring == 2 then 1.7 else 2.0
-        style := glass_glyph_style(cell * style_scale, shows)
-        after := if button.kind is { case .DEAL: ""; case .MORE: "+"; case .LESS: "−" }
-        base_text_scale := if button.ring == 2 then draw_scale[i] / Math.max(button.scale, 0.001) else draw_scale[i]
-        text_scale := if supersampled then base_text_scale * 0.5 else base_text_scale
-        draw_confirm_amount(canvas, fonts, font, origin, angle, cell, confirm.kind, button.damage, style, after: after, arc: draw_arc[i], scale: draw_scale[i], text_scale: text_scale, shows: shows)
         if button.kind is {
             case .DEAL: button_tip(.CONFIRM, at, reach, angle, value: i64'button.damage)
             case .MORE, .LESS: button_tip(.CONFIRM_MORE, at, reach, angle)
@@ -3320,67 +3360,47 @@ draw_confirm :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, confirm: Co
     }
 }
 
-// The attack and amount on a confirmation button (`after` it a + or −, "8+",
-// for the number grid at it): centred together on a point; or, given a curved
-// button's arc (Confirm_Button's) about that point, each glyph placed along its
-// middle line, turned as it curves, at a scale.
-draw_confirm_amount :: (canvas: *Draw.Canvas, fonts: Fonts, font: Draw.Font, at: V2, angle: f32, cell: f32, kind: Action, amount: i32, style: Draw.Text_Style, after := "", arc: V4 = ⟨⟩, scale: f32 = 1, text_scale: f32 = 1, shows: f32 = 1) {
-    digits := "«amount»"
-    text := "«digits»«after»"
+// The attack and amount on a confirmation button, centred together on a point,
+// at a scale.
+draw_confirm_amount :: (canvas: *Draw.Canvas, fonts: Fonts, font: Draw.Font, at: V2, angle: f32, cell: f32, kind: Action, amount: i32, style: Draw.Text_Style, scale: f32 = 1, shows: f32 = 1) {
+    text := "«amount»"
     label := amount_label(fonts, cell, kind)
-    symbol_cell := cell * 0.88
     text_width := f32'font.text_width(text)
-    if arc.z > 0 {
-        _, whole := glass_symbol_box(fonts, symbol_cell * scale, kind)
-        gap := label.gap * scale
+    left := 0 - (label.symbol_width + label.gap + text_width) * scale / 2
+    symbol_at := placed(at, angle, ⟨left + label.symbol_width * scale / 2, 0⟩)
+    draw_glass_damage_symbol(canvas, fonts, symbol_at, angle, cell * 0.88 * scale, kind, shows, centred: true)
+    number_at := placed(at, angle, ⟨left + (label.symbol_width + label.gap) * scale, f32'font.cap_height * scale / 2⟩)
+    canvas.draw_text(font, number_at, text, Draw.rgba(0xFFFFFF, shows), style, angle: angle, scale: scale)
+}
 
-        // (a place so far along the middle line, and the way it's turned there)
-        way := arc_way(arc)
-        curve_radius, curve_centre := arc_curve(arc, arc.x * way)
+// The amount on a curved confirmation button (Confirm_Button's arc about a
+// point), and what's `after` it ("8+", "4−"), centred on its middle line, each
+// glyph turned as it curves. (Its font is twice the size it's drawn at, so a
+// turned glyph's thin strokes and outline are smooth.)
+draw_confirm_number :: (canvas: *Draw.Canvas, font: Draw.Font, at: V2, angle: f32, cell: f32, amount: i32, after: string, after_colour: Draw.RGBA, arc: V4, scale: f32, shows: f32) {
+    digits := "«amount»"
+    text_scale := 0.5 * scale
+    style := glass_glyph_style(cell * 2, shows)
+    way := arc_way(arc)
+    curve_radius, curve_centre := arc_curve(arc, arc.x * way)
 
-        along :: (x: f32 -> middle: V2, turned: f32) {
-            turn := x / curve_radius
-            middle = placed(at, angle, V2⟨curve_radius * Math.sin(turn), way * (curve_centre + curve_radius * Math.cos(turn))⟩)
-            turned = angle - way * turn
-        }
-
-        // Per-glyph placement along the curve so multi-character labels (10+,
-        // 12−) hug the arc cleanly.
-        *digits_width: f32 = 0
-        for ci: 0 < digits.count {
-            digits_width += f32'font.text_width(digits[ci:ci + 1]) * text_scale
-        }
-
-        suffix_width: f32 = if after.count > 0 then f32'font.text_width(after) * text_scale else 0
-        suffix_gap: f32 = if after.count > 0 then 0.018 * cell * scale else 0
-        total_w := 2 * whole.x + gap + digits_width + suffix_gap + suffix_width
-        *cursor := 0 - total_w / 2
-        symbol_middle, symbol_turned := along(cursor + whole.x)
-        draw_glass_damage_symbol(canvas, fonts, symbol_middle, symbol_turned, symbol_cell * scale, kind, shows, centred: true)
-        cursor += 2 * whole.x + gap
-        for ci: 0 < digits.count {
-            ch := digits[ci:ci + 1]
-            cw := f32'font.text_width(ch) * text_scale
-            gm, gt := along(cursor + cw / 2)
-            canvas.draw_text(font, placed(gm, gt, ⟨0 - cw / 2, f32'font.cap_height * text_scale / 2⟩), ch, Draw.rgba(0xFFFFFF, shows), style, angle: gt, scale: text_scale)
-            cursor += cw
-        }
-
-        if after.count > 0 {
-            cursor += suffix_gap
-            sm, st := along(cursor + suffix_width / 2)
-            suffix_col := if kind == .POISON then Draw.rgba(0xC8FFAA, 0.94 * shows) else Draw.rgba(0xFFE6B0, 0.94 * shows)
-            canvas.draw_text(font, placed(sm, st, ⟨0 - suffix_width / 2, f32'font.cap_height * text_scale / 2⟩), after, suffix_col, style, angle: st, scale: text_scale)
-        }
-
-        return
+    // (one so far along the middle line, and the way it's turned there)
+    draw_glyph :: (glyph: string, from: f32, colour: Draw.RGBA -> width: f32) {
+        width = f32'font.text_width(glyph) * text_scale
+        turn := (from + width / 2) / curve_radius
+        middle := placed(at, angle, V2⟨curve_radius * Math.sin(turn), way * (curve_centre + curve_radius * Math.cos(turn))⟩)
+        turned := angle - way * turn
+        canvas.draw_text(font, placed(middle, turned, ⟨0 - width / 2, f32'font.cap_height * text_scale / 2⟩), glyph, colour, style, angle: turned, scale: text_scale)
     }
 
-    left := 0 - (label.symbol_width * scale + label.gap * scale + text_width * text_scale) / 2
-    symbol_at := placed(at, angle, ⟨left + label.symbol_width * scale / 2, 0⟩)
-    draw_glass_damage_symbol(canvas, fonts, symbol_at, angle, symbol_cell * scale, kind, shows, centred: true)
-    number_at := placed(at, angle, ⟨left + (label.symbol_width + label.gap) * scale, f32'font.cap_height * text_scale / 2⟩)
-    canvas.draw_text(font, number_at, text, Draw.rgba(0xFFFFFF, shows), style, angle: angle, scale: text_scale)
+    *whole: f32 = 0
+    for i: 0 < digits.count { whole += f32'font.text_width(digits[i:i + 1]) * text_scale }
+    gap: f32 = if after.count > 0 then 0.02 * cell * scale else 0
+    if after.count > 0 then whole += gap + f32'font.text_width(after) * text_scale
+
+    *from := 0 - whole / 2
+    for i: 0 < digits.count { from += draw_glyph(digits[i:i + 1], from, Draw.rgba(0xFFFFFF, shows)) }
+    if after.count > 0 then _ := draw_glyph(after, from + gap, after_colour)
 }
 
 // Whether any player's damage is being confirmed.
@@ -3389,36 +3409,224 @@ any_confirming :: (screen: Screen_State -> bool) #pure {
     return false
 }
 
+// Whether any confirm just closed still moves: folding away, its struck
+// button's puff, or its light running down the arrow.
+confirms_settling :: (screen: Screen_State -> bool) #pure {
+    if screen.confirm_puff.left > 0 then return true
+
+    for c: screen.confirms { if c.fold > 0 then return true }
+    for s: screen.confirm_shots { if s.left > 0 then return true }
+
+    return false
+}
+
+// A confirm closed, folding away: called off, or its button `struck`.
+close_confirm :: (confirm: *Confirm, struck := -1) {
+    if !confirm.open then return
+
+    confirm.open = false
+    confirm.held_button = -1
+    confirm.struck = struck
+    confirm.fold = CONFIRM_FOLD_TIME
+}
+
+// A confirm's damage dealt, its button's (confirm_buttons' at `index`): a step
+// to undo, the button's puff, and its light off down the arrow.
+strike_confirm :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines, volleys: *Volleys, layout: Layout, fonts: Fonts, player: i64, index: i64) {
+    confirm := screen.confirms[player]
+    buttons, _, origin, angle := confirm_buttons(layout, confirm, confirm_width(fonts, confirm, cell_of(layout)))
+    button := buttons[index]
+    screen.confirm_puff = ⟨origin, button.half, button.arc, angle, CONFIRM_PUFF_TIME, confirm.kind⟩
+
+    // (its arrow as it was aimed, before they're struck: out, they'd not be)
+    screen.confirm_shots[player] = confirm_shot(layout, game, fonts, confirm, button, origin, angle)
+    cue_sample(.CONFIRM, at: origin, volume: 0.72, replaces_tick: true)
+    timeline.remember(game, splits, action: ⟨from: confirm.from, to: confirm.to, amount: button.damage, attack: confirm.kind, partner: confirm.partner⟩)
+    strike_attack(game, volleys, layout, confirm.from, confirm.to, button.damage, confirm.kind, confirm.partner)
+    close_confirm(screen.confirms[player], struck: index)
+}
+
 // Advance open damage confirms; any left untouched for CONFIRM_AUTO_SECONDS
-// automatically picks its main release value (paused while any finger touches
-// the screen).
+// automatically picks its main release value. Any finger on the screen, or the
+// tips showing, holds the countdown, but never the confirm's opening (held,
+// one let go while another finger rested on the table was never drawn).
 step_confirms :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines, volleys: *Volleys, layout: Layout, fonts: Fonts, seconds: f32) {
-    if tooltips.down or tooltips.showing
-        return
+    for *shot: screen.confirm_shots { shot.left = Math.max(0, shot.left - seconds) }
 
-    cell := cell_of(layout)
-    for *confirm: screen.confirms {
-        if !confirm.open then continue
+    waits := tooltips.down or tooltips.showing or screen.fingers.count > 0
+    for k: 0 < MAX_PLAYERS {
+        *confirm := screen.confirms[k]
+        held := waits or confirm.held_button >= 0
+        if !confirm.open {
+            confirm.fold = Math.max(0, confirm.fold - seconds)
+        }
+        else {
+            confirm.age += seconds
+            confirm.calm = moved_toward(confirm.calm, if held then 1 else 0, seconds / CONFIRM_CALM_TIME)
+            for *press, i: confirm.press {
+                press = moved_toward(press, if confirm.held_button == i then 1 else 0, seconds / CONFIRM_PRESS_TIME)
+            }
 
-        confirm.age += seconds
-        if confirm.held_button >= 0 or screen.fingers.count > 0
-            continue
-
-        confirm.elapsed += seconds
-        if confirm.elapsed < CONFIRM_AUTO_SECONDS then continue
-
-        buttons, count, origin, angle := confirm_buttons(layout, confirm, confirm_width(fonts, confirm, cell))
-        if count > 0 {
-            main_btn := buttons[0]
-            screen.confirm_puff = ⟨origin, main_btn.half, main_btn.arc, angle, CONFIRM_PUFF_TIME, confirm.kind⟩
-            cue_sample(.CONFIRM, at: origin, volume: 0.72, replaces_tick: true)
-            timeline.remember(game, splits, action: ⟨from: confirm.from, to: confirm.to, amount: confirm.amount, attack: confirm.kind, partner: confirm.partner⟩)
-            strike_attack(game, volleys, layout, confirm.from, confirm.to, confirm.amount, confirm.kind, confirm.partner)
+            if !held then confirm.elapsed += seconds
         }
 
-        confirm.open = false
-        confirm.held_button = -1
+        screen.confirms[k] = confirm
+        if confirm.open and !held and confirm.elapsed >= CONFIRM_AUTO_SECONDS then strike_confirm(screen, timeline, game, splits, volleys, layout, fonts, k, 0)
     }
+}
+
+// A value moved toward a goal by a step at most.
+moved_toward :: (value: f32, goal: f32, step: f32 -> f32) #pure {
+    return if goal > value then Math.min(value + step, goal) else Math.max(value - step, goal)
+}
+
+// The drag a confirm was, as it was let go.
+confirm_drag :: (confirm: Confirm -> Drag) #pure {
+    return ⟨active: true, from: confirm.from, kind: confirm.kind, partner: confirm.partner, finger: confirm.at⟩
+}
+
+// A struck confirm's light: gathered off its circle's rim, then down its arrow
+// to the attacker's icon like a flame along a fuse, the arrow burning away
+// behind it, there as the volley it sets off gathers (VOLLEY_GATHER), and a
+// flash where it arrives. (Toward the attacker, not the target: the circle's
+// at the target already, and it's from the icon that the bolts fly.)
+CONFIRM_SHOT_GATHER :: 0.08
+CONFIRM_SHOT_RUN :: 0.32
+CONFIRM_SHOT_FLASH :: 0.16
+CONFIRM_SHOT_TIME :: CONFIRM_SHOT_GATHER + CONFIRM_SHOT_RUN + CONFIRM_SHOT_FLASH
+
+Confirm_Shot :: struct {
+    arrow: Target_Arrow_Params
+    from: i64
+    kind: Action = .COMMANDER
+    partner: bool
+    at: V2 // the struck button's middle
+    radius: f32 // its circle's (a curved one's 0)
+    joins: f32 // how far along the arrow (0 the icon's end) it meets it
+    left: f32 // seconds
+}
+
+confirm_shot :: (layout: Layout, game: Game, fonts: Fonts, confirm: Confirm, button: Confirm_Button, origin: V2, angle: f32 -> shot: Confirm_Shot) {
+    shot = ⟨arrow: drag_arrow(layout, game, fonts, confirm_drag(confirm), 0), from: confirm.from, kind: confirm.kind, partner: confirm.partner, at: placed(origin, angle, button.middle), left: CONFIRM_SHOT_TIME⟩
+    if button.arc.z <= 0 then shot.radius = button.half.x
+
+    // (where the arrow runs in under the button, or is nearest it)
+    *nearest: f32 = 1e30
+    for i: 0 <= 32 {
+        along := f32'i / 32
+        off := Math.length(arrow_place(shot.arrow, along) - shot.at)
+        if off >= nearest then continue
+
+        nearest = off
+        shot.joins = along
+        if off <= button.half.y then break
+    }
+}
+
+// Where a shot leaves its button: its circle's rim, toward the arrow.
+confirm_shot_leaves :: (shot: Confirm_Shot -> V2) #pure {
+    off := arrow_place(shot.arrow, shot.joins) - shot.at
+    length := Math.length(off)
+    if length < 0.001
+        return shot.at
+
+    return shot.at + off * (Math.min(shot.radius, length) / length)
+}
+
+// A shot's light so far of its way (0 to 1), from its button to the icon, at
+// one pace: where it is, and how far along the arrow.
+confirm_shot_place :: (shot: Confirm_Shot, share: f32 -> at: V2, along: f32) #pure {
+    STEPS :: 24
+    leaves := confirm_shot_leaves(shot)
+    joins := arrow_place(shot.arrow, shot.joins)
+    hop := Math.length(joins - leaves)
+    *whole := hop
+    *previous := joins
+    for i: 1 <= STEPS {
+        next := arrow_place(shot.arrow, shot.joins * (1 - f32'i / STEPS))
+        whole += Math.length(next - previous)
+        previous = next
+    }
+
+    *to_go := whole * Math.clamp(share, 0, 1)
+    if to_go <= hop
+        return Math.mix(leaves, joins, to_go / Math.max(hop, 0.001)), shot.joins
+
+    to_go -= hop
+    previous = joins
+    for i: 1 <= STEPS {
+        next := arrow_place(shot.arrow, shot.joins * (1 - f32'i / STEPS))
+        length := Math.length(next - previous)
+        if to_go <= length {
+            part := to_go / Math.max(length, 0.001)
+            return Math.mix(previous, next, part), shot.joins * (1 - (f32'(i - 1) + part) / STEPS)
+        }
+
+        to_go -= length
+        previous = next
+    }
+
+    return previous, 0
+}
+
+// How far a shot's light has run (0 to 1, quickening).
+confirm_shot_run :: (shot: Confirm_Shot -> f32) #pure {
+    t := Math.clamp((CONFIRM_SHOT_TIME - shot.left - CONFIRM_SHOT_GATHER) / CONFIRM_SHOT_RUN, 0, 1)
+    return t * (0.45 + 0.55 * t)
+}
+
+// A shot's arrow: what's left of it, its tip gone as the light gathers, then
+// burnt away behind it.
+draw_confirm_shot_arrow :: (canvas: *Draw.Canvas, shot: Confirm_Shot, time: f32) {
+    gathered := Math.clamp((CONFIRM_SHOT_TIME - shot.left) / CONFIRM_SHOT_GATHER, 0, 1)
+    _, along := confirm_shot_place(shot, confirm_shot_run(shot))
+    left := if gathered < 1 then Math.mix(1, shot.joins, gathered) else along
+    if left <= 0.01 then return
+
+    *arrow := shot.arrow
+    arrow.sizes.w = time
+    arrow.c4.w = Math.max(1 - left, 0.001)
+    draw_arrow(canvas, arrow)
+}
+
+// A shot's light, over the confirm and the icons: the rim's drawn in to where
+// it leaves, then its white-hot head and the tail behind it, then its flash.
+draw_confirm_shot :: (canvas: *Draw.Canvas, shot: Confirm_Shot, cell: f32) {
+    colour := deed_glass_colour(shot.kind)
+    white := Draw.rgb(0xFFF8EA)
+    age := CONFIRM_SHOT_TIME - shot.left
+    gathered := Math.smoothstep(0, 1, age / CONFIRM_SHOT_GATHER)
+    if gathered < 1 and shot.radius > 0 {
+        leaves := confirm_shot_leaves(shot) - shot.at
+        middle := Math.atan2(leaves.x, 0 - leaves.y)
+        draw_rim_light(canvas, shot.at, shot.radius, middle - (1 - gathered) * f32'Math.PI, 1 - gathered, colour, cell, living: false)
+    }
+
+    flash := Math.clamp((age - CONFIRM_SHOT_GATHER - CONFIRM_SHOT_RUN) / CONFIRM_SHOT_FLASH, 0, 1)
+    if flash > 0 {
+        at := arrow_place(shot.arrow, 0)
+        dims := (1 - flash) * (1 - flash)
+        canvas.fill_glow(at, cell * (0.6 + 0.7 * flash), faded(colour, 0.75 * dims), add: 1)
+        canvas.fill_glow(at, cell * 0.45, faded(white, 0.7 * dims), add: 1)
+
+        return
+    }
+
+    TAIL :: 12
+    share := confirm_shot_run(shot)
+    for step: 0 < TAIL {
+        i := TAIL - 1 - step
+        behind := share - f32'i * 0.016
+        if behind < 0 then continue
+
+        at, _ := confirm_shot_place(shot, behind)
+        dims := 1 - f32'i / TAIL
+        canvas.fill_glow(at, cell * (0.16 + 0.22 * dims), faded(colour, 0.42 * dims * gathered), add: 1)
+    }
+
+    head, _ := confirm_shot_place(shot, share)
+    canvas.fill_glow(head, cell * 0.62, faded(colour, 0.6 * gathered), add: 1)
+    canvas.fill_glow(head, cell * 0.22, faded(white, gathered), add: 1)
 }
 
 ////////////////////////////////
@@ -6507,15 +6715,21 @@ target_tip :: (layout: Layout, fonts: Fonts, to: i64 -> V2) #pure {
 // Draw just a drag's targeting arrow (called before drag badges so arrows never
 // slice across any player's damage count).
 draw_drag_arrow :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, drag: Drag, foil_time: f32) {
+    draw_arrow(canvas, drag_arrow(layout, game, fonts, drag, foil_time))
+}
+
+// A drag's targeting arrow: to whom it's aimed at, or to the finger.
+drag_arrow :: (layout: Layout, game: Game, fonts: Fonts, drag: Drag, foil_time: f32 -> Target_Arrow_Params) {
     seat := layout.seats[drag.from]
     if to, _ := aim(layout, game, drag.from, drag.finger, drag.kind) is not missed {
         back := layout.seats[to].toward * -1.0
         tip := target_tip(layout, fonts, to)
-        draw_target_arrow(canvas, layout, game, drag, tip, back, foil_time)
+
+        return target_arrow(layout, game, drag, tip, back, foil_time)
     }
     else {
         back := free_arrow_back(attack_icon(layout, game, drag.from, drag.kind, partner: drag.partner), drag.finger, seat.toward)
-        draw_target_arrow(canvas, layout, game, drag, drag.finger, back, foil_time)
+        return target_arrow(layout, game, drag, drag.finger, back, foil_time)
     }
 }
 
@@ -7200,6 +7414,7 @@ Screen_State :: struct {
     profile_panels: Toggles = FOLDED_TOGGLES // each part's profile panel: open or folded into its profile button
     deck_panels: Toggles = FOLDED_TOGGLES // each part's deck panel: open or folded into its commander button
     confirm_puff: Confirm_Puff
+    confirm_shots: [MAX_PLAYERS] Confirm_Shot // each player's last confirm struck: its light down its arrow
     confirms: [MAX_PLAYERS] Confirm // each player's damage being confirmed (confirms[k].from is k)
     start_spin: Start_Spin // Restart's anticlockwise spin choosing the starting player
     spin_waits: bool // ...waiting for the decks Restart shuffled (their toggles on) to land
@@ -10267,7 +10482,7 @@ main :: (args: [] string) [failed: string] {
             times.frames += 1
             scratch.reset()
             screen := world.screen
-            still := !dragging(screen) and !any_confirming(screen) and screen.confirm_puff.left <= 0 and !picker_moving(screen) and !spin_moving(screen.start_spin) and screen.debug_lit < 0 and screen.moving_end < 0 and !screen.counts.held and !screen.counts.settling and !screen.previewing and !any_shuffling() and splash_cover(splash, Time.since_launch().in_seconds()) <= 0
+            still := !dragging(screen) and !any_confirming(screen) and !confirms_settling(screen) and !picker_moving(screen) and !spin_moving(screen.start_spin) and screen.debug_lit < 0 and screen.moving_end < 0 and !screen.counts.held and !screen.counts.settling and !screen.previewing and !any_shuffling() and splash_cover(splash, Time.since_launch().in_seconds()) <= 0
 
             // (still, it waits for input, but only for what's left of the frame
             // after its work: it's drawn at IDLE_FPS even so, as the surfaces

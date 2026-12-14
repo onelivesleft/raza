@@ -116,6 +116,8 @@ Backlit_Glass_Params :: struct {
     border: V4 // a border of its own: RGB, w = 1 (0: none, the glow's rim)
     border2: V4 // the border's far end: RGB, w = how many colours (past 1.5, the border runs across from one to the other)
     arc: V4 // an arc's (shape 2), curved round a circle about the centre (pixels): how far out its middle is (less than 0 above it), half thickness, how far its sides are from the middle line at the centre's height, the circle's radius
+    lamp: V4 // a light passing near it (a confirm's countdown's): where.xy, how far it reaches (pixels), how much it gives (0: none)
+    lamp_colour: V4 // its RGB
 }
 
 // An arc's sides are straight, coming in toward its middle line by this much
@@ -516,6 +518,16 @@ backlit_glass_shade :: (from: Draw.Quad_Between, g: Shader.Uniforms(Backlit_Glas
         sheen := V3⟨0.94, 0.98, 1.0⟩ * (gloss * sheen_str)
 
         glass_rgb = body_rgb + edge_light + sheen
+        if g.lamp.w > 0.001 {
+            // (the rim and bevel that face the light caught by it, and a little
+            // of it let into the glass behind them)
+            to_lamp := (g.lamp.xy - from.pixel) / Math.max(g.lamp.z, 1)
+            near := Math.exp(0 - Math.dot(to_lamp, to_lamp))
+            facing := 0.30 + 0.70 * Math.max(Math.dot(n_screen, Math.normalize(to_lamp + V2⟨0.0001, 0⟩)), 0)
+            lit := rim_sharp * 1.30 * facing + bevel_band * 0.70 * facing + 0.26
+            glass_rgb = glass_rgb + Math.mix(g.lamp_colour.xyz, V3⟨1, 0.97, 0.90⟩, 0.50) * (g.lamp.w * near * lit)
+        }
+
         if bordered {
             stroke := Math.max(1.8, g.sky.y * 0.032)
             ring := Math.smoothstep(0 - stroke * 1.4, 0 - stroke * 0.25, d)
@@ -563,7 +575,7 @@ BACKLIT_GLASS :: Backlit_Glass(Draw.SHADER_TARGET)
 
 // (Given an arc, Backlit_Glass_Params', it's that arc, curved round
 // `centre`, `half` its half width at its middle and its half thickness.)
-draw_glass_box :: (canvas: *Draw.Canvas, centre: V2, angle: f32, half: V2, radius: f32, glow_colour: Draw.RGBA, glow_strength: f32, shows: f32, cell: f32, rim_colour: Draw.RGBA = ⟨-1, 0, 0, 0⟩, panel := false, shape: f32 = 0, border: V4 = ⟨⟩, border2: V4 = ⟨⟩, aura: f32 = 0, aura_phase: f32 = 0, arc: V4 = ⟨⟩) {
+draw_glass_box :: (canvas: *Draw.Canvas, centre: V2, angle: f32, half: V2, radius: f32, glow_colour: Draw.RGBA, glow_strength: f32, shows: f32, cell: f32, rim_colour: Draw.RGBA = ⟨-1, 0, 0, 0⟩, panel := false, shape: f32 = 0, border: V4 = ⟨⟩, border2: V4 = ⟨⟩, aura: f32 = 0, aura_phase: f32 = 0, arc: V4 = ⟨⟩, lamp: V4 = ⟨⟩, lamp_colour: Draw.RGBA = ⟨⟩) {
     if shows <= 0.002 or half.x <= 0 or half.y <= 0
         return
 
@@ -598,6 +610,8 @@ draw_glass_box :: (canvas: *Draw.Canvas, centre: V2, angle: f32, half: V2, radiu
         border,
         border2,
         arc,
+        lamp,
+        V4⟨lamp_colour.r, lamp_colour.g, lamp_colour.b, 0⟩,
     ⟩
     if surfaces_kept_now {
         canvas.draw_shader_canvas(low, high - low, BACKLIT_GLASS.code, BACKLIT_GLASS.bindings.g, params, kept_surfaces.kept.canvas, BACKLIT_GLASS.bindings.scene, BACKLIT_GLASS.bindings.filtering)
@@ -609,9 +623,9 @@ draw_glass_box :: (canvas: *Draw.Canvas, centre: V2, angle: f32, half: V2, radiu
 
 Rim_Light_Params :: struct {
     ring: V4 // centre.xy, radius, half the light's width (pixels)
-    turn: V4 // cos(angle), sin(angle), how far round it's come (radians), mode (0 plain, 1 living fuse)
+    turn: V4 // cos(angle), sin(angle), how far round it's come (radians), 1 if it's living (a countdown's)
     light: V4 // the light's RGB, w = how much it shows (0..1)
-    fuse: V4 // sky time (seconds), share (0..1), unused, unused
+    fuse: V4 // how much of its countdown's gone (0..1), how far it's held (0..1), unused, unused
 }
 
 // How far a point about a circle's middle is from the part of it lit: from its
@@ -635,125 +649,71 @@ rim_light_goes_clockwise :: () #test {
     assert(rim_light_distance(V2⟨-7.071, -7.071⟩, 10, 4 * quarter) < 0.01, "all round at the end")
 }
 
-// A white-hot line with its colour's glow round it, its head brightest; in
-// fuse mode (turn.w > 0.5), leaves the unlit border untouched and draws a thin
-// bright rim thread tipped by a radiant star/comet flare with a glowing curved
-// tail and tangential trailing sparks.
+// A white-hot line with its colour's glow round it, spilling further into the
+// glass than out of it. Living (turn.w), the countdown's: its head the hottest,
+// the line behind it cooling into its colour; held (fuse.y), dimmed.
 rim_light_shade :: (from: Draw.Quad_Between, g: Shader.Uniforms(Rim_Light_Params) -> colour: V4) {
     offset := from.pixel - g.ring.xy
     p := V2⟨offset.x * g.turn.x + offset.y * g.turn.y, offset.y * g.turn.x - offset.x * g.turn.y⟩
     radius := g.ring.z
     wide := g.ring.w
     sweep := g.turn.z
+    living := g.turn.w
+    calm := g.fuse.y
+    charge := Math.smoothstep(0.62, 1.0, g.fuse.x) * living * (1 - calm)
     d := rim_light_distance(p, radius, sweep)
-    head := V2⟨Math.sin(sweep), 0 - Math.cos(sweep)⟩ * radius
-    if g.turn.w < 0.5 {
-        to_head := Math.length(p - head) / (wide * 2.6)
-        spark := Math.exp(0 - to_head * to_head)
-        core := Math.clamp(wide + 0.5 - d, 0, 1)
-        far := d / (wide * 3.2)
-        halo := Math.exp(0 - far * far) * 0.62
-        glow := Math.max(halo, spark * 0.9)
-        hot := Math.mix(g.light.xyz, V3⟨1, 1, 0.94⟩, 0.88)
-        a := core + glow * (1 - core)
-        rgb := hot * core + Math.mix(g.light.xyz, hot, 0.25 + 0.6 * spark) * (glow * (1 - core))
+    to_head := Math.length(p - V2⟨Math.sin(sweep), 0 - Math.cos(sweep)⟩ * radius)
+    to_top := Math.length(p - V2⟨0, 0 - radius⟩)
 
-        return V4⟨rgb.x, rgb.y, rgb.z, a⟩ * g.light.w
-    }
-
+    // (how far behind the head, in radians: none where the head's nearest)
     *round := Math.atan2(p.x, 0 - p.y)
     if round < 0 then round += 2 * f32'Math.PI
-    share := g.fuse.y
-    t := g.fuse.x
-    charge := Math.smoothstep(0.62, 1.0, share)
-    top := V2⟨0, 0 - radius⟩
-
-    // Bright white-hot rim core along 0..sweep, swelling into an incandescent
-    // curved comet tail right behind the moving head.
     *behind: f32 = 10
     if round <= sweep {
         behind = sweep - round
     }
-    else if Math.length(p - head) < Math.length(p - top) {
+    else if to_head < to_top {
         behind = 0
     }
 
-    comet_tail := Math.exp(0 - behind * 2.6)
-    line_w := wide * (0.72 + 0.46 * comet_tail) * (1 + 0.16 * charge)
-    core := Math.clamp(line_w + 0.5 - d, 0, 1)
-    far := d / (wide * (2.4 + 1.6 * comet_tail + 0.5 * charge))
-    halo := Math.exp(0 - far * far) * (0.54 + 0.40 * comet_tail) * (1 + 0.25 * charge)
+    heat := Math.exp(0 - behind * 2.2) * living * (1 - 0.6 * calm)
+    line := wide * (0.60 + 0.34 * heat) * (1 + 0.16 * charge)
+    core := Math.clamp(line + 0.5 - d, 0, 1)
+    within := 1 - Math.smoothstep(0 - wide, wide, Math.length(p) - radius)
+    far := d / (wide * (1.9 + 2.2 * within + 1.3 * heat))
+    halo := Math.exp(0 - far * far) * (0.34 + 0.34 * heat + 0.12 * charge)
+    off := to_head / (wide * 1.5)
+    head := Math.exp(0 - off * off) * living * (1 - 0.6 * calm)
 
-    // Radiant 4-point star flare + subtle diagonal twinkle glint at the head.
-    rel := p - head
-    n_rad := V2⟨Math.sin(sweep), 0 - Math.cos(sweep)⟩
-    n_tan := V2⟨Math.cos(sweep), Math.sin(sweep)⟩
-    u_tan := Math.dot(rel, n_tan)
-    u_rad := Math.dot(rel, n_rad)
-    twinkle := 0.88 + 0.16 * Math.sin(t * 11.0)
-    spike_len := wide * (5.8 + 2.2 * charge) * twinkle
-    spike_thin := wide * 0.55
-    spike_t := Math.exp(0 - Math.abs(u_tan) / spike_len) * Math.exp(0 - (u_rad / spike_thin) * (u_rad / spike_thin))
-    spike_r := Math.exp(0 - Math.abs(u_rad) / (spike_len * 0.88)) * Math.exp(0 - (u_tan / spike_thin) * (u_tan / spike_thin))
-    d1 := (u_tan + u_rad) * 0.70710678
-    d2 := (u_tan - u_rad) * 0.70710678
-    diag_len := spike_len * 0.48
-    diag_thin := wide * 0.46
-    diag1 := Math.exp(0 - Math.abs(d1) / diag_len) * Math.exp(0 - (d2 / diag_thin) * (d2 / diag_thin))
-    diag2 := Math.exp(0 - Math.abs(d2) / diag_len) * Math.exp(0 - (d1 / diag_thin) * (d1 / diag_thin))
-    star_rays := Math.clamp(Math.max(Math.max(spike_t, spike_r), Math.max(diag1, diag2) * 0.72), 0, 1)
-
-    r_head := Math.length(rel)
-    nucleus := Math.exp(0 - (r_head / (wide * 1.55)) * (r_head / (wide * 1.55)))
-    head_bloom := Math.exp(0 - (r_head / (wide * 4.2)) * (r_head / (wide * 4.2))) * (0.68 + 0.25 * charge)
-
-    // Tiny star-sparks peeling tangentially off the comet head's wake.
-    *embers: f32 = 0
-    if sweep > 0.12 and share < 0.995 {
-        for k: 0 < 4 {
-            fk := f32'k
-            lag := 0.06 + fk * 0.085 + 0.02 * Math.sin(t * (6.0 + fk * 2.1) + fk)
-            if sweep > lag {
-                ang := sweep - lag
-                fan := (fk + 0.6) * wide * 0.95 * Math.sin(t * (7.2 + fk * 2.4) + fk * 2.3)
-                sp := V2⟨Math.sin(ang), 0 - Math.cos(ang)⟩ * (radius + fan)
-                sd := Math.length(p - sp) / (wide * (0.72 - fk * 0.10))
-                flicker := 0.55 + 0.45 * Math.sin(t * 16.0 + fk * 3.9)
-                embers = Math.max(embers, Math.exp(0 - sd * sd) * flicker * (0.90 - fk * 0.18))
-            }
-        }
-    }
-
-    star := Math.clamp(Math.max(nucleus, star_rays * 0.95), 0, 1)
-    bright := Math.clamp(Math.max(core, star), 0, 1)
-    glow := Math.clamp(Math.max(Math.max(halo, head_bloom), embers), 0, 1)
     hot := V3⟨1.0, 0.99, 0.95⟩
-    warm_core := Math.mix(g.light.xyz, hot, 0.86 + 0.14 * Math.max(comet_tail, star))
-    glow_col := Math.mix(g.light.xyz, hot, Math.clamp(0.28 + 0.52 * comet_tail + 0.62 * embers, 0, 1))
-    a := bright + glow * (1 - bright)
-    rgb := Math.mix(warm_core, hot, star) * bright + glow_col * (glow * (1 - bright))
+    bright := Math.max(core, head)
+    core_colour := Math.mix(g.light.xyz, hot, Math.clamp(0.70 + 0.30 * Math.max(heat, head) + 0.18 * (1 - living), 0, 1))
+    glow_colour := Math.mix(g.light.xyz, hot, 0.16 + 0.44 * heat)
+    a := bright + halo * (1 - bright)
+    rgb := core_colour * bright + glow_colour * (halo * (1 - bright))
 
-    return V4⟨rgb.x, rgb.y, rgb.z, a⟩ * g.light.w
+    return V4⟨rgb.x, rgb.y, rgb.z, a⟩ * (g.light.w * (1 - 0.45 * calm))
 }
 
 Rim_Light :: shader { vertex: Draw.quad_place; fragment: rim_light_shade }
 RIM_LIGHT :: Rim_Light(Draw.SHADER_TARGET)
 
 // A circle's rim lit from its top, clockwise, as far round as `share` (0 to 1)
-// of it.
-draw_rim_light :: (canvas: *Draw.Canvas, centre: V2, radius: f32, angle: f32, share: f32, colour: Draw.RGBA, cell: f32, opacity: f32 = 1, fuse := true) {
+// of it; `living`, the countdown's (rim_light_shade's), `calm` how far it's
+// held (0 to 1).
+draw_rim_light :: (canvas: *Draw.Canvas, centre: V2, radius: f32, angle: f32, share: f32, colour: Draw.RGBA, cell: f32, opacity: f32 = 1, living := true, calm: f32 = 0) {
     if share <= 0 or radius <= 0 or opacity <= 0.002
         return
 
     clamped := Math.clamp(share, 0, 1)
     wide := Math.max(1.5, 0.045 * cell)
-    extent := V2⟨1, 1⟩ * (radius + wide * 12)
-    mode: f32 = if fuse then 1 else 0
+    extent := V2⟨1, 1⟩ * (radius + wide * 8)
+    lives: f32 = if living then 1 else 0
     params := Rim_Light_Params⟨
         V4⟨centre.x, centre.y, radius, wide⟩,
-        V4⟨Math.cos(angle), Math.sin(angle), clamped * 2 * f32'Math.PI, mode⟩,
+        V4⟨Math.cos(angle), Math.sin(angle), clamped * 2 * f32'Math.PI, lives⟩,
         V4⟨colour.r, colour.g, colour.b, opacity⟩,
-        V4⟨glass_sky_time, clamped, 0, 0⟩,
+        V4⟨clamped, calm, 0, 0⟩,
     ⟩
     canvas.draw_shader(centre - extent, extent * 2, RIM_LIGHT.code, RIM_LIGHT.bindings.g, params)
 }
@@ -774,6 +734,8 @@ draw_glass_key_aura :: (canvas: *Draw.Canvas, centre: V2, angle: f32, half: V2, 
         V4⟨glow_colour.r, glow_colour.g, glow_colour.b, 1⟩,
         V4⟨glow_colour.r, glow_colour.g, glow_colour.b, 5⟩,
         V4⟨glass_sky_time, cell, key_seed, phase⟩,
+        ⟨⟩,
+        ⟨⟩,
         ⟨⟩,
         ⟨⟩,
         ⟨⟩,
@@ -799,6 +761,8 @@ draw_glass_dome_overlay :: (canvas: *Draw.Canvas, centre: V2, radius: f32, angle
         V4⟨glow_colour.r, glow_colour.g, glow_colour.b, glow_strength⟩,
         V4⟨rim.r, rim.g, rim.b, 4⟩,
         V4⟨glass_sky_time, cell, 0, 0⟩,
+        ⟨⟩,
+        ⟨⟩,
         ⟨⟩,
         ⟨⟩,
         ⟨⟩,

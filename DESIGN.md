@@ -771,7 +771,9 @@ Let go over a player, a drag doesn't strike at once: where the finger let
 go (moved onto the screen if it must be), facing the attacker as their
 number grid would (their seat's way up, not turned toward them from where
 it was let go: the user's "the damage confirm should draw oriented the
-same way the damage picker would be"), each available amount shows its attack icon and value.
+same way the damage picker would be"), the amount shows its attack icon and
+value, and the others their numbers alone, so those are bigger and in the
+middle of their buttons.
 The release amount and the number grid's apply button glow red for damage
 and green where they heal (the user's "make the confirm damage color red.
 make a confirm heal button color green"); the keypad behind the number grid
@@ -801,7 +803,7 @@ their curves nearly as round as the circle's however far out (the user's
 "give the yellow buttons a little more of a curve": circles about its middle
 were too flat), their sides straight, one more and one less, then two more with a + ("8+") and two less with a - ("4-", in the
 cross's old place: the user's "Make the cancel button be the next digit down
-with a - after it"), their symbols and numbers turned along the curve. The +
+with a - after it"), their numbers turned along the curve. The +
 and the - open the number grid at their amount, for a larger or a smaller one.
 No amount below 1 is offered, so from 2 there's no -, and from 1 nothing
 below.
@@ -811,16 +813,31 @@ nothing more. Left untouched for 3 s (5 s until the user's "drop the auto
 confirm time down to 3 seconds"), it automatically picks the main release
 amount, the circle's rim lighting up from its top, as the dragger sees it,
 clockwise, all the way round by then (the user's "light up the rim of the main
-circle button"): a bright white-hot rim core in its colour's glow tipped by a
-radiant 4-point star/comet flare with trailing sparks and a final-second orb
-swell (leaving the unlit border untouched). The buttons open with a staggered
-iris-bloom unfold and step gently in glow and aurora from the hero orb (with a
-soft contact shadow) out through the inner and outer curved petals; curved
-petals place each glyph along the arc from 2× supersampled fonts with a crisp
-`−` and tinted `+`/`−`, confirming launches a deed-coloured puff and expanding
-rim shockwave, and touching anywhere on the screen pauses the 3 s countdown
-while highlighting any pressed petal until release. A
-finger held down for a tip stops both. While it's open something's under way, so undo waits. A
+circle button"): a white-hot line in its colour's glow with a small hot head,
+and no star or sparks, as it's the glass that shows it: the head is a lamp to
+the confirm's buttons (backlit_glass.rain's `lamp`), lighting the glass behind
+it and the edges that face it, so the curved buttons' rims brighten as it
+passes them. In the last second the circle swells gently.
+
+The buttons step in glow and aurora from the circle (with a soft contact
+shadow) out through the curved ones, whose glyphs are set along the arc from
+fonts twice their size with a crisp `−` and tinted `+`/`−`. They open one ring
+after another from under the circle, each number showing only as its glass
+comes to rest (sliding, the outer ones crossed the inner's). A finger held
+anywhere, or a tip showing, holds the countdown, its light dimmed meanwhile,
+but never the opening: a drag let go while another finger rested on the table
+had opened a confirm that was never drawn, though it could be touched. A
+pressed button swells and brightens over 80 ms, and goes back as gently. Called
+off, the buttons fold back under the circle in 130 ms, the opening backward
+(but for + and -, where the number grid takes their place at once).
+
+Struck, by a touch or by the time running out, the button goes in a puff of
+its colour, the circle's with its rim spreading, and the rim's light gathers to
+where the arrow meets it and runs back along the arrow to the attacker's icon,
+the arrow burning away behind it like a fuse, with a flash there just before
+the volley's bolts fly (VOLLEY_GATHER) and carry the damage to the target. It
+runs to the attacker, not the target, as the circle is at the target already.
+While it's open something's under way, so undo waits. A
 drag past the life total still opens the number grid instead.
 
 ## The attack: the volley on release
