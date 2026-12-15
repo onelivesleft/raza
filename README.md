@@ -41,7 +41,7 @@ part: the further the drag goes, the more damage.
 
 Each version is a [GitHub release](https://github.com/onelivesleft/raza/releases):
 Windows' zip (unzip it anywhere and run `Raza.exe`), an Android APK, and a
-Mac's zip.
+Mac's zip. [CHANGES.md](CHANGES.md) says what each added.
 
 ## Building
 

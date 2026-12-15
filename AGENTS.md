@@ -11,6 +11,10 @@ This file is for agents (and people) picking it up; read it, then
   check a change against it, and bring it up to date in the same change
   (a section that no longer matches the code is a bug).
 - [TODO.md](TODO.md) is what's wanted next.
+- [CHANGES.md](CHANGES.md) is what each version added, for the people who play
+  with it. A change they'd notice goes under "Not released yet" in the same
+  commit, in a line; publishing a version, give that section its number, its
+  date and its systems.
 - The language: `C:\rain\AGENTS.md` (how 'rain is written, its tools and
   modules) and `C:\rain\STYLE.md` (how code is written there and here).
   Raza runs on the compiler in `C:\rain\bin\rain.exe`; when Raza needs
