@@ -193,7 +193,11 @@ stays behind what's on it.
   of the icon with them. Each colour toggle draws inside a circular swatch of
   its colour's own living background shader (ivory marble, open water, black
   marble, cracked volcanic rock, or forest floor) under a watch-glass dome
-  overlay — bright and glowing when selected, muted when unselected. After a reset (every seat its starting colours) they're open, and
+  overlay — lit from behind when selected, its colour's light on its face, in a
+  bright ring round it and spilling past it (the user's "make the selected
+  colors light up more"), muted when unselected. Every symbol's white, chosen or
+  not ("dont make the white icon go black"): white's marble is washed
+  honey-gold while it's chosen, so its sun shows. After a reset (every seat its starting colours) they're open, and
   stay so till they're folded: the pentagon's middle touched, or a touch
   in the part off them, folds them at once, drawing in to the icon, 0.2 s.
   The icon touched opens them; it fades as they open, and takes no touch
@@ -591,7 +595,10 @@ throws**, each colour as its own element, as damage or commander damage.
   icons": 418, mana_glyphs.rain), in the colours chosen for it (the user's "put
   a 5color below the icon to let the player choose how the icon should be
   colored": one of Magic's five, two running one into the other from its upper
-  left to its lower right, or gold for three or more), or with none chosen
+  left to its lower right, or gold for three or more; black is ink, with a thin
+  cool sheen on its edges and a pale light round it so it shows on a dark part,
+  or a pale edge in the lists: "make black inky black", "on the custom action
+  icon"), or with none chosen
   coloured by what it does to its target or
   first (coral for life lost, jade gained, venom poison, orange energy, violet
   experience, yellow-green rad, amber commander damage and tax), with a small
@@ -647,8 +654,10 @@ throws**, each colour as its own element, as damage or commander damage.
   delete, the QR code (which starts picking a group:
   each row touched picked, the chosen one to start with, then the code made of
   them) and close.
-  These stand in the middle of the right of the page, over the slots, sharing
-  their panel's left edge (the user's "center the assignment panel in the right
+  These stand over the slots, sharing their panel's left edge, all of it
+  together in the middle of the right of the page, not the slots alone, which
+  left the rest too far right ("move the right panel contents left a bit,
+  arrange them so they look good", after the user's "center the assignment panel in the right
   panel. move the edit section down half way, aligned horizontally with the
   assignemtt panel. move the icon and description down and over a bit"): the
   symbol and its sentence below the buttons at the top, the clauses from half
@@ -664,8 +673,10 @@ throws**, each colour as its own element, as damage or commander damage.
   not a generic player icon for the player row. Show the active deck not a
   generic deck"): their initials; and their deck's card, or while they play none
   their five-colour button. An empty slot
-  touched takes the action chosen; one with another action in it chooses that;
-  and one with the action chosen gives it up. (There were toggles for both on
+  touched takes the action chosen, out of any other slot of its row it was in
+  ("if the same action is assigned to a second slot on a row, remove it from the
+  slot its already in"; it can be in both rows); one with another action in it
+  chooses that; and one with the action chosen gives it up. (There were toggles for both on
   the list's rows and on an action's own page: "remove the this player and the
   table buttons from the action editor".) An upright page has no room for two
   columns: the list's over the rest, as tall as the rest leaves it.

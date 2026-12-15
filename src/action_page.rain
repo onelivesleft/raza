@@ -232,6 +232,8 @@ COLOURS_BIG :: ATTACK_EM / MANA_EM
 PENTAGON_DOWN :: EMBLEM_CORNER.y + EMBLEM_CORNER_RADIUS + 0.1 + TOGGLE_PANE * COLOURS_BIG / 0.809016994
 
 DISK_GAP :: 0.14 // between a row's disk and its slots, of their pitch
+CONSTRUCTOR_WIDE :: 8.2 // the constructor, as wide as its rows mostly are (cells)
+THEN_HANG :: 1.15 // ...and the room "then" takes left of it
 
 action_frame :: (layout: Layout -> f: Action_Frame) {
     f = ⟨⟩
@@ -262,25 +264,29 @@ action_frame :: (layout: Layout -> f: Action_Frame) {
     each := (make_wide - 0.2 * cell) / 2
     for *m, i: f.make { m = ⟨margin + f32'i * (each + 0.2 * cell), top + 0.08 * cell, each, bar - 0.16 * cell⟩ }
 
-    // (the slots at the foot, in the middle, as big as three clauses and their
-    // numbers' rows leave room for, as the table has them or bigger: the user's
-    // "center the assignment panel in the right panel")
+    // (the slots at the foot, as big as three clauses and their numbers' rows
+    // leave room for, as the table has them or bigger. All of it shares their
+    // left edge, and it's the whole, as wide as its rows mostly are, that's in
+    // the middle, not the slots alone, which left it all to the right: the
+    // user's "move the right panel contents left a bit, arrange them so they
+    // look good")
     down: f32 = if f.wide then EMBLEM_DROP else 0.2
     under_icon := f.work.y + (down + EMBLEM_RADIUS + COLOURS_DOWN + COLOURS_RADIUS + 0.2) * cell
     end := f.work.y + f.work.w
     own := V2⟨(f32'(ACTION_COLUMNS + 1) + DISK_GAP) / 2 * OPTION_PITCH + 0.08, OPTION_PITCH + 0.08⟩ * cell
     f.scale = Math.clamp((end - under_icon - 5.5 * cell) / (2 * own.y), 1, 1.6)
     f.half = own * f.scale
-    f.slots = ⟨f.work.x + f.work.z / 2, end - f.half.y⟩
+    middle := f.work.x + f.work.z / 2
+    left := Math.min(Math.max(middle - CONSTRUCTOR_WIDE / 2 * cell, f.work.x + THEN_HANG * cell), middle - f.half.x)
+    f.slots = ⟨left + f.half.x, end - f.half.y⟩
 
     // (the rest from their panel's left: the symbol, below the buttons, and
     // what it does beside it; then the clauses, from half way down to the
     // slots: the user's "move the edit section down half way, aligned
     // horizontally with the assignemtt panel. move the icon and description
     // down and over a bit")
-    left := f.slots.x - f.half.x
     right := f.work.x + f.work.z
-    above := f.slots.y - f.half.y - 0.1 * cell
+    above := f.slots.y - f.half.y - 0.35 * cell
     f.icon = V2⟨left + EMBLEM_LEFT * cell, f.work.y + (down + EMBLEM_RADIUS) * cell⟩
     beside := left + EMBLEM_WIDE * cell
     f.words = ⟨beside, f.icon.y - 0.85 * cell, right - beside, 1.7 * cell⟩
@@ -806,11 +812,14 @@ draw_plain_glyph :: (canvas: *Draw.Canvas, fonts: Fonts, point: i32, at: V2, siz
 }
 
 // An action's symbols as text: its main one, no bigger than `size` either way,
-// edged in its second colour where it has two, and its corners'.
+// edged in its second colour where it has two, and its corners'. A black one's
+// ink, edged pale, as it's on the dark.
 draw_plain_symbol :: (canvas: *Draw.Canvas, fonts: Fonts, a: Custom_Action, at: V2, size: f32, angle: f32, ink: Draw.RGBA) {
     first, second := action_colours(a)
-    edged := if first == second then Draw.Text_Style⟨⟩ else Draw.Text_Style⟨outline: faded(second, ink.a), outline_width: 0.07 * size⟩
-    draw_plain_glyph(canvas, fonts, shown_glyph(a, MAIN_GLYPH), at, size, angle, ink, edged)
+    black := first == MANA_GLASS[.BLACK]
+    edge := if black and first == second then Draw.rgb(0xB4BAC4) else second
+    edged := if first == second and !black then Draw.Text_Style⟨⟩ else Draw.Text_Style⟨outline: faded(edge, ink.a), outline_width: (if first == second then 0.045 else 0.07) * size⟩
+    draw_plain_glyph(canvas, fonts, shown_glyph(a, MAIN_GLYPH), at, size, angle, if black then faded(GLASS_INK, ink.a) else ink, edged)
     white := Draw.rgba(0xFFFFFF, ink.a)
     style := glass_glyph_style(size * 2, ink.a)
     for which: [2] i64⟦LEFT_GLYPH, RIGHT_GLYPH⟧ {
@@ -1383,8 +1392,9 @@ touch_spot :: (w: ^Window, kind: Spot_Kind, index: i64, at: V2, now: f64) {
     }
 }
 
-// A slot touched: empty, the chosen action's put in it (but greyed, nothing);
-// with that one in it, it's taken out; and with another, that's the one chosen.
+// A slot touched: empty, the chosen action's put in it (but greyed, nothing),
+// out of any other it had in that row; with that one in it, it's taken out; and
+// with another, that's the one chosen.
 touch_slot :: (slot: i64, at: V2) {
     place := action_page.at
     held := slot_action(slot)
@@ -1694,8 +1704,19 @@ slots_take_actions :: () #test {
     profiles.deck[2] = 5
     touch_slot(ACTION_COLUMNS + 1, ⟨0, 0⟩)
     assert(profiles.list[index].decks[0].columns[1] == library.list[1].id and action_page.turns_on == -1, "the deck's, always on")
-    enter_action(2)
-    for column: 1 < ACTION_COLUMNS { touch_slot(column, ⟨0, 0⟩) }
+
+    // (another slot of a row moves it there; the other row's left alone)
+    touch_slot(0, ⟨0, 0⟩)
+    assert(slot_action(0) == 1 and slot_action(ACTION_COLUMNS + 1) == 1, "in both rows")
+    touch_slot(2, ⟨0, 0⟩)
+    assert(slot_action(0) == -1 and slot_action(2) == 1 and action_page.turns_on == 2, "moved along the player's row")
+    assert(slot_action(ACTION_COLUMNS + 1) == 1, "the deck's still there")
+    touch_slot(2, ⟨0, 0⟩)
+    for i, at: [3] i64⟦2, 0, 3⟧ {
+        enter_action(i)
+        touch_slot(at + 1, ⟨0, 0⟩)
+    }
+
     for slot: 0 < ACTION_PLACES { assert(!slot_greyed(slot), "«slot» greyed") }
     assert(slot_action(1) == 2 and slot_action(ACTION_COLUMNS + 1) == 1, "each its own in one column")
 
