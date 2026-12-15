@@ -15,11 +15,13 @@
 // (how many, 6 bits, and each as action_code.rain packs it), then each deck's
 // and then the profile's own: whether it has any (1), and if so a column at a
 // time (6 bits: 0 none, else its place among them from 1; and, the profile's,
-// whether it's on, 1). Version 4 had fewer: 15 at most (4 bits, not 6), with no
+// whether it's on, 1), CODE_COLUMNS of them, the fourth 0 since there have been
+// three (one an older Raza put there is brought in where there's room:
+// fit_columns). Version 4 had fewer: 15 at most (4 bits, not 6), with no
 // colours, and the first column's alone (a deck's with whether it was on too,
-// which it always is now, and none said to have none). Not what's
-// this session's: which decks are enabled or played, the last deck played. The
-// QR code's own error correction checks it, so it has no checksum of its own.
+// which it always is now, and none said to have none). Not what's this
+// session's: which decks are enabled or played, the last deck played. The QR
+// code's own error correction checks it, so it has no checksum of its own.
 
 CODE_VERSION :: 5
 CODE_ACTIONS :: MAX_ACTIONS // the most custom actions one carries: all there can be
@@ -283,7 +285,10 @@ packed_profile :: (p: ^Profile, coded: Coded_Actions -> [] u8) {
 
             any := places[i] != [ACTION_COLUMNS] i64⟦⟧
             put_bits(b, i64'any, 1)
-            if any { for which: places[i] { put_bits(b, which, CODE_ACTION_BITS) } }
+            if any {
+                for which: places[i] { put_bits(b, which, CODE_ACTION_BITS) }
+                for ACTION_COLUMNS < CODE_COLUMNS { put_bits(b, 0, CODE_ACTION_BITS) }
+            }
         }
 
         any_own := own != [ACTION_COLUMNS] i64⟦⟧
@@ -293,6 +298,8 @@ packed_profile :: (p: ^Profile, coded: Coded_Actions -> [] u8) {
                 put_bits(b, which, CODE_ACTION_BITS)
                 put_bits(b, i64'(p.attacks & column_bit(column) != 0), 1)
             }
+
+            for ACTION_COLUMNS < CODE_COLUMNS { put_bits(b, 0, CODE_ACTION_BITS + 1) }
         }
     }
 
@@ -429,9 +436,9 @@ profile_of_code :: (bytes: [] u8 -> code: Profile_Code) [fault: Code_Fault] {
             if whole and r.take_bits(1) == 0
                 continue k
 
-            *columns: [ACTION_COLUMNS] i64
+            *columns: [CODE_COLUMNS] i64
             *on: Actions = 0
-            for column: 0 < (if whole then ACTION_COLUMNS else 1) {
+            for column: 0 < (if whole then CODE_COLUMNS else 1) {
                 columns[column] = r.take_bits(place_bits)
                 if columns[column] > count then fail: fault = .DAMAGED
 
@@ -439,12 +446,13 @@ profile_of_code :: (bytes: [] u8 -> code: Profile_Code) [fault: Code_Fault] {
                 if has_bit and r.take_bits(1) != 0 and columns[column] > 0 then on |= column_bit(column)
             }
 
+            fitted, bits := fit_columns(columns[:], on)
             if k == decks {
-                code.columns = columns
-                code.attacks |= on
+                code.columns = fitted
+                code.attacks |= bits
             }
             else if places[k] >= 0 {
-                code.decks[places[k]].columns = columns
+                code.decks[places[k]].columns = fitted
             }
         }
     }
@@ -682,8 +690,8 @@ codes_carry_custom_actions :: () #test {
         p.decks[deck].columns[0] = id
         p.decks[deck].columns[2] = id
         p.decks[deck].attacks = attack_bit(.POISON)
-        p.columns[3] = id
-        p.attacks |= column_bit(3)
+        p.columns[1] = id
+        p.attacks |= column_bit(1)
         bytes := code_of_profile(^p)
 
         // (on a device whose library has another action of that id)
@@ -700,9 +708,9 @@ codes_carry_custom_actions :: () #test {
                     assert(library.count == 2, "brought in once: «times»")
                     if place := action_index(taken.columns[0]) { assert(same_action(library.list[place], drain), "the deck has its own action") }
                     else if absent { assert(false, "the deck has no action") }
-                    assert(taken.columns == [ACTION_COLUMNS] i64⟦taken.columns[0], 0, taken.columns[0], 0⟧, "in its columns")
+                    assert(taken.columns == [ACTION_COLUMNS] i64⟦taken.columns[0], 0, taken.columns[0]⟧, "in its columns")
                     assert(taken.attacks == attack_bit(.POISON), "and its options")
-                    assert(profiles.list[at].columns[3] == taken.columns[0] and profiles.list[at].attacks & COLUMN_BITS == column_bit(3), "the profile its own")
+                    assert(profiles.list[at].columns[1] == taken.columns[0] and profiles.list[at].attacks & COLUMN_BITS == column_bit(1), "the profile its own")
                 }
                 else if full { assert(false, "room for a profile") }
             }
@@ -713,7 +721,7 @@ codes_carry_custom_actions :: () #test {
     }
 }
 
-// As many as there can be, the profile's four and eleven decks' four each,
+// As many as there can be, the profile's three and fifteen decks' three each,
 // named as actions are, all come through a code that's a QR code.
 codes_carry_every_action :: () #test {
     with scratch.rewind()
@@ -801,8 +809,8 @@ codes_with_one_action_are_read :: () #test {
     put_bits(b, 1, 1)
     if code := `scratch profile_of_code(b.bytes[: (b.count + 7) / 8]) {
         assert(code.action_count == 2 and code.deck_count == 1, "two actions, a deck")
-        assert(code.decks[0].columns == [ACTION_COLUMNS] i64⟦1, 0, 0, 0⟧ and code.decks[0].attacks == 0, "the deck's in its first column")
-        assert(code.columns == [ACTION_COLUMNS] i64⟦2, 0, 0, 0⟧ and code.attacks == column_bit(0), "the profile's in its own")
+        assert(code.decks[0].columns == [ACTION_COLUMNS] i64⟦1, 0, 0⟧ and code.decks[0].attacks == 0, "the deck's in its first column")
+        assert(code.columns == [ACTION_COLUMNS] i64⟦2, 0, 0⟧ and code.attacks == column_bit(0), "the profile's in its own")
     }
     else if fault {
         assert(false, fault_message(fault))

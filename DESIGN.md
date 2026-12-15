@@ -340,20 +340,16 @@ throws**, each colour as its own element, as damage or commander damage.
   toggles in their bottom left: the options button (Mana's
   ms-ability-improvise alone, at the attack icons' size, outlined, at 80%
   opacity) opens a panel of toggles, three across and three down
-  (OPTION_SLOTS). Down its left: the player's first custom action (a plus in a
-  ring while they have none); the action page's button, always lit (see
-  Custom actions): Third Edition's tap symbol, a T on its side, with a plus
-  ("use the tap 3rd ed icon with a + instead of the cog+"); and in the corner the
-  life buttons, one option for the two ("combine the +-1 options into one option,
-  that places two buttons to the left of the life total, an up arrow and a down
-  arrow", "put the +- in the bottom left and the T+ above it"). The player's
-  other custom actions, three at most, are top to bottom in a strip left of
-  those, there only while they've more than one ("put the vertical strip to the
-  left of the 3x3"). Their deck's aren't in it: they're on the table while it's
-  played. Where nobody's sitting the plus and the action page's button are
+  (OPTION_SLOTS). Down its left: the player's three custom actions, each always
+  in its own place, a plus in a ring where there's none ("have 3 (+) buttons down
+  the left side of the panel, remove the T+ button entirely"; see Custom
+  actions). Their deck's aren't in it: they're on the table while it's
+  played. Where nobody's sitting the pluses are
   greyed and do nothing ("The custom actions are only available if a player is
-  sitting in the slot"). Down its middle: lifelink, poison and
-  Immortal. Down its right: commander damage, commander damage alone (counted
+  sitting in the slot"). Down its middle: lifelink, poison and the life buttons,
+  one option for the two ("combine the +-1 options into one option, that places
+  two buttons to the left of the life total, an up arrow and a down arrow"), in
+  Immortal's old place ("replace it with the +- life action"). Down its right: commander damage, commander damage alone (counted
   toward the 21, no life taken: the commander with first strike's symbol,
   Duels', as its badge) and commander damage with lifelink, in the order their
   attack icons take, left to right, when they're on. The panel is above the options button as its player
@@ -362,7 +358,10 @@ throws**, each colour as its own element, as damage or commander damage.
   left of that as its word needs): a white flag
   in a circle, which touched opens (0.15 s) to the flag and "Concede",
   no wider than they need, tinted coral; touched again while it's open
-  (2.5 s), it concedes, else it closes again. The glass, coral fill, flag and
+  (2.5 s), it concedes, else it closes again. Right of it closed is Immortal, a
+  circle as tall ("move the immortal icon down next to the surrender button"),
+  gold while it's on, gone while Concede or Rejoin is open over its place. The
+  glass, coral fill, flag and
   lettering share the player's angle throughout the button's animation. Conceding marks the player
   out while keeping their life total, the button then open and lit coral
   as Rejoin, which one touch brings them back by; undone as a step of its
@@ -612,12 +611,14 @@ throws**, each colour as its own element, as damage or commander damage.
   a symbol for that (all opponents losing life and you gaining it a drain, ...),
   else by its target's clause, or its first, with what else it does at its lower
   left. An action with a symbol chosen has no others suggested. They follow the attacks in each player's
-  row: their own, four at most, each turned on and off in their options; then
-  their deck's, four at most, always on while it's played ("The player can assign
+  row: their own, three at most, each turned on and off in their options; then
+  their deck's, three at most, always on while it's played ("reduce the count of
+  player and deck actions to 3"; there were four of each, and a fourth from then
+  goes in an empty place, else it's in the list alone) ("The player can assign
   actions to themselves or to their current deck", "dont show deck actions in the
   options panel, simply put them on the table"). Neither is in the other's way
   ("dont make them mutually exclusive"): the three attacks a game starts with and
-  all eight fit in every part. One with a target is dragged onto them
+  all six fit in every part. One with a target is dragged onto them
   with the arrow, as an attack is ("If it's targetted it will use the arrow and
   be a drag"), and confirmed in the circle: with X, by how far it's dragged,
   nine numbers from its lowest, then the number grid ("an x with a target uses
@@ -629,6 +630,13 @@ throws**, each colour as its own element, as damage or commander damage.
   nothing's done till the last is chosen, and a cross at any of them does
   nothing at all. Each
   use is one step of undo, and a line of the log saying what it did.
+  The page is opened by a plus in the options, or by holding any action half a
+  second, on the table or in the options ("make a hold on any action open it, even
+  on the default actions"): an attack, a life button or a custom action, the page
+  then at that one. Nothing's dealt or turned on by the hold; so what's tapped
+  (a custom action with no target, a life button, an option) is done as it's let
+  go, not as it's touched. An attack's icon moved off first is a drag, however
+  long it takes. Where nobody's sitting a hold is a tap, or a drag.
   The page is the profile page's slate, turned to who opened it, and all of it
   one page (the user's "combine the editor and select menu: put the actions down
   the left side, with create and import at the top. on the right side have the
@@ -643,10 +651,12 @@ throws**, each colour as its own element, as damage or commander damage.
   name at the top"). That side is a tray of its own, darker than the page and
   piped round in bronze as the page is, its rows going under the bronze at its
   foot ("make the left panel of the eitor distinct from the right"; on an
-  upright page it's the top of it). With more actions than fit, a scroll
-  bar stands right of them, against the tray's bronze ("have a scroll bar when
+  upright page it's the top of it). What makes one is in a section of its own
+  over the list's, bronze between them ("separate the create and import into
+  their own section"). With more actions than fit, a scroll bar stands right of
+  them, against the bronze at its side and both its ends ("have a scroll bar when
   there are too many actions", "make the list scrollbar flush with the right
-  side"): a bronze thumb, as tall of its groove as what's
+  side", "have the scrollbar flush at top andbottom too"): a bronze thumb, as tall of its groove as what's
   in sight is of the rows, dragged, or brought to where its groove's touched;
   the rows are still dragged and flicked, and the wheel scrolls them. On its right that one: its symbol, big, its two corners'
   buttons on it (a faint + where there's none), and beside it ("draw icon bigger
@@ -656,9 +666,12 @@ throws**, each colour as its own element, as damage or commander damage.
   symbol and each corner are touched to choose from every symbol, in a grid
   that goes to the bottom of its panel ("remove the top and bottom padding from
   the icon select panel"), with a scroll bar as the list's ("show a scrollbar on
-  the icon picker") and over it a search ("add a search filter text input to the
-  icon picker"): by Mana's names for them and by what they show (GLYPH_NAMES:
-  "tower" finds defender's), ranked as the commanders' search is. A keyboard at
+  the icon picker", "same for icon scrollbar") and over it, in its own section, a
+  search ("add a search filter text input to the icon picker"): by Mana's names
+  for them, by what they show and by the game's terms each suits (GLYPH_NAMES:
+  "tower" finds defender's, "scry" an eye; "compile a list of common mtg terms
+  (like scry, cycle, etc); if they are not present in the icon keywords already,
+  add them to icons which suit them"), ranked as the commanders' search is. A keyboard at
   hand types into it at once; without one it's touched for the page's own, the
   grid kept above that. First is no entry, MDI's cancel ("use mdi cancel for teh
   top  left icon in the icon picker"), whatever's searched for ("it always
@@ -688,7 +701,8 @@ throws**, each colour as its own element, as damage or commander damage.
   ("remopve the bottom right help text from the action edit screen"), but, with
   no action yet, how to make one.
   Below it the slots of the part that opened the page ("have two rows: the
-  player disk followed by 4 (+) and the deck disk followed by 4 (+)"): its
+  player disk followed by 4 (+) and the deck disk followed by 4 (+)", three of
+  each now): its
   player's, kept with their profile, and the deck's they're playing, greyed while
   they play none. The disks are theirs, as on the table ("show the active player,
   not a generic player icon for the player row. Show the active deck not a
@@ -702,8 +716,7 @@ throws**, each colour as its own element, as damage or commander damage.
   table buttons from the action editor".) An upright page has no room for two
   columns: the list's over the rest, as tall as the rest leaves it.
   Delete takes two touches, leaves the slots it was in empty, and chooses the
-  next action. Giving a player an action turns it on. The plus in the options
-  panel opens the page. The library's kept as JSON; a profile's and its decks', by
+  next action. Giving a player an action turns it on. The library's kept as JSON; a profile's and its decks', by
   their numbers, with the profile. (A part with no profile had its own once:
   those are in the list alone.) (Once each deck had one, a profile one for no deck, and the table
   three: read back, a deck's is its first, a profile's the player's first, and
@@ -722,7 +735,7 @@ throws**, each colour as its own element, as damage or commander damage.
 - **Sharing profiles** (profile_code.rain, profile_share.rain). A profile
   goes from one Raza to another as a QR code of its bytes (byte mode, no
   text form): "RZ", the format's version (1; 2 with custom deck names, 3 with partners, 4 with
-  a custom action each, 5 with four, their colours, and as many as there are), then the profile packed a bit
+  a custom action each, 5 with four (the fourth none since there have been three), their colours, and as many as there are), then the profile packed a bit
   at a time: its name and initials (their lengths, then their bytes),
   whether the initials were typed, its own options (16 bits: the decks'
   own three and conceding left out), auto-shuffle, how many decks, and

@@ -127,6 +127,39 @@ take :: (hold: *Hold, pointer: Pointer, since := 0.0) {
     hold.since = since
 }
 
+// A finger on an action: its icon, a tapped one's, a life button or its toggle
+// in the options. Held there, it opens the action page; let go sooner, it's
+// the tap it was (an icon that's dragged goes on as its drag).
+Held_On :: enum u8 {
+    DRAGGED
+    TAPPED
+    SHORTCUT
+    OPTION
+}
+
+Action_Hold :: struct {
+    finger: Hold
+    on: Held_On
+    seat: i64
+    kind: Action
+    from: V2 // where it went down
+}
+
+HELD_ACTIONS :: 16 // the most fingers on them at once
+ACTION_HOLD :: 0.5 // seconds one's held before the page opens
+ACTION_STILL :: 0.2 // how far (widget cells) a finger on a dragged one can stray and still be holding it
+
+hold_action :: (input: *Input, pointer: Pointer, now: f64, on: Held_On, seat: i64, kind: Action) {
+    for *h: input.action_holds {
+        if h.finger.held then continue
+
+        h = ⟨on: on, seat: seat, kind: kind, from: pointer.at⟩
+        h.finger.take(pointer, now)
+
+        return
+    }
+}
+
 // Gesture state kept from frame to frame alongside Screen_State: which
 // finger owns each table-wide drag, what a line's drag or two-finger turn
 // started from, and what main should finish or store.
@@ -156,6 +189,7 @@ Input :: struct {
     tax_dropped: [MAX_PLAYERS] bool // the hold has lowered the tax: its release doesn't raise it
     crest: [MAX_PLAYERS] Hold // the finger on an immortal's crest (follow_crests')
     crest_shook: [MAX_PLAYERS] bool // ...that's begun to shake (its sound once)
+    action_holds: [HELD_ACTIONS] Action_Hold // the fingers on actions (follow_actions')
     confirm_hold: [MAX_PLAYERS] Hold // the finger pressing a confirm button (follow_confirms')
     loops_confirms: bool // Shift held, in a debug build: a drag let go's confirm loops, and deals nothing
     reset_pending: bool // Reset touched: done once the table's closed
@@ -466,7 +500,8 @@ follow_confirms :: (input: *Input, screen: *Screen_State, timeline: *Timeline, g
 // A touch on a player's options button, an open option toggle (ending a
 // drag or number grid of an attack turned off, or conceding/returning), or
 // the open panel's middle.
-touch_options :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines, layout: Layout, at: V2, now: f64 -> bool) {
+touch_options :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines, layout: Layout, pointer: Pointer, now: f64 -> bool) {
+    at := pointer.at
     if option_button := options_button_at(layout, screen, at) is not absent {
         if screen.options.open[option_button] {
             fold_now(screen.options, option_button)
@@ -502,7 +537,7 @@ touch_options :: (screen: *Screen_State, timeline: *Timeline, game: *Game, split
         return true
     }
 
-    if immortal_seat := immortal_option_at(layout, screen, at) is not absent {
+    if immortal_seat := immortal_option_at(layout, screen, game, at, now) is not absent {
         timeline.remember(game, splits)
         now_immortal := !is_immortal(game, immortal_seat)
         set_immortal(game, immortal_seat, now_immortal)
@@ -512,40 +547,9 @@ touch_options :: (screen: *Screen_State, timeline: *Timeline, game: *Game, split
         return true
     }
 
-    if actor := actions_option_at(layout, screen, at) is not absent {
-        // (greyed: nobody's sitting there)
-        if !can_have_actions(actor) then return true
-
-        cue_sample(.PANEL_OPEN, at: at, replaces_tick: true)
-        open_actions(layout, actor, game.identity[actor])
-
-        return true
-    }
-
+    // (an option: its tap or its hold, follow_actions')
     if chooser, option := option_at(layout, screen, at) is not absent {
-        if !uses_commander_damage(game.format) and is_commander(option)
-            return true
-
-        // (no action of their own yet: one to choose)
-        if is_custom(option) and custom_of(option) == null {
-            if !can_have_actions(chooser) then return true
-
-            cue_sample(.PANEL_OPEN, at: at, replaces_tick: true)
-            open_actions(layout, chooser, game.identity[chooser])
-
-            return true
-        }
-
-        timeline.remember_colours(game, splits, MAX_PLAYERS + chooser)
-        toggle_attack(game, chooser, option)
-        enabled := has_attack(game.attacks[chooser], option)
-        toggle_cue := if enabled then Sound_Sample.TOGGLE_ON else Sound_Sample.TOGGLE_OFF
-        cue_sample(toggle_cue, at: at, replaces_tick: true)
-        if !enabled {
-            if screen.drags[chooser].active and screen.drags[chooser].kind == option then screen.drags[chooser].active = false
-            if screen.pickers[chooser].open and screen.pickers[chooser].kind == option then screen.pickers[chooser].open = false
-        }
-
+        hold_action(input, pointer, now, .OPTION, chooser, option)
         return true
     }
 
@@ -554,6 +558,111 @@ touch_options :: (screen: *Screen_State, timeline: *Timeline, game: *Game, split
         cue_sample(.PANEL_CLOSE, at: at, replaces_tick: true)
 
         return true
+    }
+
+    return false
+}
+
+// An option tapped: turned on or off (ending a drag or number grid of one
+// turned off); a (+), the action page opened to choose one; greyed, nothing.
+tap_option :: (screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines, layout: Layout, k: i64, kind: Action, at: V2) {
+    if !uses_commander_damage(game.format) and is_commander(kind)
+        return
+
+    if is_custom(kind) and custom_of(kind) == null {
+        if !can_have_actions(k) then return
+
+        cue_sample(.PANEL_OPEN, at: at, replaces_tick: true)
+        open_actions(layout, k, game.identity[k])
+
+        return
+    }
+
+    timeline.remember_colours(game, splits, MAX_PLAYERS + k)
+    toggle_attack(game, k, kind)
+    enabled := has_attack(game.attacks[k], kind)
+    toggle_cue := if enabled then Sound_Sample.TOGGLE_ON else Sound_Sample.TOGGLE_OFF
+    cue_sample(toggle_cue, at: at, replaces_tick: true)
+    if !enabled {
+        if screen.drags[k].active and screen.drags[k].kind == kind then screen.drags[k].active = false
+        if screen.pickers[k].open and screen.pickers[k].kind == kind then screen.pickers[k].open = false
+    }
+}
+
+// Each finger on an action, on the table or in the options: held still
+// ACTION_HOLD, the action page opens, at that action where it's a custom one
+// (the user's "make a hold on any action open it, even on the default
+// actions"), nothing dealt or turned on; let go on it sooner, it's tapped.
+// Where nobody's sitting there's no page for it, so however long it's held it's
+// a tap. Whether the page opened.
+follow_actions :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines, volleys: Volleys, layout: Layout, fonts: Fonts, pointers: [] Pointer, now: f64 -> opened: bool) {
+    opened = false
+    for *h: input.action_holds {
+        if !h.finger.held then continue
+
+        k := h.seat
+        if k >= layout.count or editor.open or screen.settings_open or screen.counts.open {
+            h.finger.held = false
+            continue
+        }
+
+        if p := pointer_with(pointers, h.finger.pointer) is absent {
+            h.finger.held = false
+            continue
+        }
+
+        dragged := h.on == .DRAGGED
+        still := if dragged then Math.length(p.at - h.from) <= ACTION_STILL * widget_cell(layout) else on_action(h, screen, shown_game(game, volleys), layout, fonts, p.at)
+
+        // (moved off, or let go: the drag's alone from here)
+        if dragged and (!still or p.released) {
+            h.finger.held = false
+            continue
+        }
+
+        if still and now - h.finger.since >= ACTION_HOLD and can_have_actions(k) {
+            if dragged {
+                screen.drags[k].active = false
+                input.drag_aim_key[k] = 0
+            }
+
+            cue_sample(.PANEL_OPEN, at: p.at)
+            open_action(layout, k, game.identity[k], h.kind)
+            input.action_holds = ⟨⟩
+            opened = true
+
+            return
+        }
+
+        if !p.released then continue
+
+        h.finger.held = false
+        if !still then continue
+
+        if h.on is {
+            case .DRAGGED: _
+            case .TAPPED: tap_action(screen, timeline, game, splits, k, h.kind, p.at)
+            case .SHORTCUT: apply_life_shortcut(timeline, game, splits, k, self_life_delta(h.kind))
+            case .OPTION:
+                tap_option(screen, timeline, game, splits, layout, k, h.kind, p.at)
+                if editor.open then opened = true
+        }
+    }
+}
+
+// Whether a finger's still on the action it went down on (`shown`: the game as
+// it's drawn).
+on_action :: (h: Action_Hold, screen: Screen_State, shown: Game, layout: Layout, fonts: Fonts, at: V2 -> bool) {
+    if h.on is {
+        case .DRAGGED, .TAPPED:
+            if k, kind, _ := icon_at(layout, shown, at) is not absent
+                return k == h.seat and kind == h.kind
+        case .SHORTCUT:
+            if whose, shortcut := life_shortcut_at(layout, fonts, shown, screen, at) is not absent
+                return whose == h.seat and shortcut == h.kind
+        case .OPTION:
+            if chooser, option := option_at(layout, screen, at) is not absent
+                return chooser == h.seat and option == h.kind
     }
 
     return false
@@ -769,15 +878,17 @@ touch_part :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
     // (each followed by the finger that took it: another on it does nothing,
     // as the crest's and the tax's do)
     if spot, kind, drag_partner := icon_at(layout, game, at) is not absent {
-        // (a custom action with no target: done, or its number asked for)
+        // (a custom action with no target: done, or its number asked for, as
+        // it's let go: follow_actions')
         if is_tapped(kind) {
-            tap_action(screen, timeline, game, splits, spot, kind, at)
+            hold_action(input, pointer, now, .TAPPED, spot, kind)
             return true
         }
 
         if !screen.drags[spot].active {
             screen.drags[spot] = ⟨active: true, from: spot, kind: kind, partner: drag_partner, finger: at, pointer: pointer.id⟩
             input.drag_aim_key[spot] = 0
+            hold_action(input, pointer, now, .DRAGGED, spot, kind)
             cue_sample(.DRAG_GRAB, at: at, replaces_tick: true)
         }
 
@@ -837,7 +948,7 @@ touch_part :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
     }
 
     if shortcut_player, shortcut := life_shortcut_at(layout, fonts, shown, screen, at) is not absent {
-        apply_life_shortcut(timeline, game, splits, shortcut_player, self_life_delta(shortcut))
+        hold_action(input, pointer, now, .SHORTCUT, shortcut_player, shortcut)
 
         return true
     }
@@ -1030,7 +1141,7 @@ press_pointer :: (input: *Input, screen: *Screen_State, timeline: *Timeline, gam
 
     // (a number grid first: it's drawn over the options and profile buttons)
     // (a profile button's held for its tap or its drag: follow_players')
-    taken := touch_grid(screen, timeline, game, splits, volleys, layout, at) or hold_player_icon(screen, layout, game, pointer, now) or touch_profiles(screen, timeline, game, splits, layout, at, random) or touch_options(screen, timeline, game, splits, layout, at, now)
+    taken := touch_grid(screen, timeline, game, splits, volleys, layout, at) or hold_player_icon(screen, layout, game, pointer, now) or touch_profiles(screen, timeline, game, splits, layout, at, random) or touch_options(input, screen, timeline, game, splits, layout, pointer, now)
     if taken {
         cue_sound(.TICK, at: at)
 
@@ -1646,6 +1757,8 @@ step_input :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
     for p: pointers {
         if press_pointer(input, screen, timeline, game, splits, volleys, layout, fonts, p, now, random) then locked = true
     }
+
+    if follow_actions(input, screen, timeline, game, splits, volleys, layout, fonts, pointers, now) then locked = true
 
     hold_lines(input, screen, timeline)
 

@@ -1,5 +1,5 @@
 ////////////////////////////////
-// The action page, opened by the options panel's tap symbol, or by its + where
+// The action page, opened by the options panel's cogs, or by its + where
 // a part has no action (the user's "combine the editor and select menu: put the
 // actions down the left side, with create and import at the top. on the right
 // side have the constructor"). Down its left the library's actions, each its
@@ -135,6 +135,18 @@ open_actions :: (layout: Layout, k: i64, identity: Identity) {
     action_page.scroll = f32'Math.max(own - 2, 0) * list_shape(layout).pitch
 }
 
+// The page opened from an action held: at that one, if it's a custom action.
+open_action :: (layout: Layout, k: i64, identity: Identity, kind: Action) {
+    open_actions(layout, k, identity)
+    if !is_custom(kind) then return
+
+    if at := action_index(place_action_id(k, place_of(kind))) is absent
+        return
+
+    enter_action(at)
+    action_page.scroll = f32'Math.max(at - 2, 0) * list_shape(layout).pitch
+}
+
 // An action chosen: the one the page's right shows.
 enter_action :: (at: i64) {
     action_page.at = at
@@ -203,7 +215,8 @@ take_given_action :: (game: *Game) {
 // Where the page's parts are, in its frame.
 Action_Frame :: struct {
     wide: bool // the list beside the constructor, not over it
-    tray: V4 // the list's panel, its bronze's outside
+    tray: V4 // the left's panel, its bronze's outside
+    cut: f32 // ...and how far down the list's section of it begins, under its bronze, what makes an action over it
     make: [2] V4 // Create and Import
     list: V4 // the rows' area
     work: V4 // the constructor's, and the slots'
@@ -238,6 +251,8 @@ DISK_GAP :: 0.14 // between a row's disk and its slots, of their pitch
 CONSTRUCTOR_WIDE :: 8.2 // the constructor, as wide as its rows mostly are (cells)
 THEN_HANG :: 1.15 // ...and the room "then" takes left of it
 
+LIST_DROP :: 0.28 // the list's first row, below its section's bronze (cells)
+
 action_frame :: (layout: Layout -> f: Action_Frame) {
     f = ⟨⟩
     cell := cell_of(layout)
@@ -246,7 +261,8 @@ action_frame :: (layout: Layout -> f: Action_Frame) {
     top := 0.4 * cell
     bar := 1.0 * cell
     buttons := 3.4 * cell // (the three at the top right)
-    under := 1.65 * cell
+    f.cut = top + 0.08 * cell + (bar - 0.16 * cell) + top + 0.08 * cell
+    under := f.cut + LIST_DROP * cell
     foot: f32 = if action_page.picking then 1.15 * cell else 0
     f.wide = size.x >= 17 * cell
     *make_wide: f32 = 0
@@ -408,7 +424,9 @@ chips_font :: (fonts: Fonts, a: Custom_Action, room: f32, cell: f32 -> font: Dra
 
 // The list's rows, down its area: their size, and how far it scrolls.
 List_Shape :: struct {
-    area: V4 // where they're seen: to the foot of their panel, under its bronze
+    area: V4 // where they're seen: all of their section, between its bronze
+    from: f32 // where the first of them is, with none scrolled
+    foot: f32 // how far down the scroll bar goes
     tall: f32
     pitch: f32
     seen: f32 // how much of its area a row's brought into (the rest its foot's margin, or under the page's keyboard)
@@ -419,15 +437,18 @@ list_shape :: (layout: Layout -> shape: List_Shape) {
     shape = ⟨⟩
     cell := cell_of(layout)
     f := action_frame(layout)
-    shape.area = f.list
+    shape.from = f.list.y
+    shape.foot = f.tray.y + f.tray.w - INFO_PIPING * cell
+    end := if action_page.picking then f.list.y + f.list.w + 0.1 * cell else shape.foot
+    shape.area = ⟨f.list.x, f.cut, f.list.z, end - f.cut⟩
     shape.tall = ACTION_ROW * cell
     shape.pitch = shape.tall + LIST_GAP * cell
     shape.seen = f.list.w
     rows := f32'library.count * shape.pitch - LIST_GAP * cell
-    if !action_page.picking then shape.area.w = f.tray.y + f.tray.w - INFO_PIPING * cell - f.list.y
     if editor.field == .NAME and !keyboard_at_hand() {
-        board := keyboard_box(editor_size(layout), cell)
-        shape.seen = Math.clamp(board.y - 0.25 * cell - shape.area.y, shape.tall, f.list.w)
+        over := keyboard_box(editor_size(layout), cell).y - 0.25 * cell
+        shape.seen = Math.clamp(over - shape.from, shape.tall, f.list.w)
+        shape.foot = Math.min(shape.foot, shape.from + shape.seen)
     }
 
     shape.most = Math.max(0, rows - shape.seen)
@@ -456,21 +477,21 @@ scroll_bar :: (right: f32, top: f32, tall: f32, seen: f32, most: f32, scroll: f3
     bar.thumb = ⟨bar.groove.x, top + Math.clamp(scroll, 0, most) / bar.ratio, bar.groove.z, thumb⟩
 }
 
-// The list's, right of its rows, against its tray's bronze (the user's "have a
-// scroll bar when there are too many actions", "make the list scrollbar flush
-// with the right side").
+// The list's, right of its rows, against its section's bronze (the user's "have
+// a scroll bar when there are too many actions", "make the list scrollbar flush
+// with the right side", "have the scrollbar flush at top andbottom too").
 list_bar :: (layout: Layout, cell: f32 -> Scroll_Bar) {
     shape := list_shape(layout)
     tray := action_frame(layout).tray
 
-    return scroll_bar(tray.x + tray.z - INFO_PIPING * cell, shape.area.y, shape.seen, shape.seen, shape.most, action_page.scroll, cell)
+    return scroll_bar(tray.x + tray.z - INFO_PIPING * cell, shape.area.y, shape.foot - shape.area.y, shape.seen, shape.most, action_page.scroll, cell)
 }
 
-// The symbols', against their panel's (the user's "show a scrollbar on the icon
-// picker"), to where its corner turns.
+// The symbols', against theirs (the user's "show a scrollbar on the icon
+// picker", "same for icon scrollbar").
 glyphs_bar :: (layout: Layout, cell: f32 -> Scroll_Bar) {
     shape := glyphs_shape(layout)
-    tall := shape.inside.w - INFO_RADIUS * cell
+    tall := shape.inside.w - INFO_PIPING * cell
 
     return scroll_bar(shape.panel.x + shape.panel.z - INFO_PIPING * cell, shape.inside.y, tall, shape.inside.w, shape.most, action_page.menu_scroll, cell)
 }
@@ -487,7 +508,7 @@ bar_now :: (layout: Layout, cell: f32 -> Scroll_Bar) {
 
 // Where a row of the list is.
 row_box :: (shape: List_Shape, i: i64 -> V4) {
-    return ⟨shape.area.x, shape.area.y + f32'i * shape.pitch - action_page.scroll, shape.area.z, shape.tall⟩
+    return ⟨shape.area.x, shape.from + f32'i * shape.pitch - action_page.scroll, shape.area.z, shape.tall⟩
 }
 
 // The chosen row brought into sight, over the page's keyboard.
@@ -882,7 +903,7 @@ found_glyphs :: (-> found: [] i64) {
 }
 
 FIND_TALL :: 0.9 // the search's height, over the symbols, and all it takes (cells)
-FIND_ROOM :: INFO_PIPING + 0.2 + FIND_TALL + 0.2
+FIND_ROOM :: INFO_PIPING + 0.2 + FIND_TALL + 0.2 + INFO_PIPING
 
 Glyphs_Shape :: struct {
     count: i64 // how many choices: none, first (the user's "always have a close x in the top left of the icon grid", "it always shows, refardless of filter"), and the symbols found
@@ -980,16 +1001,15 @@ draw_actions :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
 
     // (the rows cut to their area)
     shape := list_shape(layout)
-    low, high := screen_box(layout, ⟨0, shape.area.y - 0.1 * cell, f.tray.x + f.tray.z - 0.5 * INFO_PIPING * cell, shape.area.w + 0.2 * cell⟩)
+    low, high := screen_box(layout, ⟨0, shape.area.y, f.tray.x + f.tray.z - 0.5 * INFO_PIPING * cell, shape.area.w⟩)
     clip_screen(canvas, low, high)
     for s: spots { if s.scrolls then draw_spot(canvas, layout, fonts, s, cell, now) }
 
-    // (what's cut off, going under the buttons)
-    if action_page.scroll > 0 then draw_cut(canvas, layout, f.tray, shape.area.y - 0.1 * cell, 1, cell)
-    if action_page.picking and action_page.scroll < shape.most then draw_cut(canvas, layout, f.tray, shape.area.y + shape.area.w + 0.1 * cell, -1, cell)
+    // (what's cut off over the code's button, with no bronze to go under)
+    if action_page.picking and action_page.scroll < shape.most then draw_cut(canvas, layout, f.tray, shape.area.y + shape.area.w, cell)
     canvas.unclip()
     draw_scroll_bar(canvas, layout, list_bar(layout, cell), action_page.on_bar and action_page.menu == .NONE, cell)
-    draw_piped(canvas, layout, f.tray, INFO_RADIUS * cell, INFO_PIPING * cell, false, cell)
+    draw_sections(canvas, layout, f.tray, f.cut, cell)
     for s: spots { if !s.scrolls then draw_spot(canvas, layout, fonts, s, cell, now) }
     if a != null and editor.field == .NAME then draw_field(canvas, layout, fonts.label, .NAME, parts.name, a.name.as_string(), "Name", cell, now)
     if action_page.menu != .NONE then draw_action_menu(canvas, layout, fonts, cell, now)
@@ -999,25 +1019,36 @@ draw_actions :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
     if editor.menu_open and editor.field != .NONE then draw_field_menu(canvas, layout, fonts, parts, cell)
 }
 
-// The shadow on what scrolls where it's cut off across its panel: from there,
-// down (1) or up (-1).
-draw_cut :: (canvas: *Draw.Canvas, layout: Layout, panel: V4, y: f32, way: f32, cell: f32) {
+// A panel's bronze, round each of its two sections: what's over `cut`, and what
+// scrolls from there, going under it (the user's "separate the create and
+// import into their own section").
+draw_sections :: (canvas: *Draw.Canvas, layout: Layout, panel: V4, cut: f32, cell: f32) {
+    pip := INFO_PIPING * cell
+    over := V4⟨panel.x, panel.y, panel.z, cut - panel.y⟩
+    under := V4⟨panel.x, cut - pip, panel.z, panel.y + panel.w - cut + pip⟩
+    for box: [3] V4⟦panel, over, under⟧ { draw_piped(canvas, layout, box, INFO_RADIUS * cell, pip, false, cell) }
+}
+
+// The shadow on what scrolls where it's cut off across its panel, up from
+// there.
+draw_cut :: (canvas: *Draw.Canvas, layout: Layout, panel: V4, y: f32, cell: f32) {
     left := panel.x + INFO_PIPING * cell
     right := panel.x + panel.z - INFO_PIPING * cell
-    to := y + way * 0.4 * cell
+    to := y - 0.4 * cell
     points := [4] V2⟦editor_place(layout, ⟨left, y⟩), editor_place(layout, ⟨right, y⟩), editor_place(layout, ⟨right, to⟩), editor_place(layout, ⟨left, to⟩)⟧
     colours := [2] Draw.RGBA⟦Draw.rgba(0x0B0D11, 0.9), Draw.rgba(0x0B0D11, 0)⟧
     canvas.fill_polygon(points, Draw.Gradient⟨from: points[0], to: points[3], colours: colours⟩)
 }
 
-// A scroll bar, if there's one: a groove sunk in its panel, and in it a bronze
-// thumb, lit while it's held.
+// A scroll bar, if there's one: a groove sunk in its panel, square, its ends
+// under the panel's bronze where that turns, and in it a bronze thumb, lit
+// while it's held.
 draw_scroll_bar :: (canvas: *Draw.Canvas, layout: Layout, bar: Scroll_Bar, held: bool, cell: f32) {
     if bar.groove.w <= 0 then return
 
     round := bar.groove.z / 2
-    fill_editor_box(canvas, layout, bar.groove, round, Draw.rgba(0x000000, 0.55))
-    stroke_editor_box(canvas, layout, bar.groove, round, Math.max(1, 0.014 * cell), Draw.rgba(0xE8C27A, 0.22))
+    fill_editor_box(canvas, layout, bar.groove, 0, Draw.rgba(0x000000, 0.55))
+    fill_editor_box(canvas, layout, ⟨bar.groove.x, bar.groove.y, Math.max(1, 0.014 * cell), bar.groove.w⟩, 0, Draw.rgba(0xE8C27A, 0.22))
     draw_bronze(canvas, editor_place(layout, bar.thumb.xy + bar.thumb.zw / 2), bar.thumb.zw / 2, editor.angle, round)
     if held then fill_editor_box(canvas, layout, bar.thumb, round, faded(EDITOR_LIT, 0.45))
 }
@@ -1309,12 +1340,12 @@ draw_action_menu :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts, cell: f
         clip_screen(canvas, low, high)
         for s: spots { if s.scrolls then draw_spot(canvas, layout, fonts, s, cell, now) }
         canvas.unclip()
-        if action_page.menu_scroll > 0 then draw_cut(canvas, layout, panel, shape.inside.y, 1, cell)
         draw_scroll_bar(canvas, layout, glyphs_bar(layout, cell), action_page.on_bar, cell)
     }
 
     for s: spots { if !s.scrolls then draw_spot(canvas, layout, fonts, s, cell, now) }
-    draw_piped(canvas, layout, panel, radius, INFO_PIPING * cell, false, cell)
+    if action_page.menu == .SYMBOL then draw_sections(canvas, layout, panel, glyphs_shape(layout).inside.y, cell)
+    else draw_piped(canvas, layout, panel, radius, INFO_PIPING * cell, false, cell)
 }
 
 ////////////////////////////////
@@ -1905,6 +1936,7 @@ the_bar_scrolls_the_actions :: () #test {
     assert(row.x + row.z < groove.x and thumb.w < groove.w, "thirty don't")
     tray := action_frame(layout).tray
     assert(Math.abs(groove.x + groove.z - (tray.x + tray.z - INFO_PIPING * cell)) < 0.01, "against the tray's bronze")
+    assert(groove.y == action_frame(layout).cut and Math.abs(groove.y + groove.w - (tray.y + tray.w - INFO_PIPING * cell)) < 0.01, "...from its top to its foot")
     middle := groove.x + groove.z / 2
     assert(!press_bar(layout, ⟨row.x + row.z / 2, groove.y + groove.w / 2⟩, cell), "a row")
     assert(press_bar(layout, ⟨middle, groove.y + groove.w - 1⟩, cell), "its foot")
@@ -2011,7 +2043,7 @@ slots_take_actions :: () #test {
     assert(slot_action(0) == -1 and slot_action(2) == 1 and action_page.turns_on == 2, "moved along the player's row")
     assert(slot_action(ACTION_COLUMNS + 1) == 1, "the deck's still there")
     touch_slot(2, ⟨0, 0⟩)
-    for i, at: [3] i64⟦2, 0, 3⟧ {
+    for i, at: [2] i64⟦2, 0⟧ {
         enter_action(i)
         touch_slot(at + 1, ⟨0, 0⟩)
     }
@@ -2021,12 +2053,11 @@ slots_take_actions :: () #test {
 
     // (the options have the player's alone; the table those that are on, and
     // the deck's)
-    columns, count := player_columns(2)
-    assert(count == 3 and columns[0] == 1 and columns[2] == 3, "the player's: «columns»")
+    assert(player_action_id(2, 0) == 0 and player_action_id(2, 1) == library.list[2].id and player_action_id(2, 2) == library.list[0].id, "the player's, each in its own")
     *game := new_game(4)
-    toggle_attack(game, 2, action_kind(2, 3))
+    toggle_attack(game, 2, action_kind(2, 2))
     slots, shown, _ := attack_slots_of(game, 2)
-    assert(slots[shown - 2].kind == action_kind(2, 3) and slots[shown - 1].kind == action_kind(2, ACTION_COLUMNS + 1), "the player's that's on, then the deck's")
+    assert(slots[shown - 2].kind == action_kind(2, 2) and slots[shown - 1].kind == action_kind(2, ACTION_COLUMNS + 1), "the player's that's on, then the deck's")
     assert(custom_of(slots[shown - 1].kind) == ^library.list[1], "the deck's action")
 
     // (its deck not played: gone from the table)
