@@ -637,7 +637,14 @@ throws**, each colour as its own element, as damage or commander damage.
   symbol and its name (or, unnamed, what it does), the one chosen lit amber, with
   a pencil at its end to name it there ("light up the selected option on the
   left. put the edit name icon in the end of the selected lozenge, get rid of the
-  name at the top"). On its right that one: its symbol, big, its two corners'
+  name at the top"). That side is a tray of its own, darker than the page and
+  piped round in bronze as the page is, its rows going under the bronze at its
+  foot ("make the left panel of the eitor distinct from the right"; on an
+  upright page it's the top of it). With more actions than fit, the rows are a
+  little narrower and a scroll bar stands right of them ("have a scroll bar when
+  there are too many actions"): a bronze thumb, as tall of its groove as what's
+  in sight is of the rows, dragged, or brought to where its groove's touched;
+  the rows are still dragged and flicked, and the wheel scrolls them. On its right that one: its symbol, big, its two corners'
   buttons on it (a faint + where there's none), and beside it ("draw icon bigger
   like you had it before, with the dropdowns beside it") what it does, in a
   sentence, and its clauses as chips, a row each, a chip touched opening what it can be; "+ then" while it
@@ -1629,7 +1636,7 @@ the phone's, every seat a partner deck's with both taxes and every pair of
 chips; `raza_2_actions.png` and the rest, each part with custom actions and
 counters, and for four players `raza_actions_...`, each way round, the same
 (`_table`), the options, the action page (with no actions, sharing some, and
-with one short and one long), what its parts are chosen from, a code, the import panel and a counter being set;
+with one short and one long, and with more than fit, `_many`), what its parts are chosen from, a code, the import panel and a counter being set;
 `_partners_confirm`, a partner's damage let go, and
 `_partners_large`, the first at the largest widgets),
 `raza_2_phone.png`,

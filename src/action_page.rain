@@ -50,6 +50,7 @@ Action_Page :: struct {
     pointer: u32
     pressed: V2
     moved: bool
+    on_bar: bool // ...the list's scroll bar
     scroll_from: f32
     spot: Spot_Kind
     spot_index: i64
@@ -201,6 +202,7 @@ take_given_action :: (game: *Game) {
 // Where the page's parts are, in its frame.
 Action_Frame :: struct {
     wide: bool // the list beside the constructor, not over it
+    tray: V4 // the list's panel, its bronze's outside
     make: [2] V4 // Create and Import
     list: V4 // the rows' area
     work: V4 // the constructor's, and the slots'
@@ -251,13 +253,15 @@ action_frame :: (layout: Layout -> f: Action_Frame) {
         make_wide = 0.33 * size.x
         f.list = ⟨margin, under, make_wide, size.y - under - margin - foot⟩
         x := margin + make_wide + 0.55 * cell
+        f.tray = ⟨0, 0, x - 0.08 * cell, size.y⟩
         f.work = ⟨x, top, size.x - x - margin, size.y - top - margin⟩
     }
     else {
         make_wide = size.x - 2 * margin - buttons
         tall := Math.max(2.4 * cell, size.y - under - margin - 13.6 * cell)
-        f.list = ⟨margin, under, size.x - 2 * margin, tall - foot⟩
+        f.list = ⟨margin, under, size.x - 2 * margin, tall - 0.12 * cell - foot⟩
         from := under + tall + 0.3 * cell
+        f.tray = ⟨0, 0, size.x, from - 0.08 * cell⟩
         f.work = ⟨margin, from, size.x - 2 * margin, size.y - from - margin⟩
     }
 
@@ -394,31 +398,51 @@ chips_font :: (fonts: Fonts, a: Custom_Action, room: f32, cell: f32 -> font: Dra
 
 // The list's rows, down its area: their size, and how far it scrolls.
 List_Shape :: struct {
-    area: V4
+    area: V4 // where they're seen: to the foot of their panel, under its bronze
+    wide: f32 // a row's width: its area's, but the scroll bar's room where there's one
     tall: f32
     pitch: f32
-    seen: f32 // how much of its area is (the rest under the page's keyboard)
+    seen: f32 // how much of its area a row's brought into (the rest its foot's margin, or under the page's keyboard)
     most: f32 // how far it can be scrolled
+    barred: bool // more rows than fit: it has a scroll bar
 }
+
+BAR_ROOM :: 0.42 // what the scroll bar takes of a row's width, and its own (cells)
+BAR_WIDE :: 0.2
 
 list_shape :: (layout: Layout -> shape: List_Shape) {
     shape = ⟨⟩
     cell := cell_of(layout)
-    shape.area = action_frame(layout).list
+    f := action_frame(layout)
+    shape.area = f.list
     shape.tall = ACTION_ROW * cell
     shape.pitch = shape.tall + LIST_GAP * cell
-    shape.seen = shape.area.w
+    shape.seen = f.list.w
+    rows := f32'library.count * shape.pitch - LIST_GAP * cell
+    shape.barred = rows > f.list.w
+    shape.wide = f.list.z - (if shape.barred then BAR_ROOM else 0) * cell
+    if !action_page.picking then shape.area.w = f.tray.y + f.tray.w - INFO_PIPING * cell - f.list.y
     if editor.field != .NONE and !keyboard_at_hand() {
         board := keyboard_box(editor_size(layout), cell)
-        shape.seen = Math.clamp(board.y - 0.25 * cell - shape.area.y, shape.tall, shape.area.w)
+        shape.seen = Math.clamp(board.y - 0.25 * cell - shape.area.y, shape.tall, f.list.w)
     }
 
-    shape.most = Math.max(0, f32'library.count * shape.pitch - LIST_GAP * cell - shape.seen)
+    shape.most = Math.max(0, rows - shape.seen)
+}
+
+// The list's scroll bar, right of its rows (the user's "have a scroll bar when
+// there are too many actions"): its groove, its thumb, as tall of it as what's
+// in sight is of the rows, and how far the rows go for a pixel of the thumb.
+list_bar :: (shape: List_Shape, cell: f32 -> groove: V4, thumb: V4, ratio: f32) #pure {
+    groove = ⟨shape.area.x + shape.area.z - BAR_WIDE * cell, shape.area.y, BAR_WIDE * cell, shape.seen⟩
+    tall := Math.clamp(shape.seen * shape.seen / (shape.seen + shape.most), Math.min(0.8 * cell, shape.seen), shape.seen)
+    ratio = if shape.seen > tall then shape.most / (shape.seen - tall) else 0
+    thumb = ⟨groove.x, groove.y, groove.z, tall⟩
 }
 
 // Where a row of the list is.
 row_box :: (shape: List_Shape, i: i64 -> V4) {
-    return ⟨shape.area.x, shape.area.y + f32'i * shape.pitch - action_page.scroll, shape.area.z, shape.tall⟩
+    return ⟨shape.area.x, shape.area.y + f32'i * shape.pitch - action_page.scroll, shape.wide, shape.tall⟩
 }
 
 // The chosen row brought into sight, over the page's keyboard.
@@ -836,6 +860,11 @@ draw_actions :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
     parts := action_parts(layout)
     f := action_frame(layout)
     draw_editor_background(canvas, layout, cell)
+
+    // (the list's side a tray sunk in the page, dark, the page's bronze going
+    // round it too: the user's "make the left panel of the eitor distinct from
+    // the right")
+    fill_editor_box(canvas, layout, f.tray, INFO_RADIUS * cell, Draw.rgba(0x04070C, 0.5))
     draw_slots(canvas, layout, fonts, f, cell)
     a := shown_action()
     spots := `scratch page_spots(layout, fonts)
@@ -849,15 +878,46 @@ draw_actions :: (canvas: *Draw.Canvas, layout: Layout, fonts: Fonts) {
     }
 
     // (the rows cut to their area)
-    low, high := screen_box(layout, ⟨0, f.list.y - 0.1 * cell, f.list.x + f.list.z + 0.2 * cell, f.list.w + 0.2 * cell⟩)
+    shape := list_shape(layout)
+    low, high := screen_box(layout, ⟨0, shape.area.y - 0.1 * cell, f.tray.x + f.tray.z - 0.5 * INFO_PIPING * cell, shape.area.w + 0.2 * cell⟩)
     clip_screen(canvas, low, high)
     for s: spots { if s.scrolls then draw_spot(canvas, layout, fonts, s, cell, now) }
+
+    // (what's cut off, going under the buttons)
+    if action_page.scroll > 0 then draw_cut(canvas, layout, f, shape.area.y - 0.1 * cell, 1, cell)
+    if action_page.picking and action_page.scroll < shape.most then draw_cut(canvas, layout, f, shape.area.y + shape.area.w + 0.1 * cell, -1, cell)
     canvas.unclip()
+    if shape.barred then draw_list_bar(canvas, layout, shape, cell)
+    draw_piped(canvas, layout, f.tray, INFO_RADIUS * cell, INFO_PIPING * cell, false, cell)
     for s: spots { if !s.scrolls then draw_spot(canvas, layout, fonts, s, cell, now) }
     if a != null and editor.field == .NAME then draw_field(canvas, layout, fonts.label, .NAME, parts.name, a.name.as_string(), "Name", cell, now)
     if editor.field != .NONE and parts.keyboard.z > 0 then draw_keyboard(canvas, layout, fonts, parts.keyboard, cell)
     if editor.menu_open and editor.field != .NONE then draw_field_menu(canvas, layout, fonts, parts, cell)
     if action_page.menu != .NONE then draw_action_menu(canvas, layout, fonts, cell, now)
+}
+
+// The shadow on the list's rows where they're cut off across its tray: from
+// there, down (1) or up (-1).
+draw_cut :: (canvas: *Draw.Canvas, layout: Layout, f: Action_Frame, y: f32, way: f32, cell: f32) {
+    left := f.tray.x + INFO_PIPING * cell
+    right := f.tray.x + f.tray.z - INFO_PIPING * cell
+    to := y + way * 0.4 * cell
+    points := [4] V2⟦editor_place(layout, ⟨left, y⟩), editor_place(layout, ⟨right, y⟩), editor_place(layout, ⟨right, to⟩), editor_place(layout, ⟨left, to⟩)⟧
+    colours := [2] Draw.RGBA⟦Draw.rgba(0x0B0D11, 0.9), Draw.rgba(0x0B0D11, 0)⟧
+    canvas.fill_polygon(points, Draw.Gradient⟨from: points[0], to: points[3], colours: colours⟩)
+}
+
+// The list's scroll bar: a groove sunk in the tray, and in it a bronze thumb,
+// lit while it's held.
+draw_list_bar :: (canvas: *Draw.Canvas, layout: Layout, shape: List_Shape, cell: f32) {
+    groove, thumb, ratio := list_bar(shape, cell)
+    round := groove.z / 2
+    fill_editor_box(canvas, layout, groove, round, Draw.rgba(0x000000, 0.55))
+    stroke_editor_box(canvas, layout, groove, round, Math.max(1, 0.014 * cell), Draw.rgba(0xE8C27A, 0.22))
+    down := if ratio > 0 then Math.clamp(action_page.scroll, 0, shape.most) / ratio else 0
+    at := V4⟨thumb.x, thumb.y + down, thumb.z, thumb.w⟩
+    draw_bronze(canvas, editor_place(layout, at.xy + at.zw / 2), at.zw / 2, editor.angle, round)
+    if action_page.on_bar then fill_editor_box(canvas, layout, at, round, faded(EDITOR_LIT, 0.45))
 }
 
 // Words as lines no wider than that, as many as wrap_words gives.
@@ -1189,11 +1249,13 @@ step_actions :: (w: ^Window, layout: Layout, fonts: Fonts, pointers: [] Pointer)
             press_actions(w, layout, fonts, parts, pointer, local, now, cell)
         }
         else if action_page.held and pointer.id == action_page.pointer and !pointer.released {
-            drag_actions(layout, action_page.pressed.y - local.y, now, cell)
+            if action_page.on_bar then drag_bar(layout, local.y, cell)
+            else drag_actions(layout, action_page.pressed.y - local.y, now, cell)
         }
 
         if pointer.released and action_page.held and pointer.id == action_page.pointer {
             action_page.held = false
+            action_page.on_bar = false
             touched := action_page.spot
             action_page.spot = .NONE
             if !action_page.moved and touched != .NONE then touch_spot(w, touched, action_page.spot_index, pointer.at, now)
@@ -1221,6 +1283,32 @@ scrolling_area :: (layout: Layout -> V4) {
     if action_page.menu != .NONE then return ⟨0, 0, 0, 0⟩
 
     return list_shape(layout).area
+}
+
+// The list's scroll bar pressed, if that's where a finger went down (wider than
+// it's drawn, to the tray's bronze): its thumb held, brought there first from
+// anywhere else along it.
+press_bar :: (layout: Layout, local: V2, cell: f32 -> bool) {
+    shape := list_shape(layout)
+    if !shape.barred or action_page.menu != .NONE
+        return false
+
+    groove, thumb, ratio := list_bar(shape, cell)
+    left := shape.area.x + shape.wide + 0.04 * cell
+    reach := V4⟨left, groove.y - 0.1 * cell, groove.x + groove.z + 0.28 * cell - left, groove.w + 0.2 * cell⟩
+    if !inside_box(reach, local) or ratio <= 0
+        return false
+
+    top := thumb.y + action_page.scroll / ratio
+    if local.y < top or local.y > top + thumb.w then set_scrolled((local.y - thumb.w / 2 - groove.y) * ratio, layout)
+
+    return true
+}
+
+// ...and its thumb moved with the finger.
+drag_bar :: (layout: Layout, y: f32, cell: f32) {
+    _, _, ratio := list_bar(list_shape(layout), cell)
+    set_scrolled(action_page.scroll_from + (y - action_page.pressed.y) * ratio, layout)
 }
 
 // The finger down moved so far up from where it went down: past a little, a
@@ -1296,9 +1384,12 @@ press_actions :: (w: ^Window, layout: Layout, fonts: Fonts, parts: Editor_Parts,
     action_page.held = true
     action_page.pointer = pointer.id
     action_page.pressed = local
-    action_page.moved = false
+    action_page.on_bar = press_bar(layout, local, cell)
+    action_page.moved = action_page.on_bar
     action_page.scroll_from = scrolled()
     action_page.spot = .NONE
+    if action_page.on_bar then return
+
     if found.kind == .NONE {
         empty_press(pointer, now)
     }
@@ -1662,6 +1753,38 @@ the_wheel_scrolls_the_actions :: () #test {
     mouse_wheel.turned = -1000
     glide_actions(layout, 0)
     assert(action_page.scroll == 0, "no further than its top")
+}
+
+// The list has a scroll bar only where its rows are more than fit, beside them;
+// pressed at its foot it shows the last of them, and dragged to its top the
+// first; and it's none of it a press of the rows.
+the_bar_scrolls_the_actions :: () #test {
+    saved := library
+    defer library = saved
+    saved_page := action_page
+    defer action_page = saved_page
+    library = ⟨⟩
+    size := V2⟨2160, 1440⟩
+    layout := lay_out(size, equal_splits(4, size))
+    cell := cell_of(layout)
+    action_page = ⟨open: true⟩
+    for 1 <= 3 { if _ := new_action() is full then assert(false, "room") }
+    assert(!list_shape(layout).barred and row_box(list_shape(layout), 0).z == action_frame(layout).list.z, "three fit")
+    for 1 <= 27 { if _ := new_action() is full then assert(false, "room") }
+    shape := list_shape(layout)
+    groove, thumb, _ := list_bar(shape, cell)
+    row := row_box(shape, 0)
+    assert(shape.barred and row.x + row.z < groove.x and thumb.w < groove.w, "thirty don't")
+    middle := groove.x + groove.z / 2
+    assert(!press_bar(layout, ⟨row.x + row.z / 2, groove.y + groove.w / 2⟩, cell), "a row")
+    assert(press_bar(layout, ⟨middle, groove.y + groove.w - 1⟩, cell), "its foot")
+    assert(Math.abs(action_page.scroll - shape.most) < 1, "the last")
+    action_page.pressed = ⟨middle, groove.y + groove.w - 1⟩
+    action_page.scroll_from = action_page.scroll
+    drag_bar(layout, action_page.pressed.y - (groove.w - thumb.w) / 2, cell)
+    assert(Math.abs(action_page.scroll - shape.most / 2) < 1, "half way")
+    drag_bar(layout, groove.y - 100, cell)
+    assert(action_page.scroll == 0, "the first")
 }
 
 // A slot's action put in it, chosen by it, and taken out: the player's, and
