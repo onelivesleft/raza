@@ -592,7 +592,7 @@ throws**, each colour as its own element, as damage or commander damage.
   another, and from its icon to the tick by touch (the user's "test alll the
   actions").
   On the table it's one of Mana's symbols ("The user gets to pick from teh Mana
-  icons": 418, mana_glyphs.rain), in the colours chosen for it (the user's "put
+  icons": every one the font has, 448, mana_glyphs.rain), in the colours chosen for it (the user's "put
   a 5color below the icon to let the player choose how the icon should be
   colored": one of Magic's five, two running one into the other from its upper
   left to its lower right, or gold for three or more; black is ink, with a thin
@@ -643,9 +643,10 @@ throws**, each colour as its own element, as damage or commander damage.
   name at the top"). That side is a tray of its own, darker than the page and
   piped round in bronze as the page is, its rows going under the bronze at its
   foot ("make the left panel of the eitor distinct from the right"; on an
-  upright page it's the top of it). With more actions than fit, the rows are a
-  little narrower and a scroll bar stands right of them ("have a scroll bar when
-  there are too many actions"): a bronze thumb, as tall of its groove as what's
+  upright page it's the top of it). With more actions than fit, a scroll
+  bar stands right of them, against the tray's bronze ("have a scroll bar when
+  there are too many actions", "make the list scrollbar flush with the right
+  side"): a bronze thumb, as tall of its groove as what's
   in sight is of the rows, dragged, or brought to where its groove's touched;
   the rows are still dragged and flicked, and the wheel scrolls them. On its right that one: its symbol, big, its two corners'
   buttons on it (a faint + where there's none), and beside it ("draw icon bigger
@@ -653,27 +654,34 @@ throws**, each colour as its own element, as damage or commander damage.
   sentence, and its clauses as chips, a row each, a chip touched opening what it can be; "+ then" while it
   has fewer than three; and the range of each of its numbers asked for. The
   symbol and each corner are touched to choose from every symbol, in a grid
-  that goes to the top and bottom of its panel ("remove the top and bottom
-  padding from the icon select panel"), no entry first, in outline ("dont use x,
-  use the no entry sign fro mdi", "use the outline version of the top left icon
-  in the icon grid"), which is none: an apt one, gold in the grid while none's
-  chosen. Under the symbol is the five-colour button, on glass, those chosen
+  that goes to the bottom of its panel ("remove the top and bottom padding from
+  the icon select panel"), with a scroll bar as the list's ("show a scrollbar on
+  the icon picker") and over it a search ("add a search filter text input to the
+  icon picker"): by Mana's names for them and by what they show (GLYPH_NAMES:
+  "tower" finds defender's), ranked as the commanders' search is. A keyboard at
+  hand types into it at once; without one it's touched for the page's own, the
+  grid kept above that. First is no entry, MDI's cancel ("use mdi cancel for teh
+  top  left icon in the icon picker"), whatever's searched for ("it always
+  shows, refardless of filter"), which is none: an apt one, gold in the grid
+  while none's chosen. Under the symbol is the five-colour button, on glass, those chosen
   lit: touched it opens the pentagon of toggles the table has, half as big
   again, the page dark but for it and the symbol above, which changes as they're
   touched; one touched in its middle, or off it, closes it. At its top right
   delete, the QR code (which starts picking a group:
   each row touched picked, the chosen one to start with, then the code made of
   them) and close.
-  These stand over the slots, sharing their panel's left edge, all of it
-  together in the middle of the right of the page, not the slots alone, which
-  left the rest too far right ("move the right panel contents left a bit,
-  arrange them so they look good", after the user's "center the assignment panel in the right
-  panel. move the edit section down half way, aligned horizontally with the
+  These stand over the slots, which are in the middle of their side of the page
+  ("center the assignemtn panel in its panel"). The rest shares a left edge of
+  its own, left of the slots', the whole of it about the middle ("move the right
+  panel contents left a bit, arrange them so they look good", after the user's
+  "center the assignment panel in the right panel. move the edit section down half way, aligned horizontally with the
   assignemtt panel. move the icon and description down and over a bit"): the
   symbol and its sentence below the buttons at the top (the symbol half its
   width left of that edge, its sentence wrapped as far from the panel's right as
   the symbol is from its left: "move the icon left half its width, wrap the text
-  on the right so it leaves a margin the same gap as the left of the icon"), the clauses from half
+  on the right so it leaves a margin the same gap as the left of the icon"; a
+  number, or X, Y or Z, goes down to the word it's of, here as wherever words are
+  wrapped: "when wrapping avoid leaving a number at the end of a line"), the clauses from half
   way down to the slots, "then" hanging left of them. More rows than fit there
   begin higher, to the five-colour button at most, then come closer together; a
   row too wide from there begins further left. There's no help text on it
