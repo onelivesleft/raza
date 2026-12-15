@@ -670,7 +670,10 @@ throws**, each colour as its own element, as damage or commander damage.
   arrange them so they look good", after the user's "center the assignment panel in the right
   panel. move the edit section down half way, aligned horizontally with the
   assignemtt panel. move the icon and description down and over a bit"): the
-  symbol and its sentence below the buttons at the top, the clauses from half
+  symbol and its sentence below the buttons at the top (the symbol half its
+  width left of that edge, its sentence wrapped as far from the panel's right as
+  the symbol is from its left: "move the icon left half its width, wrap the text
+  on the right so it leaves a margin the same gap as the left of the icon"), the clauses from half
   way down to the slots, "then" hanging left of them. More rows than fit there
   begin higher, to the five-colour button at most, then come closer together; a
   row too wide from there begins further left. There's no help text on it
