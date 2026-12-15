@@ -3,6 +3,17 @@
 What each version of Raza added, the newest first. From 0.1.7 on, each is a
 [GitHub release](https://github.com/onelivesleft/raza/releases), but for 0.1.8.
 
+## 0.1.23 (2026-12-15)
+
+Windows, Android and the web.
+
+Changed:
+
+- On the web, a browser that can't give a phone's graphics chip all of WebGPU
+  (Chrome on a European Galaxy S22, say) is asked for its simpler kind, which
+  draws Raza the same. Where there's neither, the page says so, with the app to
+  get instead.
+
 ## 0.1.22 (2026-12-15)
 
 Windows, Android and the web.
