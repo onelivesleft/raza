@@ -2,30 +2,33 @@
 
 What's wanted next. Each item says enough to start on; one in the user's
 own shorthand, whose detail isn't written down yet, says so: ask before
-starting it.
+starting it. What each version added is in [CHANGES.md](CHANGES.md).
 
-## The user's (ask for the detail)
+## Wanted
 
-- [ ] **Particle attack.** (The user's words; detail not written down.)
-- [ ] **Life count hits.** (The user's words: perhaps how a life total
-  shows a hit as a volley lands. Ask.)
-- [ ] **Fix life count spinners.** (The user's words: the life drums.
-  Since this was written, a drum opened again after a ticked turn showed
-  that turn as its change (fixed), and its tick gained + and - squares.
-  Ask what's still wrong.)
-- [ ] **Digit positions.** (The user's words: perhaps where a life total's
-  digits sit, now that its place is a fixed width for its count of digits.
-  Ask.)
-- [ ] **21s.** (The user's words: perhaps what's shown at 21 commander
-  damage from one commander, the lethal amount. Ask.)
-
-## Known follow-ups
-
-- [ ] **Linux and Android.** Raza is Windows' alone for now (Vulkan, the
-  tablet's display and touch). Android is rain's TODO 94.
+- [ ] **A Mac's 0.1.21.** The newest Mac release is 0.1.12's, so that's what
+  the website's Mac button gives, and a Mac's Raza finds nothing later to
+  update to. It's published on a Mac, from the code the version's tag is on:
+  `rain preset=macos_release -publish src/raza.rain`.
+- [ ] **Linux.** Raza has no Linux build: no preset for one, and nothing tried
+  there. rain has what it draws and plays with (Vulkan, windows, sound), but
+  its Linux windows have no touch events yet, which a tablet needs.
 
 ## Done
 
+- [x] **Android** (0.1.11), with a Mac's (0.1.12) and the web's (0.1.11).
+- [x] **The user's list of November**, each a few words whose detail was never
+  written down, and each since overtaken by work the user asked for. If one
+  meant something else, it goes back above, with the detail:
+  - **Particle attack**: attacks as orbs that streak to the target (0.1.0), and
+    poison as liquid venom (0.1.16, 0.1.17).
+  - **Life count hits**: the wheels turn and recoil as an attack lands (0.1.4).
+  - **Fix life count spinners**: the drums a tap opened are gone, ivory wheels
+    always there in their place (0.1.4, 0.1.6).
+  - **Digit positions**: every life total is one size in a slot of its own
+    (0.1.9), placed where its part has the most room (0.1.21).
+  - **21s**: a commander's chip is amber from 18 and crimson at 21, and a player
+    out by it has a banner saying so, with the commander's name.
 - [x] **One slow start after the surface shader changes** (2026-11-29).
   It had grown: cold (the shader changed by one constant, so neither
   cache had it), a release build's first frame came 19 s from the start,
@@ -42,7 +45,6 @@ starting it.
   release build's frame while a line's dragged (`-scene:lines`, its end
   swung back and forth) is 3.05 ms of work on average against 5.69 at
   rest, so there's nothing to cut.
-
 - [x] Input in `src/input.rain`: what each key and touch does (the
   settings, a confirm, options, a number grid, an open drum, the pill, a
   part's controls, a divider line) and how each held gesture follows its
