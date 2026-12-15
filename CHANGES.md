@@ -9,7 +9,7 @@ Added:
 
 - **Custom actions**, made from clauses ("all opponents lose X life, then you
   gain that much life"): up to three clauses, with X, Y and Z asked for as it's
-  used. A player has three of their own and three for each deck.
+  used, and nothing to confirm where there's one number it can be. A player has three of their own and three for each deck.
 - A page to make and assign them: the list of actions, what each does, and
   which the player and their deck have. Create starts with a random one.
 - A symbol and colours for each action, from all 448 of Mana's symbols, found

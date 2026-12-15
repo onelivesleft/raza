@@ -622,8 +622,10 @@ throws**, each colour as its own element, as damage or commander damage.
   with the arrow, as an attack is ("If it's targetted it will use the arrow and
   be a drag"), and confirmed in the circle: with X, by how far it's dragged,
   nine numbers from its lowest, then the number grid ("an x with a target uses
-  the arrow drag damage confirm"); with none, the circle alone, with no other
-  numbers round it. One with no target is tapped, done at once, or with X
+  the arrow drag damage confirm"). With one number it can be, its own or an X's
+  with a range of one, it's done as it's let go, with no circle ("if an action
+  drag-targets and only has one possible value, dont show the damage confirm").
+  One with no target is tapped, done at once, or with X
   asks the number grid ("an X without a target uses the damage picker"). With
   more than one number, the first is chosen so, then the grid opens again for
   each of the others, its clause in words over its keys ("You gain Y life");
