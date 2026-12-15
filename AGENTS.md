@@ -104,6 +104,7 @@ build/raza_debug.exe -scene:table -quit_after:6 -live_shot:folder    the live wi
 | `src/swap.rain` | Two players swapped: a profile button held, its icon dragged to another part |
 | `src/custom_actions.rain` | Custom actions: their clauses, the library, which is whose (`custom_of`), what they say and do, storing them |
 | `src/action_page.rain` | The action page: the list, an action's page, its menus and symbols |
+| `src/action_places.rain` | Where custom actions are on the table: the player's left of their life, their deck's right |
 | `src/action_play.rain` | Custom actions on the table: their icons, drags, taps and colours |
 | `src/action_code.rain` | Actions as a QR code's bytes, and back |
 | `src/mana_glyphs.rain` | Mana's symbols an action can have |

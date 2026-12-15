@@ -151,6 +151,7 @@ Raza :: program {
 #include "action_code.rain"
 #include "action_glyphs.rain"
 #include "action_page.rain"
+#include "action_places.rain"
 #include "action_play.rain"
 #include "backlit_glass.rain"
 #include "brushed_bronze.rain"
@@ -1305,18 +1306,30 @@ draw_commander_pip :: (canvas: *Draw.Canvas, commander: i32, at: V2, radius: f32
 }
 
 // Where a player's icon for an attack is (one they've turned on; plain
-// damage's for one they haven't).
+// damage's for one they haven't): the attacks in lines above their life, the
+// custom actions either side of it (action_places.rain).
 attack_icon :: (layout: Layout, game: Game, k: i64, kind: Action, partner := false -> V2) {
-    seat := layout.seats[k]
     slots, n, together := attack_slots_of(game, k)
     *i: i64 = 0
+    *rows: i64 = 0
     for slot, idx: slots[:n] {
-        if slot.kind == kind and slot.partner == partner {
-            i = idx
-            break
-        }
+        if slot.kind == kind and slot.partner == partner then i = idx
+        if !is_custom(slot.kind) then rows += 1
     }
 
+    if rows == n
+        return row_icon(layout, k, i, rows, together)
+
+    spots := action_spots(layout, game, k)
+    if i >= rows and i - rows < spots.among.count and spots.among[i - rows] < 0
+        return spots.at[i - rows]
+
+    return row_icon(layout, k, if i < rows then i else rows + spots.among[i - rows], rows + spots.among_count, together)
+}
+
+// Where the `i`'th of a part's `n` attacks is, in the lines above its life.
+row_icon :: (layout: Layout, k: i64, i: i64, n: i64, together: i64 -> V2) {
+    seat := layout.seats[k]
     if seat.pinched
         return placed(seat.icon, seat.angle, pinched_place(layout, k, i, n))
 
@@ -1370,20 +1383,6 @@ seat_attack_clearance :: (layout: Layout, seat: Seat -> f32) #pure {
     }
 
     return least
-}
-
-// Whether the attacks a game starts with, and as many custom actions as a
-// player and their deck can have, all fit in a part.
-most_attacks_fit :: (layout: Layout, k: i64 -> bool) #pure {
-    count := 3 + ACTION_PLACES
-    seat := layout.seats[k]
-    across, squeeze, down := attack_rows(layout, k, count, 3)
-    for i: 0 < count {
-        if !attack_fits(layout, seat, placed(seat.icon, seat.angle, row_place(i, count, 3, across, squeeze, down, widget_cell(layout))))
-            return false
-    }
-
-    return true
 }
 
 // Whether a part's three attacks a game starts with fit in a row at its spot.
@@ -5437,11 +5436,14 @@ drum_shape :: (fonts: Fonts, drum: Life_Drum -> shape: Drum_Shape) {
 // wheels' slot's half size, and how far down the odometer below reaches.
 // (or of `wheels` wheels, `blank` of them blank, and a minus: on_own_life's)
 slot_extent_for :: (size: f32, wheels: i64 = DRUM_LEAST_WHEELS, blank: i64 = 0, minus := false -> half: V2, foot: f32) #pure {
-    digit := size * LIFE_DIGIT_SHARE
-    cap := size * LIFE_CAP_SHARE
-    shape := drum_shape_of(digit, cap, (700.0 / 1080.0) * size * DRUM_CHANGE, wheels, blank, minus)
+    shape := drum_shape_of(size * LIFE_DIGIT_SHARE, size * LIFE_CAP_SHARE, counter_cap_for(size), wheels, blank, minus)
     half = shape.half
     foot = shape.foot
+}
+
+// How tall the change's odometer's capitals are, for life totals of a size.
+counter_cap_for :: (size: f32 -> f32) #pure {
+    return (700.0 / 1080.0) * size * DRUM_CHANGE
 }
 
 slot_half_for :: (size: f32 -> V2) #pure {
@@ -6415,15 +6417,34 @@ PAIR_REACH :: 0.45
 TAX_ODOMETER_GAP :: 0.12
 
 tax_place :: (seat: Seat, fonts: Fonts, drum: Life_Drum, widget: f32, tax: i32 -> V2) {
-    shape := drum_shape(fonts, drum)
-    _, last, radius, rim := tax_capsule(widget, f32'fonts.widget.small.text_width("+«tax»"))
-    counter_cap := f32'fonts.change.cap_height
-    window_left := shape.counter_x - shape.counter_cylinder / 2 - counter_cap * (SLOT_END + SLOT_GAP + GROOVE_LIP)
+    return tax_spot(seat, tax_frame(fonts, drum, widget, tax, 0), false)
+}
+
+// What a player's taxes are placed by: their wheels, the odometer's
+// capitals' height, and how wide each "+N" is (their main commander's, and its
+// partner's).
+Tax_Frame :: struct {
+    shape: Drum_Shape
+    counter_cap: f32
+    widget: f32
+    text: f32
+    partner_text: f32
+}
+
+tax_frame :: (fonts: Fonts, drum: Life_Drum, widget: f32, tax: i32, partner_tax: i32 -> Tax_Frame) {
+    small := fonts.widget.small
+    return ⟨drum_shape(fonts, drum), f32'fonts.change.cap_height, widget, f32'small.text_width("+«tax»"), f32'small.text_width("+«partner_tax»")⟩
+}
+
+tax_spot :: (seat: Seat, frame: Tax_Frame, partner: bool -> V2) #pure {
+    shape := frame.shape
+    _, last, radius, rim := tax_capsule(frame.widget, if partner then frame.partner_text else frame.text)
+    window_left := shape.counter_x - shape.counter_cylinder / 2 - frame.counter_cap * (SLOT_END + SLOT_GAP + GROOVE_LIP)
     reach := last.x + radius + rim
 
     // (its commander and "+N" together about the odometer's row: the "+N"
     // hangs below the commander's middle by last.y)
-    return placed(seat.middle, seat.angle, V2⟨window_left - TAX_ODOMETER_GAP * widget - reach, shape.counter_y - last.y / 2⟩)
+    return placed(seat.middle, seat.angle, V2⟨window_left - TAX_ODOMETER_GAP * frame.widget - reach, shape.counter_y - last.y / 2⟩)
 }
 
 // With a partner, the second tax button sits to the left of the normal one,
@@ -6445,12 +6466,17 @@ TAX_LIFTS :: 40
 TAX_ASIDE :: 0.2
 
 tax_place_for :: (layout: Layout, k: i64, fonts: Fonts, drum: Life_Drum, widget: f32, tax: i32, has_partner := false, partner := false, partner_tax: i32 = 0 -> V2) {
+    return tax_spot_for(layout, k, tax_frame(fonts, drum, widget, tax, partner_tax), has_partner, partner)
+}
+
+tax_spot_for :: (layout: Layout, k: i64, frame: Tax_Frame, has_partner: bool, partner: bool -> V2) {
     seat := layout.seats[k]
-    main_at := tax_place(seat, fonts, drum, widget, tax)
+    widget := frame.widget
+    main_at := tax_spot(seat, frame, false)
     if !has_partner then return main_at
 
-    if outer := outer_tax_place(layout, k, fonts, drum, widget, tax, partner_tax) is not absent
-        return if partner then tax_place(seat, fonts, drum, widget, partner_tax) else outer
+    if outer := outer_tax_spot(layout, k, frame) is not absent
+        return if partner then tax_spot(seat, frame, true) else outer
 
     if !partner then return main_at
 
@@ -6461,8 +6487,7 @@ tax_place_for :: (layout: Layout, k: i64, fonts: Fonts, drum: Life_Drum, widget:
         if tax_fits(layout, k, below, widget) then return below
     }
 
-    shape := drum_shape(fonts, drum)
-    across := odometer_right(fonts, shape) + (TAX_ODOMETER_GAP + TAX_HALF) * widget
+    across := odometer_end(frame.shape, frame.counter_cap) + (TAX_ODOMETER_GAP + TAX_HALF) * widget
     level := local_of(seat.middle, seat.angle, main_at).y
     for lift: 0 < TAX_LIFTS {
         raised := placed(seat.middle, seat.angle, V2⟨across, level - TAX_LIFT * f32'lift * widget⟩)
@@ -6478,15 +6503,20 @@ TAX_HALF :: 0.4
 // Where the change's odometer's window ends on its right, its groove with it
 // (from the wheels' middle).
 odometer_right :: (fonts: Fonts, shape: Drum_Shape -> f32) {
-    return shape.counter_x + shape.counter_cylinder / 2 + f32'fonts.change.cap_height * (SLOT_END + SLOT_GAP + GROOVE_LIP)
+    return odometer_end(shape, f32'fonts.change.cap_height)
+}
+
+odometer_end :: (shape: Drum_Shape, counter_cap: f32 -> f32) #pure {
+    return shape.counter_x + shape.counter_cylinder / 2 + counter_cap * (SLOT_END + SLOT_GAP + GROOVE_LIP)
 }
 
 // A main commander's tax's place left of its partner's: level with it, or
 // raised beside the wheels; absent where the part has no room for it.
-outer_tax_place :: (layout: Layout, k: i64, fonts: Fonts, drum: Life_Drum, widget: f32, tax: i32, partner_tax: i32 -> V2) [absent] {
+outer_tax_spot :: (layout: Layout, k: i64, frame: Tax_Frame -> V2) [absent] {
     seat := layout.seats[k]
-    partner_at := tax_place(seat, fonts, drum, widget, partner_tax)
-    _, left_last, left_radius, left_rim := tax_capsule(widget, f32'fonts.widget.small.text_width("+«tax»"))
+    widget := frame.widget
+    partner_at := tax_spot(seat, frame, true)
+    _, left_last, left_radius, left_rim := tax_capsule(widget, frame.text)
     step := 0.37 * widget + TAX_PAIR_GAP * widget + left_last.x + left_radius + left_rim
     beside := placed(partner_at, seat.angle, V2⟨-step, 0⟩)
     if tax_fits(layout, k, beside, widget) then return beside

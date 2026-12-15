@@ -3,6 +3,13 @@
 What each version of Raza added, the newest first. From 0.1.7 on, each is a
 [GitHub release](https://github.com/onelivesleft/raza/releases), but for 0.1.8.
 
+## Not released yet
+
+Changed:
+
+- A player's own custom actions are to the left of their life total, and their
+  deck's to the right.
+
 ## 0.1.21 (2026-12-15)
 
 Windows, Android and the web.

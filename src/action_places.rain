@@ -1,0 +1,507 @@
+////////////////////////////////
+// Where custom actions are on the table: the player's left of their life
+// total, their deck's right of it (the user's "put player actions to the left
+// of the life total, and deck actions to the right of the life total").
+// Each side's stand as near the wheels as they can, about the wheels' middle:
+// in a column where there's room for one, else two abreast, else in a row,
+// closer together before they're scattered; clear of all that's round the
+// wheels (the chips, the life buttons, tax and counters), the attacks above
+// them and the buttons in the part's corners.
+
+// All a part's actions are placed by, so they're placed again only as it
+// changes.
+Side_Key :: struct {
+    seat: Seat
+    size: V2
+    splits: Splits
+    zoom: f32
+    widget_scale: f32
+    life: Life_Measures
+    wheels: i64
+    badges: i64
+    paired: [MAX_PLAYERS] bool
+    chips: bool
+    tax: i64 // its digits, 0 with none
+    partner_tax: i64
+    own_chips: i64
+    life_buttons: bool
+    crest: bool
+    attacks: i64
+    together: i64
+    players: i64 // how many of the player's, and their deck's
+    decks: i64
+}
+
+Side_Cache :: struct {
+    made: [MAX_PLAYERS] bool
+    keys: [MAX_PLAYERS] Side_Key
+    spots: [MAX_PLAYERS] Action_Spots
+}
+
+side_cache: Side_Cache
+
+// What a part's actions keep clear of, beside its life: places from the life's
+// middle, as its player sees it, and how far from each an action's middle is.
+Side_Room :: struct {
+    half: V2 // the wheels' slot, and how far down the odometer reaches
+    foot: f32
+    at: [48] V2
+    reach: [48] f32
+    count: i64
+}
+
+keep_clear :: (room: *Side_Room, at: V2, reach: f32) {
+    if room.count >= room.at.count then return
+
+    room.at[room.count] = at
+    room.reach[room.count] = reach
+    room.count += 1
+}
+
+side_key :: (layout: Layout, game: Game, k: i64 -> key: Side_Key) {
+    slots, count, together := attack_slots_of(game, k)
+    *players := 0
+    *decks := 0
+    for slot: slots[:count] {
+        if !is_custom(slot.kind) then continue
+
+        if place_of(slot.kind) < ACTION_COLUMNS then players += 1 else decks += 1
+    }
+
+    taxed := uses_commander_tax(game.format)
+    own := uses_commander_damage(game.format)
+    key = ⟨
+        seat: layout.seats[k],
+        size: layout.size,
+        splits: layout.splits,
+        zoom: layout.zoom,
+        widget_scale: layout.widget_scale,
+        life: life_measures_for(layout),
+        wheels: Math.max(digits_in(game.life[k]), DRUM_LEAST_WHEELS),
+        badges: badge_count(game, k),
+        paired: paired_chips(game, k),
+        chips: own,
+        tax: if taxed then digits_in(game.tax[k]) else 0,
+        partner_tax: if taxed and team_second_commander(game, k) >= 0 then digits_in(game.tax_partner[k]) else 0,
+        own_chips: if own then i64'(game.commander[k][k] > 0) + i64'(game.commander_partner[k][k] > 0) else 0,
+        life_buttons: has_attack(game.attacks[k], .GAIN_ONE),
+        crest: is_immortal(game, k),
+        attacks: count - players - decks,
+        together: together,
+        players: players,
+        decks: decks,
+    ⟩
+}
+
+// How wide a tax's "+N" is, in widget cells, with no font to measure it by.
+TAX_SIGN_WIDE :: 0.15
+TAX_DIGIT_WIDE :: 0.15
+
+side_room :: (layout: Layout, k: i64, key: Side_Key -> room: Side_Room) {
+    room = ⟨⟩
+    seat := layout.seats[k]
+    cell := widget_cell(layout)
+    shape := drum_shape_of(key.life.digit, key.life.cap, key.life.counter_cap, key.wheels, 0, false)
+    room.half = shape.half
+    room.foot = shape.foot
+    reach := DAMAGE_ICON_RADIUS * cell
+
+    // (the chips, the life buttons beyond them, and the counters)
+    width := 2 * shape.half.x
+    drop := (shape.foot - shape.half.y) / 2
+    chips, partners := chip_places(layout, k, width, shape.half.y + shape.foot, has_poison: key.badges > 0, badges: key.badges, drop: drop, paired: key.paired)
+    chip := CHIP_RADIUS * cell
+    if key.chips {
+        for j: 0 < layout.count {
+            if j == k then continue j
+
+            for at: [2] V2⟦chips[j], partners[j]⟧ { keep_clear(room, local_of(seat.middle, seat.angle, at), chip + reach) }
+        }
+    }
+
+    if key.life_buttons {
+        for kind: LIFE_SHORTCUTS {
+            at := life_shortcut_place(layout, k, kind, chips, partners, width)
+            keep_clear(room, local_of(seat.middle, seat.angle, at), 0.32 * cell + reach)
+        }
+    }
+
+    for i: 0 < key.badges {
+        at := local_of(seat.middle, seat.angle, chips[k]) + badge_offset(i, key.badges, Math.clamp(chip_cache.across[k], 1, key.badges)) * cell
+        keep_clear(room, at, 0.40 * cell + reach)
+    }
+
+    // (the tax, and a player's own commanders' chips, by the odometer)
+    frame := Tax_Frame⟨shape: shape, counter_cap: key.life.counter_cap, widget: cell, text: TAX_SIGN_WIDE * cell + TAX_DIGIT_WIDE * cell * f32'key.tax, partner_text: TAX_SIGN_WIDE * cell + TAX_DIGIT_WIDE * cell * f32'key.partner_tax⟩
+    for partner: [2] bool⟦false, true⟧ {
+        if key.tax == 0 or (partner and key.partner_tax == 0)
+            continue partner
+
+        at := local_of(seat.middle, seat.angle, tax_spot_for(layout, k, frame, key.partner_tax > 0, partner))
+        keep_clear(room, at + V2⟨0.14, 0.05⟩ * cell, 0.42 * cell + reach)
+    }
+
+    for i: 0 < key.own_chips {
+        at := V2⟨odometer_end(shape, frame.counter_cap) + TAX_ODOMETER_GAP * cell + chip + f32'i * CHIP_PAIR * cell, shape.counter_y⟩
+        keep_clear(room, at, chip + reach)
+    }
+
+    if key.crest then keep_clear(room, crest_corner(shape.half), 0.36 * cell + reach)
+
+    // (the buttons in the part's corners)
+    corners := corner_controls(layout, k)
+    for at, i: corners.at { keep_clear(room, local_of(seat.middle, seat.angle, at), corners.radii[i] + reach) }
+}
+
+// The places tried, SIDE_STEP of a widget cell apart: so many out from the
+// life's middle, and up and down from it. The actions' distances apart, in
+// those steps: as far as the attacks', then closer. What an arrangement wider
+// than a column counts as, in steps further away, for each more abreast.
+SIDE_STEP :: 0.1
+SIDE_OUT :: 90
+SIDE_LEVELS :: 45
+SIDE_APART :: [4] i64⟦10, 9, 8, 7⟧
+SIDE_WIDER :: 4
+SIDE_OVER :: 20 // ...and one above or below the wheels, not beside them
+
+// How far from all that's there they're kept, as shares of its reach: a
+// little over it (so a symbol in an action's corner is clear too), and less
+// where there's no room.
+SIDE_EASES :: [4] f32⟦1.15, 1, 0.9, 0.8⟧
+
+// A place an action can be: so many steps out and down from the life, and how
+// clear it is (side_places').
+Side_Place :: struct {
+    out: i64
+    level: i64
+    clear: f32
+}
+
+// Where `count` actions go on a side of a part's life (-1 its player's left,
+// 1 their right), from the life's middle as they see it, in order from the
+// top, left to right; and whether there's room for them.
+side_places :: (layout: Layout, k: i64, room: Side_Room, side: f32, count: i64 -> places: [ACTION_COLUMNS] V2, fit: bool) {
+    with scratch.rewind()
+    places = ⟨⟩
+    fit = true
+    if count == 0 then return
+
+    seat := layout.seats[k]
+    step := SIDE_STEP * widget_cell(layout)
+    reach := DAMAGE_ICON_RADIUS * widget_cell(layout)
+    points := seat.outline[:seat.count]
+    right := placed(⟨0, 0⟩, seat.angle, ⟨step, 0⟩)
+    down := placed(⟨0, 0⟩, seat.angle, ⟨0, step⟩)
+
+    place_at :: (out: i64, level: i64 -> V2) { return V2⟨side * f32'out, f32'level⟩ * step }
+
+    // (the places an action can be, and how clear each is of what's there, the
+    // least share of its reach: only these are searched, there being few of
+    // them where there's little room; too big for the stack, deep in a
+    // frame's drawing)
+    *clear: [(SIDE_OUT + 1) * (2 * SIDE_LEVELS + 1)] f32 in scratch
+    *frees: [(SIDE_OUT + 1) * (2 * SIDE_LEVELS + 1)] Side_Place in scratch
+    *free_count: i64 = 0
+    least_out := SIDE_APART[# - 1] / 2
+    for out: least_out <= SIDE_OUT {
+        for level: 0 - SIDE_LEVELS <= SIDE_LEVELS {
+            at := place_at(out, level)
+            beyond := V2⟨Math.max(Math.abs(at.x) - room.half.x, 0), Math.max(Math.max(0 - room.half.y - at.y, at.y - room.foot), 0)⟩
+            if Math.dot(beyond, beyond) < reach * reach
+                continue level
+
+            *least: f32 = SIDE_EASES[0] * SIDE_EASES[0]
+            for other, i: room.at[:room.count] {
+                off := at - other
+                least = Math.min(least, Math.dot(off, off) / (room.reach[i] * room.reach[i]))
+                if least < SIDE_EASES[# - 1] * SIDE_EASES[# - 1]
+                    continue level
+            }
+
+            world := seat.middle + right * (side * f32'out) + down * f32'level
+            if !attack_fits(layout, seat, world) then continue level
+
+            share := Math.min(Math.sqrt(least), clearance(world, points) / reach * SIDE_EASES[0])
+            if share < SIDE_EASES[# - 1]
+                continue level
+
+            clear[out * (2 * SIDE_LEVELS + 1) + level + SIDE_LEVELS] = share
+            frees[free_count] = ⟨out, level, share⟩
+            free_count += 1
+        }
+    }
+
+    fit = false
+    if free_count < count then return
+
+    is_free :: (out: i64, level: i64, ease: f32 -> bool) {
+        if out < 0 or out > SIDE_OUT or level < 0 - SIDE_LEVELS or level > SIDE_LEVELS
+            return false
+
+        return clear[out * (2 * SIDE_LEVELS + 1) + level + SIDE_LEVELS] >= ease
+    }
+
+    first := i64'Math.ceil((room.half.x + reach) / step)
+    for ease: SIDE_EASES {
+        for apart: SIDE_APART {
+            *best := 1000
+            for across: 1 <= count {
+                // (the first one's place: the top line's, its left end)
+                rows := (count + across - 1) / across
+                first_column := if side > 0 then 0 else Math.min(across, count) - 1
+                for free: frees[:free_count] {
+                    out := free.out - first_column * apart
+                    level := free.level + (rows - 1) * apart / 2
+                    away := out - first + (across - 1) * SIDE_WIDER + Math.abs(level)
+                    if out < first or away >= best or free.clear < ease
+                        continue free
+
+                    *spots: [ACTION_COLUMNS] V2
+                    for i: 0 < count {
+                        row := i / across
+                        in_row := Math.min(across, count - row * across)
+                        column := if side > 0 then i % across else in_row - 1 - i % across
+                        spot_out := out + column * apart
+                        spot_level := free.level + row * apart
+                        if !is_free(spot_out, spot_level, ease) then continue free
+
+                        spots[i] = place_at(spot_out, spot_level)
+                    }
+
+                    best = away
+                    places = spots
+                }
+            }
+
+            if best < 1000 {
+                fit = true
+                return
+            }
+        }
+    }
+
+    // (no room for them together: each in the nearest place there is on that
+    // side, above or below the wheels where there's none beside them)
+    for ease: SIDE_EASES {
+        for apart: SIDE_APART[1:] {
+            *chosen: [ACTION_COLUMNS] Side_Place
+            *found: i64 = 0
+            for each: 1 <= count {
+                *best := 1000
+                *nearest: Side_Place
+                for free: frees[:free_count] {
+                    away := (if free.out >= first then free.out - first else SIDE_OVER + first - free.out) + Math.abs(free.level)
+                    if away >= best or free.clear < ease or 2 * free.out < apart
+                        continue free
+
+                    for other: chosen[:found] {
+                        off_out := free.out - other.out
+                        off_level := free.level - other.level
+                        if off_out * off_out + off_level * off_level < apart * apart
+                            continue free
+                    }
+
+                    best = away
+                    nearest = free
+                }
+
+                if best == 1000 then break each
+
+                // (in order from the top)
+                *at := found
+                while at > 0 and chosen[at - 1].level > nearest.level {
+                    chosen[at] = chosen[at - 1]
+                    at -= 1
+                }
+
+                chosen[at] = nearest
+                found += 1
+            }
+
+            if found < count then continue apart
+
+            for spot, i: chosen[:count] { places[i] = place_at(spot.out, spot.level) }
+            fit = true
+
+            return
+        }
+    }
+}
+
+// Where a part's actions are, on the table: the player's that are on, then
+// their deck's. Each is at its place beside the life, or where that side has
+// no room for it (a narrow part, full of other things), among the attacks in
+// their lines above the life, after them: which of those it is there, or -1.
+Action_Spots :: struct {
+    at: [ACTION_PLACES] V2
+    among: [ACTION_PLACES] i64 = ⟦-1, -1, -1, -1, -1, -1⟧
+    among_count: i64
+}
+
+action_spots :: (layout: Layout, game: Game, k: i64 -> Action_Spots) {
+    key := side_key(layout, game, k)
+    if !side_cache.made[k] or !(side_cache.keys[k] == key) {
+        side_cache.spots[k] = placed_actions(layout, k, key)
+        side_cache.made[k] = true
+        side_cache.keys[k] = key
+    }
+
+    return side_cache.spots[k]
+}
+
+placed_actions :: (layout: Layout, k: i64, key: Side_Key -> spots: Action_Spots) {
+    spots = ⟨⟩
+    seat := layout.seats[k]
+    round := side_room(layout, k, key)
+
+    // (each time with one fewer on a side that hasn't room, and the attacks'
+    // lines with it in them)
+    *players := key.players
+    *decks := key.decks
+    loop {
+        *room := round
+        rows := key.attacks + key.players - players + key.decks - decks
+        for i: 0 < rows {
+            keep_clear(room, local_of(seat.middle, seat.angle, row_icon(layout, k, i, rows, key.together)), 0.80 * widget_cell(layout))
+        }
+
+        left, left_fits := side_places(layout, k, room, -1, players)
+        right, right_fits := side_places(layout, k, room, 1, decks)
+        if !left_fits then players -= 1
+        if !right_fits then decks -= 1
+        if !left_fits or !right_fits
+            continue
+
+        for i: 0 < players { spots.at[i] = placed(seat.middle, seat.angle, left[i]) }
+        for i: 0 < decks { spots.at[key.players + i] = placed(seat.middle, seat.angle, right[i]) }
+        break
+    }
+
+    for i: players < key.players {
+        spots.among[i] = spots.among_count
+        spots.among_count += 1
+    }
+
+    for i: decks < key.decks {
+        spots.among[key.players + i] = spots.among_count
+        spots.among_count += 1
+    }
+}
+
+// Whether a custom action that's on is among the attacks above the life.
+is_among_attacks :: (layout: Layout, game: Game, k: i64, kind: Action -> bool) {
+    slots, count, _ := attack_slots_of(game, k)
+    spots := action_spots(layout, game, k)
+    *i: i64 = 0
+    for slot: slots[:count] {
+        if !is_custom(slot.kind) then continue
+
+        if slot.kind == kind
+            return spots.among[i] >= 0
+
+        i += 1
+    }
+
+    return false
+}
+
+// A table of every kind of thing round a life at once, as near as a part's
+// actions can be to having no room: each is in its part, beside its life on its
+// own side, and clear of all the rest, where it's really drawn.
+actions_go_either_side_of_the_life :: () #test {
+    with scratch.rewind()
+    if Draw.add_font(MANA) is bad_font then assert(false, "Mana")
+    if Draw.add_font(CRIMSON_PRO) is bad_font then assert(false, "Crimson Pro")
+    if Draw.add_font(REGISTER_FONT) is bad_font then assert(false, "Raza Register")
+    ensure_catalog()
+    `scratch {
+        saved := library
+        defer library = saved
+        library = ⟨⟩
+        for 1 <= ACTION_PLACES { if _ := new_action() is full then assert(false, "room") }
+        saved_profiles := profiles
+        defer profiles = saved_profiles
+        profiles = ⟨⟩
+        for k: 0 < MAX_PLAYERS {
+            whose := new_profile()
+            toggle_deck(profiles.list[whose], 0)
+            profiles.seat[k] = whose
+            profiles.deck[k] = 0
+            for column: 0 < ACTION_COLUMNS {
+                give_action(k, column, false, library.list[column].id)
+                give_action(k, column, true, library.list[ACTION_COLUMNS + column].id)
+            }
+        }
+
+        *beside := 0
+        *asked := 0
+        for size: [2] V2⟦LANDSCAPE, PORTRAIT⟧ {
+            for style: [2] Lines_Style⟦.ANGLED, .SQUARE⟧ {
+                for scale: [2] f32⟦1, DEFAULT_WIDGET_SCALE⟧ {
+                    *fonts: Fonts
+                    for players: 2 <= MAX_PLAYERS {
+                        *layout := table_layout(size, style_splits(style, players, size), widget_scale: scale, style: style)
+                        if fonts.reload_fonts(TEXT_FAMILY, layout) is os_error then assert(false, "fonts")
+                        if fonts.resize_widget_fonts(layout) is os_error then assert(false, "widget fonts")
+                        if fonts.resize_life(TEXT_FAMILY, layout, wait: true) is os_error then assert(false, "life font")
+                        for busy: [2] bool⟦false, true⟧ {
+                            *game := new_game(players)
+                            for k: 0 < players {
+                                for column: 0 < ACTION_COLUMNS {
+                                    if !has_action(game, k, column) then toggle_attack(game, k, action_kind(k, column))
+                                }
+
+                                if busy {
+                                    toggle_attack(game, k, .GAIN_ONE)
+                                    game.poison[k] = 3
+                                }
+                            }
+
+                            check_part :: (k: i64) {
+                                seat := layout.seats[k]
+                                cell := widget_cell(layout)
+                                named := `scratch "«players» players, «size», «style», widgets at «scale», busy «busy», part «k»"
+                                slots, count, _ := attack_slots_of(game, k)
+                                assert(count == 3 + ACTION_PLACES, "three attacks and six actions: «count», «named»")
+                                drum := resting_drum(k, game.life[k])
+                                shape := drum_shape(fonts, drum)
+                                chips, partners := chip_places(layout, k, 2 * shape.half.x, life_area_height(fonts), has_poison: busy, drop: life_area_drop(fonts), paired: paired_chips(game, k))
+                                tax := tax_place_for(layout, k, fonts, drum, cell, 0)
+                                corners := corner_controls(layout, k)
+                                for slot, i: slots[:count] {
+                                    if !is_custom(slot.kind) then continue slot
+
+                                    at := attack_icon(layout, game, k, slot.kind)
+                                    asked += 1
+                                    assert(attack_fits(layout, seat, at), "«slot.kind» out of its part: «named»")
+                                    if is_among_attacks(layout, game, k, slot.kind) then continue slot
+
+                                    local := local_of(seat.middle, seat.angle, at)
+                                    decks := place_of(slot.kind) >= ACTION_COLUMNS
+                                    assert(if decks then local.x > 0 else local.x < 0, "«slot.kind» on the wrong side at «local»: «named»")
+                                    if Math.abs(local.x) >= shape.half.x then beside += 1
+                                    assert(Math.abs(local.x) >= shape.half.x + 0.3 * cell or local.y < 0 - shape.half.y - 0.3 * cell or local.y > shape.foot + 0.3 * cell, "«slot.kind» on the wheels at «local»: «named»")
+                                    assert(corners.clear_of_corners(at, 0.25 * cell), "«slot.kind» on a corner's button at «local»: «named»")
+                                    assert(Math.length(at - tax) >= 0.50 * cell, "«slot.kind» on the tax at «local»: «named»")
+                                    if busy {
+                                        assert(Math.length(at - chips[k]) >= 0.62 * cell, "«slot.kind» on the poison at «local»: «named»")
+                                        for kind: LIFE_SHORTCUTS { assert(Math.length(at - life_shortcut_place(layout, k, kind, chips, partners, 2 * shape.half.x)) >= 0.58 * cell, "«slot.kind» on «kind» at «local»: «named»") }
+                                    }
+
+                                    for j: 0 < players { if j != k then assert(Math.length(at - chips[j]) >= (CHIP_RADIUS + 0.29) * cell, "«slot.kind» on a chip at «local»: «named»") }
+                                    for other, o: slots[:count] { if o != i then assert(Math.length(at - attack_icon(layout, game, k, other.kind)) >= 0.62 * cell, "«slot.kind» on «other.kind» at «local»: «named»") }
+                                    if found, which, _ := icon_at(layout, game, at) { assert(found == k and which == slot.kind, "found where it's drawn: «named»") }
+                                    else if absent { assert(false, "not found where it's drawn: «named»") }
+                                }
+                            }
+
+                            for k: 0 < players { check_part(k) }
+                        }
+                    }
+                }
+            }
+        }
+
+        assert(beside * 100 >= asked * 85, "«beside» of «asked» beside the wheels")
+    }
+}

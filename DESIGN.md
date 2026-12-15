@@ -122,8 +122,8 @@ stays behind what's on it.
   (roomiest_middle), so a lopsided part's is off the line halfway between its
   lines, and a symmetrical one's still on it. Where that would leave its attack
   icons worse off than at the centroid (the three a game starts with no longer
-  in a row, less room for chips, or the custom ones not fitting) it goes only as
-  far that way as doesn't (give_room). The standard lines and the totals' size
+  in a row, or less room for chips) it goes only as far that way as doesn't
+  (give_room). The standard lines and the totals' size
   are still measured from the centroids. Each attack spot is far
   enough above its wheels for a commander chip between them (in the
   standard lines); where the controls in the middle hold it back, the life
@@ -610,15 +610,25 @@ throws**, each colour as its own element, as damage or commander damage.
   and suggest apt ones when its blank"): by its clauses together where Magic has
   a symbol for that (all opponents losing life and you gaining it a drain, ...),
   else by its target's clause, or its first, with what else it does at its lower
-  left. An action with a symbol chosen has no others suggested. They follow the attacks in each player's
-  row: their own, three at most, each turned on and off in their options; then
-  their deck's, three at most, always on while it's played ("reduce the count of
+  left. An action with a symbol chosen has no others suggested. They're either side
+  of each player's life total, as they see it: their own on its left, three at
+  most, each turned on and off in their options; their deck's on its right,
+  three at most, always on while it's played (2026-12-15, the user's "put player
+  actions to the left of the life total, and deck actions to the right of the
+  life total"; they'd followed the attacks in their row) ("reduce the count of
   player and deck actions to 3"; there were four of each, and a fourth from then
   goes in an empty place, else it's in the list alone) ("The player can assign
   actions to themselves or to their current deck", "dont show deck actions in the
   options panel, simply put them on the table"). Neither is in the other's way
   ("dont make them mutually exclusive"): the three attacks a game starts with and
-  all six fit in every part. One with a target is dragged onto them
+  all six fit in every part. Each side's are placed (action_places.rain) as near
+  the wheels as they can be, about their middle height: in a column, or two
+  abreast, or in a row, closer together before they're scattered; clear of the
+  chips' places (shown or not, so they stay put as damage is dealt), the life
+  buttons, tax, the counters, the attacks and the corners' buttons. Where the
+  wheels fill their part's width (six upright), they're above and below them on
+  their own side, and one a side has no room for at all (six players' parts full
+  of everything) is among the attacks above the life, after them. One with a target is dragged onto them
   with the arrow, as an attack is ("If it's targetted it will use the arrow and
   be a drag"), and confirmed in the circle: with X, by how far it's dragged,
   nine numbers from its lowest, then the number grid ("an x with a target uses
