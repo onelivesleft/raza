@@ -653,7 +653,9 @@ throws**, each colour as its own element, as damage or commander damage.
   foot ("make the left panel of the eitor distinct from the right"; on an
   upright page it's the top of it). What makes one is in a section of its own
   over the list's, bronze between them ("separate the create and import into
-  their own section"). With more actions than fit, a scroll bar stands right of
+  their own section"). Where one tube meets another it's a plain T, the one
+  straight into the side of the other, never two round corners side by side with
+  a notch between ("this looks bad"). With more actions than fit, a scroll bar stands right of
   them, against the bronze at its side and both its ends ("have a scroll bar when
   there are too many actions", "make the list scrollbar flush with the right
   side", "have the scrollbar flush at top andbottom too"): a bronze thumb, as tall of its groove as what's
