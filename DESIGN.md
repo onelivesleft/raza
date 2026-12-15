@@ -632,7 +632,10 @@ throws**, each colour as its own element, as damage or commander damage.
   The page is the profile page's slate, turned to who opened it, and all of it
   one page (the user's "combine the editor and select menu: put the actions down
   the left side, with create and import at the top. on the right side have the
-  constructor"). Down its left Create and Import, then every action on this
+  constructor"). Down its left Create (which makes a random action, of one
+  clause, its parts ones that go together and not what another there already is:
+  "when create is pressed on teh action edit screen, randomize the new action,
+  one line only") and Import, then every action on this
   device (48 at most, one library for all its players), each a plaque with its
   symbol and its name (or, unnamed, what it does), the one chosen lit amber, with
   a pencil at its end to name it there ("light up the selected option on the
