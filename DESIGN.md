@@ -1741,6 +1741,13 @@ shape is an outline moved; what a part's key holds of its seat is what the
 surface uses, its damage icon's place and room left out, as they move with
 the widgets' scale (2026-12-03: the scale slider redrew every part, and
 all again from clear, at each step).
+While the count and the settings are shut, the table's drawn straight onto
+the window, and only a box about the players' button is copied off it (the
+count well) and laid back over the slider but for the button's hole; the
+table's drawn apart, onto the count table's canvas, only while it's split.
+(Drawn apart every frame, it took a clear and a pass of the split's shader
+over the whole screen: at 2880×1800 on Intel's GPU, 2026-12-17, 13.2 ms a
+frame without them and 15.1 with, the pictures the same.)
 Each frame's step (the seconds the table moves on by, its clock's too) is
 the mean of the last four frames' gaps (STEP_FRAMES), so a refresh missed
 now and then is taken up over a few frames, not in one jump. Draw_Vulkan
@@ -1842,7 +1849,7 @@ many were timed and how many weren't (Draw's counts: too many marks, or
 not read back in time), the GPU's busy time a frame against the frame's
 length, and what it went to, on average and in the busiest frame: each
 canvas's runs of draws by its label (Raza labels each canvas it makes:
-window, light layer, part surfaces, count table, pill, pill glow, player
+window, light layer, part surfaces, count table, count well, pill, pill glow, player
 ui, life wheels, change wheels, loss faces, turned table; one with none is
 told by its size; Draw's own are light glow and light glow, halved), each
 shader's draws by its name (Part_Surface, Target_Arrow, Count_Split, ...),

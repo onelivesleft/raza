@@ -28,6 +28,7 @@ Count_Split_Params :: struct {
     screen: V4 // size, split x, half separation
     button: V4 // centre, hole radius, edge bevel
     shadow: V4 // down-right offset, softness, opacity
+    table: V4 // where the canvas the table's sampled from lies: its corner, its size
 }
 
 count_table_shade :: (from: Draw.Quad_Between, split: Shader.Uniforms(Count_Split_Params), table: Shader.Texture_2D, filtering: Shader.Sampler -> colour: V4) {
@@ -42,7 +43,7 @@ count_table_shade :: (from: Draw.Quad_Between, split: Shader.Uniforms(Count_Spli
     coverage := Math.clamp(Math.min(distance, hole) + 0.5, 0, 1)
     if coverage <= 0 then return ⟨0, 0, 0, 0⟩
 
-    surface := Shader.sample_level(table, filtering, source / split.screen.xy, 0)
+    surface := Shader.sample_level(table, filtering, (source - split.table.xy) / split.table.zw, 0)
 
     // (walled as the channels between players are)
     across := Math.clamp(Math.min(distance, hole) / Math.max(split.button.w, 1), 0, 1)
@@ -50,6 +51,29 @@ count_table_shade :: (from: Draw.Quad_Between, split: Shader.Uniforms(Count_Spli
     rgb := channel_wall(surface.xyz, across, Math.dot(outward, PART_LIGHT))
 
     return V4⟨rgb.x, rgb.y, rgb.z, surface.w⟩ * coverage
+}
+
+// The table about the players' button, copied off the screen while it's shut,
+// to be laid over the slider again but for the button's hole.
+count_well: Kept_Canvas
+
+// The table round the players' button that the hole and its wall reach, whole
+// pixels.
+count_well_box :: (layout: Layout -> at: Wide.i32x2, size: Wide.i32x2) #pure {
+    middle := capsule_centre(layout, .PLAYERS)
+    reach := (COUNT_RING_RADIUS + BEVEL_CELLS) * cell_of(layout) + 2
+    at = ⟨i32'Math.floor(middle.x - reach), i32'Math.floor(middle.y - reach)⟩
+    across := i32'Math.ceil(reach * 2) + 1
+    size = ⟨across, across⟩
+}
+
+// What a split `shift` pixels either side gives its shaders, the table sampled
+// from a canvas that lies at a corner, of a size.
+count_split_params :: (layout: Layout, shift: f32, table_at: V2, table_size: V2 -> Count_Split_Params) #pure {
+    cell := cell_of(layout)
+    button := capsule_centre(layout, .PLAYERS)
+
+    return ⟨⟨layout.size.x, layout.size.y, layout.centre.x, shift⟩, ⟨button.x, button.y, COUNT_RING_RADIUS * cell, BEVEL_CELLS * cell⟩, ⟨0.22 * cell, 0.14 * cell, Math.max(0.10 * cell, 1), Math.smoothstep(0, 0.3 * cell, shift) * 0.42⟩, ⟨table_at.x, table_at.y, table_size.x, table_size.y⟩⟩
 }
 
 Count_Split :: shader { vertex: Draw.quad_place; fragment: count_table_shade }
@@ -261,6 +285,7 @@ draw :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, given: Game,
 
     cell := cell_of(layout)
     shift := count_split_offset(cell, screen.counts_shown)
+    well_at, well_size := count_well_box(layout)
     if screen.settings_shown > 0 and count_table.prepare(canvas.size) {
         count_table.canvas.label = "count table"
 
@@ -283,6 +308,23 @@ draw :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, given: Game,
 
         draw_settings_split(canvas, layout, screen, game, fonts)
     }
+    else if shift <= 0 and count_table.prepare(canvas.size) and count_well.prepare(well_size) {
+        // Shut, as it nearly always is: the table drawn straight onto the
+        // screen, only what's about the players' button drawn apart (the whole
+        // of it through the split's shader, over a clear, was two passes of
+        // the screen a frame). The table's own canvas is kept ready, so
+        // opening it doesn't wait for one to be made.
+        draw_table(canvas, layer, layout, game, fonts, screen, volleys: volleys)
+        corner := V2⟨f32'well_at[0], f32'well_at[1]⟩
+        across := V2⟨f32'well_size[0], f32'well_size[1]⟩
+        count_well.canvas.label = "count well"
+        count_well.canvas.draw_canvas(canvas, ⟨-well_at[0], -well_at[1]⟩)
+        canvas.clip(well_at, well_size)
+        draw_count_bed(canvas, layout, 0)
+        draw_counts(canvas, layout, screen, game)
+        canvas.draw_shader_canvas(corner, across, COUNT_SPLIT.code, COUNT_SPLIT.bindings.split, count_split_params(layout, 0, corner, across), count_well.canvas, COUNT_SPLIT.bindings.table, COUNT_SPLIT.bindings.filtering)
+        canvas.unclip()
+    }
     else if count_table.prepare(canvas.size) {
         count_table.canvas.label = "count table"
         draw_table(count_table.canvas, layer, layout, game, fonts, screen, volleys: volleys)
@@ -292,8 +334,7 @@ draw :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, given: Game,
         canvas.clear(Draw.rgb(0x101318))
         draw_count_bed(canvas, layout, shift)
         draw_counts(canvas, layout, screen, game)
-        button := capsule_centre(layout, .PLAYERS)
-        params := Count_Split_Params⟨⟨layout.size.x, layout.size.y, layout.centre.x, shift⟩, ⟨button.x, button.y, COUNT_RING_RADIUS * cell, BEVEL_CELLS * cell⟩, ⟨0.22 * cell, 0.14 * cell, Math.max(0.10 * cell, 1), Math.smoothstep(0, 0.3 * cell, shift) * 0.42⟩⟩
+        params := count_split_params(layout, shift, ⟨0, 0⟩, layout.size)
 
         // (the shadow none while it's shut: its opacity grows from nothing
         // as it opens)
