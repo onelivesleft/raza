@@ -3,6 +3,15 @@
 What each version of Raza added, the newest first. From 0.1.7 on, each is a
 [GitHub release](https://github.com/onelivesleft/raza/releases), but for 0.1.8.
 
+## 0.1.24 (2026-12-17)
+
+Windows, Android and the web.
+
+Changed:
+
+- The table is less work for the graphics chip to draw (about an eighth less on
+  a Surface), so it runs more smoothly. It looks the same.
+
 ## 0.1.23 (2026-12-15)
 
 Windows, Android and the web.
