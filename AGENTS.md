@@ -21,6 +21,21 @@ This file is for agents (and people) picking it up; read it, then
   something rain or a module lacks, it's added to C:\rain, not worked round
   here.
 
+## Only 'rain
+
+Write everything here in 'rain, the throwaway too: a script to read a file,
+convert one or count something is a `.rain` file (in a scratch folder, or
+`build/`), run with `rain -run file.rain`. Don't switch to Python, Node or
+another language because it has a library for something: `rain -query:modules
+WORD` finds rain's modules whose description holds a word, and `rain
+-query:module Name` gives one's interface. If 'rain has no module for it, that
+module is wanted: say which is missing and offer to make it in `C:\rain`, where
+every project can use it, rather than working round it here. A hook
+(`C:\rain\tools\rain_only`) refuses Python in a project with this section, but
+for what's listed here:
+
+- `fonts/raza_register/build.py` makes the Raza Register font, by fontTools
+
 ## Building, testing, looking
 
 Run from the repository's folder (through buckram's `run` with the
