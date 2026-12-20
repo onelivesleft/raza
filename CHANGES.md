@@ -3,6 +3,15 @@
 What each version of Raza added, the newest first. From 0.1.7 on, each is a
 [GitHub release](https://github.com/onelivesleft/raza/releases), but for 0.1.8.
 
+## 0.1.26 (2026-12-20)
+
+The web.
+
+Fixed:
+
+- On the web, 0.1.25 drew only black. (Windows and Android weren't affected, and
+  stay at 0.1.25.)
+
 ## 0.1.25 (2026-12-20)
 
 Windows, Android and the web.
