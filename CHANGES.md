@@ -3,6 +3,15 @@
 What each version of Raza added, the newest first. From 0.1.7 on, each is a
 [GitHub release](https://github.com/onelivesleft/raza/releases), but for 0.1.8.
 
+## 0.1.27 (2026-12-20)
+
+The web.
+
+Fixed:
+
+- On the web, a phone or a tablet shows Raza's own keyboard when a name is
+  typed, as the Android app does: none came up before.
+
 ## 0.1.26 (2026-12-20)
 
 The web.

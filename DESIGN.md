@@ -482,8 +482,9 @@ throws**, each colour as its own element, as damage or commander damage.
   selecting, Control by words, Home and End, Control+A, C, X and V with the
   system's clipboard, Control+Z, Control+Shift+Z), a name's words starting
   with capitals; Enter, or a touch elsewhere, lets it go. With no keyboard
-  at hand (a convertible in slate mode: the Surface's Type Cover off), the
-  page's own keyboard (keyboard.rain) is along its foot, turned with it,
+  at hand (a convertible in slate mode: the Surface's Type Cover off; a
+  phone; on the web, a device pointed at with a finger, until a key's
+  pressed), the page's own keyboard (keyboard.rain) is along its foot, turned with it,
   drawn over the grid, which runs on under it (scrolled to its end, its
   last row is above the keyboard) (Windows' touch keyboard comes up upright to the
   screen, whichever way the page faces): the letters, Shift, Backspace at
