@@ -668,7 +668,7 @@ pick_deck :: (game: *Game, timeline: *Timeline, lines: Lines, k: i64, commander:
     profiles.deck[k] = commander
     profiles.fresh_seat[k] = false
     remember_deck(k, active_profile_slots(game))
-    name_deck(k, commander, now_seconds(), for_spin: for_spin)
+    name_deck(k, commander, now_seconds(), for_spin: for_spin, shuffled: shuffled)
     take_seat_attacks(game, timeline, lines, k, remembered: true)
     take_commander_colours(game, timeline, lines, k, commander, remembered: true)
     profiles.changed = true
@@ -809,6 +809,7 @@ take_seat_attacks :: (game: *Game, timeline: *Timeline, lines: Lines, k: i64, re
 deck_named: [MAX_PLAYERS] i32 = ⟦-1, -1, -1, -1, -1, -1⟧
 deck_named_at: [MAX_PLAYERS] f64 = ⟦-100, -100, -100, -100, -100, -100⟧
 deck_named_for_spin: [MAX_PLAYERS] bool = ⟨⟩
+deck_named_shuffled: [MAX_PLAYERS] bool = ⟨⟩ // a shuffle landed on it (not picked): the selection's count stays up with its name
 
 DECK_NAME_SHOWN :: 1.6 // seconds a deck's name shows beside its button as it's picked
 DECK_NAME_FADE :: 0.8 // ...then fading away
@@ -915,11 +916,13 @@ deck_names_stay_on_the_screen :: () #test {
 
 // A part's deck's name shown from now (`for_spin`: shuffled as Restart began,
 // so its name stays up through the starting-player spin and fades with its
-// channel markers as the first game action lowers them).
-name_deck :: (k: i64, commander: i32, now: f64, for_spin := false) {
+// channel markers as the first game action lowers them; `shuffled`: a shuffle
+// landed on it).
+name_deck :: (k: i64, commander: i32, now: f64, for_spin := false, shuffled := false) {
     deck_named[k] = commander
     deck_named_at[k] = now
     deck_named_for_spin[k] = for_spin
+    deck_named_shuffled[k] = shuffled
 }
 
 // How much a part's deck's name shows now: for a Restart shuffle, full while
@@ -964,6 +967,70 @@ deck_names_fade :: () #test {
     assert(deck_name_shows(1, 100, spin: spin) == 0, "gone once channel markers have lowered")
     assert(deck_name_shows(1, 100) == 0, "gone if spin is called off")
     deck_named_for_spin[1] = false
+}
+
+// How much of a part's deck's name shows now: none while its deck's shuffling,
+// or once it plays another.
+shown_deck_name :: (k: i64, now: f64, spin_waits := false, spin: Start_Spin = ⟨⟩ -> f32) {
+    if shuffles[k].active or deck_named[k] < 0 or deck_named[k] != seat_deck(k)
+        return 0
+
+    return deck_name_shows(k, now, spin_waits: spin_waits, spin: spin)
+}
+
+// How many of a part's profile's decks are selected, of how many, and how much
+// that shows on its profile button (`named`: shown_deck_name's): as its deck
+// shuffles, some selected, and on till the name it lands on has faded.
+shuffle_tally :: (k: i64, named: f32 -> selected: i64, total: i64, shows: f32) {
+    selected = 0
+    total = 0
+    shows = 0
+    p := profile_at(k)
+    if p == null then return
+
+    selected = selected_decks(p)
+    total = p.deck_count
+    if selected == 0 then return
+
+    shows = if shuffles[k].active then 1 else if deck_named_shuffled[k] then named else 0
+}
+
+shuffle_tallies_stay_with_the_name :: () #test {
+    saved := profiles
+    defer profiles = saved
+    profiles = ⟨⟩
+    shuffles = ⟨⟩
+    index := new_profile()
+    for c: 0 < 5 { toggle_deck(profiles.list[index], i32'(20 + c)) }
+    profiles.seat[0] = index
+    profiles.deck[0] = 21
+
+    tally :: (now: f64 -> selected: i64, total: i64, shows: f32) {
+        s, t, a := shuffle_tally(0, shown_deck_name(0, now))
+        selected = s
+        total = t
+        shows = a
+    }
+
+    shuffles[0].active = true
+    _, _, none := tally(10)
+    assert(none == 0, "none selected: no count")
+    profiles.list[index].decks[1].enabled = true
+    profiles.list[index].decks[3].enabled = true
+    selected, total, shuffling := tally(10)
+    assert(selected == 2 and total == 5 and shuffling == 1, "two of five, as it shuffles")
+
+    shuffles[0] = ⟨⟩
+    name_deck(0, 21, 10, shuffled: true)
+    _, _, landed := tally(10.5)
+    _, _, fading := tally(10 + DECK_NAME_SHOWN + DECK_NAME_FADE / 2)
+    _, _, gone := tally(10 + DECK_NAME_SHOWN + DECK_NAME_FADE)
+    assert(landed == 1 and fading > 0.4 and fading < 0.6 and gone == 0, "landed, it goes with the name")
+
+    name_deck(0, 21, 20)
+    _, _, picked := tally(20.5)
+    assert(picked == 0, "a deck picked by hand: no count")
+    deck_named_at[0] = -100
 }
 
 // What each part took from its profile: the profile and deck its options
@@ -2595,6 +2662,22 @@ draw_bronze_button :: (canvas: *Draw.Canvas, glyph: Bronze_Glyph, at: V2, radius
     draw_icon_at(canvas, BRONZE_ICONS[glyph], at, radius * 1.14, Draw.rgba(0xFFF8EC, icon_alpha), angle: angle)
 }
 
+// The decks selected of all a profile has (2/9), at its button's lower right:
+// across its rim, clear of the initials, its end about at the button's side,
+// so it's clear of the commander button and the deck's name.
+draw_shuffle_tally :: (canvas: *Draw.Canvas, fonts: Fonts, button: V2, radius: f32, angle: f32, cell: f32, selected: i64, total: i64, shows: f32) {
+    if shows <= 0 then return
+
+    text := `scratch "«selected»/«total»"
+    font := fonts.shortcut
+    size := V2⟨f32'font.text_width(text), f32'font.cap_height⟩ * SHUFFLE_TALLY_SCALE
+    start := V2⟨1.08 * radius - size.x, 0.98 * radius + size.y / 2⟩
+    style := Draw.Text_Style⟨outline: Draw.rgba(0x000000, shows), outline_width: Math.max(1.5, cell * 0.03), shadow: Draw.rgba(0x000000, 0.45 * shows), shadow_offset: V2⟨0.02, 0.03⟩ * cell, shadow_soft: 0.04 * cell⟩
+    canvas.draw_text(font, placed(button, angle, start), text, Draw.rgba(0xFFFFFF, shows), style, angle: angle, scale: SHUFFLE_TALLY_SCALE)
+}
+
+SHUFFLE_TALLY_SCALE :: 0.62
+
 // Draw one profile slot's profile button and commander/deck avatar button.
 draw_profile_slot_buttons :: (canvas: *Draw.Canvas, layout: Layout, game: Game, fonts: Fonts, screen: Screen_State, slot: i64, profile_shows: f32, button_shows: f32) {
     team := team_seat_of(game, slot)
@@ -2650,8 +2733,12 @@ draw_profile_slot_buttons :: (canvas: *Draw.Canvas, layout: Layout, game: Game, 
 
         if button_shows >= 0.5 then button_tip(.COMMANDER, at, button_radius, seat.angle)
 
-        named := deck_name_shows(slot, now_seconds(), spin_waits: screen.spin_waits, spin: screen.start_spin) * button_shows
-        if named > 0 and !shuffles[slot].active and deck_named[slot] >= 0 and deck_named[slot] == seat_deck(slot) {
+        name_shows := shown_deck_name(slot, now_seconds(), spin_waits: screen.spin_waits, spin: screen.start_spin)
+        selected, total, tally_shows := shuffle_tally(slot, name_shows)
+        draw_shuffle_tally(canvas, fonts, button, radius, seat.angle, base, selected, total, tally_shows * Math.min(profile_shows, button_shows) * in_place)
+
+        named := name_shows * button_shows
+        if named > 0 {
             unit := base * scale
             font := fonts.widget.small
             style := Draw.Text_Style⟨outline: Draw.rgba(0x000000, named), outline_width: Math.max(1.5, unit * 0.025), shadow: Draw.rgba(0x000000, 0.45 * named), shadow_offset: V2⟨0.04, 0.055⟩ * unit, shadow_soft: 0.04 * unit⟩

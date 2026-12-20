@@ -926,7 +926,11 @@ throws**, each colour as its own element, as damage or commander damage.
   none is), the part's colours flicking with it (each deck's colour
   identity, shown only: the game takes the one it lands on's), slowing over
   about two seconds, onto one not played this session, while two or more
-  of them haven't been (then any). A profile's editor left with some deck
+  of them haven't been (then any). Where some are selected, how many of all
+  its decks (2/9, white, outlined) is at the profile button's lower right as
+  it shuffles, and stays till the name of the deck it lands on has faded (the
+  user's "show n/k on the bottom right of the profile badge"); a deck picked
+  by hand shows none. A profile's editor left with some deck
   that was in play as it was entered no longer in play (taken out, or the
   selection narrowed) starts its shuffle again, none played; more in play
   leaves it as it was.

@@ -3,6 +3,14 @@
 What each version of Raza added, the newest first. From 0.1.7 on, each is a
 [GitHub release](https://github.com/onelivesleft/raza/releases), but for 0.1.8.
 
+## Not released yet
+
+Added:
+
+- With some of a profile's decks selected, shuffling shows how many of them
+  (2/9) at the lower right of the player's initials, until the chosen deck's
+  name fades.
+
 ## 0.1.24 (2026-12-17)
 
 Windows, Android and the web.
