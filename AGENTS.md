@@ -93,7 +93,7 @@ build/raza_debug.exe -scene:table -quit_after:6 -live_shot:folder    the live wi
   first, as a Windows Raza from before the Mac's zip existed takes a
   release's first zip. So a publish is public: bump first, and publish only
   what's meant for the tablet. It needs git and gh (signed in). Only
-  `Raza.published` is tracked (the version published, and its code's hash:
+  `Raza.rain_published` is tracked (the version published, and its code's hash:
   publishing other code under that version is an error until it's raised),
   committed with the bump.
 - After naming a new icon (`icon(Mdi.NAME)`), run `rain -run

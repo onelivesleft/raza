@@ -1659,8 +1659,8 @@ The repository: `src/` the code (and `src/icons/`, what the icons tool
 writes), `fonts/` and `textures/` the art it carries; `rain src/raza.rain`
 builds a dev build into `build/` (ignored by git), and `rain -publish
 src/raza.rain` the tablet's into `release/`: `Raza.exe`, `atlas.pack` (the
-commanders' art), `notices/` and `Raza.published` (its version and its
-code's hash), so the folder copied anywhere runs. Only `Raza.published` is
+commanders' art), `notices/` and `Raza.rain_published` (its version and its
+code's hash), so the folder copied anywhere runs. Only `Raza.rain_published` is
 tracked; the rest goes to a GitHub release for each version, zipped
 (`v0.1.7` on: atlas.pack's near GitHub's 100 MB limit for a file in the
 repository, and a release's files may be 2 GiB each), made by publishing
