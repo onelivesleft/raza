@@ -349,10 +349,11 @@ throws**, each colour as its own element, as damage or commander damage.
   sitting in the slot"). Down its middle: lifelink, poison and the life buttons,
   one option for the two ("combine the +-1 options into one option, that places
   two buttons to the left of the life total, an up arrow and a down arrow"), in
-  Immortal's old place ("replace it with the +- life action"). Down its right: commander damage, commander damage alone (counted
+  Immortal's old place ("replace it with the +- life action"). Down its right: commander damage with lifelink, commander damage alone (counted
   toward the 21, no life taken: the commander with first strike's symbol,
-  Duels', as its badge) and commander damage with lifelink, in the order their
-  attack icons take, left to right, when they're on. The panel is above the options button as its player
+  Duels', as its badge) and commander damage, at the bottom ("swap the command
+  lifelink damage and the commander damage actions"); their attack icons on the
+  table keep their own order, commander damage first. The panel is above the options button as its player
   sees it, its right edge the button's; left of the button, level with
   it, Concede on the same glass, its left edge the panel's (or, open, as far
   left of that as its word needs): a white flag

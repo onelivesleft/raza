@@ -3,6 +3,13 @@
 What each version of Raza added, the newest first. From 0.1.7 on, each is a
 [GitHub release](https://github.com/onelivesleft/raza/releases), but for 0.1.8.
 
+## Not released yet
+
+Changed:
+
+- In the options panel, commander damage and commander damage with lifelink have
+  changed places: commander damage is now at the bottom.
+
 ## 0.1.27 (2026-12-20)
 
 The web.
