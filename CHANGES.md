@@ -3,6 +3,12 @@
 What each version of Raza added, the newest first. From 0.1.7 on, each is a
 [GitHub release](https://github.com/onelivesleft/raza/releases), but for 0.1.8.
 
+## Not released yet
+
+Removed:
+
+- The info page's credit to FreeType, which Raza hasn't used since 0.1.28.
+
 ## 0.1.30 (2026-12-22)
 
 Windows, Android and the web.
