@@ -1339,6 +1339,58 @@ row_icon :: (layout: Layout, k: i64, i: i64, n: i64, together: i64 -> V2) {
     return placed(seat.icon, seat.angle, row_place(i, n, together, across, squeeze, down, widget_cell(layout)))
 }
 
+// Where a part's attacks are with none of its custom actions in their lines,
+// on the table, which its life buttons keep clear of (and its custom actions
+// of those): row_icon's places, kept apart from its caches, which are of the
+// lines as they're drawn.
+Plain_Attacks :: struct {
+    count: i64
+    at: [MAX_ATTACK_SLOTS] V2
+}
+
+Plain_Attacks_Cache :: struct {
+    made: [MAX_PLAYERS] bool
+    keys: [MAX_PLAYERS] Attack_Rows_Key
+    attacks: [MAX_PLAYERS] Plain_Attacks
+}
+
+plain_attacks_cache: Plain_Attacks_Cache
+
+plain_attacks_of :: (layout: Layout, k: i64, count: i64, together: i64 -> Plain_Attacks) {
+    seat := layout.seats[k]
+    cell := widget_cell(layout)
+    key := Attack_Rows_Key⟨seat, layout.size, layout.centre, cell_of(layout), cell, count, together⟩
+    if plain_attacks_cache.made[k] and plain_attacks_cache.keys[k] == key
+        return plain_attacks_cache.attacks[k]
+
+    *attacks := Plain_Attacks⟨count: count⟩
+    if seat.pinched {
+        places := pinched_places(layout, k, count, corner_controls(layout, k))
+        for i: 0 < count { attacks.at[i] = placed(seat.icon, seat.angle, places[i]) }
+    }
+    else {
+        across, squeeze, down := attack_rows(layout, k, count, together)
+        for i: 0 < count { attacks.at[i] = placed(seat.icon, seat.angle, row_place(i, count, together, across, squeeze, down, cell)) }
+    }
+
+    plain_attacks_cache.made[k] = true
+    plain_attacks_cache.keys[k] = key
+    plain_attacks_cache.attacks[k] = attacks
+
+    return attacks
+}
+
+// ...those a player has turned on.
+plain_attacks :: (layout: Layout, game: Game, k: i64 -> Plain_Attacks) {
+    slots, count, together := attack_slots_of(game, k)
+    *plain: i64 = 0
+    for slot: slots[:count] {
+        if !is_custom(slot.kind) then plain += 1
+    }
+
+    return plain_attacks_of(layout, k, plain, together)
+}
+
 // An attack's symbol (Mana's): plain damage's, a commander's (with a
 // badge: the damage it does), lifelink's, poison's.
 ATTACK_GLYPH :: [Attack_Action] string⟦
@@ -4604,8 +4656,9 @@ draw_seat :: (canvas: *Draw.Canvas, layer: *Draw.Canvas, layout: Layout, game: G
 
     if !out {
         if has_attack(game.attacks[k], .GAIN_ONE) {
+            attacks := plain_attacks(layout, game, k)
             for kind: LIFE_SHORTCUTS {
-                at := life_shortcut_place(layout, k, kind, chips, partner_chips, life_width)
+                at := life_shortcut_place(layout, k, kind, chips, partner_chips, life_width, attacks)
                 reach := OPTION_PITCH * 0.5 * widget
                 draw_life_wedge(canvas, at, seat.angle, LIFE_BUTTON_EM * widget, widget, kind == .GAIN_ONE, 1, touch_lit(1, fingered(fingers, at, reach)))
                 button_tip(.SHORTCUT, at, reach, seat.angle, detail: u8'kind)
@@ -6755,7 +6808,13 @@ wall_room :: (seat: Seat, y: f32, cell: f32 -> left: f32, right: f32) #pure {
 // its part's corner controls (in widget cells, as OPTION_PITCH is).
 ROW_LEAST_PITCH :: 0.55
 
-life_shortcut_place :: (layout: Layout, k: i64, kind: Action, chips: [MAX_PLAYERS] V2, partner_chips: [MAX_PLAYERS] V2, width: f32 -> V2) {
+// How far a life button's middle is kept from an attack icon's (widget cells).
+LIFE_BUTTON_CLEAR :: 0.66
+
+// The places in their column they're tried at where none's that clear.
+LIFE_BUTTON_STEPS :: 40
+
+life_shortcut_place :: (layout: Layout, k: i64, kind: Action, chips: [MAX_PLAYERS] V2, partner_chips: [MAX_PLAYERS] V2, width: f32, attacks: Plain_Attacks = ⟨⟩ -> V2) {
     seat := layout.seats[k]
     cell := widget_cell(layout)
     pitch := f32'OPTION_PITCH * cell
@@ -6783,9 +6842,22 @@ life_shortcut_place :: (layout: Layout, k: i64, kind: Action, chips: [MAX_PLAYER
     // The allowed shifts up or down against every wall: the nearest feasible
     // one follows a moving wall continuously.
     low, high := wall_shifts(seat, places[:], cell)
-    if low > high {
-        // (no room there: the row below, beyond the odometer, and any chip
-        // under the slot, moved up or down as little as keeps it in the part)
+
+    // How far the nearer of the two at these places, from the life's middle as
+    // its player sees it, is from any attack.
+    from_attacks :: (up: V2, down: V2 -> least: f32) {
+        least = 1e30
+        for place: [2] V2⟦up, down⟧ {
+            at := placed(seat.middle, seat.angle, place)
+            for attack: attacks.at[:attacks.count] { least = Math.min(least, Math.length(attack - at)) }
+        }
+    }
+
+    // The row below, beyond the odometer, and any chip under the slot, moved
+    // up or down as little as keeps it in the part: the gain's place and the
+    // loss's, and whether there's room for it there, clear of the walls and the
+    // corner controls.
+    row_below :: (-> up: V2, down_place: V2, room: bool) {
         _, foot := slot_extent_for(f32'layout.life_size)
         *down := foot
         for j: 0 < layout.count {
@@ -6809,6 +6881,7 @@ life_shortcut_place :: (layout: Layout, k: i64, kind: Action, chips: [MAX_PLAYER
         wall_left, wall_right := wall_room(seat, y, cell)
         *spacing := pitch
         *offset: f32 = 0
+        room = false
         for with_pane: [2] bool⟦true, false⟧ {
             *left := wall_left
             *right := wall_right
@@ -6831,20 +6904,43 @@ life_shortcut_place :: (layout: Layout, k: i64, kind: Action, chips: [MAX_PLAYER
             lowest := left + spacing / 2
             highest := right - spacing / 2
             offset = if lowest <= highest then Math.clamp(0, lowest, highest) else (lowest + highest) / 2
+            room = lowest <= highest and row_low <= row_high
             if lowest <= highest then break
         }
 
-        return placed(seat.middle, seat.angle, V2⟨offset + (0.5 - f32'index) * spacing, y⟩)
+        up = V2⟨offset + spacing / 2, y⟩
+        down_place = V2⟨offset - spacing / 2, y⟩
     }
 
-    // (and the shifts that would put one over a control, each a stretch to
-    // keep out of: of those left, the nearest none; clear of the open pentagon
-    // where they can be, else of the buttons alone, the pentagon open over
-    // them only until its colours are set)
+    // (no room for the column: there)
+    if low > high {
+        up, down, _ := row_below()
+        return placed(seat.middle, seat.angle, if index == 0 then up else down)
+    }
+
+    // (and the shifts that would put one over a control or an attack, each a
+    // stretch to keep out of: of those left, the nearest none; clear of the
+    // open pentagon where they can be, else of the buttons alone, the pentagon
+    // open over them only until its colours are set)
     for with_pane: [2] bool⟦true, false⟧ {
-        *from: [8] f32
-        *to: [8] f32
+        *from: [2 * (4 + MAX_ATTACK_SLOTS)] f32
+        *to: [2 * (4 + MAX_ATTACK_SLOTS)] f32
         *stretches: i64 = 0
+        for attack: attacks.at[:attacks.count] {
+            centre := local_of(seat.middle, seat.angle, attack)
+            r := LIFE_BUTTON_CLEAR * cell
+            for place: places {
+                across := place.x - centre.x
+                if Math.abs(across) >= r
+                    continue place
+
+                h := Math.sqrt(r * r - across * across)
+                from[stretches] = centre.y - place.y - h
+                to[stretches] = centre.y - place.y + h
+                stretches += 1
+            }
+        }
+
         for control, c: controls {
             if c == 0 and !with_pane
                 continue control
@@ -6889,7 +6985,40 @@ life_shortcut_place :: (layout: Layout, k: i64, kind: Action, chips: [MAX_PLAYER
             return placed(seat.middle, seat.angle, places[index] + V2⟨0, best⟩)
     }
 
-    return placed(seat.middle, seat.angle, places[index] + V2⟨0, Math.clamp(0, low, high)⟩)
+    // (nowhere in the column's clear of the attacks: the row below where it
+    // is, else wherever's furthest from them, in the column, clear of the
+    // corners' buttons, or in the row)
+    *chosen := V2⟨0, Math.clamp(0, low, high)⟩ + places[index]
+    if attacks.count > 0 {
+        *furthest: f32 = 0
+        up, down, room := row_below()
+        if room {
+            chosen = if index == 0 then up else down
+            furthest = from_attacks(up, down)
+        }
+
+        if furthest < LIFE_BUTTON_CLEAR * cell - 0.5 {
+            for step: 0 <= LIFE_BUTTON_STEPS {
+                shift := V2⟨0, low + (high - low) * f32'step / f32'LIFE_BUTTON_STEPS⟩
+                *free := true
+                for control, c: controls {
+                    if c == 0 then continue control
+
+                    centre := local_of(seat.middle, seat.angle, control)
+                    for place: places { if Math.length(place + shift - centre) < radii[c] + clear - 0.5 then free = false }
+                }
+
+                away := from_attacks(places[0] + shift, places[1] + shift)
+                if !free or away <= furthest
+                    continue step
+
+                furthest = away
+                chosen = places[index] + shift
+            }
+        }
+    }
+
+    return placed(seat.middle, seat.angle, chosen)
 }
 
 // The life shortcut at a point: its player, and which.
@@ -6905,8 +7034,9 @@ life_shortcut_at :: (layout: Layout, fonts: Fonts, game: Game, screen: Screen_St
         chips, partner_chips := chip_places(layout, k, width, life_area_height(fonts), has_poison: badge_count(game, k) > 0, badges: badge_count(game, k), drop: life_area_drop(fonts), paired: paired_chips(game, k))
         if !has_attack(game.attacks[k], .GAIN_ONE) then continue i
 
+        attacks := plain_attacks(layout, game, k)
         for kind: LIFE_SHORTCUTS {
-            if Math.length(life_shortcut_place(layout, k, kind, chips, partner_chips, width) - p) <= OPTION_PITCH * 0.5 * widget_cell(layout) {
+            if Math.length(life_shortcut_place(layout, k, kind, chips, partner_chips, width, attacks) - p) <= OPTION_PITCH * 0.5 * widget_cell(layout) {
                 player = k
                 shortcut = kind
 

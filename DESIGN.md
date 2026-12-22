@@ -173,7 +173,10 @@ stays behind what's on it.
   top of the life counter"); all clear of the wheels as they're drawn (a
   wheel or a minus more while they're turned through 100 or below 0); the
   life buttons' column stands outside them (or their row below, where the
-  part's too narrow for it). Text a player reads across the table (a
+  part's too narrow for it), moved up or down it as little as keeps them clear
+  of the attack icons too, however many are on (the row below where the column
+  has no such place; and with none there either, at the largest widgets,
+  wherever's furthest from them). Text a player reads across the table (a
   card's name, a deck's count, a note, the search's match count) is never
   smaller than `CARD_EM` (0.26 cells) nor fainter than three quarters
   white. The commander tax uses the same 0.30-cell type as the other
@@ -1676,7 +1679,9 @@ error until `rain -bump:patch src/raza.rain` (or minor, or major) raises it.
 `Raza.exe -snapshot:folder` draws each count of players (`raza_2.png` to
 `raza_6.png`, a drag's arrow in each; `raza_2_shortcuts.png` to
 `raza_6_shortcuts.png` and the portraits' `_shortcuts`, every life shortcut
-on, the colours folded and the first player immortal; `raza_6_portrait_white.png`,
+on, the colours folded and the first player immortal; `raza_4_browser.png`, a
+phone's page with its browser's bars round it, most attacks and the life
+buttons on; `raza_6_portrait_white.png`,
 the README's, six upright, a white player beside an artifact, no
 shortcuts; `raza_5_partners.png`, `raza_6_partners.png`, the portraits' and
 the phone's, every seat a partner deck's with both taxes and every pair of
