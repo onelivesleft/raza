@@ -5,7 +5,11 @@ What each version of Raza added, the newest first. From 0.1.7 on, each is a
 
 ## 0.1.28 (2026-12-22)
 
-Windows and the web.
+Windows, Android and the web.
+
+On Android this is a new app: it installs beside an earlier Raza, not over it,
+with none of its games or profiles. A profile's code carries it across; then the
+old one can be uninstalled.
 
 Changed:
 
