@@ -33,6 +33,10 @@
 // moved (retried while they're still held), so a file that's held leaves
 // the install as it was; then writes its version, starts the installed
 // Raza, and ends; the installed Raza deletes update\ once it's started.
+// Windows moves the files of another Raza that's open, but won't delete them
+// till it's closed: so an update\ that can't be deleted is left, and the next
+// update goes in update2\ (to update9\), all of them deleted once they can be
+// (the user's "can't clear C:\Users\...", where every update stopped at it).
 // Raza.exe is put into an install last, so a stopped one isn't taken for
 // an install.
 // The new version finishes, so a bug in finishing is mended by publishing
@@ -71,6 +75,8 @@ INSTALL_AGENT :: "Raza/" + #program.version
 INSTALL_SHOWN :: 6.0 // seconds a failure shows before the button's itself again
 INSTALL_VERSION :: "Raza.version" // beside the installed Raza: the version it is (install_copy's and finish_update's)
 INSTALL_WAIT :: 600.0 // seconds the new copy waits for the one that updated to end before giving up
+CLEAN_TRIES :: 30 // the most times an update's folder is tried to be deleted, as the copy that finished it ends
+CLEAN_EVERY :: 1.0 // ...and the seconds between
 
 // Where the button's work is.
 Install_Phase :: enum u8 {
@@ -95,13 +101,14 @@ Install_Report :: struct {
     message: String.Array_String(120) // a failure's reason, or what's latest
     settled: Install_Phase // what the button's to be once it's shown this (NONE: as it was)
     finished: bool // the work's done: its thread can be joined
+    left: bool // ...a clean up's, and an update's folder couldn't be deleted yet
 }
 
 // What the work's to do.
 Install_Task :: enum u8 {
     INSTALL
     UPDATE
-    CLEAN // the update's folder deleted (once an update's finished)
+    CLEAN // the updates' folders deleted (once an update's finished): one try
 }
 
 install_reports: Channel(Install_Report) = ⟨max_count: 64⟩
@@ -113,6 +120,11 @@ Installer :: struct {
     message: String.Array_String(120)
     since: f64 // when its phase was last set
     working: bool // install_worker's running
+    cleaning: bool // ...at a clean up, which the button doesn't wait for
+    asked: bool // the button touched meanwhile: `task` begun once it's done
+    task: Install_Task
+    clean_tries: i64 // the clean ups left to try, one each CLEAN_EVERY seconds
+    clean_at: f64 // when the next is
     settled: Install_Phase // what it goes back to after FAILED (UP_TO_DATE stays)
     show_folder: bool // installed this run: its folder's opened in Explorer as Raza quits
 }
@@ -141,6 +153,17 @@ install_ready :: (phase: Install_Phase -> bool) #pure {
     // (not up to date: checked, there's nothing to get till a release is
     // made, so it's greyed for the run)
     return phase == .NOT_INSTALLED or phase == .INSTALLED or phase == .FAILED
+}
+
+// Whether the button takes a touch now: a clean up going on is no reason not
+// to (the user's "the update button wouldnt work when first shown").
+install_takes_touch :: (now: Installer -> bool) #pure {
+    return install_ready(now.phase) and (!now.working or now.cleaning)
+}
+
+button_doesnt_wait_for_a_clean_up :: () #test {
+    assert(install_takes_touch(⟨phase: .INSTALLED⟩) and install_takes_touch(⟨phase: .INSTALLED, working: true, cleaning: true⟩), "cleaning: still touched")
+    assert(!install_takes_touch(⟨phase: .CHECKING, working: true⟩) and !install_takes_touch(⟨phase: .INSTALLED, working: true⟩) and !install_takes_touch(⟨phase: .CHECKING, working: true, cleaning: true⟩), "at work, or asked already: not")
 }
 
 // A version's numbers, "0.1.9" or "v0.1.9" (any part not a number is 0).
@@ -259,9 +282,8 @@ on_info_button :: (at: V2 -> bool) {
 // The button: a domed bronze pill as the pages' buttons are, its text
 // light, dimmed while it's busy; a download's share filling its face.
 draw_install_button :: (canvas: *Draw.Canvas, fonts: Fonts, at: V2, half: V2, cell: f32) {
-    // (dimmed while the work's busy, a clean up's say, as a touch does nothing
-    // then)
-    ready := install_ready(installer.phase) and !installer.working
+    // (dimmed while the work's busy, as a touch does nothing then)
+    ready := install_takes_touch(installer)
     radius := half.y
     fill_box(canvas, at + V2⟨0.03, 0.06⟩ * cell, 0, half, radius, Draw.rgba(0x000000, 0.4))
     rim := 0.14 * radius
@@ -401,7 +423,7 @@ JSON"#
             is_installed := File.file_exists("«installed»\\«INSTALL_EXE»")
             installer.phase = if is_installed then .INSTALLED else .NOT_INSTALLED
             installer.settled = installer.phase
-            if is_installed and same_path(here, installed) and File.folder_exists("«installed»\\update") then begin_install(.CLEAN)
+            if is_installed and same_path(here, installed) then begin_clean()
         }
     }
 
@@ -532,11 +554,14 @@ JSON"#
             return
         }
 
-        // Downloaded into update\, a fresh one.
+        // Downloaded into update\, a fresh one, or where that's held, the first
+        // of update2\ and the rest that isn't.
         if File.create_folder(installed) is os_error
             fail: failed = "can't make «installed»: «os_error»"
 
-        update := "«installed»\\update"
+        if update := `scratch free_update_folder(installed) is absent
+            fail: failed = "Close other Razas, or restart"
+
         zip := "«update»\\Raza-«tag».zip"
         if download_release(url, update, zip) is failed
             fail: failed
@@ -564,6 +589,63 @@ JSON"#
         OS_Windows.close_handle(process)
 
         report_install(.RESTARTING)
+    }
+
+    // The folders an update may be in, in the install's: update\, then update2\
+    // to update9\, for where those before are held.
+    UPDATE_FOLDERS :: 9
+
+    update_folder_name :: (i: i64 -> string) { return if i == 0 then "update" else "update«i + 1»" }
+
+    is_update_folder :: (name: string -> bool) {
+        for i: 0 < UPDATE_FOLDERS {
+            if same_path(name, `scratch update_folder_name(i))
+                return true
+        }
+
+        return false
+    }
+
+    // The first of them that isn't there, or can be deleted (it is): its path,
+    // in the current arena. Absent where every one's held.
+    free_update_folder :: (installed: string -> folder: string) [absent] {
+        folder = ""
+        for i: 0 < UPDATE_FOLDERS {
+            each := `scratch "«installed»\\«`scratch update_folder_name(i)»"
+            if File.folder_exists(each) {
+                if File.delete_folder(each, everything: true) is { case absent, os_error: _ }
+            }
+
+            if !File.folder_exists(each) {
+                folder = String.copy(each)
+                return
+            }
+        }
+
+        fail: absent
+    }
+
+    // Every one that's there deleted, or what of it can be: whether any's left.
+    clean_updates :: (installed: string -> left: bool) {
+        left = false
+        for i: 0 < UPDATE_FOLDERS {
+            each := `scratch "«installed»\\«`scratch update_folder_name(i)»"
+            if !File.folder_exists(each) then continue
+
+            if File.delete_folder(each, everything: true) is { case absent, os_error: _ }
+            if File.folder_exists(each) then left = true
+        }
+    }
+
+    // Whether a new copy's running from an update's folder of the install's:
+    // installed\update\next, or another's.
+    is_updates_next :: (here: string, installed: string -> bool) {
+        for i: 0 < UPDATE_FOLDERS {
+            if same_path(here, `scratch "«installed»\\«`scratch update_folder_name(i)»\\next")
+                return true
+        }
+
+        return false
     }
 
     // A zip's files written into a folder (made), its folders made as they're
@@ -607,7 +689,8 @@ JSON"#
         }
     }
 
-    // Run as the new copy, update\next\'s, with -finish_update: once the copy
+    // Run as the new copy, update\next\'s (or update2\next\'s, ...), with
+    // -finish_update: once the copy
     // that updated has ended (`after`, its process's id, opened as this starts,
     // while it's still running, so an id used again since isn't waited for:
     // INSTALL_WAIT at most; 0, none to wait for), the install made this
@@ -623,8 +706,7 @@ JSON"#
         if here, _ := `scratch running_from() is absent
             return
 
-        if !same_path(here, `scratch "«installed»\\update\\next")
-            return
+        if !is_updates_next(here, installed) then return
 
         if after > 0 {
             // (one that can't be opened has ended already)
@@ -667,7 +749,8 @@ JSON"#
     mirror_release :: (released: string, installed: string) [failed] {
         with scratch.rewind()
 
-        aside := `scratch "«installed»\\update\\old"
+        // (beside the release: update\next's update\old)
+        aside := `scratch "«released[:released.count - "\\next".count]»\\old"
 
         // (one that isn't empty holds what a try before couldn't put back:
         // kept)
@@ -737,7 +820,7 @@ JSON"#
         }
 
         for e: entries {
-            if is_exe(e) or (e.is_folder and same_path(e.name, "update")) or (!e.is_folder and same_path(e.name, INSTALL_VERSION))
+            if is_exe(e) or (e.is_folder and is_update_folder(e.name)) or (!e.is_folder and same_path(e.name, INSTALL_VERSION))
                 continue
 
             out.add(e.name)
@@ -811,6 +894,54 @@ JSON"#
         if File.delete_folder(root, everything: true) is { case absent, os_error: _ }
     }
 
+    // An update's folder that's held (another Raza open, whose files the last
+    // update moved there): the next goes round it, finishes from there leaving
+    // it, and all are deleted once it's let go.
+    held_update_folder_is_gone_round :: () #test {
+        if temp := System.environment("TEMP") is absent or os_error {
+            assert(false, "no TEMP")
+            return
+        }
+
+        root := "«temp»\\raza_held_test"
+        if File.folder_exists(root) {
+            if File.delete_folder(root, everything: true) is { case absent, os_error: _ }
+        }
+
+        installed := "«root»\\Raza"
+
+        put :: (folder: string, name: string, text: string) {
+            if File.create_folder(folder) is os_error then assert(false, "can't make «folder»")
+            if File.write_file("«folder»\\«name»", text) is absent or os_error then assert(false, "can't write «name»")
+        }
+
+        put(installed, "Raza.exe", "old")
+        if fresh := free_update_folder(installed) { assert(same_path(fresh, "«installed»\\update"), "update\\ first: «fresh»") } else if absent { assert(false, "none's there") }
+
+        put("«installed»\\update\\old", "atlas.pack", "held")
+        if *held := File.open_file("«installed»\\update\\old\\atlas.pack") {
+            assert(clean_updates(installed), "held: left")
+            if round := free_update_folder(installed) { assert(same_path(round, "«installed»\\update2"), "round it: «round»") } else if absent { assert(false, "update2\\ isn't held") }
+
+            next_folder := "«installed»\\update2\\next"
+            put(next_folder, "Raza.exe", "new")
+            assert(is_updates_next(next_folder, installed) and is_updates_next("«installed»\\update\\next", installed), "finished from either")
+            assert(!is_updates_next("«installed»\\next", installed) and !is_update_folder("update1") and !is_update_folder("updates"), "and from nowhere else")
+            if mirror_release(next_folder, installed) is failed then assert(false, "couldn't mirror")
+            assert(File.file_exists("«installed»\\update2\\old\\Raza.exe") and File.file_exists("«installed»\\update\\old\\atlas.pack"), "the old aside in its own, the held one left")
+            if made := File.read_file("«installed»\\Raza.exe") { assert(made == "new", "updated") } else if absent or os_error { assert(false, "no Raza.exe") }
+            assert(clean_updates(installed) and !File.folder_exists("«installed»\\update2"), "its own deleted, the held one still there")
+            File.close_file(held)
+        }
+        else if absent or os_error {
+            assert(false, "can't open the pack")
+        }
+
+        assert(!clean_updates(installed) and !File.folder_exists("«installed»\\update"), "let go: deleted")
+        assert(File.file_exists("«installed»\\Raza.exe"), "the install left")
+        if File.delete_folder(root, everything: true) is { case absent, os_error: _ }
+    }
+
     // As Raza quits, where it was installed this run: the install's folder
     // opened in Explorer (none opened is no failure).
     show_install_folder :: () {
@@ -821,14 +952,12 @@ JSON"#
         }
     }
 
-    // Where an update's downloaded and unpacked: the install's update\, in the
-    // current arena.
-    update_folder :: (-> folder: string) [absent] {
-        folder = ""
-        if installed := `scratch install_folder() is absent
-            fail: absent
+    // The updates' folders deleted, once: whether any couldn't be.
+    clean_update :: (-> left: bool) {
+        with scratch.rewind()
 
-        folder = "«installed»\\update"
+        left = false
+        if installed := `scratch install_folder() is not absent then left = clean_updates(installed)
     }
 }
 #elseif #program.os == .MACOS {
@@ -863,6 +992,20 @@ JSON"#
         folder = "«cache»/update"
     }
 
+    // That folder deleted, once: whether it couldn't be.
+    clean_update :: (-> left: bool) {
+        with scratch.rewind()
+
+        left = false
+        if update := `scratch update_folder() is absent
+            return
+
+        if !File.folder_exists(update) then return
+
+        if File.delete_folder(update, everything: true) is { case absent, os_error: _ }
+        left = File.folder_exists(update)
+    }
+
     // The button's phase as the program starts: none for a copy that isn't a
     // published app (one with atlas.pack in its Contents/Resources), else
     // Check for Update (a Mac's app is installed by being put where it's kept:
@@ -883,7 +1026,7 @@ JSON"#
             if update := update_folder() is absent
                 return
 
-            if File.folder_exists(update) and !app.starts_with("«update»/") then begin_install(.CLEAN)
+            if File.folder_exists(update) and !app.starts_with("«update»/") then begin_clean()
         }
     }
 
@@ -1032,13 +1175,14 @@ JSON"#
     download_release :: (url: string, folder: string, zip: string) [failed: string] {
         if File.folder_exists(folder) {
             if File.delete_folder(folder, everything: true) is {
-                case absent: fail: failed = "can't clear «folder»: it's gone"
-                case os_error: fail: failed = "can't clear «folder»: «os_error»"
+                case absent: fail: failed = "(gone) can't clear «folder»"
+                case os_error: fail: failed = "(«os_error») can't clear «folder»"
             }
         }
 
+        // (the reason first, as the button's note is cut to its column)
         if File.create_folder(folder) is os_error
-            fail: failed = "can't make «folder»: «os_error»"
+            fail: failed = "(«os_error») can't make «folder»"
 
         report_install(.DOWNLOADING, done: 0)
         if got := Http.download(url, zip, progress: told_download, agent: INSTALL_AGENT) is bad_url or unsupported { fail: failed = "can't download «url»" }
@@ -1061,31 +1205,37 @@ JSON"#
         return whole
     }
 
-    // The update's folder deleted, tried again for 30 s while the copy that
-    // finished the update ends.
-    clean_update :: () {
-        with scratch.rewind()
-
-        if update := `scratch update_folder() is absent
-            return
-
-        started := Time.since_launch().in_seconds()
-        while File.folder_exists(update) {
-            if File.delete_folder(update, everything: true) is { case absent, os_error: _ }
-            if Time.since_launch().in_seconds() - started > 30
-                break
-
-            if File.folder_exists(update) then System.sleep(500)
-        }
+    // As Raza starts: the last update's folder deleted, tried each second (each
+    // a moment's work, so the button's never kept waiting by it) while the copy
+    // that finished the update ends, CLEAN_TRIES times at most.
+    begin_clean :: () {
+        installer.clean_tries = CLEAN_TRIES
+        installer.clean_at = 0
     }
 
-    // The button touched: its work begun on its thread.
+    // The button touched: its work begun on its thread, or once the clean up
+    // that's on it is done; and no more of those this run, as an update's in
+    // the folder they'd delete.
     begin_install :: (task: Install_Task) {
-        if installer.working then return
+        if installer.working and !installer.cleaning
+            return
 
         if task == .INSTALL then set_install_phase(.INSTALLING)
         if task == .UPDATE then set_install_phase(.CHECKING)
+        installer.clean_tries = 0
+        if installer.working {
+            installer.asked = true
+            installer.task = task
+
+            return
+        }
+
+        start_work(task)
+    }
+
+    start_work :: (task: Install_Task) {
         installer.working = true
+        installer.cleaning = task == .CLEAN
         install_worker = thread(install_work(task))
     }
 
@@ -1120,10 +1270,25 @@ JSON"#
                 if report.finished and installer.working {
                     install_worker.join()
                     installer.working = false
+                    if installer.cleaning {
+                        installer.cleaning = false
+                        installer.clean_tries = if report.left then Math.max(0, installer.clean_tries - 1) else 0
+                        installer.clean_at = Time.since_launch().in_seconds() + CLEAN_EVERY
+                    }
                 }
             }
             else if empty {
                 break
+            }
+        }
+
+        if !installer.working {
+            if installer.asked {
+                installer.asked = false
+                start_work(installer.task)
+            }
+            else if installer.clean_tries > 0 and Time.since_launch().in_seconds() >= installer.clean_at {
+                start_work(.CLEAN)
             }
         }
 
@@ -1139,6 +1304,7 @@ JSON"#
 
     // The work, on its own thread.
     install_work :: (task: Install_Task) {
+        *left := false
         if task is {
             case .INSTALL:
                 if note := install_copy() {
@@ -1149,11 +1315,11 @@ JSON"#
                 }
             case .UPDATE:
                 if update_copy() is failed then report_install(.FAILED, message: failed, settled: .INSTALLED)
-            case .CLEAN: clean_update()
+            case .CLEAN: left = clean_update()
         }
 
         // (done: the main thread joins it once it's read this)
-        finished := Install_Report⟨finished: true⟩
+        finished := Install_Report⟨finished: true, left: left⟩
         install_reports.send_waiting(finished)
     }
 

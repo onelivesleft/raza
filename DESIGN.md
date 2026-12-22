@@ -1357,6 +1357,16 @@ and the new one waits for it to end, moves the running app aside
 (update/old.app) and itself into its place (putting the old back if that
 fails), starts the app there, and ends; that one deletes update/.
 
+On Windows an update never stops at the last one's folder (2026-12-22, the
+user's tablet: "can't clear C:\Users\..." at every try): the files of another
+Raza that's open are moved into update\old\ by an update, but Windows won't
+delete them till it's closed. One that can't be deleted is left, and the next
+goes in update2\ (to update9\), all of them deleted by the first Raza started
+that can. That tidying, once a second for 30 at most as Raza starts, never
+keeps the button waiting ("the update button wouldnt work when first shown"):
+touched meanwhile, its work begins as soon as the try going on ends. A failure's
+note says what to do, or its reason first, as it's cut to its column.
+
 The orientation's button, a place left of the lines' (right of the motion's),
 goes round auto,
 landscape and portrait, showing which (a screen turning; a tablet, on its

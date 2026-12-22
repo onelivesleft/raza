@@ -3,6 +3,15 @@
 What each version of Raza added, the newest first. From 0.1.7 on, each is a
 [GitHub release](https://github.com/onelivesleft/raza/releases), but for 0.1.8.
 
+## Not released yet
+
+Fixed:
+
+- On Windows, an update no longer stops at "can't clear..." when files of the
+  last one are still in use.
+- Check for Update works as soon as the info page is open: after an update it
+  could ignore touches for half a minute.
+
 ## 0.1.29 (2026-12-22)
 
 Windows, Android and the web.
