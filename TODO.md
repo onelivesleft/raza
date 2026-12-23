@@ -6,7 +6,7 @@ starting it. What each version added is in [CHANGES.md](CHANGES.md).
 
 ## Wanted
 
-- [ ] **A Mac's 0.1.31.** The newest Mac release is 0.1.12's, so that's what
+- [ ] **A Mac's 0.1.32.** The newest Mac release is 0.1.12's, so that's what
   the website's Mac button gives, and a Mac's Raza finds nothing later to
   update to. It's published on a Mac, from the code the version's tag is on:
   `rain preset=macos_release -publish src/raza.rain`.
