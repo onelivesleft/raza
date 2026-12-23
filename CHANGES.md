@@ -7,9 +7,9 @@ What each version of Raza added, the newest first. From 0.1.7 on, each is a
 
 Fixed:
 
-- A quick flick counts from where your finger landed. Before, one that started
-  on something small, such as the +/- below a life total, could be taken as a
-  touch on whatever it had already moved on to.
+- A quick flick that starts on something small in a player's part, such as the
+  +/- below a life total, now acts on that. Before, it could be taken as a touch
+  on whatever the finger had already moved on to.
 
 ## 0.1.33 (2026-12-23)
 

@@ -12,6 +12,7 @@ Pointer :: struct {
     at: V2
     pressed: bool // this frame
     released: bool // this frame (it's gone the next)
+    slid: V2 // pressed this frame, how far it's moved since it went down (it landed at `at` less this)
 }
 
 // The mouse's id among the fingers'; and -busy's made-up fingers' first.
@@ -20,46 +21,48 @@ BUSY_POINTER :: u32'0xFFFF_FF00
 
 // The window's fingers this frame, and its mouse while its left button's down
 // (or let go this frame), each in the table's drawing (`turned`: the window's
-// the other way round, its drawing turned onto it). One pressed this frame is
-// where it went down, not where it's got to since: a quick flick has left a
-// small thing it began on (the +/- odometer) before the frame's drawn.
+// the other way round, its drawing turned onto it). One pressed this frame says
+// how far it's slid since it went down: a quick flick has left a small thing it
+// began on (the +/- odometer) before the frame's drawn.
 pointers_of :: (w: ^Window, turned: bool, made_up: [] Pointer = ⟨⟩ -> list: [] Pointer) {
     *found: [..] Pointer
     for p: made_up { found.add(p) }
     width := f32'w.size[0]
     for t: w.touches {
-        *at := V2⟨t.position[0], t.position[1]⟩
+        at := landscape_point(V2⟨t.position[0], t.position[1]⟩, turned, width)
+        *landed := at
         if t.state.PRESSED {
             for e: w.events {
                 if e is touch_down {
-                    if touch_down.id == t.id then at = V2⟨touch_down.position[0], touch_down.position[1]⟩
+                    if touch_down.id == t.id then landed = landscape_point(V2⟨touch_down.position[0], touch_down.position[1]⟩, turned, width)
                 }
             }
         }
 
-        found.add(⟨t.id, landscape_point(at, turned, width), t.state.PRESSED, t.state.RELEASED⟩)
+        found.add(⟨t.id, at, t.state.PRESSED, t.state.RELEASED, at - landed⟩)
     }
 
     left := w.mouse.buttons[.LEFT]
     if left.HELD or left.PRESSED or left.RELEASED {
-        *at := V2⟨f32'w.mouse.position[0], f32'w.mouse.position[1]⟩
+        at := landscape_point(V2⟨f32'w.mouse.position[0], f32'w.mouse.position[1]⟩, turned, width)
+        *landed := at
         if left.PRESSED {
             for e: w.events {
                 if e is mouse_down {
-                    if mouse_down.button == .LEFT then at = V2⟨f32'mouse_down.position[0], f32'mouse_down.position[1]⟩
+                    if mouse_down.button == .LEFT then landed = landscape_point(V2⟨f32'mouse_down.position[0], f32'mouse_down.position[1]⟩, turned, width)
                 }
             }
         }
 
-        found.add(⟨MOUSE_POINTER, landscape_point(at, turned, width), left.PRESSED, left.RELEASED⟩)
+        found.add(⟨MOUSE_POINTER, at, left.PRESSED, left.RELEASED, at - landed⟩)
     }
 
     list = found
 }
 
-// A finger and the mouse, each moved on in the frame they were pressed, are
-// read where they went down; the next frame, where they are.
-presses_are_where_they_landed :: () #test {
+// A finger and the mouse, each moved on in the frame they were pressed, say how
+// far they've slid since they went down; the next frame, nothing.
+presses_say_where_they_landed :: () #test {
     with scratch.rewind()
 
     *window: Window
@@ -69,12 +72,12 @@ presses_are_where_they_landed :: () #test {
     window.mouse.buttons[.LEFT] = .HELD | .PRESSED
     window.events = ⟦.touch_down(⟨id: 7, position: ⟨300, 260⟩⟩), .mouse_down(⟨button: .LEFT, position: ⟨500, 150⟩⟩)⟧
     pressed := `scratch pointers_of(^window, false)
-    assert(pressed.count == 2 and pressed[0].at == ⟨300, 260⟩ and pressed[1].at == ⟨500, 150⟩, "where they went down: «pressed»")
+    assert(pressed.count == 2 and pressed[0].at == ⟨300, 200⟩ and pressed[0].slid == ⟨0, -60⟩ and pressed[1].at == ⟨500, 90⟩ and pressed[1].slid == ⟨0, -60⟩, "where they are, slid from where they went down: «pressed»")
     window.touches = ⟦⟨id: 7, position: ⟨300, 200⟩, state: .HELD⟩⟧
     window.mouse.buttons[.LEFT] = .HELD
     window.events = ⟦⟧
     held := `scratch pointers_of(^window, false)
-    assert(held[0].at == ⟨300, 200⟩ and held[1].at == ⟨500, 90⟩, "then where they are: «held»")
+    assert(held[0].slid == ⟨⟩ and held[1].slid == ⟨⟩, "then only where they are: «held»")
 }
 
 // The mouse's wheel, for what scrolls (the user's "let the mouse scroll wheel
@@ -896,9 +899,10 @@ on_colour_toggles :: (layout: Layout, screen: Screen_State, at: V2 -> bool) {
 
 // A touch in a player's part: their commander tax, colour toggles, life
 // shortcuts, attack icons or life total (false where none of them is at
-// the touch, so a divider line there can take it).
+// the touch, so a divider line there can take it): what's where the finger
+// landed, not where a quick one's slid to since.
 touch_part :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: *Game, splits: Lines, volleys: Volleys, layout: Layout, fonts: Fonts, pointer: Pointer, now: f64 -> bool) {
-    at := pointer.at
+    at := pointer.at - pointer.slid
     shown := shown_game(game, volleys)
 
     // (an immortal's crest: held, it shakes, then pops, ending their
@@ -1001,7 +1005,10 @@ touch_part :: (input: *Input, screen: *Screen_State, timeline: *Timeline, game: 
         if !screen.drums[who].pressed {
             touched := layout.seats[who]
             amends := amends_change(layout, fonts, screen.drums[who], who, at)
-            press_drum(screen.drums[who], shown, who, local_of(touched.middle, touched.angle, at), place, amends)
+
+            // (turned from where the finger is now, not where it landed: what
+            // it slid before the frame would count in a flick's speed)
+            press_drum(screen.drums[who], shown, who, local_of(touched.middle, touched.angle, pointer.at), place, amends)
             if amends then amend_life_run(timeline, who)
             screen.drums[who].pointer = pointer.id
             quiet_tick(at)
