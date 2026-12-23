@@ -3,6 +3,20 @@
 What each version of Raza added, the newest first. From 0.1.7 on, each is a
 [GitHub release](https://github.com/onelivesleft/raza/releases), but for 0.1.8.
 
+## Not released yet
+
+Changed:
+
+- The +/- beside a life total shows the last change for 30 seconds, up from 3.
+  A new hit in that time shows on its own, not added to the last.
+- A deck added to a profile that has some decks selected is selected too.
+
+Fixed:
+
+- The decks you select for the night stay selected when you press Restart, so
+  the deck panel shows only those and shuffling picks only from them. The first
+  Restart after a two-hour break used to clear them.
+
 ## 0.1.31 (2026-12-22)
 
 Windows, Android and the web.

@@ -238,10 +238,13 @@ stays behind what's on it.
   is where the wheel settles. A tap does nothing. A touch more than 3 s after
   the last was let go (or a spin settled) turns the change's wheel quickly
   back to 0 (0.1 to 0.3 s), ready to count the drag, and one sooner leaves
-  it counting on from where it is (DRUM_CARRY); 3 s after the wheels last
-  moved (a touch, a spin, or a roll to damage), it turns back to 0 by
-  itself (the user's "reset the +- wheel when the timer runs out", damage's
-  readings too). A press
+  it counting on from where it is (DRUM_CARRY). Left alone, it reads the last
+  change for 30 s after the wheels last moved (a touch, a spin, or a roll to
+  damage: DRUM_SHOWN, 2026-12-23, the user's "the last life changes +- should
+  stay visible for 30s"; it was 3 s), then turns back to 0 by itself (the
+  user's "reset the +- wheel when the timer runs out"); damage landing more
+  than 3 s after they moved turns it back at once and is read alone, not
+  added to what it showed. A press
   that moves less than 0.15 of the life's capitals is a tap. Once the
   player's turned their wheels, while they're still moving (a turn, a spin,
   settling) and for half a second after they stop (DRUM_GRACE, the user's
@@ -507,7 +510,9 @@ throws**, each colour as its own element, as damage or commander damage.
   past it, and settles. Below, the decks as cards:
   each touched is enabled for the session (ringed in bright ivory-gold with
   a check badge at its top left; where none is selected, every deck is
-  active).
+  active). A deck added while some are selected, on this page or from a code,
+  is selected too (2026-12-23, the user's "if the profile has any decks
+  selected, select the newly added deck").
   All art stays bright. Small collections use larger tiles, and names can
   wrap onto two lines on the commander's frame below its art, as in search results.
   With editing on, tap this strip to edit the name in place, with the whole title selected.
@@ -943,8 +948,11 @@ throws**, each colour as its own element, as damage or commander damage.
   as Raza closes); each seat's deck is played as its game ends. A session
   is the games played with no gap of two hours or more in the table's use
   (its touches): the first restart after such a gap ends the game that was
-  going in the old session, then starts a new one, the decks played and
-  enabled forgotten; so a Raza left running overnight, or closed and
+  going in the old session, then starts a new one, the decks played
+  forgotten. The decks selected are forgotten sooner, at the table's first
+  touch after the gap, so those selected for the new session before that
+  restart stay selected through it (2026-12-23: forgotten at the restart,
+  tonight's went too, and the deck panel and its shuffle had every deck); so a Raza left running overnight, or closed and
   opened the next day, starts one at the next day's first restart, and
   closing and opening Raza within a game night doesn't. The table's last
   use is stored at most a minute late, so a crash loses little of it. Profiles,

@@ -22,8 +22,10 @@
 // the games played with no gap of SESSION_GAP or more in the table's use (its
 // touches and keys: note_activity's): the first restart after such a gap ends
 // the game that was going in the old session, then starts a new one, the decks
-// played (each part's as its game ends) and enabled forgotten. Raza closing and
-// opening isn't use. Everything is kept between runs (Storage's "profiles", as
+// played (each part's as its game ends) forgotten; those enabled are forgotten
+// at the table's first use after the gap, so the ones chosen for the new
+// session before its first restart stay chosen. Raza closing and opening isn't
+// use. Everything is kept between runs (Storage's "profiles", as
 // JSON).
 
 MAX_PROFILES :: 28
@@ -309,9 +311,35 @@ toggle_deck :: (p: *Profile, commander: i32) {
         return
     }
 
-    // (its options to start with the profile's own, as it plays no deck)
-    place_deck(p, ⟨commander: commander, attacks: p.attacks⟩)
+    // (its options to start with the profile's own, as it plays no deck;
+    // selected where some are: the user's "if the profile has any decks
+    // selected, select the newly added deck")
+    place_deck(p, ⟨commander: commander, attacks: p.attacks, enabled: selected_decks(^p) > 0⟩)
     profiles.changed = true
+}
+
+// A deck added to a profile with some selected is selected too; with none,
+// every deck's in play already, and it isn't.
+added_decks_join_the_selection :: () #test {
+    saved := profiles
+    defer profiles = saved
+    profiles = ⟨⟩
+    index := new_profile()
+    for c: 0 < 3 { toggle_deck(profiles.list[index], i32'c) }
+    assert(selected_decks(^profiles.list[index]) == 0, "none selected: added so")
+    profiles.list[index].decks[1].enabled = true
+    toggle_deck(profiles.list[index], 7)
+    *p := ^profiles.list[index]
+    assert(selected_decks(p) == 2 and p.decks[deck_index(p, 7)].enabled, "one selected: the new one too")
+
+    // (from a code: those it hasn't, the rest as they are)
+    *code: Profile_Code
+    code.decks[0].commander = 0
+    code.decks[1].commander = 9
+    code.deck_count = 2
+    fill_decks(profiles.list[index], ^code, false)
+    p = ^profiles.list[index]
+    assert(selected_decks(p) == 3 and p.decks[deck_index(p, 9)].enabled and !p.decks[deck_index(p, 0)].enabled, "brought in: the new one alone")
 }
 
 // A deck put among a profile's decks where its commander's name falls in
@@ -1246,10 +1274,11 @@ end_profile_game :: (players: i64) {
 
 // The table used (a touch or a key) at a time: after a gap of more than
 // SESSION_GAP since it was last, a new session is due, started at the next
-// new game (after the game going then is ended in the old one). Stored at
-// most a minute late, so a crash or a killed app loses little of it.
+// new game (after the game going then is ended in the old one), and the old
+// one's selected decks are forgotten now, before any's selected for the new.
+// Stored at most a minute late, so a crash or a killed app loses little of it.
 note_activity :: (now: i64) {
-    if profiles.last_active > 0 and now - profiles.last_active > SESSION_GAP then profiles.session_due = true
+    if profiles.last_active > 0 and now - profiles.last_active > SESSION_GAP then session_falls_due()
     if now - profiles.last_active >= 60 then profiles.changed = true
     profiles.last_active = Math.max(profiles.last_active, now)
 }
@@ -1371,8 +1400,8 @@ unseat_everyone :: (players: i64, end_game := true) {
 }
 
 // A game started: starts a new session where one's due (after a gap of more
-// than SESSION_GAP: the decks played and enabled forgotten), and returns
-// whether a new session began (so the log splits at the exact same moment).
+// than SESSION_GAP: the decks played forgotten), and returns whether a new
+// session began (so the log splits at the exact same moment).
 start_profile_game :: (-> new_one: bool) {
     new_one = profiles.session_due
     if profiles.session_due then new_session()
@@ -1383,11 +1412,69 @@ start_profile_game :: (-> new_one: bool) {
 
 new_session :: () {
     for *p: profiles.list[:profiles.count] {
-        for *deck: p.decks {
-            deck.played = false
-            deck.enabled = false
-        }
+        for *deck: p.decks { deck.played = false }
     }
+}
+
+// The table idle for more than SESSION_GAP: the next new game starts a new
+// session, and no deck's selected till some are for it. (Forgotten as that game
+// started, those just selected for it went too, and its shuffles and the deck
+// panels had every deck: the user's "hitting random on the deck select should
+// obey the selected decks. only selected decks should appear in the deck
+// select".)
+session_falls_due :: () {
+    profiles.session_due = true
+    for *p: profiles.list[:profiles.count] {
+        for *deck: p.decks { deck.enabled = false }
+    }
+}
+
+// The decks selected for tonight, before its first restart, stay so through
+// it: they alone are in the deck panel and shuffled onto. The last session's
+// are forgotten as the table's first used.
+tonights_decks_stay_selected :: () #test {
+    with scratch.rewind()
+
+    ensure_catalog()
+    saved := profiles
+    defer profiles = saved
+    profiles = ⟨⟩
+    index := new_profile()
+    set_name(profiles.list[index], "Ann")
+    *p := ^profiles.list[index]
+    for d: 3 <= 8 { toggle_deck(profiles.list[index], i32'd) }
+    profiles.seat[0] = index
+    note_activity(1000)
+    start_profile_game()
+    p.decks[0].enabled = true
+
+    // (the next day: touched, yesterday's forgotten; two chosen; Restart)
+    note_activity(1000 + 10 * SESSION_GAP)
+    assert(selected_decks(p) == 0 and profiles.session_due, "yesterday's forgotten at the first touch")
+    p.decks[1].enabled = true
+    p.decks[4].enabled = true
+    chosen := [2] i32⟦p.decks[1].commander, p.decks[4].commander⟧
+    note_activity(1010 + 10 * SESSION_GAP)
+    end_profile_game(4)
+    assert(start_profile_game(), "a new session")
+    shown, count := available_decks(p)
+    assert(count == 2 and shown[0] == chosen[0] and shown[1] == chosen[1], "the panel's: the two chosen, not «count»")
+    *random := Random.generator(seed: 3)
+    for 1 <= 40 {
+        shuffles = ⟨⟩
+        begin_shuffle(random, 0, 4)
+        assert(shuffles[0].active and shuffles[0].count == 2 and chosen.contains(shuffles[0].winner), "shuffled onto one chosen: «shuffles[0].winner»")
+    }
+
+    shuffles = ⟨⟩
+
+    // (closed as they'd been chosen, before Restart, and opened soon after:
+    // still chosen; opened the day after: not)
+    profiles.session_due = true
+    stored := `scratch profiles_json()
+    last := profiles.last_active
+    assert(!load_profiles_from(stored, last + 30) and selected_decks(^profiles.list[index]) == 2, "opened again: still chosen")
+    assert(!load_profiles_from(stored, last + 10 * SESSION_GAP) and selected_decks(^profiles.list[index]) == 0, "a day later: forgotten")
 }
 
 // Reset takes every player off the table, their game ended first (the
@@ -2210,13 +2297,15 @@ decks_are_alphabetical :: () #test {
             if found := commander_named(name) { added[i] = i32'found } else if absent { assert(false, "no «name»") }
         }
 
+        // (Atraxa selected before Aang's put above it, which is selected too,
+        // as some are)
         toggle_deck(profiles.list[index], added[0])
-        profiles.list[index].decks[0].enabled = true
         toggle_deck(profiles.list[index], added[1])
+        profiles.list[index].decks[0].enabled = true
         toggle_deck(profiles.list[index], added[2])
         p := profiles.list[index]
         assert(p.deck_count == 3 and p.decks[0].commander == added[2] and p.decks[1].commander == added[0] and p.decks[2].commander == added[1], "Aang, Atraxa, Krenko")
-        assert(!p.decks[0].enabled and p.decks[1].enabled and !p.decks[2].enabled, "Atraxa's flag with it")
+        assert(p.decks[0].enabled and p.decks[1].enabled and !p.decks[2].enabled, "Atraxa's flag with it, Krenko's too")
         text := profiles_json()
         if back := read_profiles(text) {
             q := back.list[0]
@@ -2262,7 +2351,7 @@ load_profiles_from :: (text: string, now: i64 -> unreadable: bool) {
     }
 
     erase_nameless()
-    if profiles.last_active > 0 and now - profiles.last_active > SESSION_GAP then profiles.session_due = true
+    if profiles.last_active > 0 and now - profiles.last_active > SESSION_GAP then session_falls_due()
 }
 
 // Text that isn't stored profiles says so (load_profiles keeps it aside);

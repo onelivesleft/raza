@@ -4856,11 +4856,12 @@ LIFE_SHADOW_RIGHT :: 0.5 // how far to its reader's right it falls, against how 
 // tap does nothing. A touch more than DRUM_CARRY after the last one let go
 // turns the change's wheel quickly back to 0, ready to count the drag; one
 // sooner carries on counting from where it is (several turns, the tens' then
-// the units', are one change); and DRUM_CARRY after the wheels last moved, by a
+// the units', are one change); and DRUM_SHOWN after the wheels last moved, by a
 // touch or a roll, it turns back to 0 by itself. The life changed any other way
 // (damage, a shortcut, undo), the units' wheel rolls through every number to
 // it, carrying as it goes, and the change's wheel rolls with it: it reads the
-// whole change since the player's touches began.
+// whole change since the player's touches began, or, more than DRUM_CARRY after
+// the wheels last moved, this one alone.
 
 DRUM_PITCH :: 1.3 // its rows apart, in the life's capitals' heights
 DRUM_ROWS :: 3 // the rows drawn each way from the middle
@@ -4868,7 +4869,8 @@ DRUM_ROLL :: 6.0 // the slowest the wheels roll to a life changed otherwise, row
 DRUM_ROLL_RATE :: 5.0 // ...and how much faster for each row still to go (its share a second)
 DRUM_ZERO :: 14.0 // the slowest the change's wheel turns back to 0 at a touch, rows a second...
 DRUM_ZERO_RATE :: 14.0 // ...and how much faster for each row still to go
-DRUM_CARRY :: 3.0 // touches let go this many seconds apart or less are one change: the change's wheel isn't set back to 0 between them, but is this long after the wheels last moved
+DRUM_CARRY :: 3.0 // touches let go this many seconds apart or less are one change: the change's wheel isn't set back to 0 between them; this long after the wheels last moved the change is done, and the next counts from 0
+DRUM_SHOWN :: 30.0 // ...but it's still read this many seconds after they last moved, unless another's begun (the user's "the last life changes +- should stay visible for 30s")
 DRUM_CHANGE :: 0.45 // the change's size, against the life's
 DRUM_TAP :: 0.15 // a press that moves less than this (capitals' heights) is a tap
 DRUM_FLICK :: 3.0 // let go turning faster than this (rows a second), a wheel spins on
@@ -4882,7 +4884,8 @@ Life_Drum :: struct {
     idle: f32 = 1e9 // seconds since a finger last let go of its wheels, or a spin settled
     handled: bool // the player's turned them, and they're still moving (a turn, a spin, settling) or stopped less than DRUM_GRACE ago: they're caught further above and below
     quiet: f32 = 1e9 // seconds since its wheels last moved, by a finger, a spin or a roll
-    finished: bool // the change its touches made is done (its wheel reset, or a touch began another): its run of steps to undo ends
+    finished: bool // the change its touches made is done (DRUM_CARRY since they last moved, or a touch began another): its run of steps to undo ends
+    done: bool // the change its wheel reads is done, only shown: the next begins at 0
     offset: f32 // the change's wheel's own turn, back to 0 after a touch (rows)
     seen: i32 // the game's life as it last saw it, while a finger's on it or it spins
     below_zero: bool // its turn began with the life at 0 (or carries on from one that did): it may go below 0
@@ -5076,6 +5079,7 @@ press_drum :: (drum: *Life_Drum, game: Game, player: i64, at: V2, place: i32) {
     // carried on from one: the user's "if life is on 0 when a manual spin
     // starts, allow it to go negative")
     drum.below_zero = drum_life(drum) == 0 or (carries and drum.below_zero)
+    drum.done = false
     drum.idle = 0
     drum.place = place
     drum.grabbed = drum.turned
@@ -5179,19 +5183,28 @@ step_drum :: (drum: *Life_Drum, game: Game, seconds: f32) {
     }
 
     // (DRUM_CARRY after the wheels last moved, touched, spun or rolled to a
-    // life changed otherwise, the change is done: the change's wheel turns
-    // back to 0, from where it is)
+    // life changed otherwise, the change is done, but shown on: the change's
+    // wheel turns back to 0, from where it is, as another begins, or
+    // DRUM_SHOWN after they moved)
     {
+        count_from :: (life: i32) {
+            before := change_wheel_position(drum)
+            drum.start = life
+            drum.offset = before - (drum_shown(drum) - f32'drum.start)
+            drum.done = false
+        }
+
         drum.idle = if drum.pressed or drum.spinning then 0 else drum.idle + seconds
         was_quiet := drum.quiet
         moving := drum.pressed or drum.spinning or drum_shown(drum) != f32'game.life[drum.player]
         drum.quiet = if moving then 0 else drum.quiet + seconds
+        if moving and drum.done then count_from(i32'Math.round(drum_shown(drum)))
         if was_quiet <= DRUM_CARRY and drum.quiet > DRUM_CARRY {
-            before := change_wheel_position(drum)
-            drum.start = game.life[drum.player]
-            drum.offset = before - (drum_shown(drum) - f32'drum.start)
             drum.finished = true
+            drum.done = true
         }
+
+        if was_quiet <= DRUM_SHOWN and drum.quiet > DRUM_SHOWN then count_from(game.life[drum.player])
     }
 
     // (the change's wheel turned back to 0, quickly)
