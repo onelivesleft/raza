@@ -4856,12 +4856,13 @@ LIFE_SHADOW_RIGHT :: 0.5 // how far to its reader's right it falls, against how 
 // tap does nothing. A touch more than DRUM_CARRY after the last one let go
 // turns the change's wheel quickly back to 0, ready to count the drag; one
 // sooner carries on counting from where it is (several turns, the tens' then
-// the units', are one change); and DRUM_SHOWN after the wheels last moved, by a
-// touch or a roll, it turns back to 0 by itself. The life changed any other way
-// (damage, a shortcut, undo), the units' wheel rolls through every number to
-// it, carrying as it goes, and the change's wheel rolls with it: it reads the
-// whole change since the player's touches began, or, more than DRUM_CARRY after
-// the wheels last moved, this one alone.
+// the units', are one change), as does one on the change's wheel itself however
+// long after, while it still reads the change; and DRUM_SHOWN after the wheels
+// last moved, by a touch or a roll, it turns back to 0 by itself. The life
+// changed any other way (damage, a shortcut, undo), the units' wheel rolls
+// through every number to it, carrying as it goes, and the change's wheel rolls
+// with it: it reads the whole change since the player's touches began, or, more
+// than DRUM_CARRY after the wheels last moved, this one alone.
 
 DRUM_PITCH :: 1.3 // its rows apart, in the life's capitals' heights
 DRUM_ROWS :: 3 // the rows drawn each way from the middle
@@ -5041,10 +5042,11 @@ resting_drum :: (player: i64, life: i32 -> Life_Drum) #pure {
 // A finger down on a player's wheels, on the wheel of a place, at a point
 // in their frame: a turn begins there, and, more than DRUM_CARRY since the
 // last let go, the change's wheel turns back to 0 (quickly, from where it
-// was), to count it; sooner, it counts on from where it is.
-press_drum :: (drum: *Life_Drum, game: Game, player: i64, at: V2, place: i32) {
+// was), to count it; sooner, or touched on the change's wheel (`amends`:
+// amends_change's), it counts on from where it is.
+press_drum :: (drum: *Life_Drum, game: Game, player: i64, at: V2, place: i32, amends := false) {
     if drum.player != player then drum = resting_drum(player, game.life[player])
-    carries := drum.idle <= DRUM_CARRY
+    carries := amends or drum.idle <= DRUM_CARRY
 
     // (the change's wheel where it is, then turned back to 0 from there)
     before := change_wheel_position(drum)
@@ -5365,6 +5367,21 @@ life_wheel_at :: (layout: Layout, fonts: Fonts, game: Game, drums: [MAX_PLAYERS]
     }
 
     fail: absent
+}
+
+// Whether a touch on a player's wheels, at a point, amends the change they last
+// made rather than beginning another: it's on the change's odometer itself,
+// which still reads that change, a turn's or damage's (the user's "if the user
+// touches specifically on the odometer, don't reset it even after 3s, let them
+// amend the previous gain/loss").
+amends_change :: (layout: Layout, fonts: Fonts, drum: Life_Drum, k: i64, p: V2 -> bool) {
+    if drum.player != k or drum.quiet > DRUM_SHOWN
+        return false
+
+    shape := drum_shape(fonts, drum)
+    l := local_of(layout.seats[k].middle, layout.seats[k].angle, p)
+
+    return Math.abs(l.x - shape.counter_x) <= shape.wheel_width / 2 and l.y >= shape.half.y and l.y <= shape.foot
 }
 
 // Where a player's wheels are, across their text from the life's middle:
@@ -9477,7 +9494,8 @@ Timeline :: struct {
     past: [..] Moment
     future: [..] Moment
     colours_of: i64 = -1
-    life_of: i64 = -1 // the player whose run of wheel turns is one step, till the change's wheel resets (or -1)
+    life_of: i64 = -1 // the player whose run of wheel turns is one step, till the change's done (or -1)
+    life_last: i64 = -1 // the player whose run of wheel turns the last moment is, done or not (or -1): amended, it goes on
     portrait: bool
     line_held: bool // a line's being dragged: a moment remembered keeps the lines from before it...
     held_lines: Lines // ...these, not where it's got to (the drag's a step of its own as it's let go)
@@ -9498,6 +9516,7 @@ remember :: (timeline: *Timeline, game: Game, lines: Lines, action: History_Acti
     timeline.future.clear()
     timeline.colours_of = -1
     timeline.life_of = -1
+    timeline.life_last = -1
 }
 
 // A player's wheels turned to a new life: remembered, unless it's one more
@@ -9508,6 +9527,15 @@ remember_life :: (timeline: *Timeline, game: Game, lines: Lines, player: i64) {
 
     timeline.remember(game, lines)
     timeline.life_of = player
+    timeline.life_last = player
+}
+
+// A player's last change amended (amends_change's): where it's their run of
+// wheel turns, and nothing's been done since, the run goes on, one step to undo
+// with what amends it. (Damage's, or a run with something after it, stays a
+// step of its own, and what amends it another.)
+amend_life_run :: (timeline: *Timeline, player: i64) {
+    if timeline.life_last == player then timeline.life_of = player
 }
 
 // A player's run of wheel turns ended, if their wheels say so (the change's
@@ -9542,6 +9570,7 @@ undo :: (timeline: *Timeline, game: *Game, lines: *Lines -> bool) {
     if moment.seating.kept then seat_as(moment.seating)
     timeline.colours_of = -1
     timeline.life_of = -1
+    timeline.life_last = -1
 
     return true
 }
@@ -9559,6 +9588,7 @@ redo :: (timeline: *Timeline, game: *Game, lines: *Lines -> bool) {
     if moment.seating.kept then seat_as(moment.seating)
     timeline.colours_of = -1
     timeline.life_of = -1
+    timeline.life_last = -1
 
     return true
 }
@@ -10121,6 +10151,7 @@ step_parts :: (w: ^Window, seconds: f32, game: *Game, shown: *Game, colours_pend
         close_event(timeline.log, game)
         timeline.colours_of = -1
         timeline.life_of = -1
+        timeline.life_last = -1
         screen.log_open = true
         screen.log_scroll = 0
         cue_sample(.PANEL_OPEN)

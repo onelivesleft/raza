@@ -238,7 +238,13 @@ stays behind what's on it.
   is where the wheel settles. A tap does nothing. A touch more than 3 s after
   the last was let go (or a spin settled) turns the change's wheel quickly
   back to 0 (0.1 to 0.3 s), ready to count the drag, and one sooner leaves
-  it counting on from where it is (DRUM_CARRY). Left alone, it reads the last
+  it counting on from where it is (DRUM_CARRY). A touch on the odometer
+  itself always leaves it counting on, for as long as it reads a change
+  (2026-12-23, the user's "if the user touches specifically on the odometer,
+  don't reset it even after 3s, let them amend the previous gain/loss"):
+  what's turned then amends that change, damage's too, and where it was the
+  player's own turns, with nothing done since, it's one step to undo with
+  them. Left alone, it reads the last
   change for 30 s after the wheels last moved (a touch, a spin, or a roll to
   damage: DRUM_SHOWN, 2026-12-23, the user's "the last life changes +- should
   stay visible for 30s"; it was 3 s), then turns back to 0 by itself (the

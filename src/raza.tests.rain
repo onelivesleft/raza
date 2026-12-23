@@ -797,6 +797,79 @@ life_runs_are_one_step :: () #test {
     assert(timeline.undo(game, lines) and game.life[1] == 40, "undone again: before the run, 40")
 }
 
+// A touch on the change's odometer more than DRUM_CARRY after the wheels last
+// moved amends the change it reads, a turn's (still one step to undo, with
+// nothing done since) or damage's; one on the life's wheels then begins
+// another, as does one on the odometer once it's turned back to 0.
+odometer_touches_amend_the_change :: () #test {
+    frame: f32 = 1.0 / 60
+    cap: f32 = 10
+    row := DRUM_PITCH * cap
+    *fonts: Fonts
+    fonts.life_digit = 32
+    fonts.life.cap_height = 48
+    fonts.change.cap_height = 20
+    layout := laid_out(4, LANDSCAPE)
+    seat := layout.seats[1]
+    *game := new_game(4)
+    *timeline: Timeline
+    *lines: Lines
+    *drum := resting_drum(1, 40)
+    shape := drum_shape(fonts, drum)
+    on_odometer := placed(seat.middle, seat.angle, V2⟨shape.counter_x, shape.counter_y⟩)
+    on_units := placed(seat.middle, seat.angle, V2⟨shape.right - 2, 0⟩)
+    assert(!amends_change(layout, fonts, drum, 1, on_odometer), "nothing to amend")
+
+    steps :: (seconds: f32) {
+        for 1 <= i64'(seconds * 60) {
+            step_drum(drum, game, frame)
+            life_run_ends(timeline, drum, 1)
+        }
+    }
+
+    // (as touch_part and follow_drums do)
+    turn :: (at: V2, rows: f32) {
+        amends := amends_change(layout, fonts, drum, 1, at)
+        press_drum(drum, game, 1, ⟨0, 0⟩, 1, amends)
+        if amends then amend_life_run(timeline, 1)
+        move_drum(drum, ⟨0, rows * row⟩, cap)
+        steps(0.4)
+        life, changes := release_drum(drum, game)
+        life_run_ends(timeline, drum, 1)
+        if changes {
+            timeline.remember_life(game, lines, 1)
+            game.life[1] = life
+        }
+
+        steps(0.4)
+    }
+
+    reads :: (change: f32 -> bool) { return Math.abs(change_wheel_position(drum) - change) < 0.001 }
+
+    turn(on_units, -5)
+    assert(game.life[1] == 35 and reads(-5), "-5")
+    steps(10)
+    turn(on_odometer, 2)
+    assert(game.life[1] == 37 and reads(-3) and timeline.past.count == 1, "ten seconds on, amended to -3, one step: «change_wheel_position(drum)», «timeline.past.count»")
+    steps(10)
+    turn(on_units, -1)
+    assert(game.life[1] == 36 and reads(-1) and timeline.past.count == 2, "the life's wheels: a change of their own")
+
+    // (damage amended: read together, but a step after it)
+    steps(5)
+    timeline.remember(game, lines)
+    game.life[1] -= 6
+    steps(8)
+    turn(on_odometer, 1)
+    assert(game.life[1] == 31 and reads(-5) and timeline.past.count == 4, "6 damage amended to 5: «change_wheel_position(drum)», «timeline.past.count»")
+    assert(timeline.undo(game, lines) and game.life[1] == 30, "undone: the damage as it landed")
+
+    // (turned back to 0, there's nothing left to amend)
+    steps(DRUM_SHOWN + 5)
+    turn(on_odometer, -2)
+    assert(game.life[1] == 28 and reads(-2), "after it's gone, from 0: «change_wheel_position(drum)»")
+}
+
 // No life goes above MAX_LIFE: a wheel turned past it stops there, a
 // shortcut and a lifelink give no more, and a lifelink's return shows only
 // what it gave.
