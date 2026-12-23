@@ -20,22 +20,61 @@ BUSY_POINTER :: u32'0xFFFF_FF00
 
 // The window's fingers this frame, and its mouse while its left button's down
 // (or let go this frame), each in the table's drawing (`turned`: the window's
-// the other way round, its drawing turned onto it).
+// the other way round, its drawing turned onto it). One pressed this frame is
+// where it went down, not where it's got to since: a quick flick has left a
+// small thing it began on (the +/- odometer) before the frame's drawn.
 pointers_of :: (w: ^Window, turned: bool, made_up: [] Pointer = ⟨⟩ -> list: [] Pointer) {
     *found: [..] Pointer
     for p: made_up { found.add(p) }
     width := f32'w.size[0]
     for t: w.touches {
-        found.add(⟨t.id, landscape_point(V2⟨t.position[0], t.position[1]⟩, turned, width), t.state.PRESSED, t.state.RELEASED⟩)
+        *at := V2⟨t.position[0], t.position[1]⟩
+        if t.state.PRESSED {
+            for e: w.events {
+                if e is touch_down {
+                    if touch_down.id == t.id then at = V2⟨touch_down.position[0], touch_down.position[1]⟩
+                }
+            }
+        }
+
+        found.add(⟨t.id, landscape_point(at, turned, width), t.state.PRESSED, t.state.RELEASED⟩)
     }
 
     left := w.mouse.buttons[.LEFT]
     if left.HELD or left.PRESSED or left.RELEASED {
-        at := landscape_point(V2⟨f32'w.mouse.position[0], f32'w.mouse.position[1]⟩, turned, width)
-        found.add(⟨MOUSE_POINTER, at, left.PRESSED, left.RELEASED⟩)
+        *at := V2⟨f32'w.mouse.position[0], f32'w.mouse.position[1]⟩
+        if left.PRESSED {
+            for e: w.events {
+                if e is mouse_down {
+                    if mouse_down.button == .LEFT then at = V2⟨f32'mouse_down.position[0], f32'mouse_down.position[1]⟩
+                }
+            }
+        }
+
+        found.add(⟨MOUSE_POINTER, landscape_point(at, turned, width), left.PRESSED, left.RELEASED⟩)
     }
 
     list = found
+}
+
+// A finger and the mouse, each moved on in the frame they were pressed, are
+// read where they went down; the next frame, where they are.
+presses_are_where_they_landed :: () #test {
+    with scratch.rewind()
+
+    *window: Window
+    window.size = ⟨1000, 800⟩
+    window.touches = ⟦⟨id: 7, position: ⟨300, 200⟩, state: .HELD | .PRESSED⟩⟧
+    window.mouse.position = ⟨500, 90⟩
+    window.mouse.buttons[.LEFT] = .HELD | .PRESSED
+    window.events = ⟦.touch_down(⟨id: 7, position: ⟨300, 260⟩⟩), .mouse_down(⟨button: .LEFT, position: ⟨500, 150⟩⟩)⟧
+    pressed := `scratch pointers_of(^window, false)
+    assert(pressed.count == 2 and pressed[0].at == ⟨300, 260⟩ and pressed[1].at == ⟨500, 150⟩, "where they went down: «pressed»")
+    window.touches = ⟦⟨id: 7, position: ⟨300, 200⟩, state: .HELD⟩⟧
+    window.mouse.buttons[.LEFT] = .HELD
+    window.events = ⟦⟧
+    held := `scratch pointers_of(^window, false)
+    assert(held[0].at == ⟨300, 200⟩ and held[1].at == ⟨500, 90⟩, "then where they are: «held»")
 }
 
 // The mouse's wheel, for what scrolls (the user's "let the mouse scroll wheel

@@ -3,6 +3,14 @@
 What each version of Raza added, the newest first. From 0.1.7 on, each is a
 [GitHub release](https://github.com/onelivesleft/raza/releases), but for 0.1.8.
 
+## Not released yet
+
+Fixed:
+
+- A quick flick counts from where your finger landed. Before, one that started
+  on something small, such as the +/- below a life total, could be taken as a
+  touch on whatever it had already moved on to.
+
 ## 0.1.33 (2026-12-23)
 
 Windows, Android and the web.
