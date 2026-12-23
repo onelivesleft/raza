@@ -835,8 +835,15 @@ throws**, each colour as its own element, as damage or commander damage.
   clipboard's read again only as it changes (Window's count of its
   changes), and only while the page is open. A code replacing a profile
   keeps its id and place; a part at it that picked a deck the code hasn't
-  goes back to its first. The camera starts on the back camera, at about 640 by 480 (enough to read a code
-  held up to it, and quick to read each frame); each code it sees is
+  goes back to its first. The camera starts on the first there is (2026-12-23,
+  the user's "default to the first camera"; it was the back one), at about
+  640 by 480 (enough to read a code
+  held up to it, and quick to read each frame). One that seems covered for
+  1.5 s (nearly all dark, or dim with nothing in it: a tablet's back camera
+  flat on the table) gives way to the next, each only once till the camera's
+  started again, so with all of them covered it ends on the first, and one
+  touched back to is stayed on ("if a camera is seemingly covered, switch
+  to the next one. only do this switch once per camera"). Each code it sees is
   outlined, green if it's a profile's, red if not, and its line says what
   it's for ("Hold a Raza profile's [a QR code's icon] up to the camera":
   the word "code" in a note is drawn as the icon where it fits), what's wrong

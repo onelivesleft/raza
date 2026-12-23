@@ -3,12 +3,19 @@
 What each version of Raza added, the newest first. From 0.1.7 on, each is a
 [GitHub release](https://github.com/onelivesleft/raza/releases), but for 0.1.8.
 
-## Not released yet
+## 0.1.33 (2026-12-23)
+
+Windows, Android and the web.
 
 Added:
 
 - Drag on the small +/- below a life total to correct the last gain or loss. It
   carries on from the number shown instead of starting again from 0.
+
+Changed:
+
+- Scanning a QR code starts with the first camera. If a camera seems to be
+  covered, Raza moves to the next one by itself, once for each camera.
 
 ## 0.1.32 (2026-12-23)
 
