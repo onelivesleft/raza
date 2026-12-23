@@ -18,18 +18,17 @@
 // read again only as it changes (Window's count of its changes), and only
 // while the page is open.
 //
-// What the camera sees (the back camera first; where there are several,
-// which it is along its note's strip, "1/2", and a touch on it the next)
-// has each code in it outlined, green if
-// it's a profile's, red if not, with a line saying what's wrong (another
-// program's code, a newer Raza's, a damaged one, or one seen but
+// What the camera sees (the first camera's; where there are several, which it
+// is along its note's strip, "1/2", and a touch on it the next; one that seems
+// covered gives way to the next by itself, once each) has each code in it
+// outlined, green if it's a profile's, red if not, with a line saying what's
+// wrong (another program's code, a newer Raza's, a damaged one, or one seen but
 // unreadable). A profile's code read is offered in the camera's square, in
 // place of what it sees ("Camera:"), as the clipboard's is in its own: on a
 // profile's page, with Add and Replace, each bringing the code's decks and
 // their options into this profile (added to its own, or in place of them),
-// nothing else of it changed; on the list, with Import as New Profile,
-// whose page then opens. Escape or a touch off the panel closes
-// it.
+// nothing else of it changed; on the list, with Import as New Profile, whose
+// page then opens. Escape or a touch off the panel closes it.
 
 Share_Panel :: enum u8 { NONE; CODE }
 
@@ -133,6 +132,8 @@ Share :: struct {
     device: i64
     capture: Camera.Capture
     capturing: bool
+    covered_since: f64 = -1 // when the camera used began to look covered (-1: it doesn't)
+    left: u64 // a bit for each camera left as it looked covered since they were started: each is once
     preview: Draw.Image
     previewing: bool
     outlines: [MAX_OUTLINES] [4] V2 // in the frame's pixels
@@ -341,9 +342,11 @@ open_actions_code :: (w: ^Window) {
 // list's let go.
 camera_listing: Arena
 
-// The camera started: the back camera first, else the first.
+// The camera started: the first (the user's "default to the first camera"),
+// none yet left as covered.
 start_camera :: () {
     stop_capture()
+    sharing.left = 0
     sharing.offering = false
     sharing.note = .NONE
     sharing.outline_count = 0
@@ -359,20 +362,152 @@ start_camera :: () {
     }
 
     sharing.device = 0
-    for d, k: sharing.devices {
-        if d.facing == .BACK {
-            sharing.device = k
-            break
+    start_capture()
+}
+
+COVERED_TIME :: 1.5 // seconds a camera must look covered to be left (longer than one takes to find its exposure as it opens, dark till then)
+COVER_BLOCKS :: 8 // a frame's looked at in this many blocks each way
+COVER_STEP :: 4 // ...by one pixel in this many each way
+COVER_DARK :: 40 // a block this dark on average (of 255) is in the dark
+COVER_LIT_BLOCKS :: 8 // ...and as many as this may not be: light let in along an edge
+COVER_FLAT :: 10 // all the blocks within this of each other: nothing's seen
+COVER_FLAT_DIM :: 90 // ...where they're dim too (a bright one's a plain ceiling or a page)
+
+// Whether a frame looks like a covered camera's (a tablet's back camera, flat
+// on the table; a finger or a shutter over one): nearly all dark, or dim with
+// nothing to be made out in it. By blocks' averages, so a dark frame's noise
+// isn't taken for something seen.
+looks_covered :: (width: i64, height: i64, pixels: [] u32 -> bool) #pure {
+    if width < COVER_BLOCKS * COVER_STEP or height < COVER_BLOCKS * COVER_STEP or pixels.count < width * height
+        return false
+
+    *lit := 0
+    *least := 255
+    *most := 0
+    for down: 0 < COVER_BLOCKS {
+        for across: 0 < COVER_BLOCKS {
+            *sum := 0
+            *count := 0
+            *y := down * height / COVER_BLOCKS
+            while y < (down + 1) * height / COVER_BLOCKS {
+                *x := across * width / COVER_BLOCKS
+                while x < (across + 1) * width / COVER_BLOCKS {
+                    c := i64'pixels[y * width + x]
+                    sum += (((c >> 16) & 0xFF) * 77 + ((c >> 8) & 0xFF) * 150 + (c & 0xFF) * 29) >> 8
+                    count += 1
+                    x += COVER_STEP
+                }
+
+                y += COVER_STEP
+            }
+
+            light := sum / count
+            if light >= COVER_DARK then lit += 1
+            least = Math.min(least, light)
+            most = Math.max(most, light)
         }
     }
 
-    start_capture()
+    return lit <= COVER_LIT_BLOCKS or (most - least <= COVER_FLAT and most < COVER_FLAT_DIM)
+}
+
+// The camera to go to from the one used, its newest frame looking covered or
+// not: the next, once it's looked so for COVERED_TIME, where there are several
+// and this one hasn't been left so already (so with every one covered they're
+// each tried, back to the first, which stays); -1 to stay.
+camera_past_cover :: (covered: bool, now: f64 -> next: i64) {
+    next = -1
+    if !covered {
+        sharing.covered_since = -1
+        return
+    }
+
+    if sharing.covered_since < 0 then sharing.covered_since = now
+    if now - sharing.covered_since < COVERED_TIME or sharing.devices.count < 2 or sharing.device >= 64
+        return
+
+    bit := u64'1 << u64'sharing.device
+    if sharing.left & bit != 0
+        return
+
+    sharing.left |= bit
+    next = (sharing.device + 1) % sharing.devices.count
+}
+
+// Dark frames, noisy or with light at an edge, and a dim blank one are a
+// covered camera's; a room, a dim one too, and a bright blank wall aren't.
+covered_cameras_are_told :: () #test {
+    WIDTH :: 160
+    HEIGHT :: 120
+    *pixels: [WIDTH * HEIGHT] u32 in scratch
+    grey :: (light: i64 -> u32) { return 0xFF00_0000 | (u32'light * 0x01_0101) }
+    covered :: (-> bool) { return looks_covered(WIDTH, HEIGHT, pixels) }
+
+    for *p: pixels { p = grey(0) }
+    assert(covered(), "black")
+    for *p, i: pixels { p = grey(5 + (i * 7919) % 40) }
+    assert(covered(), "dark and noisy")
+    for *p, i: pixels { p = grey(if i % WIDTH < 8 then 200 else 6) }
+    assert(covered(), "dark, light let in at an edge")
+    for *p, i: pixels { p = grey(60 + (i * 7919) % 9) }
+    assert(covered(), "dim and blank")
+    for *p: pixels { p = grey(190) }
+    assert(!covered(), "a plain ceiling")
+    for *p, i: pixels { p = grey(20 + (i % WIDTH) / 2) }
+    assert(!covered(), "a dim room")
+    assert(!looks_covered(0, 0, ⟦⟧), "no frame")
+}
+
+// A covered camera's left for the next only once it's been covered a while,
+// and once each: all of them covered, back at the first, it stays; one
+// that sees something is stayed on; one alone is never left.
+covered_cameras_are_left_once :: () #test {
+    saved := sharing.devices
+    saved_device := sharing.device
+    defer {
+        sharing.devices = saved
+        sharing.device = saved_device
+        sharing.left = 0
+        sharing.covered_since = -1
+    }
+
+    *three: [3] Camera.Device in global
+    sharing.devices = three[:]
+    sharing.device = 0
+    sharing.left = 0
+    sharing.covered_since = -1
+    *now := 10.0
+    *visited: [..] i64 in scratch
+    for 1 <= 200 {
+        now += 0.1
+        next := camera_past_cover(true, now)
+        if next >= 0 {
+            visited.add(next)
+            sharing.device = next
+            sharing.covered_since = -1
+        }
+    }
+
+    assert(visited.count == 3 and visited[0] == 1 and visited[1] == 2 and visited[2] == 0, "each left once, back to the first: «visited[:]»")
+
+    // (a moment's dark, a hand passing, isn't covered)
+    sharing.left = 0
+    sharing.covered_since = -1
+    assert(camera_past_cover(true, 50) < 0 and camera_past_cover(true, 51) < 0 and camera_past_cover(false, 51.2) < 0 and camera_past_cover(true, 52) < 0, "a moment's dark")
+    assert(camera_past_cover(true, 53.6) == 1, "covered since")
+
+    sharing.devices = three[:1]
+    sharing.device = 0
+    sharing.left = 0
+    sharing.covered_since = -1
+    assert(camera_past_cover(true, 60) < 0 and camera_past_cover(true, 70) < 0, "the only one")
 }
 
 // The camera chosen opened, at about 640 by 480 (enough to read a code held
 // up to it, and quick to read).
 start_capture :: () {
     stop_capture()
+    sharing.covered_since = -1
     now := now_seconds()
     if sharing.device < 0 or sharing.device >= sharing.devices.count
         return
@@ -510,10 +645,12 @@ step_camera :: (now: f64) {
         }
 
         *read := false
+        *code_seen := false
         *got: Profile_Code
         *got_actions: Action_Code
         `scratch {
             found, unreadable := QR.decode_all(frame.size, frame.pixels)
+            code_seen = found.count > 0 or unreadable > 0
             sharing.outline_count = Math.min(found.count, MAX_OUTLINES)
             for f, k: found {
                 *good := false
@@ -583,6 +720,13 @@ step_camera :: (now: f64) {
             cue_sample(.QR_SCAN)
 
             return
+        }
+
+        // (covered, it seems: the next camera, by itself)
+        next := camera_past_cover(!code_seen and looks_covered(i64'frame.size[0], i64'frame.size[1], frame.pixels), now)
+        if next >= 0 {
+            sharing.device = next
+            start_capture()
         }
     }
 
