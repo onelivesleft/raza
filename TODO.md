@@ -6,16 +6,16 @@ starting it. What each version added is in [CHANGES.md](CHANGES.md).
 
 ## Wanted
 
-- [ ] **A Mac's 0.1.34.** The newest Mac release is 0.1.12's, so that's what
-  the website's Mac button gives, and a Mac's Raza finds nothing later to
-  update to. It's published on a Mac, from the code the version's tag is on:
-  `rain preset=macos_release -publish src/raza.rain`.
 - [ ] **Linux.** Raza has no Linux build: no preset for one, and nothing tried
   there. rain has what it draws and plays with (Vulkan, windows, sound), but
   its Linux windows have no touch events yet, which a tablet needs.
 
 ## Done
 
+- [x] **A Mac's 0.1.34** (2026-12-23), the first since 0.1.12, and the
+  website's Mac button gives it. The site's page has the downloads there were
+  as it was made, so after a Mac's release it's made again (the website's
+  `scripts/update_raza.rain`) and uploaded.
 - [x] **Android** (0.1.11), with a Mac's (0.1.12) and the web's (0.1.11).
 - [x] **The user's list of November**, each a few words whose detail was never
   written down, and each since overtaken by work the user asked for. If one
