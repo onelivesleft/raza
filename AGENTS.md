@@ -96,7 +96,7 @@ build/raza_debug.exe -scene:table -quit_after:6 -live_shot:folder    the live wi
   `Raza.rain_published` is tracked (the version published, and its code's hash:
   publishing other code under that version is an error until it's raised),
   committed with the bump.
-- After naming a new icon (`icon(Mdi.NAME)`), run `rain -run
+- After naming a new icon (`Icon.NAME`), run `rain -run
   C:/rain/tools/icons/icons.rain update C:/repos/raza/src/raza.rain`,
   which writes `src/icons/` (generated: never edit it).
 
