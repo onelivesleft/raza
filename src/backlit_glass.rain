@@ -304,6 +304,39 @@ sample_frosted_backdrop :: (scene: Shader.Texture_2D, filtering: Shader.Sampler,
     return sum
 }
 
+// How far past its outline a glass's glow is drawn (pixels): what
+// draw_glass_box's quad leaves round it, and where the shader's light is gone.
+glass_margin :: (half: V2, aura: f32 -> f32) #pure {
+    least := Math.min(half.x, half.y)
+    base := Math.max(Math.min(least, 40) * 0.65, 8)
+    wide: f32 = if aura > 0.001 then Math.max(Math.min(least, 48) * 1.05, 24) else 0
+
+    return Math.max(base, wide)
+}
+
+// A dome overlay's (draw_glass_dome_overlay's).
+dome_margin :: (radius: f32 -> f32) #pure {
+    return Math.max(radius * 0.45, 6)
+}
+
+// How much of a glass's glow is left `d` past its outline: all of it for half
+// its margin, then less, to none at the margin, where its quad ends (its fall
+// alone left an eighth there, a straight edge across what's beside it).
+glow_left :: (d: f32, margin: f32 -> f32) #pure {
+    return 1 - Math.smoothstep(margin * 0.5, margin, d)
+}
+
+glass_glows_end_in_their_quads :: () #test {
+    // (an apply button's, a chip's and a big panel's, with an aura and without)
+    for half: [3] V2⟦⦃140, 43⦄, ⦃12, 12⦄, ⦃286, 190⦄⟧ {
+        for aura: [2] f32⟦0, 0.92⟧ {
+            margin := glass_margin(half, aura)
+            assert(glow_left(0, margin) == 1 and glow_left(margin * 0.5, margin) == 1, "whole by the outline")
+            assert(glow_left(margin * 0.75, margin) > 0.4 and glow_left(margin, margin) == 0, "gone where the quad ends")
+        }
+    }
+}
+
 backlit_glass_shade :: (from: Draw.Quad_Between, g: Shader.Uniforms⟨Backlit_Glass_Params⟩, scene: Shader.Texture_2D, filtering: Shader.Sampler -> colour: V4) {
     offset := from.pixel - g.box.xy
     c := g.turn.x
@@ -416,7 +449,7 @@ backlit_glass_shade :: (from: Draw.Quad_Between, g: Shader.Uniforms⟨Backlit_Gl
     // clear)
     if is_dome {
         spill_r := Math.max(min_half * 0.28, 4)
-        spill := Math.exp(0 - Math.max(d, 0) * Math.max(d, 0) / (spill_r * spill_r)) * (0.14 + 0.26 * intensity * sky_light) * (1 - cov)
+        spill := Math.exp(0 - Math.max(d, 0) * Math.max(d, 0) / (spill_r * spill_r)) * (0.14 + 0.26 * intensity * sky_light) * (1 - cov) * glow_left(d, dome_margin(min_half))
         gloss_y := u.y + 0.58 - u.x * u.x * 0.24
         gloss := Math.exp(0 - gloss_y * gloss_y * 16.0) * Math.max(0, 1 - Math.abs(u.x) * 0.90) * Math.smoothstep(0.06, 0.26, edge_depth)
         rim_col := Math.mix(glow_col, V3⦃1, 1, 1⦄, 0.38 + 0.48 * top_lit)
@@ -547,8 +580,9 @@ backlit_glass_shade :: (from: Draw.Quad_Between, g: Shader.Uniforms⟨Backlit_Gl
         glass_a = cov * base_a
     }
 
-    bg_a := Math.clamp(shadow + spill, 0, 0.90)
-    bg_rgb := spill_col * (spill / Math.max(bg_a, 0.001))
+    bg_whole := Math.clamp(shadow + spill, 0, 0.90)
+    bg_a := bg_whole * glow_left(d, glass_margin(half, aura))
+    bg_rgb := spill_col * (spill / Math.max(bg_whole, 0.001))
     out_a := glass_a + bg_a * (1 - glass_a)
     out_rgb := (glass_rgb * glass_a + bg_rgb * bg_a * (1 - glass_a)) / Math.max(out_a, 0.001)
     if aura > 0.001 {
@@ -590,9 +624,7 @@ draw_glass_box :: (canvas: *Draw.Canvas, centre: V2, angle: f32, half: V2, radiu
     rim := if rim_colour.r >= 0 then rim_colour else glow_colour
     c := Math.cos(angle)
     sn := Math.sin(angle)
-    base_margin := Math.max(Math.min(Math.min(half.x, half.y), 40) * 0.65, 8)
-    aura_margin: f32 = if aura > 0.001 then Math.max(Math.min(Math.min(half.x, half.y), 48) * 1.05, 24) else 0
-    margin := Math.max(base_margin, aura_margin)
+    margin := glass_margin(half, aura)
     extent := if shape > 0.5 then V2⦃half.x / PENTAGON_COS + margin, half.x / PENTAGON_COS + margin⦄
     else V2⦃Math.abs(c) * half.x + Math.abs(sn) * half.y + margin, Math.abs(sn) * half.x + Math.abs(c) * half.y + margin⦄
     *low := centre - extent
@@ -806,7 +838,7 @@ draw_glass_dome_overlay :: (canvas: *Draw.Canvas, centre: V2, radius: f32, angle
         return
 
     rim := if rim_colour.r >= 0 then rim_colour else glow_colour
-    margin := Math.max(radius * 0.45, 6)
+    margin := dome_margin(radius)
     extent := V2⦃radius + margin, radius + margin⦄
     params := Backlit_Glass_Params⦃
         V4⦃centre.x, centre.y, radius, radius⦄,

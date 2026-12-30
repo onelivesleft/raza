@@ -3,6 +3,13 @@
 What each version of Raza added, the newest first. From 0.1.7 on, each is a
 [GitHub release](https://github.com/onelivesleft/raza/releases), but for 0.1.8.
 
+## Not released yet
+
+Fixed:
+
+- The glow round a glass button, such as the number grid's red one, fades out
+  instead of ending at a faint straight edge.
+
 ## 0.1.35 (2026-12-30)
 
 Windows, Android and the web.
