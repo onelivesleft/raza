@@ -6,6 +6,8 @@ starting it. What each version added is in [CHANGES.md](CHANGES.md).
 
 ## Wanted
 
+- [ ] **A Mac's 0.1.35.** Its last is 0.1.34: `-publish` on the Mac, then the
+  website's page made again and uploaded, as for 0.1.34 (below).
 - [ ] **Linux.** Raza has no Linux build: no preset for one, and nothing tried
   there. rain has what it draws and plays with (Vulkan, windows, sound), but
   its Linux windows have no touch events yet, which a tablet needs.
