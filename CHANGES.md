@@ -3,6 +3,13 @@
 What each version of Raza added, the newest first. From 0.1.7 on, each is a
 [GitHub release](https://github.com/onelivesleft/raza/releases), but for 0.1.8.
 
+## Not released yet
+
+Changed:
+
+- The number grid's two rows of units have swapped places: 0 to 4 are now above
+  5 to 9.
+
 ## 0.1.34 (2026-12-23)
 
 Windows, Android and the web.

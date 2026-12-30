@@ -1984,7 +1984,8 @@ and 1 of them (the small amounts, the commonest, are wider to hit); beyond
 it is 10+. Sideways movement does
 not change the amount. Releasing on ? opens the number grid, five keys
 across and three up (a cell apart, the tens' row 0.2 cells further up,
-apart from the units), facing the dragger to the nearest quarter turn and
+apart from the units: 0 to 4 under the tens, 5 to 9 below them, the user's
+"swap the two units rows"), facing the dragger to the nearest quarter turn and
 kept on the screen. The tens are a page at a time, > and < (chevrons)
 turning to the next page and back. Paging right selects the new page’s leftmost tens value, paging left selects its rightmost, and the units stay selected.
 
